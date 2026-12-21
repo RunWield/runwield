@@ -408,8 +408,13 @@ and does not dispatch.
 Review feedback still waiting at approval goes to the next Agent. See
 [Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
 
-**Requirement: Act only on the work shown.** If a Plan changes during review, RunWield preserves the
-user’s edits and asks for a fresh decision. For a Sequence, this includes a child being added, removed,
+**Requirement: Show delivery before approval.** Next to the approval controls, show the intended Git target and
+whether RunWield merges the finished work there or leaves a Plan Branch for the user to merge. Show the selected
+child’s policy in a Sequence. Non-Git work does not show a branch or a merge promise. Opening a review does not
+create a checkout or reserve a landing branch.
+
+**Requirement: Act only on the work shown.** If the Plan or its displayed delivery policy changes during review,
+RunWield preserves the user’s edits and asks for a fresh decision. For a Sequence, this includes a child being added, removed,
 changed or taken over. A stale answer cannot approve part of the group or start the selected child.
 
 **Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
@@ -458,6 +463,15 @@ asks about the latest text before continuing.
 **Requirement: One current version of each Plan.** The Project’s Plan Store keeps Plans outside the repository.
 Users see the same Plans, edits, and status in every Session and interface, regardless of branch or worktree.
 Agents can read a Plan without opening review.
+
+**Requirement: Plan from committed code.** Before the first Planner or Architect turn in a Git Project, RunWield
+opens a separate planning checkout at the committed tip of the branch where the user started. This includes starting
+in a linked worktree. Staged, unstaged, and untracked application changes in the starting checkout do not enter
+planning. The first draft save links the checkout to the saved Plan. Non-Git planning uses the current Project files.
+
+**Acceptance: Keep reading the same code after a branch switch.** A user starts planning on `feature/login` and switches
+their checkout to `main`. After RunWield restarts, Planner still reads the committed login code and any edits made in
+the planning checkout. The user can save the draft and approve it for later without losing that checkout.
 
 **Acceptance: See saved edits across Sessions.** A user saves an edit in Workspace and opens the Plan from
 another worktree on a different branch. They see the latest text and status without a Git commit or merge.
@@ -596,8 +610,8 @@ stays untouched.
 **Requirement: Preserve existing child Plans.** Revising an Epic’s breakdown preserves each child’s saved edits,
 Work Kind, progress, and delivery choices unless the user changes them.
 
-**Requirement: Integrate the Epic’s code.** Architect names the integration branch, by default
-`epic/<epic-name>`. Child changes go there by default. The user can direct an individual change to another
+**Requirement: Integrate the Epic’s code.** Decomposition reuses the Architect’s planning checkout as the Epic
+integration checkout. Children deliver to its branch by default. The user can direct an individual child to another
 target. The child’s deviations remain visible in the Epic alongside its QA guidance.
 Users can see which children reached their chosen targets and which they verified themselves.
 RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
@@ -606,8 +620,12 @@ RunWield reviews the combined changes before the user merges the Epic branch. A 
 status. The next-child shortcut skips completed work. If the order is unclear, users can still open individual
 children and RunWield explains why automatic continuation is paused.
 
-**Requirement: Prepare code when work starts.** Each child starts with the latest code on its delivery target,
-including earlier children’s published changes. RunWield preserves unpublished work.
+**Requirement: Prepare code when work starts.** Each child gets its own checkout at its target before Planner first
+reads code. Unoverridden Sequence children use the saved common target. First execution refreshes the child’s
+checkout against its target, including earlier children’s published changes. RunWield preserves unpublished work.
+
+**Acceptance:** After child A publishes and its checkout is removed, child B’s Planner can read code introduced by A
+when both use the same target. Engineer continues in B’s checkout.
 
 **Requirement: Children are slices, and their boundaries can move.** A child moves the Epic forward; it need not be a
 finished feature by itself. Planner plans each child just before it runs and can reshape any unstarted sibling: move
@@ -758,9 +776,11 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 #### Execution worktrees and preparation
 
 **Execute approved work in isolation.** Approved Git work starts from **Ready for Work** in an isolated worktree.
-Existing changes in the user's checkout stay in place. Execution follows the saved Plan and any relevant parent
-context. Starting work or refreshing the code preserves saved planning edits. Planner and Architect use relevant
-pending code changes when planning and leave unrelated edits out of the Plan.
+Existing changes in the user's checkout stay in place. First execution reuses the Plan's planning checkout, refreshes
+the saved target, and keeps local-only or local-ahead target commits. Only commits made since the planning base replay
+onto the refreshed target. Pending files and their staging state stay intact. A conflict or failed refresh leaves
+execution unstarted. RunWield takes the baseline after refresh and setup; reopening a started execution keeps its
+original baseline.
 
 **Prepare the worktree before Agent work.** RunWield runs the Project's configured worktree setup command, or a
 command the user confirms, before the first commit that runs the Project's Git hooks. If hooks exist and there
@@ -943,7 +963,9 @@ delivery status. A non-Git Project shows the result of verification in place.
 
 **Choose where a standalone Planned Change lands.** Automatic merge into the target branch is off by
 default. I can change it in `wld settings`. Project settings take precedence over personal settings.
-For an untargeted Plan, the repository's default branch is the intended target.
+For newly planned work, the starting branch is the intended target unless the user or Project names another branch.
+RunWield remembers the target even if the user switches branches. A legacy ready Plan that has no saved target or
+planning checkout keeps its earlier target fallback.
 
 - **Off.** RunWield publishes to `plan/<plan-name>`. The completion report says **Ready for your merge/PR**
   and shows both the Plan Branch and the intended target.
@@ -2499,6 +2521,11 @@ Open product questions:
 - Is architecture governance useful as a dedicated workflow or as an optional policy?
 
 ### Session continuity
+
+A planning checkout can belong to a saved Session before there is a Plan. A resumed planning turn uses that checkout
+again, including after a client replaces the runtime. An independent live operation opened from the same history does
+not inherit the original checkout. After a draft claims the checkout, another Session must obtain the Plan writer
+before it edits the Plan.
 
 **Scope and maturity:** Current shared Session baseline; reliable end-to-end continuation remains required wherever gaps
 exist. Remote history, images, workflow context, segment rollover, and connected resume use laptop authority. Offline

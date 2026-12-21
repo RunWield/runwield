@@ -116,6 +116,7 @@ async function candidate(location: Location): Promise<Candidate> {
     if (location.executionMode === "non_git_in_place") return { diff: "" };
     return await captureReviewCandidate(location.executionCwd, {
         baseRef: location.worktreeBaseRef,
+        initialTargetCommit: location.initialTargetCommit,
         head: { kind: "worktree" },
     }).catch((cause: Error) => {
         throw new Error(
@@ -1009,6 +1010,7 @@ async function runSteps(
                               ...(execution.executionMode === "worktree" && {
                                   targetBranch: execution.worktreeBaseBranch,
                                   targetBaseRef: execution.worktreeBaseRef,
+                                  initialTargetCommit: execution.initialTargetCommit,
                               }),
                           },
                       };

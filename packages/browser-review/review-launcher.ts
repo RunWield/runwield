@@ -146,6 +146,7 @@ interface CodeReviewSurfaceOptions {
     agentCwd: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
     planName?: string;
     planTitle?: string;
     planContent?: string;
@@ -166,6 +167,7 @@ interface CodeReviewPayload extends Record<string, unknown> {
     agentCwd: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
     planName?: string;
     planTitle?: string;
     reviewStatus: CodeReviewStatus;
@@ -539,6 +541,7 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
     agentCwd,
     targetBranch,
     targetBaseRef,
+    initialTargetCommit,
     planName,
     planTitle,
     planContent,
@@ -565,6 +568,7 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         agentCwd,
         targetBranch,
         targetBaseRef,
+        initialTargetCommit,
         planName,
         planTitle,
         reviewStatus,

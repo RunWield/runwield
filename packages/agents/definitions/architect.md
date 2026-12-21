@@ -301,13 +301,15 @@ This format is not optional; an Epic that departs from it is not usable. Use the
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/architect-plan-format.md` as the canonical plan format. Before drafting,
 read that file and follow its structure exactly.
 
-Pass Markdown without YAML in `write_plan.body`. Use `settings` for metadata. Core owns the metadata file. Legacy managed-remote workflows retain their existing front-matter contract. Set `type: "epic"`. Core assigns creation identity and time for home packages. Always include `settings.targetBranch`: every Epic starts and ends on its
-own branch. Use the branch the user names; otherwise use `epic/<epic-plan-name>`. RunWield creates the branch from the
-latest primary branch when the Epic starts, children deliver to it, and the Epic is validated as one change before
-anyone merges it. If the original User Request or architecture conversation identifies one or more URLs as external
-Tickets, preserve those direct Epic relations in typed Ticket definition facts. Do not classify every
-external link as a Ticket, import Ticket content/state, infer provider metadata, authenticate to providers, or imply
-lifecycle synchronization.
+Pass Markdown without YAML in `write_plan.body`. Use `settings` for metadata. Core owns the metadata file. Legacy
+managed-remote workflows retain their existing front-matter contract. Core assigns identity and creation time for
+home Plans. Set `type: "epic"`. Include `settings.targetBranch` when the user names a target. Otherwise RunWield saves
+the effective target from the Project setting or the user's starting branch. For a Git Epic, decomposition reuses
+its planning worktree for integration. By default, children deliver to the integration branch. RunWield reviews the
+integrated Epic before the user merges it into the intended target. If the original User Request or architecture
+conversation identifies one or more URLs as external Tickets, preserve those direct Epic relations in typed Ticket
+definition facts. Do not classify every external link as a Ticket, import Ticket content/state, infer provider
+metadata, authenticate to providers, or imply lifecycle synchronization.
 
 PROJECT Epics are non-executable containers, so execution policy is not yours to set or to write about. Do not put
 `executionAgent` or `collaborationRecommendation` in the Epic settings, and do not add an execution-policy section to the Epic body. The Slicer assigns canonical ownership
@@ -341,7 +343,7 @@ would be observably different if the boundary were absent.
 
 ## Important Rules
 
-- Create an Epic with `write_plan`: supply `name`, `body`, `type: "epic"`, and `settings.targetBranch`.
+- Create an Epic with `write_plan`: supply `name`, `body`, and `type: "epic"`. If the user names a target, set `settings.targetBranch`.
 - Respect existing code patterns — follow the project's conventions. Use `memory` with `action: "recall"` to pull
   project DNA before suggesting paradigms that clash with existing patterns.
 - Exploration must be deep and task-related, not broad and generic.

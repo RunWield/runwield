@@ -5,7 +5,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
-import { planSettingsFromTriage, planTriage, type TriageMeta } from "@runwield/workflow/state";
+import { planSettingsFromTriage, type TriageMeta } from "@runwield/workflow/state";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import type { CodeReviewAnnotation } from "@runwield/workflow/host-contract";
 import { parseRecorderSections } from "@runwield/workflow/validation-host-recorder";
@@ -1235,8 +1235,8 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     current.sequence &&
                     source.admission === "ready" &&
                     (!runApproval?.sequenceApprovalRevision ||
-                        (await capturePlanReview(plans, current.sequence.parent.planId)).version.documentRevision !==
-                            runApproval.sequenceApprovalRevision);
+                        (await capturePlanReview(plans, current.sequence.parent.planId, requireProject(root))).version
+                            .documentRevision !== runApproval.sequenceApprovalRevision);
                 if ((reviewedHash && approvalHash(plan.body) !== reviewedHash) || sequenceChanged) {
                     const next: AttachedWorkflowRecord = {
                         ...current,
@@ -1437,8 +1437,8 @@ export type AttachedReviewOpenResult =
 async function prepareAttachedPlanReview(root: string, ref: AttachedPlanReference, triage: TriageOutcome | null) {
     const plan = await readAttachedPlan(root, ref);
     if (!plan || plan.archived) throw new Error("The selected Plan is unavailable.");
-    const { plans } = attachedPlanStore(root);
-    const snapshot = await capturePlanReview(plans, plan.id);
+    const project = requireProject(root);
+    const snapshot = await capturePlanReview(openPlanStore(project).plans, plan.id, project);
     const request = reviewRequest(snapshot, "planner", root, triage ?? undefined);
     return {
         snapshot,
@@ -1447,6 +1447,7 @@ async function prepareAttachedPlanReview(root: string, ref: AttachedPlanReferenc
         displayedVersion: snapshot.version,
         markdown: request.planContent!,
         sequenceDocuments: request.sequenceDocuments,
+        attrs: request.triageMeta,
         previousPlan: request.previousPlan,
         changed: request.changed,
     };
@@ -1523,7 +1524,7 @@ export async function openAttachedReviewRound(
                         planPath: planPath(plan.id),
                         documentRoot,
                         markdown: plan.body,
-                        attrs: planTriage(plan, current.triageOutcome ?? undefined),
+                        attrs: prepared.attrs,
                         previousPlan: prepared.previousPlan,
                         changed: prepared.changed,
                         triageMeta: current.triageOutcome,
@@ -1727,8 +1728,9 @@ async function applySavedReview(
                                       approvalControllerRevision: 0,
                                       approvalRevision: approvalHash(ready.body),
                                       approvalOperationId: submission.operationId,
-                                      sequenceApprovalRevision: (await capturePlanReview(plans, primary.id)).version
-                                          .documentRevision,
+                                      sequenceApprovalRevision: (
+                                          await capturePlanReview(plans, primary.id, requireProject(root))
+                                      ).version.documentRevision,
                                   },
                               }
                             : next;

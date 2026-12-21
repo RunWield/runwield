@@ -286,7 +286,12 @@ export async function runSavedPlanMenu(
             const execution = plan.state.execution;
             if (!worktree || execution?.mode !== "worktree")
                 throw new Error("The saved execution worktree is unavailable.");
-            const diff = await getWorktreeReviewDiff(worktree.path, execution.baseBranch);
+            const diff = await getWorktreeReviewDiff(
+                worktree.path,
+                execution.baseBranch,
+                `refs/heads/${execution.baseBranch}`,
+                execution.targetCommit,
+            );
             ui.appendSystemMessage(
                 `Worktree ${worktree.path}\nBranch ${worktree.branch}\n\n${diff || "No implementation changes."}`,
                 false,

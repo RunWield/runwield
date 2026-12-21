@@ -143,7 +143,7 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
     const saved = epic.state.execution;
     if (epic.archived || epic.type !== "epic" || saved?.mode !== "worktree") return unavailable;
     const tree = await projectGit.worktree(project, epic.id);
-    if (!tree || tree.branch !== "wld/" + epic.id) return unavailable;
+    if (!tree || tree.branch !== tree.ownedBranch) return unavailable;
     const head = await projectGit.branchHead(project.root, tree.branch);
     const entries = (await plans.list()).filter((entry) => entry.parentId === epic.id);
     const children: EpicDeliveryState["children"] = [];

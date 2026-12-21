@@ -196,7 +196,8 @@ conversation history. _Avoid_: Session database, writer registry, Workspace cata
 **Plan Association**: Saved Session evidence that records work on one Plan for one Association Purpose. It uses the
 Plan's durable `planId`, its recorded name, and the execution's selected transcript segment. The transcript entry is
 the source; the Session manifest can cache associations for reads. A Plan can have associations in more than one
-Session, and a Session can have associations for more than one Plan. _Avoid_: Plan owner Session, Session owner, planName link
+Session, and a Session can have associations for more than one Plan. An association grants neither a checkout nor a
+Plan writer. _Avoid_: Plan owner Session, Session owner, planName link
 
 **Association Purpose**: The reason a Plan Association was recorded: `planning`, `review`, `execution`, or `recovery`.
 Only `planning` and `review` on an idle planning segment can make a Session a safe planning resume candidate. _Avoid_:
@@ -761,16 +762,23 @@ Reviewer, red team, adversarial validation
 is Approve & Slice. A new Epic has an **Epic Branch**, which owns current child progress. _Avoid_: Initiative, umbrella
 task
 
-**Plan Branch**: The landing branch for a standalone Planned Change when `plans.autoMergeIntoTargetBranch` is off (the
-default). RunWield creates `plan/<plan-name>` from the Plan's `targetBranch`, or reuses it without resetting it.
-`targetBranch` keeps the source and intended destination; `deliveryBranch` records the landing. With no authored target,
-RunWield records the repository default branch. RunWield delivers to the Plan Branch but does not merge it onward; the
-user merges it or opens a pull request. _Avoid_: Feature branch, Epic Branch
+**Intended Target**: The Git branch the Plan’s work is meant to reach. For new planning, RunWield uses the user’s
+starting branch unless the Plan or Project specifies a different target. Family children without an override use the
+family’s branch. An execution records this target separately from its actual landing branch. _Avoid_: Default branch
+when referring to the saved Plan target, landing branch
 
-**Epic Branch**: The branch an Epic starts and ends on, recorded as the Epic's `targetBranch` (default
-`epic/<epic-name>`). RunWield creates it from the latest primary branch when the Epic first needs it, records that
-commit as `epicBaseCommit`, and puts child drafts on it. Children deliver to it. RunWield never merges it into the
-primary branch; the user merges it or opens a pull request. _Avoid_: Release branch, feature branch
+**Worktree**: A linked Git checkout with its own files, index, and checked-out branch. A planning worktree initially
+belongs to a saved Session, then to the Plan that claims it. First execution can reuse its directory and branch. Its
+checkout ID can differ from the Plan ID and the execution attempt ID. _Avoid_: Plan Store, Plan Branch
+
+**Plan Branch**: The landing branch for a standalone Planned Change when `plans.autoMergeIntoTargetBranch` is off (the
+default). RunWield creates `plan/<plan-name>` from the intended target or reuses it without resetting it. It publishes
+to the Plan Branch; the user merges it into the intended target or opens a pull request. _Avoid_: Starting branch,
+Epic Branch
+
+**Epic Branch**: The branch in the Epic’s integration checkout. Decomposition reuses the Epic’s planning worktree when
+available. Children deliver to the Epic Branch unless they have a separate target. After integration review, the user
+merges the Epic or opens a pull request to its intended target. _Avoid_: Plan Branch, intended target
 
 **Integration Notes**: What a child's Semantic Reviewer leaves for the **Integration Gate**: checks that only the
 assembled Epic can show, such as an assumption about a sibling's work. RunWield keeps them in a managed
@@ -789,13 +797,13 @@ A pass closes those drafts without verification and names the checked commit in 
 newest draft after any required round-limit decision. The automatic gate still waits for repair delivery. _Avoid_: Epic validation run, final review
 
 **Sequence**: A PROJECT Plan with `type: sequence` whose brief context and complete child Plans are authored by Planner
-and reviewed together. Approve & Execute starts the first child; normal PROJECT continuation runs subsequent children in
-order. Each child retains its own validation and delivery. A Sequence is lightweight on purpose: it has no aggregate
-validation or **Integration Gate**, and it gets a branch only when the user asks for one. _Avoid_: Epic, separate chain
+and reviewed together. Approve & Run starts the selected child. Each child has its own checkout, validation, and
+delivery, and uses the common target unless it has an override. A Sequence can retain its planning checkout but has
+no aggregate validation, release branch, or **Integration Gate**. _Avoid_: Epic, separate chain
 manifest
 
-**Child PLANNED_CHANGE Plan**: An executable PLANNED_CHANGE Plan linked to a PROJECT container through `parentPlan`.
-Targeted Epic children can have a planning worktree before execution; approval promotes that same checkout to execution.
+**Child PLANNED_CHANGE Plan**: An executable PLANNED_CHANGE Plan linked to a PROJECT container by its parent Plan ID.
+A child gets its own worktree at its effective target before planning or first execution.
 _Avoid_: Child FEATURE Plan, subtask, ticket, DAG node
 
 **Epic Artifact**: A reserved non-Plan Markdown file stored beside an Epic's Child PLANNED_CHANGE Plans:

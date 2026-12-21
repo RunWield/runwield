@@ -424,6 +424,7 @@ export interface ValidationInteractionRequestMetadata {
     diffText?: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
 }
 
 type ValidationInteractionOption = { label: string; value: string; description?: string };

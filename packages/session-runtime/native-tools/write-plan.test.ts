@@ -1,16 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { projects } from "@runwield/projects";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { projectGit, projects } from "@runwield/projects";
+import { approvalHash, openPlanStore, planBodyHash } from "@runwield/plan-store";
 import type { ToolParameters } from "@runwield/tools";
 import { workflowEvents } from "@runwield/workflow/events";
 import { HostedSession } from "../hosted-session.ts";
 import type { RuntimeInteractionRequest } from "../interactions.ts";
 import { createReadPlanTool } from "./read-plan.ts";
+import { configureFixtureIdentity, git } from "../../../test-support/git-test-fixture.ts";
 import { createWritePlanTool } from "./write-plan.ts";
 
 async function fixture(t: import("node:test").TestContext) {
@@ -193,4 +194,90 @@ test("review and approval use edited Plan settings and do not restore cleared tr
     assert.equal(accepted.details?.triageMeta?.complexity, "HIGH");
     assert.equal(accepted.details?.triageMeta?.executionAgent, undefined);
     assert.equal(accepted.details?.triageMeta?.collaborationRecommendation, undefined);
+});
+
+test("retrying the first write recovers the same draft and checkout without replacing newer edits", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "write-plan-retry-"));
+    try {
+        await git(cwd, ["init", "-b", "feature/login"]);
+        await configureFixtureIdentity(cwd);
+        await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+        const project = await projects.open(cwd);
+        const checkout = await projectGit.createPlanningCheckout(project, {
+            sessionId: "fixture-session",
+            targetBranch: "feature/login",
+            startCommit: await git(cwd, ["rev-parse", "HEAD"]),
+        });
+        await writeFile(join(checkout.path, "notes.txt"), "Keep the planning edits.");
+        const { plans } = openPlanStore(project);
+        const session = new HostedSession({ id: "fixture-session", cwd });
+        t.after(() => session.dispose());
+        const tool = createWritePlanTool(checkout.path, session);
+        const run = (input: ToolParameters<"write_plan">) =>
+            tool.execute("call", input, undefined, undefined, {} as ExtensionToolContext);
+        const registry = join(project.path, "registry.json");
+        await mkdir(registry);
+        const result = await run({ name: "login", body: "Initial draft" });
+        assert.ok(result.details);
+        assert.match(JSON.stringify(result.content), /checkout link failed/);
+        const { id, hash } = result.details;
+        assert(id && hash);
+        assert.equal((await plans.get(id)).settings.targetBranch, "feature/login");
+        await rmdir(registry);
+        await plans.write({ id, expectedHash: planBodyHash("Initial draft"), body: "Newer draft" });
+        await assert.rejects(run({ id, expectedHash: hash, body: "Initial draft" }), /The Plan changed.*Use read_plan/);
+        const retry = await run({ name: "login", body: "Initial draft" });
+        assert.equal(retry.details?.id, id);
+        assert.notEqual(retry.details?.hash, hash);
+        const afterBinding = await run({ name: "login", body: "Initial draft" });
+        assert.deepEqual(afterBinding.details, retry.details);
+        const linked = await projectGit.worktree(project, id);
+        assert.equal(linked?.path, checkout.path);
+        assert.equal(linked?.branch, checkout.branch);
+        assert.equal(await readFile(join(checkout.path, "notes.txt"), "utf8"), "Keep the planning edits.");
+        assert.deepEqual(
+            (await plans.list()).map((plan) => plan.id),
+            [id],
+        );
+        assert.equal((await plans.get(id)).body, "Newer draft");
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("editing an unrelated top-level draft does not claim the current planning checkout", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "write-plan-owner-"));
+    try {
+        await git(cwd, ["init", "-b", "main"]);
+        await configureFixtureIdentity(cwd);
+        await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+        const project = await projects.open(cwd);
+        const { plans } = openPlanStore(project);
+        const unrelated = await plans.write({ name: "unrelated", body: "An older draft" });
+        const checkout = await projectGit.createPlanningCheckout(project, {
+            sessionId: "fixture-session",
+            targetBranch: "main",
+            startCommit: await git(cwd, ["rev-parse", "HEAD"]),
+        });
+        const session = new HostedSession({ id: "fixture-session", cwd });
+        t.after(() => session.dispose());
+        const tool = createWritePlanTool(checkout.path, session);
+        const run = (input: ToolParameters<"write_plan">) =>
+            tool.execute("call", input, undefined, undefined, {} as ExtensionToolContext);
+        const opened = await createReadPlanTool(checkout.path).execute(
+            "read",
+            { id: unrelated.id },
+            undefined,
+            undefined,
+            {} as ExtensionToolContext,
+        );
+        await run({ id: unrelated.id, expectedHash: opened.details.hash, body: "Incidental edit" });
+        const intended = await run({ name: "intended", body: "Owns the planning work" });
+        assert.equal((await plans.get(unrelated.id)).body, "Incidental edit");
+        assert.equal(await projectGit.worktree(project, unrelated.id), undefined);
+        assert(intended.details?.id);
+        assert.equal((await projectGit.worktree(project, intended.details.id))?.path, checkout.path);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
 });
