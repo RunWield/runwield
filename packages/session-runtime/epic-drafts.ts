@@ -1,8 +1,8 @@
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
-import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
+import { executionGit } from "@runwield/workflow/execution-git";
 import { projectGit, projects } from "@runwield/projects";
 import { refreshPlanningCheckout } from "@runwield/workflow/checkout-refresh";
-import { resolvePlanTarget } from "@runwield/workflow/plan-target";
+import { resolveExecutionDelivery } from "@runwield/workflow/plan-target";
 import { toolRegistry } from "@runwield/tools";
 import type { Static } from "typebox";
 
@@ -83,10 +83,8 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
         if (planRevision(current) !== identity.revision) throw new Error("The Epic changed. Reopen it.");
         const ordered = orderedDrafts(drafts, children);
         const project = await projects.open(cwd);
-        const base = (await isGitCheckout(project.root))
-            ? ((await resolvePlanTarget(project, epic)) ??
-              (await executionGit(project.root, "symbolic-ref", "--short", "HEAD")))
-            : undefined;
+        const delivery = await resolveExecutionDelivery(project, current);
+        const base = delivery.kind === "git" ? delivery.target : undefined;
         const tree = base ? await projectGit.prepareWorktree(project, epic.id, base) : undefined;
         if (tree && tree.branch !== tree.ownedBranch)
             throw new Error(`The Epic worktree is on ${tree.branch}. Restore ${tree.ownedBranch} to continue.`);

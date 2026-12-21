@@ -225,11 +225,6 @@ async function planningToolCheckout(hostedSession: HostedSession, cwd: string, a
     if (tree && (await isSameFilesystemPath(tree.path, cwd))) return { project, planId: recorded.planId };
 }
 
-/** Claude must send checkout mutations through RunWield while planning in a managed checkout. */
-export async function usesPlanningCheckout(hostedSession: HostedSession, cwd: string, agentName: string) {
-    return Boolean(await planningToolCheckout(hostedSession, cwd, agentName));
-}
-
 /** Check at tool dispatch, including when the checkout became Plan-owned during this turn. */
 export async function checkPlanningCheckoutWriter(hostedSession: HostedSession, cwd: string, agentName: string) {
     const selected = await planningToolCheckout(hostedSession, cwd, agentName);
@@ -247,12 +242,12 @@ export async function planningCheckoutTarget(project: Project, cwd: string) {
     return (await projectGit.planningCheckoutAt(project, cwd))?.targetBranch;
 }
 
-/** Finish a binding made by a first save. Editing another draft cannot select an owner. */
+/** Finish or verify a binding made by a first save. Editing another draft cannot select an owner. */
 export async function claimPlanningCheckout(project: Project, cwd: string, planId: string) {
     const checkout = await projectGit.planningCheckoutAt(project, cwd);
-    if (!checkout || checkout.pendingPlanId !== planId) return false;
+    if (!checkout || (checkout.planId ?? checkout.pendingPlanId) !== planId) return false;
     await projectGit.openPlanningCheckout(project, checkout);
-    if (!(await openRegistry(project).bindCheckout(checkout.id, planId)))
+    if (!checkout.planId && !(await openRegistry(project).bindCheckout(checkout.id, planId)))
         throw new Error("The Plan already uses a different checkout.");
     return true;
 }

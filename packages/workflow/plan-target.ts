@@ -1,19 +1,10 @@
+import type { PlanDelivery } from "@runwield/plan-lifecycle";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { projectGit, type Project } from "@runwield/projects";
 import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { executionGit, isGitCheckout } from "./execution-git.ts";
 import { readRepositoryDefaultBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
 import { planTriage } from "./state.ts";
-
-/** Where approved work lands and who merges it. Review shows it; execution follows the same rule. */
-export type PlanDelivery =
-    | { kind: "in_place" }
-    | {
-          kind: "git";
-          target: string;
-          /** "user": RunWield leaves a branch for the user to merge. */
-          merge: "runwield" | "user";
-      };
 
 type ResolvedPlanDelivery = PlanDelivery & {
     /** An existing or explicitly selected landing branch. */
@@ -42,8 +33,14 @@ export async function resolvePlanTarget(project: Project, plan: Plan): Promise<s
         const parent = await openPlanStore(project).plans.get(plan.parentId);
         if (parent.type === "epic") {
             const branch = await projectGit.registeredWorktreeBranch(project, parent.id);
-            if (!branch) throw new Error(`Epic ${parent.name} has no registered integration branch.`);
-            return branch;
+            if (branch) return branch;
+            // Ready children saved before planning checkouts existed used the Project target or current branch.
+            if (
+                !["approved", "ready_for_work"].includes(plan.state.status) ||
+                (await projectGit.planningCheckoutFor(project, plan.id))
+            )
+                throw new Error(`Epic ${parent.name} has no registered integration branch.`);
+            return configuredTargetBranch(project.root);
         }
         const family = await resolvePlanTarget(project, parent);
         if (family) return family;
@@ -82,4 +79,21 @@ export async function resolvePlanDelivery(project: Project, plan: Plan): Promise
         ...(legacyDefault && { legacyDefault: true }),
         merge: plan.type === "epic" || adopt || landingBranch !== target ? "user" : "runwield",
     };
+}
+
+export async function resolveExecutionDelivery(project: Project, plan: Plan): Promise<ResolvedPlanDelivery> {
+    const delivery = await resolvePlanDelivery(project, plan);
+    const approved = plan.state.approvedDelivery;
+    if (
+        !plan.state.execution &&
+        approved &&
+        (approved.kind !== delivery.kind ||
+            (approved.kind === "git" &&
+                delivery.kind === "git" &&
+                (approved.target !== delivery.target || approved.merge !== delivery.merge)))
+    )
+        throw new Error(
+            "Plan delivery changed after approval. Review the current target and merge policy before starting execution.",
+        );
+    return delivery;
 }

@@ -7,6 +7,7 @@ import {
     type PlanEvent,
     type PlanExecution,
     type PlanDependency,
+    type PlanDelivery,
 } from "@runwield/plan-lifecycle";
 import { openRegistry, projectGit, type Project } from "@runwield/projects";
 import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter } from "./adapter.ts";
@@ -54,6 +55,7 @@ export interface ReviewDocumentDecision {
     writer: PlanWriter;
     expectedRevision: string;
     body?: string;
+    delivery?: PlanDelivery;
 }
 
 export interface PlanReviewDecision {
@@ -181,6 +183,18 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     if (saved.sourceKey === sourceKey) return saved;
                 }
             }
+            const checkout =
+                planningCwd && !input.parentId ? await projectGit.planningCheckoutAt(project, planningCwd) : undefined;
+            const requestedName = input.name?.trim();
+            const pending = checkout?.pendingPlanId;
+            const retryId = pending ?? (requestedName === checkout?.firstDraftName ? checkout?.planId : undefined);
+            if (retryId) {
+                if (checkout?.firstDraftName !== undefined && requestedName !== checkout.firstDraftName)
+                    throw new Error("Finish saving the first Plan in this checkout before creating another.");
+                const saved = (await allPlans()).find(({ id }) => id === retryId);
+                if (saved) return await readPlan(saved);
+                if (!pending) throw new Error("The first Plan in this checkout could not be found.");
+            }
             const entries = await list("plan", archived);
             const type = input.type ?? "change";
             if (input.parentId !== undefined) {
@@ -193,7 +207,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 entries.filter((e) => e.parentId === input.parentId),
             );
             const plan: Plan = {
-                id: randomUUID(),
+                id: pending ?? randomUUID(),
                 kind: "plan",
                 name,
                 archived,
@@ -207,15 +221,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 state: initialState(),
             };
             await checkDependencies(plan.id, plan.dependencies);
-            if (planningCwd && !plan.parentId) {
-                const checkout = await projectGit.planningCheckoutAt(project, planningCwd);
-                if (checkout && !checkout.planId) {
-                    const pending = checkout.pendingPlanId;
-                    // A reservation with no saved draft can only come from an interrupted create.
-                    const reserved = pending && (await allPlans()).some(({ id }) => id === pending);
-                    if (!reserved) await openRegistry(project).reserveCheckout(checkout.id, plan.id, pending);
-                }
-            }
+            if (checkout && !checkout.planId)
+                await openRegistry(project).reserveCheckout(checkout.id, plan.id, requestedName ?? name, pending);
             await storage.save(plan);
             return plan;
         });
@@ -317,6 +324,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     } else if (approved) {
                         next = transitionPlan(next, { type: "approve", body, reviewedHash });
                     }
+                    const delivery = documents[index].delivery;
+                    if (approved && delivery) next = { ...next, state: { ...next.state, approvedDelivery: delivery } };
                     if (index === 0 && approved && next.type === "epic" && next.state.status === "approved")
                         next = transitionPlan(next, { type: "set_status", status: "ready_for_decomposition" });
                     return { plan, next, edited };

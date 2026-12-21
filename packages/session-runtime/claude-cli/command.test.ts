@@ -77,6 +77,7 @@ test("Claude CLI command pre-authorizes project and workflow tools", async () =>
         ],
     });
     try {
+        assertEquals(command.args.includes("--tools"), false);
         const allowedIndex = command.args.indexOf("--allowedTools");
         assertEquals(allowedIndex >= 0, true);
         const allowedTools = command.args.slice(allowedIndex + 1);
@@ -94,27 +95,6 @@ test("Claude CLI command pre-authorizes project and workflow tools", async () =>
         assertEquals(allowedTools.includes("EnterWorktree"), true);
         assertEquals(allowedTools.filter((tool) => tool === "runwield_triage_report").length, 1);
         assertEquals(allowedTools.includes("mcp__runwield__runwield_triage_report"), true);
-    } finally {
-        await removeClaudeCliFiles(command);
-    }
-});
-
-test("Claude planning checkout mutations must use the RunWield bridge", async () => {
-    const bridged = ["mcp__runwield__write", "mcp__runwield__edit", "mcp__runwield__bash"];
-    const command = await prepareClaudeCliCommand({
-        selector: "sonnet",
-        systemPrompt: "system",
-        guardedPlanning: true,
-        allowedToolNames: bridged,
-    });
-    try {
-        const toolsIndex = command.args.indexOf("--tools");
-        assertEquals(toolsIndex >= 0, true);
-        const native = command.args[toolsIndex + 1].split(",");
-        assertEquals(native.includes("Read"), true);
-        for (const name of ["Write", "Edit", "Bash", "Agent"]) assertEquals(native.includes(name), false);
-        const allowed = command.args.slice(command.args.indexOf("--allowedTools") + 1);
-        for (const name of bridged) assertEquals(allowed.includes(name), true);
     } finally {
         await removeClaudeCliFiles(command);
     }

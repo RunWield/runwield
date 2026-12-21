@@ -2,6 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertContainedPath, atomicWriteTextFile, openNativeFileLock } from "@runwield/resources/fs";
 import type { Project } from "./index.ts";
+import { isPlanningSetup, type PlanningSetupFile } from "./planning-setup.ts";
 
 export interface Registration {
     worktree?: string;
@@ -24,8 +25,12 @@ export interface PlanningCheckout {
     createdAt: string;
     /** The Plan that owns the checkout after its first save. */
     planId?: string;
-    /** The Plan ID reserved before saving its first draft. */
+    /** The Plan ID reserved before the checkout binding is complete. */
     pendingPlanId?: string;
+    /** The name requested on the first write, even if the store had to add a suffix. */
+    firstDraftName?: string;
+    /** Setup to restore if checkout creation stops before all files are copied. */
+    pendingSetup?: PlanningSetupFile[];
 }
 
 type SavedCheckout = Omit<PlanningCheckout, "id">;
@@ -90,7 +95,9 @@ async function readCheckouts(file: string) {
             typeof entry.baseCommit !== "string" ||
             typeof entry.createdAt !== "string" ||
             (entry.planId !== undefined && typeof entry.planId !== "string") ||
-            (entry.pendingPlanId !== undefined && typeof entry.pendingPlanId !== "string")
+            (entry.pendingPlanId !== undefined && typeof entry.pendingPlanId !== "string") ||
+            (entry.firstDraftName !== undefined && typeof entry.firstDraftName !== "string") ||
+            (entry.pendingSetup !== undefined && !isPlanningSetup(entry.pendingSetup))
         )
             throw new Error(`Invalid planning checkout "${id}".`);
         if (entry.planId !== undefined) validateId(entry.planId);
@@ -211,21 +218,34 @@ export function openRegistry(project: Project) {
         addCheckout(checkout: PlanningCheckout) {
             validateId(checkout.id);
             validateId(checkout.sessionId);
-            if (checkout.planId) validateId(checkout.planId);
+            const owner = checkout.planId ?? checkout.pendingPlanId;
+            if (owner) validateId(owner);
             return locked(async () => {
                 const checkouts = await readCheckouts(checkoutFile);
                 if (checkouts.has(checkout.id)) throw new Error(`Planning checkout "${checkout.id}" already exists.`);
                 if (
-                    checkout.planId &&
-                    ([...checkouts.values()].some(({ planId }) => planId === checkout.planId) ||
-                        (await readRegistry(file)).get(checkout.planId)?.worktree)
+                    owner &&
+                    ([...checkouts.values()].some(({ planId, pendingPlanId }) => (planId ?? pendingPlanId) === owner) ||
+                        (await readRegistry(file)).get(owner)?.worktree)
                 )
                     throw new Error("The Plan already has a worktree. Open the Plan again to use it.");
                 checkouts.set(checkout.id, checkout);
                 await writeCheckouts(checkouts);
             });
         },
-        reserveCheckout(id: string, planId: string, previousPlanId?: string) {
+        finishCheckoutSetup(id: string) {
+            validateId(id);
+            return locked(async () => {
+                const checkouts = await readCheckouts(checkoutFile);
+                const checkout = checkouts.get(id);
+                if (!checkout) throw new Error(`Planning checkout "${id}" is not registered.`);
+                if (!checkout.pendingSetup) return;
+                const { pendingSetup: _setup, ...ready } = checkout;
+                checkouts.set(id, ready);
+                await writeCheckouts(checkouts);
+            });
+        },
+        reserveCheckout(id: string, planId: string, firstDraftName: string, previousPlanId?: string) {
             validateId(id);
             validateId(planId);
             return locked(async () => {
@@ -233,7 +253,7 @@ export function openRegistry(project: Project) {
                 const checkout = checkouts.get(id);
                 if (!checkout || checkout.planId || checkout.pendingPlanId !== previousPlanId)
                     throw new Error("The planning checkout owner changed. Open the draft again.");
-                checkouts.set(id, { ...checkout, pendingPlanId: planId });
+                checkouts.set(id, { ...checkout, pendingPlanId: planId, firstDraftName });
                 await writeCheckouts(checkouts);
             });
         },

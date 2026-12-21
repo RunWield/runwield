@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
 import { captureReviewCandidate, captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
@@ -284,14 +285,58 @@ describe("execution with the Plan Store", () => {
         await attempt.release();
         expect(git(cwd, "rev-parse", "main")).toBe(local);
         expect(await projectGit.planningCheckoutFor(project, next.id)).toBeUndefined();
+        await mkdir(join(cwd, "docs"));
+        await writeFile(join(cwd, "docs/domain-language.md"), "# Pending glossary\n");
+        setExactProjectCustomSetting("worktree_setup_command", "", cwd);
+        const settings = await readFile(join(cwd, ".wld/settings.json"), "utf8");
+        const managedIgnore =
+            "# BEGIN RunWield owned runtime state\n.wld/internal/\n# END RunWield owned runtime state\n";
+        await writeFile(join(cwd, ".gitignore"), `private-rule\n${managedIgnore}`);
+        await writeFile(join(cwd, "source.txt"), "Private application edit\n");
+        const primaryStatus = git(cwd, "status", "--porcelain");
 
         const started = await startActiveExecutionWorkflow({ project, planId: next.id });
+        expect(await readFile(join(started.executionCwd!, "docs/domain-language.md"), "utf8")).toBe(
+            "# Pending glossary\n",
+        );
+        expect(await readFile(join(started.executionCwd!, ".wld/settings.json"), "utf8")).toBe(settings);
+        expect(await readFile(join(started.executionCwd!, ".gitignore"), "utf8")).toBe(managedIgnore);
+        expect(await readFile(join(started.executionCwd!, "source.txt"), "utf8")).toBe("before\n");
+        expect(git(cwd, "status", "--porcelain")).toBe(primaryStatus);
         expect(started.worktreeBaseCommit).toBe(git(remote, "rev-parse", "main"));
         expect(git(cwd, "rev-parse", "main")).toBe(local);
         expect(await readFile(join(started.executionCwd!, "sibling.txt"), "utf8")).toBe(
             "Published by the first child.\n",
         );
         await plans.unlock(started.writer!);
+    });
+
+    test("conflicting Project setup on the upstream target stops execution worktree creation", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const remote = await mkdtemp(join(tmpdir(), "runwield-setup-remote-"));
+        directories.push(remote);
+        git(remote, "init", "--bare", "-q", "-b", "main");
+        git(cwd, "remote", "add", "origin", remote);
+        git(cwd, "push", "-qu", "origin", "main");
+        git(cwd, "switch", "-qc", "publisher");
+        await mkdir(join(cwd, "docs"));
+        const glossary = join(cwd, "docs/domain-language.md");
+        await writeFile(glossary, "# Published glossary\n");
+        git(cwd, "add", "docs/domain-language.md");
+        git(cwd, "commit", "-qm", "Add upstream Project glossary");
+        git(cwd, "push", "-q", "origin", "HEAD:main");
+        git(cwd, "switch", "-q", "main");
+        await mkdir(join(cwd, "docs"), { recursive: true });
+        await writeFile(glossary, "# Pending glossary\n");
+        const plan = await approve("conflicting setup");
+        const before = git(cwd, "worktree", "list", "--porcelain");
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow(
+            /Pending Project setup conflicts.*docs\/domain-language\.md/,
+        );
+        expect(git(cwd, "worktree", "list", "--porcelain")).toBe(before);
+        expect(await projectGit.worktree(project, plan.id)).toBeUndefined();
+        expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
+        expect(await readFile(glossary, "utf8")).toBe("# Pending glossary\n");
     });
 
     test("a missing Epic checkout does not change its child's target", async () => {
@@ -532,17 +577,49 @@ describe("execution with the Plan Store", () => {
         await plans.unlock(workflow.writer!);
     });
 
+    test("repeats completed setup if the target advances before first execution starts", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("interrupted setup");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
+        await writeFile(join(cwd, ".git", "info", "exclude"), "installed.txt\n");
+        setExactProjectCustomSetting("worktree_setup_command", "cp source.txt installed.txt", cwd);
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        let liveChecks = 0;
+        host.assertLive = () => {
+            if (++liveChecks === 3) throw new Error("Interrupted before start");
+        };
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+            "Interrupted before start",
+        );
+        expect(await readFile(join(tree.path, "installed.txt"), "utf8")).toBe("before\n");
+        expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
+        await writeFile(join(cwd, "source.txt"), "after\n");
+        git(cwd, "commit", "-qam", "Target advanced after setup");
+        const attempt = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        expect(attempt.executionCwd).toBe(tree.path);
+        expect(await readFile(join(tree.path, "installed.txt"), "utf8")).toBe("after\n");
+        await plans.unlock(attempt.writer!);
+    });
+
     test("keeps reviewed work staged until publication succeeds, then verifies idempotently", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         await workflowExecutionPreferences.update(cwd, "project", {
             key: "autoMergePlansIntoTargetBranch",
             enabled: true,
         });
+        const settings = await readFile(join(cwd, ".wld/settings.json"), "utf8");
+        expect(git(cwd, "status", "--porcelain", "--", ".wld/settings.json")).toBe("?? .wld/settings.json");
         const plan = await approve("publish");
         const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
         const attempt = await workflow.startOrResume();
         const { executionCwd, executionId, writer } = attempt.state;
         await writeFile(join(executionCwd!, "source.txt"), "delivered\n");
+        await writeFile(join(executionCwd!, "new.txt"), "reviewed file\n");
         await attempt.acceptCompletion({});
         await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
         await plans.advance(writer!, { type: "set_status", status: "reviewed" });
@@ -561,6 +638,21 @@ describe("execution with the Plan Store", () => {
         expect(await readFile(join(stage, "source.txt"), "utf8")).toBe("delivered\n");
         expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("local edit\n");
         await writeFile(join(cwd, "source.txt"), "before\n");
+        await writeFile(join(cwd, ".wld/settings.json"), `\n${settings}`);
+        await expect(publishValidatedPlan(project, writer!, executionId!, hash, { expectedTree })).rejects.toThrow(
+            /untracked working tree file.*\.wld\/settings\.json/i,
+        );
+        expect(await readFile(join(cwd, ".wld/settings.json"), "utf8")).toBe(`\n${settings}`);
+        await writeFile(join(cwd, ".wld/settings.json"), settings);
+
+        await writeFile(join(cwd, "new.txt"), "private file\n");
+        await expect(publishValidatedPlan(project, writer!, executionId!, hash, { expectedTree })).rejects.toThrow(
+            /untracked working tree file.*new\.txt/i,
+        );
+        expect(await readFile(join(cwd, "new.txt"), "utf8")).toBe("private file\n");
+        expect(git(cwd, "status", "--porcelain", "--", ".wld/settings.json")).toBe("?? .wld/settings.json");
+        await rm(join(cwd, "new.txt"));
+
         const published = await publishValidatedPlan(project, writer!, executionId!, hash, { expectedTree });
         expect(published.state.publication).toEqual({
             status: "published",
@@ -569,6 +661,8 @@ describe("execution with the Plan Store", () => {
         });
         expect(published.state.status).toBe("reviewed");
         expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("delivered\n");
+        expect(await readFile(join(cwd, ".wld/settings.json"), "utf8")).toBe(settings);
+        expect(git(cwd, "ls-files", "--", ".wld/settings.json")).toBe(".wld/settings.json");
         const verified = await finishPlanPublication(project, writer!, executionId!, hash);
         expect(verified.state.status).toBe("verified");
         expect(await finishPlanPublication(project, writer!, executionId!, hash)).toEqual(verified);
@@ -789,6 +883,319 @@ describe("execution with the Plan Store", () => {
         git(remote, "update-ref", "refs/heads/main", base, newer);
         expect(await verifyPublication(project, published.state.publication)).toBe(false);
     });
+
+    test("local publication rejects an unsigned landing commit when Git requires signatures", async () => {
+        const { cwd, project } = await fixture(true);
+        const key = join(cwd, ".git", "test-signing-key");
+        execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+        const allowedSigners = join(cwd, ".git", "allowed-signers");
+        await writeFile(allowedSigners, `test@example.com ${await readFile(`${key}.pub`, "utf8")}`);
+        git(cwd, "config", "gpg.format", "ssh");
+        git(cwd, "config", "gpg.ssh.allowedSignersFile", allowedSigners);
+        git(cwd, "config", "user.signingKey", key);
+        git(cwd, "config", "commit.gpgSign", "false");
+        git(cwd, "config", "merge.verifySignatures", "true");
+        git(cwd, "switch", "-qc", "delivery");
+        await writeFile(join(cwd, "source.txt"), "reviewed\n");
+        git(cwd, "commit", "-S", "-qam", "Signed source change");
+        const source = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-q", "main");
+        git(cwd, "commit", "--allow-empty", "-qm", "Advance main");
+        const landing = git(cwd, "rev-parse", "HEAD");
+
+        await expect(
+            publishExecutionWorktreeIsolated({
+                project,
+                planId: crypto.randomUUID(),
+                landingBranch: "main",
+                sourceCommit: source,
+                assertCurrent: async () => {},
+            }),
+        ).rejects.toThrow("Could not verify the landing commit");
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(landing);
+        expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("before\n");
+        expect(git(cwd, "diff", "--cached")).toBe("");
+    });
+
+    test("local publication runs the landing post-merge hook after the checkout is updated", async () => {
+        const { cwd, project } = await fixture(true);
+        git(cwd, "switch", "-qc", "delivery");
+        await writeFile(join(cwd, "source.txt"), "reviewed\n");
+        git(cwd, "commit", "-qam", "Reviewed change");
+        const source = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-q", "main");
+
+        const hooks = join(cwd, ".git", "landing-hooks");
+        await mkdir(hooks);
+        git(cwd, "config", "extensions.worktreeConfig", "true");
+        git(cwd, "config", "--worktree", "core.hooksPath", hooks);
+        await writeFile(
+            join(hooks, "post-merge"),
+            '#!/bin/sh\nset -e\nprintf "%s\\n" "$1" > generated.txt\ngit rev-parse HEAD >> generated.txt\ncat source.txt >> generated.txt\ngit add -- generated.txt\n',
+            { mode: 0o700 },
+        );
+
+        expect(
+            await publishExecutionWorktreeIsolated({
+                project,
+                planId: crypto.randomUUID(),
+                landingBranch: "main",
+                sourceCommit: source,
+                assertCurrent: async () => {},
+            }),
+        ).toBe(source);
+        expect(await readFile(join(cwd, "generated.txt"), "utf8")).toBe(`0\n${source}\nreviewed\n`);
+        expect(git(cwd, "show", ":generated.txt")).toBe(`0\n${source}\nreviewed`);
+    });
+
+    test.skipIf(process.platform === "win32")(
+        "can stage files and retry publication after RunWield stops during the settings index update",
+        async () => {
+            const { cwd, project } = await fixture(true);
+            const base = git(cwd, "rev-parse", "HEAD");
+            const settingsPath = ".wld/settings.json";
+            const settings = '{"owner":"reviewed"}\n';
+            await mkdir(join(cwd, ".wld"), { recursive: true });
+            await writeFile(join(cwd, settingsPath), settings);
+            git(cwd, "add", "-f", "--", settingsPath);
+            const source = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Add reviewed settings");
+            git(cwd, "update-index", "--force-remove", "--", settingsPath);
+
+            const bin = await mkdtemp(join(tmpdir(), "runwield-publication-git-"));
+            directories.push(bin);
+            await writeFile(
+                join(bin, "git"),
+                `#!/bin/sh
+export PATH="\${PATH#*:}"
+if [ "$1" = update-index ] && [ -n "$GIT_INDEX_FILE" ]; then
+    kill -KILL "$RUNWIELD_TEST_PID"
+    exit 1
+fi
+exec git "$@"
+`,
+                { mode: 0o700 },
+            );
+            const input = { project, planId: crypto.randomUUID(), landingBranch: "main", sourceCommit: source };
+            const worker = spawnSync(
+                process.execPath,
+                [
+                    "-e",
+                    `import { publishExecutionWorktreeIsolated } from ${JSON.stringify(new URL("./isolated-publication.ts", import.meta.url).href)};
+process.env.RUNWIELD_TEST_PID = String(process.pid);
+await publishExecutionWorktreeIsolated({ ...${JSON.stringify(input)}, assertCurrent: async () => {} });`,
+                ],
+                { env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }, encoding: "utf8", timeout: 5_000 },
+            );
+            expect(worker.error ?? worker.stderr).toBe("");
+            expect(worker.signal).toBe("SIGKILL");
+            expect(git(cwd, "rev-parse", "HEAD")).toBe(base);
+            git(cwd, "add", "-f", "--", settingsPath);
+            git(cwd, "update-index", "--force-remove", "--", settingsPath);
+            expect(await publishExecutionWorktreeIsolated({ ...input, assertCurrent: async () => {} })).toBe(source);
+            expect(git(cwd, "rev-parse", "HEAD")).toBe(source);
+            expect(await readFile(join(cwd, settingsPath), "utf8")).toBe(settings);
+        },
+    );
+
+    test.skipIf(process.platform === "win32")(
+        "publishes only to the saved target when a branch switch races the settings index update",
+        async () => {
+            const { cwd, project } = await fixture(true);
+            const base = git(cwd, "rev-parse", "HEAD");
+            git(cwd, "branch", "other");
+            git(cwd, "switch", "-qc", "delivery");
+            const settingsPath = ".wld/settings.json";
+            const settings = '{"owner":"reviewed"}\n';
+            await mkdir(join(cwd, ".wld"), { recursive: true });
+            await writeFile(join(cwd, settingsPath), settings);
+            git(cwd, "add", "-f", "--", settingsPath);
+            git(cwd, "commit", "-qm", "Add reviewed settings");
+            const source = git(cwd, "rev-parse", "HEAD");
+            git(cwd, "switch", "-q", "main");
+            await mkdir(join(cwd, ".wld"), { recursive: true });
+            await writeFile(join(cwd, settingsPath), settings);
+
+            const bin = await mkdtemp(join(tmpdir(), "runwield-publication-git-"));
+            directories.push(bin);
+            await writeFile(
+                join(bin, "git"),
+                `#!/bin/sh
+export PATH="\${PATH#*:}"
+if [ "$*" = 'rev-parse --symbolic-full-name HEAD' ]; then
+    ref=$(git "$@") || exit $?
+    git switch -q other 2>"$0.switch-stderr"
+    printf '%s\\n' "$ref"
+    exit 0
+fi
+exec git "$@"
+`,
+                { mode: 0o700 },
+            );
+            await withProcessGlobalTestLock(async () => {
+                const path = process.env.PATH;
+                process.env.PATH = `${bin}:${path ?? ""}`;
+                try {
+                    expect(
+                        await publishExecutionWorktreeIsolated({
+                            project,
+                            planId: crypto.randomUUID(),
+                            landingBranch: "main",
+                            sourceCommit: source,
+                            assertCurrent: async () => {},
+                        }),
+                    ).toBe(source);
+                } finally {
+                    if (path === undefined) delete process.env.PATH;
+                    else process.env.PATH = path;
+                    expect(git(cwd, "rev-parse", "refs/heads/other")).toBe(base);
+                }
+            });
+            expect(git(cwd, "rev-parse", "refs/heads/main")).toBe(source);
+            expect(git(cwd, "branch", "--show-current")).toBe("main");
+            expect(await readFile(join(bin, "git.switch-stderr"), "utf8")).toContain("index.lock");
+        },
+    );
+
+    test.skipIf(process.platform === "win32")(
+        "does not redirect local publication after the last landing HEAD read",
+        async () => {
+            const { cwd, project } = await fixture(true);
+            const base = git(cwd, "rev-parse", "HEAD");
+            git(cwd, "branch", "other");
+            git(cwd, "switch", "-qc", "delivery");
+            await writeFile(join(cwd, "source.txt"), "reviewed\n");
+            git(cwd, "commit", "-qam", "Reviewed change");
+            const source = git(cwd, "rev-parse", "HEAD");
+            git(cwd, "switch", "-q", "main");
+
+            const bin = await mkdtemp(join(tmpdir(), "runwield-publication-git-"));
+            directories.push(bin);
+            await writeFile(
+                join(bin, "git"),
+                `#!/bin/sh
+export PATH="\${PATH#*:}"
+if [ "$*" = 'symbolic-ref HEAD' ]; then
+    ref=$(git "$@") || exit $?
+    if [ -f "$0.checked" ]; then
+        git switch -q other 2>"$0.switch-stderr"
+        git symbolic-ref HEAD refs/heads/other 2>"$0.head-stderr"
+    fi
+    touch "$0.checked"
+    printf '%s\\n' "$ref"
+    exit 0
+fi
+exec git "$@"
+`,
+                { mode: 0o700 },
+            );
+            await withProcessGlobalTestLock(async () => {
+                const path = process.env.PATH;
+                process.env.PATH = `${bin}:${path ?? ""}`;
+                try {
+                    expect(
+                        await publishExecutionWorktreeIsolated({
+                            project,
+                            planId: crypto.randomUUID(),
+                            landingBranch: "main",
+                            sourceCommit: source,
+                            assertCurrent: async () => {},
+                        }),
+                    ).toBe(source);
+                } finally {
+                    if (path === undefined) delete process.env.PATH;
+                    else process.env.PATH = path;
+                    expect(git(cwd, "rev-parse", "refs/heads/other")).toBe(base);
+                }
+            });
+            expect(git(cwd, "branch", "--show-current")).toBe("main");
+            expect(git(cwd, "rev-parse", "refs/heads/main")).toBe(source);
+            expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("reviewed\n");
+            expect(await readFile(join(bin, "git.switch-stderr"), "utf8")).toContain("index.lock");
+            expect(await readFile(join(bin, "git.head-stderr"), "utf8")).toContain("HEAD.lock");
+        },
+    );
+
+    test("publication retry clears only an index lock that RunWield owns", async () => {
+        const { cwd, project } = await fixture(true);
+        const base = git(cwd, "rev-parse", "HEAD");
+        const source = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Reviewed commit");
+        const index = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index");
+        const lock = `${index}.lock`;
+        const prepared = `${index}.runwield-prepared`;
+        const input = { project, planId: crypto.randomUUID(), landingBranch: "main", sourceCommit: source };
+        const publish = () => publishExecutionWorktreeIsolated({ ...input, assertCurrent: async () => {} });
+
+        await writeFile(prepared, "RunWield marker");
+        await writeFile(lock, "other Git writer");
+        await expect(publish()).rejects.toThrow("index.lock");
+        expect(await readFile(lock, "utf8")).toBe("other Git writer");
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(base);
+
+        // Recreate the on-disk evidence left by interruption before the prepared index is installed.
+        await rm(lock);
+        await writeFile(prepared, "abandoned prepared index");
+        await link(prepared, lock);
+        expect(await publish()).toBe(source);
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(source);
+        await expect(readFile(lock)).rejects.toThrow("ENOENT");
+    });
+
+    test.skipIf(process.platform === "win32")(
+        "keeps settings staged after publication checks the working file",
+        async () => {
+            const { cwd, project } = await fixture(true);
+            const base = git(cwd, "rev-parse", "HEAD");
+            const settingsPath = ".wld/settings.json";
+            const settings = join(cwd, settingsPath);
+            await mkdir(join(cwd, ".wld"), { recursive: true });
+            await writeFile(settings, '{"owner":"user"}\n');
+            const userBlob = git(cwd, "hash-object", "-w", "--", settingsPath);
+            await writeFile(settings, '{"owner":"reviewed"}\n');
+            await writeFile(join(cwd, "new.txt"), "reviewed\n");
+            git(cwd, "add", "-f", "--", settingsPath, "new.txt");
+            const source = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Add reviewed settings");
+            git(cwd, "update-index", "--force-remove", "--", settingsPath, "new.txt");
+            await writeFile(join(cwd, "new.txt"), "private\n");
+
+            const bin = await mkdtemp(join(tmpdir(), "runwield-publication-git-"));
+            directories.push(bin);
+            await writeFile(
+                join(bin, "git"),
+                `#!/bin/sh
+export PATH="\${PATH#*:}"
+if [ "$1" = hash-object ] && [ "$4" = ${settingsPath} ]; then
+    result=$(git "$@") || exit $?
+    git update-index --add --cacheinfo 100644,${userBlob},${settingsPath} || exit $?
+    printf '%s\\n' "$result"
+    exit 0
+fi
+exec git "$@"
+`,
+                { mode: 0o700 },
+            );
+            await withProcessGlobalTestLock(async () => {
+                const path = process.env.PATH;
+                process.env.PATH = `${bin}:${path ?? ""}`;
+                try {
+                    await expect(
+                        publishExecutionWorktreeIsolated({
+                            project,
+                            planId: crypto.randomUUID(),
+                            landingBranch: "main",
+                            sourceCommit: source,
+                            assertCurrent: () => Promise.resolve(),
+                        }),
+                    ).rejects.toThrow(/local edits|untracked working tree file/i);
+                } finally {
+                    if (path === undefined) delete process.env.PATH;
+                    else process.env.PATH = path;
+                }
+            });
+            expect(git(cwd, "ls-files", "--stage", "--", settingsPath)).toBe(`100644 ${userBlob} 0\t${settingsPath}`);
+            expect(git(cwd, "rev-parse", "HEAD")).toBe(base);
+            expect(await readFile(settings, "utf8")).toBe('{"owner":"reviewed"}\n');
+        },
+    );
 
     test("keeps an upstream branch that changes after publication reads its tip", async () => {
         const { cwd, project } = await fixture(true);

@@ -116,7 +116,8 @@ work.
 - Mark an Epic done enough for now without pretending it produced a single implementation diff.
 - Chat with Architect and revise saved or reopened Epics inside the review page, separately from approval and slicing.
 - Allow child Plans to be integration-dependent slices when their boundaries are explicit.
-- Assemble children on a dedicated Epic branch, defaulting to `epic/<epic-name>`.
+- Assemble children on the Epic’s integration branch. Decomposition keeps the planning branch when the Epic already
+  has a planning checkout.
 - Run project checks, an integration AI review, and configured Code Review on the assembled Epic branch.
 - Turn integration findings into a draft repair child and repeat the integration gate after its delivery. When only
   unstarted repair drafts remain, offer **Retry the integration gate** in the Epic menu. A pass closes the drafts without

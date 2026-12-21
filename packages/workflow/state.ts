@@ -12,7 +12,7 @@ export type {
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
-import type { PlanDelivery } from "./plan-target.ts";
+import type { PlanDelivery } from "@runwield/plan-lifecycle";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta {

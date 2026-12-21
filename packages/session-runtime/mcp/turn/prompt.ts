@@ -63,20 +63,15 @@ export interface McpTurnPromptOptions {
     /** Only the tool names are needed to describe tools exposed on this turn. */
     bridgedTools?: readonly Pick<ToolDefinition, "name">[];
     declaredTools?: readonly string[];
-    guardedPlanning?: boolean;
 }
 
 export function buildPromptAppendix({
     host: hostName,
     bridgedTools = [],
     declaredTools,
-    guardedPlanning,
 }: McpTurnPromptOptions): string {
     const map = hostName === "Codex" ? CODEX_TOOL_MAP : CLAUDE_TOOL_MAP;
-    const toolMapping = buildToolMappingSection(
-        guardedPlanning ? map.filter(({ nativeName }) => nativeName === "Read") : map,
-        declaredTools,
-    );
+    const toolMapping = buildToolMappingSection(map, declaredTools);
 
     const eligibleAliases = bridgedTools.map((tool) => advertisedMcpAlias(tool.name));
     if (eligibleAliases.length === 0) return toolMapping;
@@ -88,9 +83,7 @@ export function buildPromptAppendix({
         "This session exposes these RunWield tools through the RunWield MCP server:",
         ...eligibleAliases.map((alias) => `- ${alias}`),
         "",
-        guardedPlanning
-            ? "Use the RunWield bridged tools for file edits and shell commands in this planning checkout. Use native tools to read and search files."
-            : `Use ${hostName} native tools for file, search, and shell work. Use RunWield Bridged Tools for memory, code intelligence, Work Record, user interview, and lifecycle work.`,
+        `Use ${hostName} native tools for file, search, and shell work. Use RunWield Bridged Tools for memory, code intelligence, Work Record, user interview, and lifecycle work.`,
         "",
         "Calling a lifecycle tool is the only way to advance RunWield workflow state. Plain-text questions, " +
             'statements such as "done", or text that resembles a tool call have no workflow effect.',

@@ -18,8 +18,6 @@ export interface ClaudeCliExecutionSessionOptions {
     hostedSession?: HostedSession;
     /** RunWield tool definitions admitted by the application host for this Agent. */
     bridgedTools?: readonly ToolDefinition[];
-    /** Route planning checkout writes through the RunWield bridge. */
-    guardedPlanning?: boolean;
     /** Live MCP tool selection, refreshed before each turn. */
     mcpIntegration?: McpIntegration;
     /** False for temporary turns that must preserve the root model marker. */

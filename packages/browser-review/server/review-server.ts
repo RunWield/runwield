@@ -361,6 +361,8 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             revision: reviewConversation.revision,
                             reviewRevision: reviewPayload.reviewRevision,
                             documentRevision: reviewType === "plan" ? reviewPayload.documentRevision : undefined,
+                            frontmatter:
+                                reviewType === "plan" ? { delivery: reviewPayload.frontmatter?.delivery } : undefined,
                             ...(reviewConversation.turns && {
                                 turns: reviewConversation.turns,
                                 pending: reviewConversation.pending,

@@ -458,7 +458,8 @@ Choose **Auto-merge into target branch** in `wld settings` to save Off or On for
   merge/PR** and names the landing branch. You merge that branch or open a PR to the retained `targetBranch`.
 - **On:** RunWield skips automatic Plan Branch creation and delivers directly to `targetBranch`.
 
-With either choice, an absent `targetBranch` becomes the repository's default branch, not the current checkout branch.
+A new Plan targets the branch checked out when planning starts unless the Plan or Project sets `targetBranch`.
+An older standalone Plan with no saved target, planning checkout, or Project target still uses the repository's default branch.
 RunWield records the actual landing separately as `deliveryBranch`. Setting changes do not redirect a recorded attempt.
 Epic and Sequence children, QUICK_FIX, and non-Git execution are unchanged. A successful Plan Branch delivery is
 Verified; it does not mean the onward merge has happened.

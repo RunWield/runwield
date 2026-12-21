@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile } from "node:fs/promises";
+import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
+import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
 import { executionGit } from "./execution-git.ts";
 import {
     executionGitWithSignal,
@@ -80,23 +82,233 @@ function targetCheckout(worktrees: string, ref: string) {
     }
 }
 
+const settingsPath = ".wld/settings.json";
+const stagedSettings = `A  ${settingsPath}`;
+
+async function matchingPendingSettings(cwd: string, commit: string, status: string) {
+    if (status !== stagedSettings) {
+        const pending = await executionGit(cwd, "status", "--porcelain", "--untracked-files=all", "--", settingsPath);
+        if (pending !== `?? ${settingsPath}`) return;
+    }
+    const entry = await executionGit(cwd, "ls-tree", commit, "--", settingsPath);
+    const blob = /^100644 blob ([0-9a-f]+)\t/.exec(entry)?.[1];
+    if (!blob) return;
+    const file = join(cwd, settingsPath);
+    await assertContainedPath(cwd, file);
+    const info = await lstat(file);
+    if (!info.isFile() || info.mode & 0o111) return;
+    if ((await executionGit(cwd, "hash-object", "--no-filters", "--", settingsPath)) !== blob) return;
+    if (status === stagedSettings && (await readSettingsIndexEntry(cwd)) !== settingsIndexEntry(blob)) return;
+    return blob;
+}
+
+function readSettingsIndexEntry(cwd: string) {
+    return executionGit(cwd, "ls-files", "--stage", "--", settingsPath);
+}
+
+function settingsIndexEntry(blob: string) {
+    return `100644 ${blob} 0\t${settingsPath}`;
+}
+
+function readIndex(index: string) {
+    try {
+        return readFileSync(index);
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+}
+
+// Call under the per-index guard. Only remove a Git lock that is a hard link to our marker.
+function clearLandingIndexLock(index: string) {
+    const prepared = `${index}.runwield-prepared`;
+    const owner = lstatSync(prepared, { bigint: true, throwIfNoEntry: false });
+    if (!owner) return;
+    const lock = `${index}.lock`;
+    const held = lstatSync(lock, { bigint: true, throwIfNoEntry: false });
+    if (held?.dev === owner.dev && held.ino === owner.ino) unlinkSync(lock);
+    unlinkSync(prepared);
+}
+
+async function verifyLandingSignature(cwd: string, commit: string, signal?: AbortSignal) {
+    const verify = await executionGit(
+        cwd,
+        "config",
+        "--type=bool",
+        "--default=false",
+        "--get",
+        "merge.verifySignatures",
+    );
+    if (verify === "false") return;
+    if (verify !== "true") throw new Error(`Git could not determine the merge signature policy at ${cwd}.`);
+    // Merge requires marginal trust by default; verify-commit has a lower default.
+    const trust = await executionGit(cwd, "config", "--null", "--default=marginal", "--get", "gpg.minTrustLevel");
+    if (!trust.endsWith("\0")) throw new Error(`Git could not determine the minimum signature trust at ${cwd}.`);
+    try {
+        await executionGitWithSignal(
+            cwd,
+            signal,
+            "-c",
+            `gpg.minTrustLevel=${trust.slice(0, -1)}`,
+            "verify-commit",
+            commit,
+        );
+    } catch (error) {
+        if (signal?.aborted) throw error;
+        throw new Error(`Could not verify the landing commit ${commit}.`, { cause: error });
+    }
+}
+
+async function updateLandingCheckout(
+    cwd: string,
+    index: string,
+    targetRef: string,
+    targetHead: string,
+    commit: string,
+    signal?: AbortSignal,
+) {
+    const changed = `The landing checkout at ${cwd} changed or has local edits. Preserve or finish those changes before retrying publication.`;
+    if (
+        (await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef ||
+        (await executionGit(cwd, "rev-parse", "HEAD")) !== targetHead
+    )
+        throw new Error(changed);
+    const status = await executionGit(cwd, "status", "--porcelain", "--untracked-files=no");
+    if (status && status !== stagedSettings) throw new Error(changed);
+    const blob = await matchingPendingSettings(cwd, commit, status);
+    if (status && !blob) throw new Error(changed);
+    await verifyLandingSignature(cwd, commit, signal);
+
+    const original = readIndex(index);
+    const directory = await mkdtemp(join(dirname(index), "runwield-index-"));
+    try {
+        const scratch = join(directory, "index");
+        if (original) await writeFile(scratch, original);
+        const scratchGit = async (...args: string[]) => {
+            const result = await captureForegroundProcess("git", {
+                cwd,
+                args,
+                env: { GIT_INDEX_FILE: scratch, LC_ALL: "C" },
+            });
+            const decoder = new TextDecoder();
+            if (!result.success)
+                throw new Error(
+                    decoder.decode(result.stderr).trim() || `git ${args[0]} exited with code ${result.code}.`,
+                );
+            return decoder.decode(result.stdout).trimEnd();
+        };
+        // read-tree can adopt a matching settings entry without overwriting the working file.
+        if (blob && !status) {
+            if (await scratchGit("ls-files", "--stage", "--", settingsPath)) throw new Error(changed);
+            await scratchGit("update-index", "--add", "--cacheinfo", `100644,${blob},${settingsPath}`);
+        }
+
+        // Keep Git writers out until the checkout and ref agree. The marker proves ownership after interruption.
+        const prepared = `${index}.runwield-prepared`;
+        const lock = `${index}.lock`;
+        await writeFile(prepared, "", { flag: "wx" });
+        try {
+            linkSync(prepared, lock);
+            const current = readIndex(index);
+            if (original ? !current?.equals(original) : current !== undefined) throw new Error(changed);
+            if ((await executionGit(cwd, "rev-parse", "--symbolic-full-name", "HEAD")) !== targetRef)
+                throw new Error(changed);
+            signal?.throwIfAborted();
+            await withPreparedFastForward(cwd, targetHead, commit, async () => {
+                if ((await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef) throw new Error(changed);
+                for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD"]) {
+                    const path = await executionGit(cwd, "rev-parse", "--path-format=absolute", "--git-path", ref);
+                    if (lstatSync(path, { throwIfNoEntry: false })) throw new Error(changed);
+                }
+                signal?.throwIfAborted();
+                await scratchGit("read-tree", "-m", "-u", targetHead, commit);
+                renameSync(scratch, index);
+            });
+        } finally {
+            clearLandingIndexLock(index);
+        }
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+}
+
+async function withPreparedFastForward(
+    cwd: string,
+    targetHead: string,
+    commit: string,
+    updateCheckout: () => Promise<void>,
+) {
+    // Preparing an update through HEAD locks both HEAD and its resolved branch. Check the saved
+    // branch only after prepare succeeds, then commit the same transaction without resolving HEAD again.
+    const child = spawnForegroundProcess({
+        command: "git",
+        cwd,
+        args: ["update-ref", "-m", "RunWield publication: Fast-forward", "--stdin"],
+        stdin: "piped",
+        env: { LC_ALL: "C" },
+    });
+    const input = child.stdin?.getWriter();
+    if (!input) throw new Error("Git did not open its ref transaction input.");
+    const output = child.stdout.getReader();
+    const stderr = new Response(child.stderr).text();
+    const encode = new TextEncoder();
+    const decode = new TextDecoder();
+    const prepared = "start: ok\nprepare: ok\n";
+    let reply = "";
+    try {
+        await input.write(
+            encode.encode(
+                `start\nupdate HEAD ${commit} ${targetHead}\noption no-deref\nupdate ORIG_HEAD ${targetHead}\nprepare\n`,
+            ),
+        );
+        while (reply.length < prepared.length) {
+            const result = await output.read();
+            if (result.done) break;
+            reply += decode.decode(result.value);
+        }
+        if (reply === prepared) {
+            await updateCheckout();
+            await input.write(encode.encode("commit\n"));
+        }
+    } finally {
+        // EOF aborts any transaction that has not received commit.
+        try {
+            await input.close();
+        } finally {
+            while (!(await output.read()).done) {
+                // Drain the commit reply before checking Git's exit status.
+            }
+            await child.done;
+            await stderr;
+        }
+    }
+    if (reply !== prepared || (await child.done).exitCode !== 0)
+        throw new Error((await stderr).trim() || "Git could not update the landing ref.");
+}
+
 async function publishLocal(input: StagedPublicationInput, targetRef: string, targetHead: string, commit: string) {
     const { project, signal } = input;
     const checkouts = await executionGit(project.root, "worktree", "list", "--porcelain", "-z");
     const cwd = targetCheckout(checkouts, targetRef);
-    await input.assertCurrent();
-    if (cwd) {
-        if (
-            (await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef ||
-            (await executionGit(cwd, "rev-parse", "HEAD")) !== targetHead ||
-            (await executionGit(cwd, "status", "--porcelain", "--untracked-files=no"))
-        )
-            throw new Error(
-                `The landing checkout at ${cwd} changed or has local edits. Preserve or finish those changes before retrying publication.`,
-            );
-        await executionGitWithSignal(cwd, signal, "merge", "--ff-only", "--", commit);
-    } else {
+    if (!cwd) {
+        await input.assertCurrent();
         await executionGitWithSignal(project.root, signal, "update-ref", targetRef, commit, targetHead);
+        return;
+    }
+    const index = await executionGit(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const guard = openNativeFileLock(`${index}.runwield-guard`);
+    try {
+        await guard.lock(true);
+        await input.assertCurrent();
+        clearLandingIndexLock(index);
+        await updateLandingCheckout(cwd, index, targetRef, targetHead, commit, signal);
+    } finally {
+        guard.close();
+    }
+    // Like a native fast-forward, run the hook after releasing Git's locks. It cannot veto publication.
+    try {
+        await executionGit(cwd, "hook", "run", "--ignore-missing", "post-merge", "--", "0");
+    } catch (error) {
+        console.warn(`Could not run the post-merge hook at ${cwd}: ${String(error)}`);
     }
 }
 

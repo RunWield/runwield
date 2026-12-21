@@ -49,7 +49,7 @@ async function gitResult(cwd: string, args: string[], env?: Record<string, strin
  * The newest committed state of a target branch. A configured upstream is fetched without moving the
  * local branch; local-only and local-ahead commits are kept.
  */
-async function readTargetTip(project: Project, target: string, scratchRef: string) {
+export async function readTargetTip(project: Project, target: string, scratchRef: string) {
     const local = await projectGit.branchHead(project.root, target).catch(() => {
         throw new Error(`The target branch ${target} does not exist. Create it or choose another target.`);
     });
@@ -224,7 +224,12 @@ async function applyRefresh(project: Project, tree: RefreshCheckout, file: strin
  * Commits made since the planning base move onto the target; staged, unstaged and untracked edits keep
  * their staging state. A conflict changes nothing. Returns the upstream commit only if it was ahead of the local target.
  */
-export async function refreshPlanningCheckout(project: Project, tree: RefreshCheckout, target: string) {
+export async function refreshPlanningCheckout(
+    project: Project,
+    tree: RefreshCheckout,
+    target: string,
+    targetSnapshot?: Awaited<ReturnType<typeof readTargetTip>>,
+) {
     const cwd = tree.path;
     const gitDir = await executionGit(cwd, "rev-parse", "--absolute-git-dir");
     const file = join(gitDir, "runwield-refresh.json");
@@ -239,11 +244,8 @@ export async function refreshPlanningCheckout(project: Project, tree: RefreshChe
     const oldHead = await executionGit(cwd, "rev-parse", "HEAD^{commit}");
     if (await executionGit(cwd, "ls-files", "--unmerged"))
         throw new Error(`Resolve the unmerged files in ${cwd}, then try again.`);
-    const { commit: tip, upstreamCommit } = await readTargetTip(
-        project,
-        target,
-        `refs/runwield/refresh-target/${tree.id}`,
-    );
+    const { commit: tip, upstreamCommit } =
+        targetSnapshot ?? (await readTargetTip(project, target, `refs/runwield/refresh-target/${tree.id}`));
     const base = saved?.base ?? tree.checkout?.baseCommit ?? (await executionGit(cwd, "merge-base", tip, oldHead));
     if ((await gitContains(cwd, base, tip)) && (await gitContains(cwd, tip, oldHead))) return upstreamCommit;
 

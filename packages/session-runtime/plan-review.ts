@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { isComplete, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
+import { isComplete, type PlanDelivery, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import { PlanReviewConflict, planRevision, type Plan, type PlanStore, type PlanWriter } from "@runwield/plan-store";
 import type { Project } from "@runwield/projects";
-import { resolvePlanDelivery, type PlanDelivery } from "@runwield/workflow/plan-target";
+import { resolvePlanDelivery } from "@runwield/workflow/plan-target";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 import {
     RuntimeInteractionOutcomes,
@@ -327,13 +327,13 @@ export async function saveReviewDecision(
     )
         throw new ReviewChanged();
 
-    const documents = latest.documents.map(({ plan }) => {
+    const documents = latest.documents.map(({ plan, delivery }) => {
         const writer = writers.get(plan.id);
         if (!writer || writer.id !== plan.id) throw new ReviewChanged();
         const body =
             answer.sequenceDecision?.documents?.find(({ planId }) => planId === plan.id)?.plan ??
             (plan.id === primary.id ? answer.plan : undefined);
-        return { writer, expectedRevision: planRevision(plan), body };
+        return { writer, expectedRevision: planRevision(plan), body, delivery };
     });
     try {
         return await plans.saveReview({

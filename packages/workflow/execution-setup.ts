@@ -96,15 +96,14 @@ async function isUnchanged(cwd: string, before: SetupSnapshot) {
 async function prepare(cwd: string, { projectRoot = cwd, interaction }: ExecutionSetupOptions = {}) {
     const file = await receiptPath(cwd);
     const previous = await readReceipt(file);
-    if (previous?.state === "prepared") return;
     const changed = previous && !(await isUnchanged(cwd, previous.snapshot));
-    if (previous?.state === "ready" && !changed) return;
+    if (previous && previous.state !== "pending" && !changed) return;
     const configured = getExactProjectCustomSetting("worktree_setup_command", projectRoot);
     const controller = new AbortController();
     const untrack = interaction?.trackCancellation(controller);
     try {
         let command = typeof configured === "string" ? configured.trim() : undefined;
-        if (previous || (command === undefined && (await hasCommitHooks(cwd)))) {
+        if (previous?.state === "pending" || (command === undefined && (await hasCommitHooks(cwd)))) {
             if (!interaction) throw new Error("Worktree setup needs an approved command in Project settings.");
             const answer = await interaction.requestCommand({
                 prompt: previous

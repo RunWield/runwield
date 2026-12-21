@@ -165,7 +165,7 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                               interactionId: `review-${revision}`,
                               request: {
                                   type: "plan_review",
-                                  planReview: { sequenceDocuments: nextDocuments },
+                                  planReview: { sequenceDocuments: nextDocuments, ...options.livePlanReview },
                               },
                           }
                         : null;

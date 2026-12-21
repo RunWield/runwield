@@ -865,14 +865,26 @@ test("a saved Session cannot write to its former checkout after Plan writer take
             await runtime.closeSession(sessionId);
             const resumed = await runtime.resumeSession({ cwd: projectRoot, sessionId: managed.runwieldSessionId });
             assert(resumed);
+            let wroteNotes = false;
             setModelResponseFactories([
                 () => fauxAssistantMessage(fauxToolCall("bash", { command: "printf preserved > new-task.txt" })),
-                () => fauxAssistantMessage(fauxText("New task notes saved.")),
+                ({ messages }) => {
+                    const result = messages.at(-1);
+                    wroteNotes = result?.role === "toolResult" && result.isError !== true;
+                    return fauxAssistantMessage(fauxText("New task notes saved."));
+                },
             ]);
             equal(
                 (await runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Start a different task." })).ok,
                 true,
             );
+            assert(wroteNotes);
+            const independent = (await openRegistry(project).checkouts()).find(
+                ({ id, sessionId }) => id !== original.id && sessionId === managed.runwieldSessionId,
+            );
+            assert(independent);
+            const tree = await projectGit.openPlanningCheckout(project, independent);
+            equal(await fsReadFile(join(tree.path, "new-task.txt"), "utf8"), "preserved");
             await rejects(fsReadFile(join(original.path, "new-task.txt")), { code: "ENOENT" });
             await rejects(fsReadFile(join(projectRoot, "new-task.txt")), { code: "ENOENT" });
             await plans.checkWriter(writer);
@@ -882,6 +894,59 @@ test("a saved Session cannot write to its former checkout after Plan writer take
             store.close();
         }
     });
+});
+
+test("a resumed planning Session stops when its Plan is registered to a different checkout", async () => {
+    await withRuntimeCommandFixture(
+        "planning-registration-conflict-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const store = openFileSessionStore();
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "planner" });
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("write_plan", { name: "original", body: "Draft" })),
+                    () => fauxAssistantMessage(fauxText("Draft saved.")),
+                ]);
+                equal(
+                    (await runtime.promptUserTurn(sessionId, { initialRequest: "Save the original draft." })).ok,
+                    true,
+                );
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assert(managed);
+                const plan = await plans.get("original");
+                const original = await projectGit.worktree(project, plan.id);
+                assert(original);
+                await runtime.closeSession(sessionId);
+                const registry = openRegistry(project);
+                await registry.setWorktree(plan.id, "worktrees/different-checkout");
+                const resumed = await runtime.resumeSession({ cwd: projectRoot, sessionId: managed.runwieldSessionId });
+                assert(resumed);
+                let ranPlanner = false;
+                setModelResponseFactories([
+                    () => {
+                        ranPlanner = true;
+                        return fauxAssistantMessage(fauxText("Started planning in the old checkout."));
+                    },
+                ]);
+                await rejects(
+                    runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Continue the draft." }),
+                    /worktree registration conflicts with its planning checkout/,
+                );
+                equal(ranPlanner, false);
+                equal((await registry.get(plan.id))?.worktree, "worktrees/different-checkout");
+                equal(await git(original.path, ["branch", "--show-current"]), original.branch);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
 });
 
 test("a Planner loses file and shell write access when another Session takes over mid-turn", async () => {

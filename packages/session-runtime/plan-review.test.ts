@@ -9,6 +9,7 @@ import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow
 import { HostedSession } from "./hosted-session.ts";
 import { createPlanWrittenTool } from "./plan-written-tool.ts";
 import { openRegistry, projectGit, projects } from "@runwield/projects";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { configureFixtureIdentity, git } from "../../test-support/git-test-fixture.ts";
 import {
@@ -84,7 +85,7 @@ test("approval rejects a stale Git delivery policy and passive review does not c
             enabled: true,
         });
         const writer = await plans.lock(plan.id, "review");
-        const approval = { canceled: false, approved: true };
+        const approval = { canceled: false, approved: true, approvalAction: "save" as const };
         const writers = new Map([[plan.id, writer]]);
         await rejects(saveReviewDecision(plans, shown, approval, writers), ReviewChanged);
         const latest = await capturePlanReview(plans, plan.id, project);
@@ -93,9 +94,29 @@ test("approval rejects a stale Git delivery policy and passive review does not c
             target: "feature/login",
             merge: "runwield",
         });
-        equal((await saveReviewDecision(plans, latest, approval, writers)).state.approvedHash, approvalHash(plan.body));
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: false,
+        });
+        equal((await saveReviewDecision(plans, shown, approval, writers)).state.approvedHash, approvalHash(plan.body));
         deepEqual(await openRegistry(project).checkouts(), []);
         equal(await openRegistry(project).get(plan.id), undefined);
+        await plans.unlock(writer);
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        await rejects(startActiveExecutionWorkflow({ project, planId: plan.id }), /delivery changed.*review/i);
+        equal((await plans.get(plan.id)).state.executionId, undefined);
+        equal(await openRegistry(project).get(plan.id), undefined);
+
+        const current = await capturePlanReview(plans, plan.id, project);
+        const newWriter = await plans.lock(plan.id, "review changed delivery");
+        await saveReviewDecision(plans, current, approval, new Map([[plan.id, newWriter]]));
+        const attempt = await startActiveExecutionWorkflow({ project, planId: plan.id, writer: newWriter });
+        equal(attempt.worktreeBaseBranch, "feature/login");
+        equal(attempt.triageMeta.deliveryBranch, "feature/login");
+        await plans.unlock(newWriter);
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }

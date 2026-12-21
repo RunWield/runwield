@@ -187,6 +187,8 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
     test(`a local Session still performs ${boundary} effects through the same workflow boundary`, async () => {
         await withRemoteWorkflowFixture(async (f) => {
             await setCustomSetting("codereview", "none", "project", f.remoteProject);
+            await git(f.remoteProject, ["add", "-f", ".wld/settings.json"]);
+            await git(f.remoteProject, ["commit", "-m", "Set the fixture's code review policy"]);
             const { Type } = await import("typebox");
             const { InteractiveSessionRuntime: SessionRuntime } = await import("@runwield/session-runtime/services");
             const { SessionHost } = await import("@runwield/session-runtime/host");
@@ -296,7 +298,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                                             throw new Error("Local publication context unavailable");
                                         await runPublicationPhase(engine, phase.context);
                                         const result = await runPublicationPhase(engine, phase.context);
-                                        assertEquals(result.kind, "verified");
+                                        assertEquals(result.kind, "verified", JSON.stringify(result));
                                     }
                                 }
                                 completed = true;

@@ -20,7 +20,7 @@ import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel, AgentMessage } from "@earendil-works/pi-agent-core";
 
-import { createWriteToolDefinition, defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
@@ -38,7 +38,6 @@ import {
 } from "@runwield/session-runtime/host/native-file-shell-tools";
 import { RuntimeEventTypes, type RuntimeUsage } from "@runwield/session-runtime/events";
 import { createClaudeCliCapabilityTools } from "@runwield/session-runtime/host/native-capability-tools";
-import { checkPlanningCheckoutWriter, isPlanningCheckoutMutation, usesPlanningCheckout } from "./planning-checkout.ts";
 import { createNativePiExtensions } from "@runwield/session-runtime/host/native-pi-hooks";
 import { hasSnipBinary, requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
 import { createUserInterviewTool } from "@runwield/session-runtime/host/user-interview";
@@ -1001,7 +1000,7 @@ export async function buildExecutionSession(
         );
     }
     const effectiveSessionManager = opts.sessionManager || SessionManager.inMemory(sessionCwd);
-    let finalCustomTools = await composeClaudeCliBridgedTools({
+    const finalCustomTools = await composeClaudeCliBridgedTools({
         agentDef,
         sessionManager: effectiveSessionManager,
         inheritedBashAllowedCommands: opts.inheritedBashAllowedCommands,
@@ -1012,42 +1011,6 @@ export async function buildExecutionSession(
         customTools: opts.customTools,
         mcpRootTools: opts.mcpRootTools,
     });
-    const guardedPlanning = targetHostedSession
-        ? await usesPlanningCheckout(targetHostedSession, sessionCwd, opts.agentName)
-        : false;
-    if (targetHostedSession && guardedPlanning) {
-        const shellSettings = getSettingsManager(sessionCwd);
-        const allowedCommands = intersectBashAllowedCommands(
-            opts.inheritedBashAllowedCommands,
-            agentDef.bashAllowedCommands,
-        );
-        const fileTools: ToolDefinition[] = [
-            defineTool(createWriteToolDefinition(sessionCwd)),
-            defineTool(createSingleEditToolDefinition(sessionCwd)),
-            defineTool(
-                createRunWieldBashToolDefinition(sessionCwd, allowedCommands, {
-                    shellPath: shellSettings.getShellPath(),
-                    commandPrefix: shellSettings.getShellCommandPrefix(),
-                }),
-            ),
-        ];
-        const allowedTools = resolveEffectiveSessionToolNames(agentDef.tools, opts.toolNames, []);
-        for (const tool of fileTools) {
-            if (allowedTools.includes(tool.name) && !finalCustomTools.some(({ name }) => name === tool.name))
-                finalCustomTools.push(tool);
-        }
-        finalCustomTools = finalCustomTools.map((tool) =>
-            isPlanningCheckoutMutation(tool.name)
-                ? {
-                      ...tool,
-                      async execute(...args) {
-                          await checkPlanningCheckoutWriter(targetHostedSession, sessionCwd, opts.agentName);
-                          return tool.execute(...args);
-                      },
-                  }
-                : tool,
-        );
-    }
     const rebuildToolNames = resolveEffectiveSessionToolNames(
         agentDef.tools,
         opts.toolNames,
@@ -1080,7 +1043,6 @@ export async function buildExecutionSession(
         sessionManager: effectiveSessionManager,
         hostedSession: targetHostedSession || undefined,
         bridgedTools: finalCustomTools,
-        guardedPlanning,
         mcpIntegration: effectiveMcpIntegration,
         persistModelChange: opts.persistModelChange !== false,
     });

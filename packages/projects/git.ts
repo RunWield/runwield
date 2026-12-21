@@ -5,6 +5,7 @@ import { mkdir, realpath, lstat } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { promisify } from "node:util";
 import type { Project } from "./index.ts";
+import { applyPlanningSetup, capturePlanningSetup } from "./planning-setup.ts";
 import { openRegistry, planningCheckoutBranch, planningCheckoutWorktree, type PlanningCheckout } from "./registry.ts";
 
 async function git(folder: string, ...args: string[]) {
@@ -83,7 +84,7 @@ async function inspectWorktree(project: Project, path: string) {
 }
 
 /** Call while holding the Plan writer. Never overwrite files from a moved Project. */
-async function prepareWorktree(project: Project, planId: string, baseBranch: string) {
+async function prepareWorktree(project: Project, planId: string, baseBranch: string, startCommit?: string) {
     const planning = await planningCheckoutFor(project, planId);
     if (planning) {
         const tree = await openPlanningCheckout(project, planning);
@@ -93,11 +94,9 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
     }
     const existing = await worktree(project, planId);
     if (existing) return existing;
-    const start = await branchHead(project.root, baseBranch);
     const path = join(project.path, "worktrees", planId);
     await assertContainedPath(project.path, path);
     const branch = planningCheckoutBranch(planId);
-    await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
     const present = await lstat(path).catch((error: Error & { code?: string }) => {
         if (error.code !== "ENOENT") throw error;
         return undefined;
@@ -106,9 +105,16 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
         // A crash can leave a Git worktree in place before the registry update.
         if (!present.isDirectory() || (await inspectWorktree(project, path)).branch !== branch)
             throw new Error("The Plan worktree folder contains unrelated files. Inspect the folder before retrying.");
-    } else {
+    }
+    const start = present
+        ? await branchHead(project.root, branch)
+        : (startCommit ?? (await branchHead(project.root, baseBranch)));
+    const pendingSetup = await capturePlanningSetup(project.root, start);
+    if (!present) {
+        await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
         await git(project.root, "worktree", "add", "-b", branch, "--", path, start);
     }
+    await applyPlanningSetup(path, pendingSetup);
     await openRegistry(project).setWorktree(planId, `worktrees/${planId}`);
     return { id: planId, planId, branch, path, ownedBranch: branch };
 }
@@ -127,19 +133,29 @@ async function openPlanningCheckout(project: Project, checkout: PlanningCheckout
     const path = join(project.path, planningCheckoutWorktree(checkout.id));
     await assertContainedPath(project.path, path);
     const branch = planningCheckoutBranch(checkout.id);
+    if (checkout.planId) {
+        const registration = await openRegistry(project).get(checkout.planId);
+        if (registration?.worktree !== planningCheckoutWorktree(checkout.id) || registration.branch !== branch)
+            throw new Error("The Plan's worktree registration conflicts with its planning checkout.");
+    }
     if (await folderState(path)) {
         const actual = await inspectWorktree(project, path).catch(() => undefined);
         if (!actual)
             throw new Error(`The planning checkout at ${path} could not be verified. Its files are preserved.`);
         if (actual.branch !== branch)
             throw new Error(`The planning checkout at ${path} is on ${actual.branch}. Restore ${branch} to continue.`);
-        return { path, branch, checkout };
+    } else {
+        await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
+        const existingBranch = await branchHead(project.root, branch).catch(() => "");
+        if (existingBranch) await git(project.root, "worktree", "add", "--", path, branch);
+        else await git(project.root, "worktree", "add", "-b", branch, "--", path, checkout.baseCommit);
     }
-    await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
-    const existingBranch = await branchHead(project.root, branch).catch(() => "");
-    if (existingBranch) await git(project.root, "worktree", "add", "--", path, branch);
-    else await git(project.root, "worktree", "add", "-b", branch, "--", path, checkout.baseCommit);
-    return { path, branch, checkout };
+    const { pendingSetup, ...ready } = checkout;
+    if (pendingSetup) {
+        await applyPlanningSetup(path, pendingSetup);
+        await openRegistry(project).finishCheckoutSetup(checkout.id);
+    }
+    return { path, branch, checkout: ready };
 }
 
 export interface NewPlanningCheckout {
@@ -154,25 +170,28 @@ export interface NewPlanningCheckout {
 /** Create a planning checkout at a committed source. The primary checkout's files and index stay untouched. */
 async function createPlanningCheckout(project: Project, options: NewPlanningCheckout) {
     const registry = openRegistry(project);
+    const { planId } = options;
+    const baseCommit = await git(
+        project.root,
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `${options.startCommit}^{commit}`,
+    );
+    const pendingSetup = await capturePlanningSetup(project.root, baseCommit);
     const checkout: PlanningCheckout = {
         id: randomUUID(),
         sessionId: options.sessionId,
         sourceBranch: options.sourceBranch ?? options.targetBranch,
         targetBranch: options.targetBranch,
-        baseCommit: await git(
-            project.root,
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            `${options.startCommit}^{commit}`,
-        ),
+        baseCommit,
+        ...(pendingSetup.length > 0 && { pendingSetup }),
         createdAt: new Date().toISOString(),
-        ...(options.planId && { planId: options.planId }),
     };
-    await registry.addCheckout(checkout);
-    if (options.planId && !(await registry.bindCheckout(checkout.id, options.planId)))
+    await registry.addCheckout(planId ? { ...checkout, pendingPlanId: planId } : checkout);
+    if (planId && !(await registry.bindCheckout(checkout.id, planId)))
         throw new Error("The Plan already has a worktree. Open the Plan again to use it.");
-    return await openPlanningCheckout(project, checkout);
+    return await openPlanningCheckout(project, planId ? { ...checkout, planId } : checkout);
 }
 
 /** Find the planning checkout whose folder is `path`, if any. */

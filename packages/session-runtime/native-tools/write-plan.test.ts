@@ -61,7 +61,7 @@ test("write_plan gives each draft an ID and protects both agent and external edi
     assert.deepEqual(links, [id, id, child.details!.id, second.details!.id]);
 });
 
-test("a failed checkout link leaves a saved draft that can be bound by ID without a second checkout", async () => {
+test("retrying the first write recovers the same draft and checkout without replacing newer edits", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "write-plan-retry-"));
     try {
         await git(cwd, ["init", "-b", "feature/login"]);
@@ -88,9 +88,11 @@ test("a failed checkout link leaves a saved draft that can be bound by ID withou
         await rmdir(registry);
         await plans.write({ id, expectedBody: "Initial draft", body: "Newer draft" });
         await assert.rejects(run({ id, expectedHash: hash, body: "Initial draft" }), /Read the current Plan/);
-        const current = await run({ id });
-        assert.ok(current.details);
-        await run({ id, expectedHash: current.details.hash, body: "Newer draft" });
+        const retry = await run({ name: "login", body: "Initial draft" });
+        assert.equal(retry.details?.id, id);
+        assert.notEqual(retry.details?.hash, hash);
+        const afterBinding = await run({ name: "login", body: "Initial draft" });
+        assert.deepEqual(afterBinding.details, retry.details);
         const linked = await projectGit.worktree(project, id);
         assert.equal(linked?.path, checkout.path);
         assert.equal(linked?.branch, checkout.branch);

@@ -9,8 +9,8 @@ import type { ExecutionPreparationHost } from "./host-contract.ts";
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
 import { ensurePlanBranch, repositoryDefaultBranch } from "./plan-branch.ts";
-import { refreshPlanningCheckout } from "./checkout-refresh.ts";
-import { resolvePlanDelivery } from "./plan-target.ts";
+import { readTargetTip, refreshPlanningCheckout } from "./checkout-refresh.ts";
+import { resolveExecutionDelivery } from "./plan-target.ts";
 
 export interface ExecutionStartOptions {
     cwd?: string;
@@ -146,7 +146,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
             location = await executionLocation(project, plan);
             if (location.executionMode !== "worktree") throw new Error("The Plan has no worktree execution.");
         } else {
-            const delivery = await resolvePlanDelivery(project, plan);
+            const delivery = await resolveExecutionDelivery(project, plan);
             if (delivery.kind === "in_place") {
                 await confirmInPlace(project, host);
                 location = {
@@ -176,7 +176,12 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                         : `${existingWorktree ? "Reusing" : "Creating"} the execution worktree from ${baseBranch}...`,
                     "info",
                 );
-                const worktree = await projectGit.prepareWorktree(project, plan.id, baseBranch);
+                // Check pending Project setup against the same target commit that execution will use.
+                const targetSnapshot =
+                    !existingWorktree && !planningCheckout
+                        ? await readTargetTip(project, baseBranch, `refs/runwield/refresh-target/${plan.id}`)
+                        : undefined;
+                const worktree = await projectGit.prepareWorktree(project, plan.id, baseBranch, targetSnapshot?.commit);
                 if (worktree.branch !== worktree.ownedBranch)
                     throw new Error(
                         `The saved worktree is on ${worktree.branch}. Restore ${worktree.ownedBranch} to continue.`,
@@ -185,6 +190,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     project,
                     { ...worktree, checkout: planningCheckout },
                     baseBranch,
+                    targetSnapshot,
                 );
                 await workflowExecutionSetup.prepare(worktree.path, {
                     projectRoot: project.root,
