@@ -21,6 +21,8 @@ import {
 } from "@runwield/session-runtime/pair-checkpoints";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { readSavedRepairSegment } from "../execution-workflow-recovery.ts";
 
 import {
     toolRegistry,
@@ -39,6 +41,7 @@ export type TaskCompletedDetails =
               | "execution_not_started"
               | "pair_execution_paused"
               | "wrong_execution_owner"
+              | "stale_validation_repair"
               | "pair_final_checkpoint_pending"
               | "pair_checkpoint_context_unavailable"
               | "background_tasks_pending"
@@ -267,6 +270,39 @@ export function createTaskCompletedTool({
                     details: { outcome: "rejected", reason: "background_cleanup_failed" },
                     terminate: false,
                 };
+            }
+            if (
+                completingOnBehalfOfOwner &&
+                targetHostedSession.getRootAgentName() === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER
+            ) {
+                const saved = readSavedRepairSegment(targetHostedSession)?.repair;
+                if (saved) {
+                    try {
+                        if (
+                            !activeWorkflow?.writer ||
+                            activeWorkflow.validationRepairGeneration !== saved.repair.repairGeneration ||
+                            saved.session.runwieldSessionId !==
+                                targetHostedSession.getManagedMetadata()?.runwieldSessionId
+                        )
+                            throw new Error("This Session no longer owns the saved repair.");
+                        await workflowSegmentHandoffs.repairCheckout(
+                            activeWorkflow.projectRoot || targetHostedSession.cwd,
+                            saved,
+                            activeWorkflow.writer,
+                        );
+                    } catch (error) {
+                        return {
+                            content: [
+                                {
+                                    type: "text",
+                                    text: `task_completed rejected: ${error instanceof Error ? error.message : String(error)}`,
+                                },
+                            ],
+                            details: { outcome: "rejected", reason: "stale_validation_repair" },
+                            terminate: false,
+                        };
+                    }
+                }
             }
             targetHostedSession.resetBackgroundCompletionWarning();
             const timestampMs = now();

@@ -20,6 +20,10 @@ import { type McpRequestServer, resolveMcpConfig } from "../mcp/host.ts";
 import { type McpIntegration, startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "../pair-checkpoints.ts";
 import { recordExecutionWorkflowSnapshot } from "../execution-workflow-session.ts";
+import { readSavedRepairSegment } from "../execution-workflow-recovery.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { readValidationPlan } from "@runwield/workflow/validation-attempt";
+import { withValidationWriter } from "../interactive-validation.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeRootSessionManager } from "./support.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
@@ -630,9 +634,44 @@ export class RuntimeAgentSettings {
     }
 
     async alignActiveExecutionWorkflowOwner(hostedSession: import("../host.ts").HostedSession) {
-        // A focused semantic repair retains its Agent while the execution owner stays durable.
-        if (hostedSession.getRootAgentName?.() === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) return;
-        const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
+        const workflow = hostedSession.getActiveExecutionWorkflow();
+        const saved = readSavedRepairSegment(hostedSession)?.repair;
+        const kind = hostedSession.getManagedOperationCapability()?.getCurrentSegmentKind?.();
+        const repairAgentActive = hostedSession.getRootAgentName() === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER;
+        if (
+            !saved &&
+            (kind === "semantic_repair" || kind === "validation_repair") &&
+            (workflow?.validationRepairGeneration || repairAgentActive)
+        )
+            throw new Error("This Session's repair record is unavailable. Load the Plan to continue.");
+        // A finished repair leaves its transcript marker behind after the Plan workflow is released.
+        if (saved && (workflow?.validationRepairGeneration || (!workflow && repairAgentActive))) {
+            if (
+                !workflow ||
+                saved.repair.repairGeneration !== workflow.validationRepairGeneration ||
+                saved.session.runwieldSessionId !== hostedSession.getManagedMetadata()?.runwieldSessionId ||
+                !workflowSegmentHandoffs.matchesExecutionAttempt(saved.activeWorkflow, workflow)
+            )
+                throw new Error("This Session no longer owns the saved repair. Load the Plan to continue.");
+            const projectRoot = workflow.projectRoot || hostedSession.cwd;
+            const { project, plan } = await readValidationPlan({
+                projectRoot,
+                planName: saved.plan.planName,
+                expectedPlanId: saved.plan.planId,
+                expectedExecutionId: workflow.executionId,
+            });
+            await withValidationWriter(hostedSession, project, plan, workflow.writer, async (writer) => {
+                const cwd = await workflowSegmentHandoffs.repairCheckout(projectRoot, saved, writer);
+                hostedSession.getManagedOperationCapability()?.assertLive();
+                await this.activateSessionAgent(hostedSession, {
+                    agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+                    cwd,
+                });
+                if (writer !== workflow.writer)
+                    hostedSession.setActiveExecutionWorkflow({ ...workflow, project, writer });
+            });
+            return;
+        }
         const executionAgent = executionRoles.activeRuntimeAgent(workflow) || "";
         if (!executionAgent) return;
         const executionCwd = typeof workflow?.executionCwd === "string" ? workflow.executionCwd : "";

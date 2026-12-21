@@ -99,7 +99,7 @@ export function parseRemoteRolloverOptions(contents: string): RemoteRolloverOpti
     const options: RemoteRolloverOptions = JSON.parse(contents);
     if (
         !options ||
-        !["execution", "semantic_repair"].includes(options.kind) ||
+        !["execution", "semantic_repair", "validation_repair"].includes(options.kind) ||
         !Object.hasOwn(options, "continuation") ||
         (options.transcriptCwd !== undefined &&
             (typeof options.transcriptCwd !== "string" || !isAbsolute(options.transcriptCwd))) ||

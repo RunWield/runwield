@@ -359,7 +359,9 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
                       ? "Plan Engineer"
                       : segmentKind === "semantic_repair"
                         ? "Semantic Repair"
-                        : "Session");
+                        : segmentKind === "validation_repair"
+                          ? "Validation Repair"
+                          : "Session");
             appendSystemEvent({
                 kind: "system-event",
                 key: `segment:${segmentKey}`,
