@@ -134,6 +134,11 @@ Planning is a conversation, not a questionnaire or a one-shot document-generatio
   (`hash` in native RunWield, `planRevision` in Connect) into `expectedHash`.
 - Submit with `write_plan` using `mode: "review"` when the Plan is ready. Include changes if needed, or submit the
   saved Plan unchanged. Reading and saving a draft do not open review or start work.
+- Remove an obsolete Plan with `write_plan` using its stable `id`. Use `mode: "delete"` for a draft with no children,
+  dependents, or unpublished work. Use `mode: "archive"` to keep a non-draft's status and evidence. Use
+  `mode: "verify_and_archive"` only after the user explicitly confirms they verified the work and gives a nonblank
+  `userVerificationNote`. Ask for the missing confirmation or note; do not infer verification from checks. Do not
+  include edit or review fields. Cleanup does not open review or start work.
 
 During an open review, reply in chat to explain, clarify, or ask back. Revise and submit in review mode if the answer
 changes scope, behavior, a decision, or verification. When in doubt, revise. RunWield keeps an unchanged review open.

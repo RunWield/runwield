@@ -468,8 +468,9 @@ planning worktree for an Epic child does not make the Plan In Progress. _Avoid_:
 **On-Hold Plan**: A deferred non-verified Plan that preserves its prior Plan Status and staleness baseline for a future
 Resume Check. _Avoid_: Archived plan, canceled plan, completed plan
 
-**Archived Plan** — A saved Plan outside the active list. Archiving a parent includes all its children
-and preserves their individual progress.
+**Archived Plan** — A saved Plan outside the active list. Archiving a parent includes its current children and
+preserves their individual status and progress. A child archived on its own restores as a standalone Plan with the
+same ID.
 
 **Plan Archive Retention**: The period a Project keeps archived Plan families before pruning. Unpublished
 work and dependencies of active Plans remain protected.
@@ -914,9 +915,10 @@ _Avoid_: Classification tool, triage result tool
 **Read-Plan Tool**: The `read_plan` Custom Tool that reads the saved Plan body, exact body revision, and Plan context.
 It does not edit, claim a writer, or open review.
 
-**Write-Plan Tool**: The `write_plan` Custom Tool that saves a draft quietly, or opens the Review Loop with
-`mode: "review"`. After the decision, review publishes a `plan_review` Workflow Tool Event. Reads and draft saves
-publish no review outcome.
+**Write-Plan Tool**: The `write_plan` Custom Tool that saves a draft quietly or opens the Review Loop with
+`mode: "review"`. Planner and Architect can also select a Plan by ID to `delete` an obsolete draft, `archive` a
+non-draft, or `verify_and_archive` a non-draft after the user confirms verification and supplies a note. After a review
+decision, the tool publishes a `plan_review` Workflow Tool Event. Reads, draft saves, and cleanup publish no review outcome.
 
 **Plan Question**: The Plan-surface form of the **User-Interview Tool**: an embedded interview question written as a
 `wld-question` block in a Plan, answered by the owner in browser review, and resolved into question-and-answer text on

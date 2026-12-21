@@ -130,10 +130,15 @@ interface PendingEdit {
     digest: string;
     next: Metadata;
 }
-type SavedMetadata = Metadata & { pendingEdit?: PendingEdit };
+type SavedMetadata = Metadata & { pendingEdit?: PendingEdit; pendingArchive?: PlanMetadata };
 
-function readMetadata({ pendingEdit, ...saved }: SavedMetadata, body: string): Metadata {
-    return pendingEdit && pendingEdit.digest === planBodyHash(body) ? pendingEdit.next : saved;
+function readMetadata(
+    { pendingEdit, pendingArchive, ...saved }: SavedMetadata,
+    archived: boolean,
+    body?: string,
+): Metadata {
+    if (archived && pendingArchive) return pendingArchive;
+    return pendingEdit && body !== undefined && pendingEdit.digest === planBodyHash(body) ? pendingEdit.next : saved;
 }
 
 function serializeMetadata(document: StoredDocument): string {
@@ -146,13 +151,14 @@ async function readSummary(root: string, { entry, path }: ListedFile): Promise<P
     try {
         await assertContainedPath(root, path);
         const saved: SavedMetadata = JSON.parse(await readFile(path, "utf8"));
-        let metadata: Metadata = saved;
+        let body: string | undefined;
         if (saved.pendingEdit) {
             // An interrupted edit needs the body to decide which metadata is current.
             const bodyPath = join(dirname(path), BODY_FILE);
             await assertContainedPath(root, bodyPath);
-            metadata = readMetadata(saved, await readFile(bodyPath, "utf8"));
+            body = await readFile(bodyPath, "utf8");
         }
+        const metadata = readMetadata(saved, entry.archived, body);
         if (
             metadata.kind !== "plan" ||
             metadata.id !== entry.id ||
@@ -262,7 +268,7 @@ export function filesystemStorage(
                 const metadataPath = join(directory, `${entry.id}.json`);
                 const text = await readFile(metadataPath, "utf8");
                 const saved: SavedMetadata = JSON.parse(text);
-                const metadata = readMetadata(saved, body);
+                const metadata = readMetadata(saved, entry.archived, body);
                 if (body !== (await readFile(join(directory, BODY_FILE), "utf8"))) {
                     throw new Error("The document changed while opening. Retry.");
                 }
@@ -311,6 +317,28 @@ export function filesystemStorage(
                 const previousBody =
                     "body" in previous && typeof previous.body === "string" ? previous.body : undefined;
                 const bodyPath = join(source, BODY_FILE);
+                if (document.kind === "plan" && source !== target && document.archived !== previous.archived) {
+                    const currentText = await readFile(metadataPath, "utf8");
+                    const saved: SavedMetadata = JSON.parse(currentText);
+                    const before = readMetadata(saved, previous.archived, previousBody ?? document.body);
+                    if (document.archived && before.kind === "plan" && before.state.status !== document.state.status) {
+                        await assertContainedPath(root, target);
+                        await mkdir(dirname(target), { recursive: true });
+                        if ((await readFile(bodyPath, "utf8")) !== document.body)
+                            throw new Error("The Plan changed before archiving.");
+                        // The directory rename commits both the archive location and the completion metadata.
+                        await updateFile(
+                            metadataPath,
+                            JSON.stringify({ ...before, pendingArchive: JSON.parse(metadataText) }),
+                            currentText,
+                        );
+                        await moveDirectory(source, target);
+                        return refresh();
+                    }
+                    // Keep the archived state readable even if restore stops just after the move.
+                    if (previous.archived && saved.pendingArchive)
+                        await updateFile(metadataPath, JSON.stringify(saved.pendingArchive), currentText);
+                }
                 if (previousBody !== undefined && previousBody !== document.body) {
                     if ((await readFile(bodyPath, "utf8")) !== previousBody)
                         throw new Error("The document changed before saving.");
@@ -320,7 +348,7 @@ export function filesystemStorage(
                             digest: planBodyHash(document.body),
                             next: JSON.parse(metadataText),
                         };
-                        const before = readMetadata(JSON.parse(currentText), previousBody);
+                        const before = readMetadata(JSON.parse(currentText), previous.archived, previousBody);
                         const current = before.kind === "plan" ? currentPlanMetadata(before) : before;
                         await updateFile(metadataPath, JSON.stringify({ ...current, pendingEdit }), currentText);
                     }
@@ -430,7 +458,7 @@ async function readWorkRecordSource(path: string, name = basename(path, extname(
         const files = (await readdir(folder)).filter((file) => file.endsWith(".json") && validId(file.slice(0, -5)));
         if (files.length > 1) throw new Error("Choose a folder containing one Work Record.");
         if (files.length) {
-            const meta = readMetadata(JSON.parse(await readFile(join(folder, files[0]), "utf8")), body);
+            const meta = readMetadata(JSON.parse(await readFile(join(folder, files[0]), "utf8")), false, body);
             if (
                 meta.kind !== "work-record" ||
                 files[0] !== meta.id + ".json" ||

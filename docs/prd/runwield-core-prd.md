@@ -368,7 +368,9 @@ parent counts two completed children. B still shows that publication failed.
 
 Users can archive a Plan and its children together. Each child keeps its workflow status. Restoring
 the family brings back the same names, links, progress and delivery evidence. Archiving removes the
-family from the active list and preserves unfinished work.
+family from the active list and preserves unfinished work. Planner and Architect can also archive one child without
+moving its parent or siblings. Restoring that child makes it a standalone Plan with the same ID. A restore never
+overwrites an active Plan. Existing dependency links still resolve by ID; archiving unfinished work does not complete it.
 
 Users can preview and confirm permanent removal after the configured time in the archive.
 RunWield skips unpublished work, prerequisites needed by active Plans and entries that
@@ -383,6 +385,13 @@ work and dependencies. Associated Sessions and Work Records remain available aft
 By default it keeps both and removes B’s dependency on A. Choosing cascade deletes all three.
 Neither choice removes unrelated work or A’s prerequisites.
 
+**Requirement: Remove obsolete Plans during planning.** Planner and Architect use `write_plan` and the target's
+stable ID in the current Project. `delete` accepts only an active draft with no children, dependents, or unpublished
+work. `archive` moves an active non-draft without changing its status or evidence. `verify_and_archive` requires
+explicit User Verification and the user's nonblank note. It records completion on the selected Plan only and keeps
+existing validation and publication evidence. It cannot replace RunWield Verification. Cleanup respects Plan writers
+and does not offer takeover, cascade, or discard. It reports which Plans moved or were deleted.
+
 ### Plan review
 
 **Scope and maturity:** Current baseline.
@@ -394,7 +403,12 @@ Stopping an Agent’s reply leaves the review open. Canceling the review ends it
 
 **Requirement: Read, save, and review separately.** Agents use `read_plan` to inspect a saved Plan without claiming a
 writer or changing the Session. They use `write_plan` to save a draft quietly. Only `write_plan` with `mode: "review"`
-opens review. It saves supplied changes first, or reviews the existing Plan as saved.
+opens review. It saves supplied changes first, or reviews the existing Plan as saved. Cleanup does not open review or
+start execution.
+
+**Acceptance:** A Sequence has three drafts. Architect deletes the obsolete leaf by ID, then submits group review.
+The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
+appear in the active list or the archive.
 
 **Requirement: Choose what approval starts.** RunWield checks readiness and explains any blockers.
 

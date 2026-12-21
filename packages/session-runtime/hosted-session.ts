@@ -520,9 +520,9 @@ export class HostedSession implements HostedInteractionSession {
         lease.retain();
     }
 
-    async leaveDraft() {
+    async leaveDraft(planId?: string) {
         const draft = this.#openDraft;
-        if (!draft) return;
+        if (!draft || (planId !== undefined && draft.writer.id !== planId)) return;
         this.#openDraft = undefined;
         await openPlanStore(draft.project)
             .plans.unlock(draft.writer)

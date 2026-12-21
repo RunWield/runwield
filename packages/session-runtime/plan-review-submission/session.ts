@@ -27,7 +27,7 @@ export interface NativePlanSubmissionSession extends HostedInteractionSession, W
     getManagedMetadata(): PlanSubmissionSessionIdentity | null;
     getWorkflowContext(): PlanSubmissionWorkflowContext | null;
     keepDraftOpen(project: Project, lease: PlanningPlanWriter): Promise<void>;
-    leaveDraft?(): Promise<void>;
+    leaveDraft?(planId?: string): Promise<void>;
     getPlanningWriter?(projectId: string, planId: string): PlanWriter | undefined;
     recordPlanAssociation(association: Pick<PlanAssociation, "planId" | "planName" | "purpose">): void;
     setWorkflowExecutionContext(context: WorkflowContextInput): void;

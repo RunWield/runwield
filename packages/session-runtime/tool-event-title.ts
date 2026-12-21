@@ -56,6 +56,13 @@ export interface RuntimeToolDescriptor {
     kind: RuntimeToolKind;
 }
 
+const PLAN_WRITE_ACTIONS = new Map([
+    ["review", "Review Plan"],
+    ["delete", "Delete Plan draft"],
+    ["archive", "Archive Plan"],
+    ["verify_and_archive", "Verify and archive Plan"],
+]);
+
 function formatCodeBatchHeaderArgs(args: RuntimeToolTitleArgs | undefined | null): string {
     if (!args || !Array.isArray(args.operations)) return "0 operations";
 
@@ -155,7 +162,7 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
         headerArgs = "";
     } else if (toolName === "read_plan" || toolName === "write_plan") {
         const action =
-            toolName === "read_plan" ? "Read Plan" : args?.mode === "review" ? "Review Plan" : "Save Plan draft";
+            toolName === "read_plan" ? "Read Plan" : (PLAN_WRITE_ACTIONS.get(args?.mode ?? "") ?? "Save Plan draft");
         const target = args?.name || args?.id;
         return target ? `${action}: ${target}` : action;
     } else if (toolName === "plan_written") {
