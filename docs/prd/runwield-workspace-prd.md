@@ -956,7 +956,8 @@ and review chat may omit approval.
 **Requirement: Full-window review.** Plan and Code Review replace the Workspace shell with the full-window review
 layout: their own toolbar, Contents or Files on the left, and Annotations or chat on the right. Plan Review uses
 Contents and Versions tabs. Code Review uses one Files panel. Its List options menu can group files by kind or by Git
-status, or show the ungrouped tree. Git status grouping is available when the review has Git status data. The right
+status, or show the ungrouped tree. Git status grouping appears only when the status belongs to the displayed comparison.
+Arrow keys move through the focused Files tree. Marking a folder Viewed or Not viewed updates its descendant files. The right
 sidebar header holds its Annotations and chat tabs and the collapse control in one row. After a successful decision in Workspace (approval for later, approval to run or
 decompose, or no-chat Code Review feedback), the owner returns to the originating Session in the same tab. Plan review
 and Code Review chat stay on the review page. A failed decision keeps the review open. Standalone reviews keep their
@@ -983,10 +984,23 @@ saved Plan changed, the owner can refresh the review and reopen its companions. 
 standalone Plan Review. Project-root source references remain project-root references, and linked-file reads stay
 inside the reviewed Project.
 
-**Requirement: Contained working-file reads.** Code Review validates the OS-resolved path of the opened file before
-reading response bytes from that same file object. A concurrent directory replacement cannot redirect the read outside
-the Project. If the host cannot verify the opened object's containment, it refuses the read. Reads do not modify files
-or change access controls.
+**Requirement: Read the displayed comparison.** In standalone and validation-time Code Review, reads use the captured
+old and new Git objects for the displayed revision. An unrelated checkout cannot supply the bytes. Patch-only reviews
+retain text diffs and feedback. An earlier tab cannot read a later revision. The ordinary diff offers a clickable minimap
+with change and line-comment marks; Auto hides the map when it is not useful, and Always and Off override Auto on desktop.
+
+**Requirement: Read and discuss changes in Guided Review.** The guide uses one vertical scroller. J and K step between
+chapters while the guide has keyboard control. Code links reveal files and line ranges. Viewing all current files in a
+chapter checks Reviewed; unchecking a chapter does not clear its files' Viewed marks. Reviewers can comment on selected
+overview or chapter text or add a global comment. The same annotation carries the quote, chapter, and attached pictures.
+Cmd/Ctrl-click a token to look up definitions on the selected diff side. Back returns to the guide with its reading and
+comment state intact. The guide does not reattach old quotes to new prose.
+
+**Requirement: Compare images and semantic changes locally.** The ordinary diff offers side-by-side, swipe, onion skin,
+and Highlight differences for supported images, and Image/Source for SVG. Git LFS previews use verified local objects
+without downloading them. Supported source files can show semantic changes such as a moved and edited function, computed
+by a local worker. Each file can return to the ordinary diff. Missing bytes, unsupported files, and analysis failures keep
+the applicable text or binary fallback and review actions available.
 
 **Requirement: Chat in the review.** Plan review and validation-time Code Review select chat by default and use the
 shared Review Queue. All available context types are included automatically: Plan annotations, file annotations,
@@ -1149,9 +1163,12 @@ Workspace preserves the draft and shows the current review.
   the current diff. An earlier tab cannot approve the changed diff.
 - Given a nested child Plan with a relative link to a saved document, the link opens the document in standalone
   and Workspace review without changing the pending review.
-- Given an inside-Project working file, Code Review returns its content. A static outside-Project symlink is rejected.
-- Given concurrent directory changes during a working-file read, Code Review returns only contained content or refuses
-  the read; outside files stay unchanged.
+- Given a rename, the preview uses the old path on the old side and the new path on the new side. A symlink or an
+  earlier revision cannot supply source bytes.
+- Given a guide file and an off-diff definition, the definition opens at its line. Back restores the guide position.
+  Selecting a quote and adding a picture produces one annotation in the guide and the Annotations panel.
+- Given a supported move and edit, the built reader draws the change. If the grammar fails to load, the ordinary diff
+  still accepts comments.
 - Given a Plan changed since the review opened, approval shows the changed content first.
 - Given the same approval click delivered twice, the action runs once; Approve for Later starts no execution.
 - Given a live review receives a nonboolean approval value, the request fails without changing the Plan or consuming the

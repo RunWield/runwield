@@ -1,6 +1,5 @@
 import { rmdir as fsRmdir } from "node:fs/promises";
 // @ts-nocheck: This fixture runs through scripts/run-tests.ts outside Astro check.
-// @ts-nocheck: This fixture runs through scripts/run-tests.ts outside Astro check.
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -235,14 +234,19 @@ test("Workspace live Code Review reads execution worktree files and merge-base b
                 const page = await handler(new Request(referer, { headers: { cookie } }));
                 assertEquals(page.status, 200);
                 assertEquals(page.headers.get("referrer-policy"), "same-origin");
+                assertStringIncludes(page.headers.get("content-security-policy") ?? "", "img-src 'self' data: blob:");
                 const html = await page.text();
                 assertStringIncludes(html, "data-astro-review-shell");
                 assertFalse(html.includes('class="workspace-sidebar"'));
                 assertStringIncludes(html, "Worktree review");
                 assertStringIncludes(html, "execution worktree text");
                 assertFalse(html.includes("primary checkout text"));
+                const revision = review.request.codeReview.documentRevision;
+                await fsWriteFile(`${execution}/review.ts`, "edit after display\n");
                 const response = await handler(
-                    new Request(`${origin}/api/file-content?path=review.ts`, { headers: { cookie, referer } }),
+                    new Request(`${origin}/api/file-content?path=review.ts&revision=${revision}`, {
+                        headers: { cookie, referer },
+                    }),
                 );
                 assertEquals(response.status, 200);
                 const body = await response.json();
@@ -250,11 +254,24 @@ test("Workspace live Code Review reads execution worktree files and merge-base b
                 assertEquals(body.oldContent, "merge base text\n");
                 assertFalse(JSON.stringify(body).includes(execution));
                 const added = await handler(
-                    new Request(`${origin}/api/file-content?path=added.ts`, { headers: { cookie, referer } }),
+                    new Request(`${origin}/api/file-content?path=added.ts&revision=${revision}`, {
+                        headers: { cookie, referer },
+                    }),
                 );
-                assertEquals((await added.json()).oldContent, "");
+                assertEquals((await added.json()).oldContent, null);
+                assertEquals(
+                    (await service.getLiveCodeReview(reference))?.request.codeReview.rawPatch.includes(
+                        "edit after display",
+                    ),
+                    true,
+                );
+                const stale = await handler(
+                    new Request(`${origin}/api/file-content?path=review.ts&revision=${revision}`, {
+                        headers: { cookie, referer },
+                    }),
+                );
+                assertEquals(stale.status, 409);
                 for (const fallbackReferer of [
-                    `${origin}/projects/${reference.projectId}/sessions/${reference.runwieldSessionId}`,
                     referer.replace(reference.interactionId, "stale-interaction"),
                     referer.replace(reference.runwieldSessionId, "other-session"),
                 ]) {
@@ -263,18 +280,67 @@ test("Workspace live Code Review reads execution worktree files and merge-base b
                             headers: { cookie, referer: fallbackReferer },
                         }),
                     );
-                    const fallbackBody = await fallback.json();
-                    assertEquals(fallbackBody.newContent, "primary checkout text\n");
-                    assertEquals(fallbackBody.oldContent, null);
+                    assertEquals(fallback.status, 404);
                 }
                 await settle();
                 assertEquals(await service.getLiveCodeReview(reference), null);
-                assertEquals(await service.getLiveCodeReviewCheckout(reference), null);
+                assertEquals(await service.getLiveCodeReviewSource(reference), undefined);
             },
             root,
         );
     } finally {
         await fsRm(root, { recursive: true, force: true });
+    }
+});
+
+test("Workspace invalidates source when the Git pair changes under the same patch", async () => {
+    const cwd = await fileCheckoutFixture.checkout();
+    try {
+        await git(cwd, ["switch", "main"]);
+        await fsWriteFile(`${cwd}/target.ts`, "export function findTarget() { return 1; }\n");
+        await git(cwd, ["add", "target.ts"]);
+        await git(cwd, ["commit", "-m", "add unchanged target"]);
+        await git(cwd, ["switch", "-c", "same-patch-review"]);
+        await fsWriteFile(`${cwd}/review.ts`, "findTarget();\n");
+        await withLiveWorkspaceInteraction(
+            {
+                type: "code_review",
+                prompt: "Review the call.",
+                _meta: { diffText: "initial patch", executionCwd: cwd, targetBranch: "main" },
+            },
+            async ({ app, cookie, origin, reference, service, settle }) => {
+                const first = await service.getLiveCodeReview(reference);
+                const referer = new URL(first.request.reviewUrl, origin).href;
+                const handler = app.handler();
+                const read = (revision: string) =>
+                    handler(
+                        new Request(`${origin}/api/file-content?path=target.ts&revision=${revision}`, {
+                            headers: { cookie, referer },
+                        }),
+                    );
+                const previous = first.request.codeReview;
+                assertEquals(
+                    (await (await read(previous.documentRevision)).json()).newContent,
+                    "export function findTarget() { return 1; }\n",
+                );
+                await fsWriteFile(`${cwd}/target.ts`, "export function findTarget() { return 2; }\n");
+                await git(cwd, ["add", "target.ts"]);
+                await git(cwd, ["commit", "-m", "update unchanged target"]);
+                await git(cwd, ["branch", "-f", "main", "HEAD"]);
+                const current = (await service.getLiveCodeReview(reference)).request.codeReview;
+                assertEquals(current.rawPatch, previous.rawPatch);
+                assertFalse(current.documentRevision === previous.documentRevision);
+                assertEquals((await read(previous.documentRevision)).status, 409);
+                assertEquals(
+                    (await (await read(current.documentRevision)).json()).newContent,
+                    "export function findTarget() { return 2; }\n",
+                );
+                await settle();
+            },
+            cwd,
+        );
+    } finally {
+        await fsRm(cwd, { recursive: true, force: true });
     }
 });
 
@@ -288,17 +354,21 @@ test("live Code Review checkout rejects foreign identity and expired interaction
                 _meta: { diffText: "patch", executionCwd: cwd, targetBranch: "main" },
             },
             async ({ service, reference, settle }) => {
-                assertEquals(await service.getLiveCodeReviewCheckout(reference), { cwd, targetBranch: "main" });
+                const review = await service.getLiveCodeReview(reference);
+                assertEquals(
+                    (await service.getLiveCodeReviewSource(reference))?.revision,
+                    review?.request.codeReview.documentRevision,
+                );
                 for (const invalid of [
                     { ...reference, projectId: "other" },
                     { ...reference, runwieldSessionId: "other" },
                     { ...reference, interactionId: "other" },
                 ]) {
-                    assertEquals(await service.getLiveCodeReviewCheckout(invalid), null);
+                    assertEquals(await service.getLiveCodeReviewSource(invalid), undefined);
                     assertEquals(await service.getLiveCodeReview(invalid), null);
                 }
                 await settle();
-                assertEquals(await service.getLiveCodeReviewCheckout(reference), null);
+                assertEquals(await service.getLiveCodeReviewSource(reference), undefined);
                 assertEquals(await service.getLiveCodeReview(reference), null);
             },
             cwd,
@@ -313,7 +383,7 @@ for (const type of ["text", "code_review"]) {
         await withLiveWorkspaceInteraction(
             { type, prompt: "Review code.", _meta: { diffText: "patch" } },
             async ({ service, reference }) => {
-                assertEquals(await service.getLiveCodeReviewCheckout(reference), null);
+                assertEquals(await service.getLiveCodeReviewSource(reference), undefined);
                 const review = await service.getLiveCodeReview(reference);
                 if (type === "code_review") assertEquals(review.request.codeReview.rawPatch, "patch");
                 else assertEquals(review, null);

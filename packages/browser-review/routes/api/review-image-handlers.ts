@@ -1,6 +1,6 @@
 /** Image upload and read handlers for Workspace-hosted review surfaces. */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { getCwd } from "@runwield/resources/home";
@@ -26,7 +26,41 @@ export function reviewUploadDir(): string {
     return REVIEW_UPLOAD_DIR;
 }
 
-export async function reviewImageUploadApi(request: Request): Promise<Response> {
+export interface OwnedReviewImage {
+    filePath: string;
+    name: string;
+    mimeType: string;
+}
+
+/** A private upload directory and handle table for one active review. */
+export class ReviewImageUploads {
+    #directory?: Promise<string>;
+    #images = new Map<string, OwnedReviewImage>();
+    #closed = false;
+
+    get(handle: string): OwnedReviewImage | undefined {
+        return this.#images.get(handle);
+    }
+
+    async store(bytes: Uint8Array, extension: string, name: string) {
+        if (this.#closed) throw new Error("Review has ended.");
+        const directory = await (this.#directory ??= mkdtemp(join(tmpdir(), "runwield-review-images-")));
+        const handle = `${crypto.randomUUID()}${extension}`;
+        const filePath = join(directory, handle);
+        await writeFile(filePath, bytes, { mode: 0o600 });
+        this.#images.set(handle, { filePath, name, mimeType: IMAGE_CONTENT_TYPES.get(extension)! });
+        return handle;
+    }
+
+    async close() {
+        this.#closed = true;
+        this.#images.clear();
+        const directory = await this.#directory?.catch(() => undefined);
+        if (directory) await rm(directory, { recursive: true, force: true });
+    }
+}
+
+export async function reviewImageUploadApi(request: Request, uploads?: ReviewImageUploads): Promise<Response> {
     try {
         const formData = await request.formData();
         const file = formData.get("file");
@@ -43,9 +77,13 @@ export async function reviewImageUploadApi(request: Request): Promise<Response> 
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (!hasValidImageMagic(bytes, extension)) return new Response("Invalid image content.", { status: 400 });
 
-        await mkdir(REVIEW_UPLOAD_DIR, { recursive: true });
-        const path = join(REVIEW_UPLOAD_DIR, `${crypto.randomUUID()}${extension}`);
-        await writeFile(path, bytes);
+        let path: string;
+        if (uploads) path = await uploads.store(bytes, extension, file.name);
+        else {
+            await mkdir(REVIEW_UPLOAD_DIR, { recursive: true });
+            path = join(REVIEW_UPLOAD_DIR, `${crypto.randomUUID()}${extension}`);
+            await writeFile(path, bytes);
+        }
         return Response.json(
             { path, originalName: file.name },
             {

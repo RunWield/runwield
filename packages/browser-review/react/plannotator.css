@@ -1035,6 +1035,7 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
 }
 
 .rw-code-diff-stage {
+    position: relative;
     min-width: 0;
     min-height: 0;
     flex: 1;
@@ -1976,6 +1977,11 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     min-height: 0;
 }
 
+.rw-review-comment-pictures {
+    padding: var(--rw-space-control-y) var(--rw-space-panel);
+    border-top: 1px solid var(--rw-border);
+}
+
 /* Keep review view state mounted while switching between guide and diff. */
 .rw-code-review-retained-view {
     min-width: 0;
@@ -2007,4 +2013,46 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
 }
 .rw-plan-documents .plan-body-editor {
     width: 100%;
+}
+
+.rw-code-review-retained-view[data-guide-away="true"] {
+    visibility: hidden;
+}
+
+.rw-review-definition {
+    position: absolute;
+    inset: 0;
+    background: var(--card);
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.rw-review-definition header,
+.rw-review-definition-choices {
+    padding: var(--rw-space-panel);
+    background: var(--card);
+}
+
+.rw-review-definition header {
+    display: flex;
+    align-items: center;
+    gap: var(--rw-space-panel);
+    border-bottom: 1px solid var(--rw-border);
+}
+
+.rw-review-definition pre {
+    overflow: auto;
+    padding: var(--rw-space-panel);
+    font-family: var(--rw-font-mono);
+}
+
+.rw-review-definition-choices {
+    position: absolute;
+    z-index: 10;
+    inset: auto 0 0;
+    max-height: 50%;
+    overflow: auto;
+    border-top: 1px solid var(--rw-border);
 }

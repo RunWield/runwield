@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
 import { openPlanStore, type Plan, type PlanWriter } from "@runwield/plan-store";
-import { captureReviewCandidate, diffTrees } from "@runwield/projects";
+import { captureReviewCandidate, diffTrees, type ReviewSnapshot } from "@runwield/projects";
 import {
     assertHostValidationLive,
     hostResponseDigest,
@@ -73,12 +73,7 @@ export interface RunValidationAttemptArgs extends ValidationPlanReference {
 
 type Location = Awaited<ReturnType<typeof executionLocation>>;
 type ValidationSource = Awaited<ReturnType<typeof readValidationPlan>>;
-interface Candidate {
-    tree?: string;
-    head?: string;
-    ancestor?: string;
-    diff: string;
-}
+type Candidate = ReviewSnapshot | { diff: string; tree?: undefined; head?: undefined; ancestor?: undefined };
 
 const running = new Set<string>();
 
@@ -97,8 +92,7 @@ const publicationRepairLimit = 2;
 const exhaustedRepairs =
     "Two publication repairs left conflicts unresolved. The staging checkout is preserved for recovery.";
 
-async function candidate(location: Location): Promise<Candidate> {
-    if (location.executionMode === "non_git_in_place") return { diff: "" };
+async function gitCandidate(location: Exclude<Location, { executionMode: "non_git_in_place" }>) {
     return await captureReviewCandidate(location.executionCwd, {
         baseRef: location.worktreeBaseRef,
         head: { kind: "worktree" },
@@ -108,6 +102,10 @@ async function candidate(location: Location): Promise<Candidate> {
             { cause },
         );
     });
+}
+
+async function candidate(location: Location): Promise<Candidate> {
+    return location.executionMode === "non_git_in_place" ? { diff: "" } : await gitCandidate(location);
 }
 
 type ReviewerRequest = Extract<ValidationHostRequest, { kind: "reviewer" }>;
@@ -183,6 +181,7 @@ async function expandRequest(
             _meta: {
                 ...request.interaction._meta,
                 diffText: current.diff,
+                sourceTrees: current.tree ? { ancestor: current.ancestor, tree: current.tree } : undefined,
                 planContent: source.plan.body,
                 planTitle: codeReviewPlanTitle(source.plan.body, source.plan.name),
                 executionCwd: location.executionCwd,
@@ -887,11 +886,14 @@ async function runSteps(
                               planTitle: codeReviewPlanTitle(attempt.plan.body, attempt.plan.name),
                               planAttrs: planTriage(attempt.plan),
                               diffText: current?.diff ?? "",
+                              sourceTrees: current?.tree
+                                  ? { ancestor: current.ancestor, tree: current.tree }
+                                  : undefined,
                               executionCwd: execution.executionCwd,
                               ...(!offer && {
                                   reviewConversation: codeReview.conversation,
                                   ...(execution.executionMode === "worktree" && {
-                                      readCodeReviewPatch: async () => (await candidate(execution)).diff,
+                                      readCodeReviewSnapshot: () => gitCandidate(execution),
                                   }),
                                   onSurfaceReady: ({ url }: { url: string }) =>
                                       report(

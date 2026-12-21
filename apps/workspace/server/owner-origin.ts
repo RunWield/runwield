@@ -5,21 +5,25 @@ export interface OwnerOriginPolicy {
     host?: string;
 }
 
-export function ownerSecurityHeaders(headers: Headers = new Headers()): Headers {
+type OwnerContent = "semantic-worker" | "code-review";
+
+export function ownerSecurityHeaders(headers: Headers = new Headers(), content?: OwnerContent): Headers {
     headers.set("cache-control", "no-store");
     headers.set("referrer-policy", "no-referrer");
     headers.set("x-content-type-options", "nosniff");
     headers.set("x-frame-options", "DENY");
     headers.set(
         "content-security-policy",
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        content === "semantic-worker"
+            ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'"
+            : `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:${content === "code-review" ? " blob:" : ""}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
     );
     return headers;
 }
 
-export function withOwnerSecurityHeaders(response: Response): Response {
+export function withOwnerSecurityHeaders(response: Response, content?: OwnerContent): Response {
     const headers = new Headers(response.headers);
-    ownerSecurityHeaders(headers);
+    ownerSecurityHeaders(headers, content);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 

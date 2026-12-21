@@ -20,7 +20,7 @@ import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.t
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
-import { getWorktreeReviewDiff } from "@runwield/projects";
+import { captureWorktreeReview, getWorktreeReviewDiff } from "@runwield/projects";
 import {
     startArtifactReadSurface,
     startCodeReviewSurface,
@@ -442,7 +442,7 @@ reviewLauncherTest("reloading Code Review recomputes the proposed branch patch",
         rawPatch: "stale patch",
         gitRef: "fixture diff",
         agentCwd: projectRoot,
-        targetBranch: "target",
+        readCodeReviewSnapshot: () => captureWorktreeReview(projectRoot, "target"),
         browser: recordingBrowser(false),
     });
     const loadReview = async () => {
@@ -522,6 +522,7 @@ reviewLauncherTest("TUI Code Review interaction keeps planTitle through the real
     const ui = createUiApiFixture();
     try {
         await fsWriteFile(`${projectRoot}/change.ts`, "export const changed = true;\n");
+        const comparison = await captureWorktreeReview(projectRoot, "main");
         const abort = new AbortController();
         let inspectPayload = Promise.resolve();
         const browser: BrowserPort = {
@@ -564,9 +565,10 @@ reviewLauncherTest("TUI Code Review interaction keeps planTitle through the real
                 _meta: {
                     planName: "show-plan-title",
                     planTitle: "Readable Plan Title",
-                    diffText: "diff --git a/change.ts b/change.ts\n+change",
+                    diffText: comparison.diff,
+                    sourceTrees: comparison,
                     executionCwd: projectRoot,
-                    targetBranch: "main",
+                    readCodeReviewSnapshot: () => captureWorktreeReview(projectRoot, "main"),
                     guidedReview: {
                         mode: "auto",
                         autoStart: true,

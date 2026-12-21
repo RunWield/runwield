@@ -26,7 +26,7 @@ async function withReviewSurface(standaloneReview, verify, options = {}) {
         write: false,
         format: "esm",
         jsx: "automatic",
-        loader: { ".css": "empty", ".png": "dataurl" },
+        loader: { ".css": "empty", ".png": "dataurl", ".wasm": "empty" },
         alias: {
             "@plannotator/shared": fileURLToPath(
                 new URL("../../../third_party/plannotator/packages/shared", import.meta.url),
@@ -222,16 +222,19 @@ async function verifyRefresh(engineerTurn) {
                 await act(() => button("Post comments").click());
                 assertEquals(submitted[0].annotations.length, 1);
             }
-            assertEquals(container.textContent.includes("old anchored note"), false);
+            assertEquals(container.textContent.includes("old anchored note"), !engineerTurn);
             await act(() => button("Guided Review ready").click());
-            assertStringIncludes(container.textContent, "Generated on a different version of this branch");
+            assertStringIncludes(container.textContent, "Earlier revision");
             await act(() => button("Post comments").click());
-            assertEquals(submitted[1].annotations, []);
+            assertEquals(
+                submitted[1].annotations.map((annotation) => annotation.text),
+                engineerTurn ? [] : ["old anchored note"],
+            );
         },
     );
 }
 
-test("refused PR post invalidates old annotations and marks the retained guide stale", () => verifyRefresh(false));
+test("refused PR post keeps unsent general notes and marks the retained guide stale", () => verifyRefresh(false));
 test("unattached Engineer turn clears retained annotations before posting", () => verifyRefresh(true));
 
 async function addModeAnnotation({ browser, button }) {

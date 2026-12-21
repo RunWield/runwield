@@ -60,6 +60,51 @@ export async function captureWorktreeTree(cwd: string) {
     }
 }
 
+export interface CodeReviewStatus {
+    stagedFiles: string[];
+    unstagedFiles: string[];
+    untrackedFiles: string[];
+}
+
+export async function readReviewWorktreeStatus(cwd: string, tree: string): Promise<CodeReviewStatus | undefined> {
+    try {
+        const output = await captureForegroundProcess("git", {
+            args: ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+            cwd,
+        });
+        if (!output.success || (await captureWorktreeTree(cwd)) !== tree) return undefined;
+        return parseGitPorcelainStatus(new TextDecoder().decode(output.stdout));
+    } catch {
+        return undefined;
+    }
+}
+
+function parseGitPorcelainStatus(text: string): CodeReviewStatus {
+    const stagedFiles = new Set<string>();
+    const unstagedFiles = new Set<string>();
+    const untrackedFiles = new Set<string>();
+    const parts = text.split("\0").filter(Boolean);
+    for (let index = 0; index < parts.length; index += 1) {
+        const entry = parts[index];
+        if (entry.length < 4) continue;
+        const x = entry[0];
+        const y = entry[1];
+        const path = entry.slice(3);
+        if (x === "?" && y === "?") {
+            untrackedFiles.add(path);
+            continue;
+        }
+        if (x === "R" || x === "C") index += 1;
+        if (x !== " " && x !== "?") stagedFiles.add(path);
+        if (y !== " " && y !== "?") unstagedFiles.add(path);
+    }
+    return {
+        stagedFiles: [...stagedFiles],
+        unstagedFiles: [...unstagedFiles],
+        untrackedFiles: [...untrackedFiles],
+    };
+}
+
 export function diffTrees(cwd: string, base: string, tree: string) {
     return git(cwd, [
         "diff",
@@ -80,7 +125,17 @@ interface ReviewComparison {
     head: { kind: "worktree" } | { kind: "ref"; ref: string };
 }
 
-export async function captureReviewCandidate(cwd: string, comparison: ReviewComparison) {
+export interface ReviewTrees {
+    ancestor: string;
+    tree: string;
+}
+
+export interface ReviewSnapshot extends ReviewTrees {
+    diff: string;
+    head: string;
+}
+
+export async function captureReviewCandidate(cwd: string, comparison: ReviewComparison): Promise<ReviewSnapshot> {
     const base = await revision(cwd, `${comparison.baseRef}^{commit}`);
     const ref = comparison.head.kind === "worktree" ? "HEAD" : comparison.head.ref;
     const head = await revision(cwd, `${ref}^{commit}`).catch((cause) => {
@@ -95,9 +150,60 @@ export async function getReviewDiff(cwd: string, comparison: ReviewComparison): 
     return (await captureReviewCandidate(cwd, comparison)).diff;
 }
 
-export async function getWorktreeReviewDiff(cwd: string, target: string, explicitRef?: string) {
+export async function captureWorktreeReview(cwd: string, target: string, explicitRef?: string) {
     const baseRef = await reviewBase(cwd, target, explicitRef);
-    return await getReviewDiff(cwd, { baseRef, head: { kind: "worktree" } });
+    return await captureReviewCandidate(cwd, { baseRef, head: { kind: "worktree" } });
+}
+
+export async function getWorktreeReviewDiff(cwd: string, target: string, explicitRef?: string) {
+    return (await captureWorktreeReview(cwd, target, explicitRef)).diff;
+}
+
+export function isReviewTreePath(path: string): boolean {
+    return (
+        !path.includes("\0") &&
+        !path.includes("\\") &&
+        !/^[a-z][a-z\d+.-]*:/i.test(path) &&
+        path.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git")
+    );
+}
+
+export type ReviewBlob =
+    { kind: "missing" } | { kind: "too-large"; size: number } | { kind: "blob"; bytes: Uint8Array };
+
+/** A literal path in a captured tree. Do not follow symlinks, gitlinks or replace refs. */
+export async function readReviewBlob(
+    cwd: string,
+    tree: string,
+    path: string,
+    maxBytes: number,
+    signal?: AbortSignal,
+): Promise<ReviewBlob> {
+    if (!isReviewTreePath(path) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)) {
+        throw new WorktreeReviewComparisonError("Invalid review object or path.");
+    }
+    const run = async (args: string[]) => {
+        const result = await captureForegroundProcess("git", {
+            cwd,
+            args: ["--no-replace-objects", "--literal-pathspecs", ...args],
+            env: { GIT_NO_LAZY_FETCH: "1" },
+            signal,
+        });
+        if (!result.success) throw new WorktreeReviewComparisonError("Unable to read the captured review object.");
+        return result.stdout;
+    };
+    const entries = new TextDecoder().decode(await run(["ls-tree", "--full-tree", "-l", "-z", tree, "--", path]));
+    if (!entries) return { kind: "missing" };
+    const entry = /^(100644|100755) blob ([a-f0-9]+) +([0-9]+)\t/.exec(entries);
+    if (!entry) {
+        if (/^(040000|120000|160000) /.test(entries)) return { kind: "missing" };
+        throw new WorktreeReviewComparisonError("Unable to determine the size of the captured review object.");
+    }
+    const size = Number(entry[3]);
+    if (size > maxBytes) return { kind: "too-large", size };
+    const bytes = await run(["cat-file", "blob", entry[2]]);
+    if (bytes.byteLength !== size) throw new WorktreeReviewComparisonError("The captured review object is incomplete.");
+    return { kind: "blob", bytes };
 }
 
 export async function readWorktreeReviewBaseFile(cwd: string, target: string, path: string, explicitRef?: string) {

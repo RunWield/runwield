@@ -7,6 +7,7 @@ import {
     writeRuntimeExecutableFixture,
 } from "../../test-support/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
+import { createHash } from "node:crypto";
 import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import process from "node:process";
+import { captureWorktreeReview } from "@runwield/projects";
 import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
@@ -1270,7 +1272,7 @@ test("review image endpoints upload and serve an annotated image", async () => {
     }
 });
 
-test("code review host serves safe file content and disables unsupported open-in actions", async () => {
+test("patch-only Code Review refuses working-file reads and disables unsupported open-in actions", async () => {
     const token = "review-file-secret";
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-review-files-"));
     await fsMkdir(`${cwd}/src`);
@@ -1285,25 +1287,7 @@ test("code review host serves safe file content and disables unsupported open-in
 
     try {
         const content = await app(new Request("http://localhost/api/file-content?path=src%2Fexample.js", { headers }));
-        assertEquals(content.status, 200);
-        assertEquals(await content.json(), {
-            oldContent: null,
-            newContent: "export const fixture = true;\n",
-            codeFile: true,
-            contents: "export const fixture = true;\n",
-            filepath: "src/example.js",
-        });
-
-        const relativeContent = await app(
-            new Request("http://localhost/api/file-content?path=..%2F..%2Fsrc%2Fexample.js&base=docs%2Fplans", {
-                headers,
-            }),
-        );
-        assertEquals(relativeContent.status, 200);
-        assertEquals((await relativeContent.json()).filepath, "src/example.js");
-
-        const traversal = await app(new Request("http://localhost/api/file-content?path=..%2Foutside.js", { headers }));
-        assertEquals(traversal.status, 403);
+        assertEquals(content.status, 404);
 
         const apps = await app(new Request("http://localhost/api/open-in/apps", { headers }));
         assertEquals(apps.status, 200);
@@ -1441,24 +1425,56 @@ test("review cleanup rejects new streams and jobs including requests waiting for
     }
 });
 
+const pngBefore = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwBfHuiaxoiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYBj8mBS7MV5SIAAAAASUVORK5CYII=",
+    "base64",
+);
+const pngAfter = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAcElEQVR4nO3PQQ2AMADAwMlBBG/8oWSGEDMNvLoll1RAb1zvPLqRHwDUBwD1AUB9AFAfANQHAPUBQH0AUB8A1Acl4LufvwEAAAAAAAAAAAAAAOwB2CGAOoA6gDqAOoA6gDqAOoA6gDqAOoA6gDqAugUmV3YBixf1gQAAAABJRU5ErkJggg==",
+    "base64",
+);
+const lfsOid = createHash("sha256").update(pngAfter).digest("hex");
+
 const standaloneFileFixture = defineGitFixture(async (cwd) => {
     await fsWriteFile(`${cwd}/review.ts`, "base text\n");
+    await fsWriteFile(`${cwd}/definition.ts`, "\nexport function deliver() {}\n");
+    await fsWriteFile(`${cwd}/diagram.png`, pngBefore);
+    await fsWriteFile(`${cwd}/before-name.png`, pngBefore);
+    await fsWriteFile(`${cwd}/removed.png`, pngAfter);
     await git(cwd, ["add", "."]);
     await git(cwd, ["commit", "-m", "base"]);
     await git(cwd, ["switch", "-c", "execution"]);
     await fsWriteFile(`${cwd}/review.ts`, "execution text\n");
+    await fsWriteFile(`${cwd}/diagram.png`, pngAfter);
+    await git(cwd, ["mv", "before-name.png", "after-name.png"]);
+    await fsRm(`${cwd}/removed.png`);
+    const oversize = Buffer.from(pngBefore);
+    oversize.writeUInt32BE(10_000, 16);
+    oversize.writeUInt32BE(10_000, 20);
+    await fsWriteFile(`${cwd}/oversize.png`, oversize);
+    await fsWriteFile(`${cwd}/unsafe.png`, "<html><script></script>\0</html>");
+    await fsWriteFile(
+        `${cwd}/lfs.png`,
+        `version https://git-lfs.github.com/spec/v1\noid sha256:${lfsOid}\nsize ${pngAfter.length}\n`,
+    );
+    await fsWriteFile(
+        `${cwd}/new.svg`,
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><script>window.sideEffect = true</script><rect width="64" height="64" fill="red"/></svg>\n',
+    );
 });
 
 test("standalone Code Review file content returns merge-base before text and requires its token", async () => {
     const cwd = await standaloneFileFixture.checkout();
+    const sourceTrees = await captureWorktreeReview(cwd, "main");
     const app = createReviewWorkspaceApp({
         cwd,
         token: "file-review-secret",
-        reviewPayload: { rawPatch: "", targetBranch: "main" },
+        sourceTrees,
+        reviewPayload: { rawPatch: sourceTrees.diff, targetBranch: "main" },
         reviewType: "code",
     }).handler();
     try {
-        const url = "http://localhost/api/file-content?path=review.ts";
+        const url = "http://localhost/api/file-content?path=review.ts&revision=0";
         assertEquals((await app(new Request(url))).status, 401);
         const response = await app(
             new Request(url, {
@@ -1469,6 +1485,68 @@ test("standalone Code Review file content returns merge-base before text and req
         const body: ReviewFileComparisonResponse = await response.json();
         assertEquals(body.oldContent, "base text\n");
         assertEquals(body.newContent, "execution text\n");
+        const headers = { referer: "http://localhost/review/code?token=file-review-secret" };
+        assertEquals((await app(new Request(url.replace("revision=0", "revision=9"), { headers }))).status, 409);
+        assertEquals((await app(new Request(url.replace("review.ts", "../outside.ts"), { headers }))).status, 403);
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
+test("token review resolves an unchanged definition and verifies snapshot images and local LFS bytes", async () => {
+    const cwd = await standaloneFileFixture.checkout();
+    try {
+        const snapshot = await captureWorktreeReview(cwd, "main");
+        const objectDir = join(cwd, ".git", "lfs", "objects", lfsOid.slice(0, 2), lfsOid.slice(2, 4));
+        await fsMkdir(objectDir, { recursive: true });
+        const objectPath = join(objectDir, lfsOid);
+        await fsWriteFile(objectPath, pngAfter);
+        const handler = createReviewWorkspaceApp({
+            cwd,
+            token: "snapshot-source",
+            reviewType: "code",
+            sourceTrees: snapshot,
+            reviewPayload: { rawPatch: snapshot.diff },
+        }).handler();
+        const read = (path: string) =>
+            handler(
+                new Request(`http://localhost/api/${path}`, {
+                    headers: { referer: "http://localhost/review/code?token=snapshot-source" },
+                }),
+            );
+        for (const side of ["old", "new"]) {
+            const lookup = await read(`file-content?path=review.ts&definition=deliver&side=${side}&revision=0`);
+            assertEquals(lookup.status, 200);
+            const body = await lookup.json();
+            assertEquals(
+                body.definitions.map(({ filePath, line }: { filePath: string; line: number }) => [filePath, line]),
+                [["definition.ts", 2]],
+            );
+            const image = await read(`review-image?snapshot=0&side=${side}&path=diagram.png`);
+            assertEquals(image.headers.get("content-type"), "image/png");
+            assertEquals(Buffer.from(await image.arrayBuffer()), side === "old" ? pngBefore : pngAfter);
+        }
+        for (const side of ["old", "new"]) {
+            const renamed = await read(`review-image?snapshot=0&side=${side}&path=after-name.png`);
+            assertEquals(renamed.status, 200);
+            assertEquals(Buffer.from(await renamed.arrayBuffer()), pngBefore);
+        }
+        const removed = await read("review-image?snapshot=0&side=old&path=removed.png");
+        assertEquals(Buffer.from(await removed.arrayBuffer()), pngAfter);
+        assertEquals((await read("review-image?snapshot=0&side=new&path=removed.png")).status, 404);
+        assertEquals((await read("review-image?snapshot=0&side=new&path=oversize.png")).status, 413);
+        assertEquals((await read("review-image?snapshot=0&side=new&path=unsafe.png")).status, 415);
+        const sizes = await read("review-image-sizes?snapshot=0");
+        assertEquals((await sizes.json()).sizes["diagram.png"].new.width, 64);
+        const svg = await read("review-image?snapshot=0&side=new&path=new.svg");
+        assertEquals(svg.headers.get("content-type"), "image/svg+xml");
+        assertStringIncludes(svg.headers.get("content-security-policy") || "", "sandbox");
+        assertEquals((await read("review-image?snapshot=0&side=old&path=new.svg")).status, 404);
+        assertEquals((await read("review-image?snapshot=1&side=new&path=new.svg")).status, 409);
+        const lfs = () => read("review-image?snapshot=0&side=new&path=lfs.png");
+        assertEquals(Buffer.from(await (await lfs()).arrayBuffer()), pngAfter);
+        await fsRm(objectPath);
+        assertEquals((await lfs()).status, 415);
     } finally {
         await fsRm(cwd, { recursive: true });
     }

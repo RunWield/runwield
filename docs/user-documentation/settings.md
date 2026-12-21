@@ -853,6 +853,16 @@ Values:
 - `auto`: default. Automatically generate only for large, cross-cutting, visual, or conceptually hard reviews.
 - `always`: generate whenever human code review opens.
 
+In the browser, **Options → Settings** includes a **Minimap** preference: **Auto**, **Always**, or **Off**.
+Use the map on a long ordinary diff to jump to changes or line comments. The guide uses its own chapter navigation.
+Press **J** or **K** while reading the guide to move between chapters. Select prose to comment on it, or choose
+**Global comment**. For a Git-backed diff, Cmd/Ctrl-click a token to look up a definition and use **Back to guide** to
+return to the same place.
+
+In `wld review <PR or MR URL>`, **Post comments** and **Approve** upload pictures attached through the review to the
+Forge. Upload requires a supported GitHub or GitLab host and credentials with upload access. If an upload fails, remove
+or retry the picture before posting. To keep the picture local, send feedback to Engineer instead.
+
 Guided Review Explainers are ephemeral review-session state. By default, generation uses RunWield's own model access
 (`wld`) rather than External Agent Host CLIs; `RUNWIELD_GUIDED_REVIEW_COMMAND` is only an explicit override. RunWield
 does not persist guide job IDs, model names, tokens, widget files, or guide completion state in Plan Front Matter.

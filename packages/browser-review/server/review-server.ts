@@ -1,14 +1,19 @@
 import type { ReviewConversation, ReviewServerOutput } from "@runwield/session-runtime/interactions";
 import type { ReviewPayload, ReviewRequestState } from "../routes/api/review-handlers.ts";
 import type { ReviewAgentPayload } from "../routes/api/review-agent-handlers.ts";
-import type { CodeReviewStatus } from "../review-launcher.ts";
 
 import { realpath } from "node:fs/promises";
 import { readContainedTextFile } from "@runwield/resources/fs";
 import { sessionArtifactKindLabel } from "@runwield/workflow-presentation/session-sidebar";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { getCwd } from "@runwield/resources/home";
-import { getWorktreeReviewDiff, projects } from "@runwield/projects";
+import {
+    projects,
+    readReviewWorktreeStatus,
+    type CodeReviewStatus,
+    type ReviewSnapshot,
+    type ReviewTrees,
+} from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
 import { extractYaml, splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { savedAttachmentResponse } from "../saved-markdown.ts";
@@ -21,10 +26,12 @@ import {
     reviewFeedbackApi,
 } from "../routes/api/review-handlers.ts";
 import { escapeReviewPayloadJson } from "./review-payload-json.ts";
-import { reviewImageApi, reviewImageUploadApi } from "../routes/api/review-image-handlers.ts";
+import { reviewImageApi, reviewImageUploadApi, type ReviewImageUploads } from "../routes/api/review-image-handlers.ts";
 import {
     resolveWorkspaceFile,
     reviewFileContentApi,
+    reviewSnapshotFileApi,
+    reviewSnapshotImageApi,
     reviewLocalConfigApi,
     reviewOpenInAppsApi,
 } from "../routes/api/review-file-handlers.ts";
@@ -185,18 +192,20 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
     const { cwd = getCwd(), token, reviewPayload, reviewType, reviewConversation } = options;
     let planRefreshRequests = 0;
     let publishedPlanRefresh = 0;
-    const hasLiveCodeReviewPatch = () =>
-        reviewType === "code" && Boolean(options.readCodeReviewPatch || reviewPayload.targetBranch?.trim());
-    const readCodeReviewPatch = () =>
-        options.readCodeReviewPatch?.() ??
-        getWorktreeReviewDiff(cwd, reviewPayload.targetBranch ?? "", reviewPayload.targetBaseRef);
+    const isDisplayedSnapshot = (snapshot: ReviewSnapshot) =>
+        snapshot.diff === reviewPayload.rawPatch &&
+        snapshot.ancestor === options.sourceTrees?.ancestor &&
+        snapshot.tree === options.sourceTrees?.tree;
     const refreshCodeReviewPage = async () => {
-        while (hasLiveCodeReviewPatch()) {
+        while (options.readCodeReviewSnapshot) {
             const revision = reviewPayload.reviewRevision;
-            const patch = await readCodeReviewPatch();
+            const snapshot = await options.readCodeReviewSnapshot();
+            const status = await readReviewWorktreeStatus(cwd, snapshot.tree);
             if (revision !== reviewPayload.reviewRevision) continue;
-            if (patch !== reviewPayload.rawPatch) {
-                reviewPayload.rawPatch = patch;
+            reviewPayload.reviewStatus = status;
+            if (!isDisplayedSnapshot(snapshot)) {
+                reviewPayload.rawPatch = snapshot.diff;
+                options.sourceTrees = snapshot;
                 reviewPayload.reviewRevision = (revision ?? 0) + 1;
             }
             return;
@@ -204,18 +213,18 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
     };
     const reviewDecisionSink = () => {
         const onDecision = options.onDecision;
-        if (!hasLiveCodeReviewPatch()) return onDecision;
+        const readSnapshot = options.readCodeReviewSnapshot;
+        if (!readSnapshot) return onDecision;
         const revision = reviewPayload.reviewRevision;
-        const patch = reviewPayload.rawPatch;
         return (async (decision) => {
             if (!decision.exit && !decision.canceled) {
-                let current: string;
+                let snapshot: ReviewSnapshot;
                 try {
-                    current = await readCodeReviewPatch();
+                    snapshot = await readSnapshot();
                 } catch {
                     throw new Error("The current diff is unavailable. Reload Code Review and try again.");
                 }
-                if (revision !== reviewPayload.reviewRevision || patch !== current)
+                if (revision !== reviewPayload.reviewRevision || !isDisplayedSnapshot(snapshot))
                     throw new Error("The diff changed. Reload Code Review and review the latest changes.");
             }
             return await onDecision?.(decision);
@@ -246,11 +255,22 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
                     }
-                    return await reviewImageUploadApi(request);
+                    return await reviewImageUploadApi(request, options.imageUploads);
                 }
                 if (request.method === "GET" && url.pathname === "/api/image") {
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
+                    }
+                    if (options.imageUploads) {
+                        const image = options.imageUploads.get(url.searchParams.get("path") ?? "");
+                        if (image) {
+                            const file = Bun.file(image.filePath);
+                            if (!(await file.exists())) return new Response("Image not found.", { status: 404 });
+                            return new Response(file, {
+                                headers: { "content-type": image.mimeType, "cache-control": "no-store" },
+                            });
+                        }
+                        return await reviewImageApi(request, { cwd, projectOnly: true });
                     }
                     const digest = /^(?:\.\/)?attachments\/([a-f0-9]{64})$/.exec(
                         url.searchParams.get("path") ?? "",
@@ -273,7 +293,8 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     }
                     return await reviewImageApi(request, { cwd });
                 }
-                if (request.method === "GET" && url.pathname === "/api/file-content") {
+                const imageRequest = url.pathname === "/api/review-image" || url.pathname === "/api/review-image-sizes";
+                if (request.method === "GET" && (url.pathname === "/api/file-content" || imageRequest)) {
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
                     }
@@ -285,21 +306,23 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     ) {
                         return Response.json({ error: "Plan is outside this review." }, { status: 403 });
                     }
-                    const source = reviewPayload.standaloneReview;
-                    return await reviewFileContentApi(request, {
-                        cwd: source && typeof reviewPayload.agentCwd === "string" ? reviewPayload.agentCwd : cwd,
-                        headRef:
-                            source &&
-                            typeof source === "object" &&
-                            "headRef" in source &&
-                            typeof source.headRef === "string"
-                                ? source.headRef
-                                : undefined,
-                        targetBranch:
-                            typeof reviewPayload.targetBranch === "string" ? reviewPayload.targetBranch : undefined,
-                        targetBaseRef:
-                            typeof reviewPayload.targetBaseRef === "string" ? reviewPayload.targetBaseRef : undefined,
-                    });
+                    if (reviewType === "code") {
+                        const revision = reviewPayload.reviewRevision;
+                        const trees = options.sourceTrees;
+                        return await (imageRequest ? reviewSnapshotImageApi : reviewSnapshotFileApi)(
+                            request,
+                            trees && {
+                                cwd,
+                                trees,
+                                patch: reviewPayload.rawPatch ?? "",
+                                revision: String(revision ?? 0),
+                                isCurrent: () =>
+                                    trees === options.sourceTrees && revision === reviewPayload.reviewRevision,
+                            },
+                        );
+                    }
+                    if (imageRequest) return await reviewSnapshotImageApi(request);
+                    return await reviewFileContentApi(request, { cwd });
                 }
                 if (request.method === "GET" && url.pathname === "/api/open-in/apps") {
                     if (!hasReviewAssetToken(request, token)) {
@@ -367,6 +390,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             rawPatch: typeof reviewPayload.rawPatch === "string" ? reviewPayload.rawPatch : "",
                             gitRef: typeof reviewPayload.gitRef === "string" ? reviewPayload.gitRef : "",
                             reviewStatus: reviewPayload.reviewStatus || null,
+                            sourceReadable: Boolean(options.sourceTrees),
                             events: reviewConversation.events.map((event) => ({ ...event })),
                         },
                         { headers: { "cache-control": "no-store" } },
@@ -453,6 +477,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                         reviewType,
                         token,
                     });
+                    if (reviewType === "code") payload.sourceReadable = Boolean(options.sourceTrees);
                     const response =
                         (await renderAstroReviewPage(request, cwd, payload)) ||
                         renderStaticReviewFallback(reviewType, payload);
@@ -475,8 +500,6 @@ function currentReviewPagePayload({ cwd, reviewPayload, reviewType, token }: Cur
         if (typeof payload.planPath === "string") payload.planPath = relativeReviewPlanPath(cwd, payload.planPath);
         payload.sequenceDocuments = reviewSequenceDocuments(cwd, payload.sequenceDocuments);
     }
-    delete payload.targetBranch;
-    delete payload.targetBaseRef;
     delete payload.agentCwd;
     return payload;
 }
@@ -617,8 +640,7 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
         reviewStatus?: CodeReviewStatus | null;
         token?: string;
         mode?: string;
-        targetBranch?: string;
-        targetBaseRef?: string;
+        sourceReadable?: boolean;
         agentCwd?: string;
         surface?: string;
         markdown?: string;
@@ -632,7 +654,8 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
 interface ReviewRoundOptions {
     reviewPayload: WorkspaceReviewPayload;
     reviewConversation?: ReviewConversation;
-    readCodeReviewPatch?(): Promise<string>;
+    sourceTrees?: ReviewTrees;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     onDecision?: ReviewRequestState["onDecision"];
     onReviewOpen?: ReviewPageOpenListener;
     refreshPlanReview?: () => Promise<RefreshedPlanReview | Response>;
@@ -644,6 +667,7 @@ interface RefreshedPlanReview {
 }
 
 export interface ReviewWorkspaceServerOptions extends ReviewRoundOptions {
+    imageUploads?: ReviewImageUploads;
     cwd?: string;
     token: string;
     reviewType: "plan" | "code";
@@ -711,19 +735,24 @@ export function startReviewWorkspaceServer(options: ReviewWorkspaceServerOptions
         beginReviewRound({
             reviewPayload,
             reviewConversation,
-            readCodeReviewPatch,
+            sourceTrees,
+            readCodeReviewSnapshot,
             onDecision,
             onReviewOpen,
             refreshPlanReview,
         }: ReviewRoundOptions) {
             appOptions.onDecision = onDecision;
             appOptions.onReviewOpen = onReviewOpen;
-            appOptions.readCodeReviewPatch = readCodeReviewPatch;
+            appOptions.readCodeReviewSnapshot = readCodeReviewSnapshot;
             appOptions.refreshPlanReview = refreshPlanReview;
             const priorRevision = options.reviewPayload.reviewRevision;
             // Hosted Code Review replaces the decision callback even when the patch is unchanged.
             const codeRoundChanged =
-                reviewPayload.agentTurnOwner === "host" || options.reviewPayload.rawPatch !== reviewPayload.rawPatch;
+                reviewPayload.agentTurnOwner === "host" ||
+                options.reviewPayload.rawPatch !== reviewPayload.rawPatch ||
+                appOptions.sourceTrees?.ancestor !== sourceTrees?.ancestor ||
+                appOptions.sourceTrees?.tree !== sourceTrees?.tree;
+            if (codeRoundChanged) appOptions.sourceTrees = sourceTrees;
             for (const key of Object.keys(options.reviewPayload))
                 delete options.reviewPayload[key as keyof WorkspaceReviewPayload];
             Object.assign(options.reviewPayload, reviewPayload);

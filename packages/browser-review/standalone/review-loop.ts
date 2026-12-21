@@ -7,11 +7,12 @@ import { type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../revie
 import type { BrowserPort } from "@runwield/resources/browser";
 import { buildGuidedReviewPolicy, recommendGuidedReview } from "@runwield/workflow/review";
 import { ensureReviewWorktree, settleReviewWorktree } from "./review-worktree.ts";
-import { postForgeReview } from "./forge-review.ts";
+import { ForgeReviewPublication, postForgeReview } from "./forge-review.ts";
 import { refreshPRTarget, type ReviewTarget } from "./review-target.ts";
 import { type ApprovalPublicationState, approveAndCommit } from "./review-commit.ts";
 import { checkAuth } from "@plannotator/shared/pr-provider.ts";
 import { git } from "./git.ts";
+import { ReviewImageUploads } from "../routes/api/review-image-handlers.ts";
 interface StandaloneReviewOptions {
     browser: BrowserPort;
     print(text: string): void;
@@ -38,6 +39,8 @@ export async function runStandaloneReview(
     const signals: NodeJS.Signals[] = [];
     let resultMessage = "";
     const approvalState: ApprovalPublicationState = {};
+    const imageUploads = target.mode === "pr" ? new ReviewImageUploads() : undefined;
+    const publication = imageUploads && new ForgeReviewPublication(imageUploads);
     try {
         for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
             try {
@@ -49,13 +52,15 @@ export async function runStandaloneReview(
         }
         while (!controller.signal.aborted) {
             const cwd = target.worktree?.path || target.projectRoot;
-            const diffText = await target.computeDiff(cwd);
+            const snapshot = await target.captureComparison(cwd);
+            const diffText = snapshot.diff;
             const payload: StandaloneReviewPayload = {
                 mode: target.mode,
                 baseLabel: target.baseLabel,
                 headRef: target.worktree || target.mode === "uncommitted" ? undefined : target.gitRef,
                 reviewContext: target.reviewContext,
                 resultMessage,
+                ...(publication?.sentAnnotationIds.size && { postedAnnotationIds: [...publication.sentAnnotationIds] }),
             };
             if (target.mode === "pr") {
                 const clean =
@@ -69,15 +74,20 @@ export async function runStandaloneReview(
                 } catch {
                     unavailableReason = `Install ${cli} and run ${cli} auth login.`;
                 }
+                const partialOnOlderHead = publication?.head && publication.head !== target.metadata.headSha;
                 payload.forge = {
                     platform: target.ref.platform,
                     label: target.ref.platform === "github" ? "GitHub" : "GitLab",
                     available: !unavailableReason,
                     unavailableReason: unavailableReason || undefined,
-                    postEnabled: clean && !unavailableReason,
-                    postDisabledReason: clean
-                        ? undefined
-                        : target.recoveryReason || "Push the Engineer changes and refresh the PR before posting.",
+                    postEnabled: clean && !unavailableReason && !publication?.uncertain && !partialOnOlderHead,
+                    postDisabledReason: publication?.uncertain
+                        ? "Check the forge for the unconfirmed submission before starting another review."
+                        : partialOnOlderHead
+                          ? "Part of the review was posted on an older head. Check the forge before starting a new review."
+                          : clean
+                            ? undefined
+                            : target.recoveryReason || "Push the Engineer changes and refresh the PR before posting.",
                 };
             }
             if (target.mode === "uncommitted") {
@@ -97,12 +107,14 @@ export async function runStandaloneReview(
                           ? `${target.branch} vs ${target.baseLabel}`
                           : "Uncommitted changes",
                 diffText,
+                sourceTrees: snapshot,
                 ...(target.mode !== "pr" || target.worktree
-                    ? { readCodeReviewPatch: () => target.computeDiff(cwd) }
+                    ? { readCodeReviewSnapshot: () => target.captureComparison(cwd) }
                     : {}),
                 executionCwd: cwd,
                 browser,
                 standaloneReview: payload,
+                imageUploads,
                 reviewConversation: conversation,
                 agentLabel: conversation.agentLabel,
                 signal: controller.signal,
@@ -122,16 +134,20 @@ export async function runStandaloneReview(
                             action: decision.reviewAction === "approve_pr" ? "approve" : "comment",
                             feedback: decision.feedback,
                             annotations: decision.annotations,
+                            globalAttachments: decision.globalAttachments,
+                            publication,
                             signal: controller.signal,
                         });
                         resultMessage = result.message;
                         print(resultMessage);
-                        if (result.status === "posted" || result.status === "partial") {
+                        if (result.status === "posted") {
                             conversation.completed = true;
                             break;
                         }
-                        await refreshPRTarget(target);
-                        if (target.recoveryReason) resultMessage += ` ${target.recoveryReason}`;
+                        if (result.status === "refused") {
+                            await refreshPRTarget(target);
+                            if (target.recoveryReason) resultMessage += ` ${target.recoveryReason}`;
+                        }
                     } else if (target.mode === "uncommitted" && decision.reviewAction === "approve_commit") {
                         const result = await approveAndCommit(cwd, controller.signal, approvalState);
                         resultMessage = result.message;

@@ -23,7 +23,7 @@ async function withCodeReview(verify, overrides = {}) {
         write: false,
         format: "esm",
         jsx: "automatic",
-        loader: { ".css": "empty", ".png": "dataurl" },
+        loader: { ".css": "empty", ".png": "dataurl", ".wasm": "empty" },
         alias: {
             "@plannotator/shared": fileURLToPath(
                 new URL("../../../third_party/plannotator/packages/shared", import.meta.url),
@@ -156,7 +156,7 @@ async function withCodeReview(verify, overrides = {}) {
                                           type: "code_review",
                                           codeReview: {
                                               rawPatch: (revision && overrides.revisedRawPatch) || patch,
-                                              documentRevision: `displayed-code-${revision}`,
+                                              documentRevision: `displayed-code-${overrides.revisedRawPatch ? revision : 0}`,
                                               conversationEvents: [],
                                           },
                                       },
@@ -342,7 +342,7 @@ test("an unchanged reopened patch keeps viewed files and the current guide", asy
         await send("Why a Set?");
         assertStringIncludes(container.textContent, "A Set removes duplicate paths.");
         assertStringIncludes(container.textContent, "Retained guide");
-        assertEquals(container.textContent.includes("Generated on a different version of this branch"), false);
+        assertEquals(container.textContent.includes("Earlier revision"), false);
         await act(() => button("Files").click());
         assertEquals(container.querySelector("button[data-file-header-viewed]").getAttribute("aria-pressed"), "true");
         await act(() => button("Collapse annotations sidebar").click());
@@ -387,7 +387,7 @@ test("a changed reopened patch makes the retained guide stale and clears viewed 
             await act(() => button("Guided Review ready").click());
             await send("Change the value");
             assertEquals(submitted[0].documentRevision, "displayed-code-0");
-            assertStringIncludes(container.textContent, "Generated on a different version of this branch");
+            assertStringIncludes(container.textContent, "Earlier revision");
             await act(() => button("Files").click());
             assertEquals(
                 container.querySelector("button[data-file-header-viewed]").getAttribute("aria-pressed"),

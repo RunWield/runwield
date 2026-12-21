@@ -24,6 +24,8 @@ import { withAccessLogger } from "./server-access-logger.ts";
 import { reviewImageApi, reviewImageUploadApi } from "@runwield/browser-review/routes/api/review-image-handlers";
 import {
     reviewFileContentApi,
+    reviewSnapshotFileApi,
+    reviewSnapshotImageApi,
     reviewLocalConfigApi,
     reviewOpenInAppsApi,
 } from "@runwield/browser-review/routes/api/review-file-handlers";
@@ -249,9 +251,18 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
             ) {
                 response = renewDeviceCookies(ctx.req, response, ctx.state, ctx.state.ownerDevice.deviceId);
             }
-            response = withOwnerSecurityHeaders(response);
+            // Only the semantic worker may compile WASM. The review page keeps the normal script policy.
+            const semanticWorker = response.ok && /^\/_astro\/semDiffWorker-[\w-]+\.js$/.test(path);
+            const reviewImagePolicy =
+                path === "/api/review-image" ? response.headers.get("content-security-policy") : null;
+            const codeReviewPage = /^\/projects\/[^/]+\/sessions\/[^/]+\/review\/code$/.test(path);
+            response = withOwnerSecurityHeaders(
+                response,
+                semanticWorker ? "semantic-worker" : codeReviewPage ? "code-review" : undefined,
+            );
+            if (reviewImagePolicy) response.headers.set("content-security-policy", reviewImagePolicy);
             // File-content requests need the live review context, but never send it to another origin.
-            if (/^\/projects\/[^/]+\/sessions\/[^/]+\/review\/code$/.test(path)) {
+            if (codeReviewPage) {
                 response.headers.set("referrer-policy", "same-origin");
             }
             return response;
@@ -318,6 +329,8 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
     app.get("/api/owner/projects/:projectId/plans/:planId", ownerProjectPlanDetailApi);
     app.get("/api/owner/projects/:projectId/files/content", ownerProjectFileContentApi);
     app.get("/api/file-content", ownerInSituReviewFileContent);
+    app.get("/api/review-image", ownerInSituReviewFileContent);
+    app.get("/api/review-image-sizes", ownerInSituReviewFileContent);
     app.get("/api/open-in/apps", () => reviewOpenInAppsApi());
     app.post("/api/config", () => reviewLocalConfigApi());
     app.post("/api/upload", (ctx) => reviewImageUploadApi(ctx.req));
@@ -564,8 +577,19 @@ async function ownerInSituReviewFileContent(ctx: Pick<OwnerRouteContext<OwnerSes
     try {
         const root = requireOwnerProjectRoot(ctx.state.store, projectId);
         const context = ownerCodeReviewContext(ctx.req);
-        const checkout = context ? await ctx.state.sessionContinuation.getLiveCodeReviewCheckout(context) : null;
-        return await reviewFileContentApi(ctx.req, checkout || { cwd: root });
+        const images = new URL(ctx.req.url).pathname.startsWith("/api/review-image");
+        if (context) {
+            if (context.projectId !== projectId)
+                return ownerErrorJson(new Error("Review Project does not match."), 403);
+            return await (images ? reviewSnapshotImageApi : reviewSnapshotFileApi)(
+                ctx.req,
+                await ctx.state.sessionContinuation.getLiveCodeReviewSource(context),
+            );
+        }
+        if (images) return await reviewSnapshotImageApi(ctx.req);
+        if (/\/review\/code(?:\?|$)/.test(ctx.req.headers.get("referer") ?? ""))
+            return await reviewSnapshotFileApi(ctx.req);
+        return await reviewFileContentApi(ctx.req, { cwd: root });
     } catch (error) {
         return ownerErrorJson(error, 404);
     }

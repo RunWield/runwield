@@ -25,6 +25,7 @@ const replacements = [
         "    onFileCollapsedChange?.(filePath, collapsed);",
         "    rememberedCollapse.current.set(filePath, collapsed);\n    onFileCollapsedChange?.(filePath, collapsed);",
     ],
+    ["<CodeViewMinimap\n          key={fileSetKey}", "<CodeViewMinimap\n          key={`minimap:${fileSetKey}`}"],
 ] as const;
 
 /** Preserve file collapse choices across repaired patches in both review views. */

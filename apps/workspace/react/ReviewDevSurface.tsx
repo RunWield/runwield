@@ -582,7 +582,7 @@ const GUIDED_REVIEW_FIXTURE = {
                 {
                     type: "prose",
                     markdown:
-                        "The **feedback path** now preserves richer annotation context in `createFeedback` instead of flattening comments into unstructured text.",
+                        "The **feedback path** now preserves richer annotation context in `createFeedback` instead of flattening comments into unstructured text. [Read the attachment handoff](code:src/review/feedback.js#L24-L30).",
                 },
                 {
                     type: "callout",
