@@ -92,6 +92,27 @@ test("fail-fast removes old reports for files that were never scheduled", async 
     }
 });
 
+test("failed tests retain fresh JUnit details", async () => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-test-evidence-failure-"));
+    try {
+        const file = join(root, "fixture.test.js");
+        const reports = join(root, "reports");
+        await writeFile(
+            file,
+            'import {test} from "node:test"; test("failed assertion", () => { throw new Error("fixture failure"); });\n',
+        );
+        const result = await runFixture(file, reports);
+        assertEquals(result.code, 1, result.output);
+        assertEquals(result.summary.failed, 1);
+        assertEquals(result.reports.length, 1);
+        const xml = await readFile(join(reports, result.reports[0]), "utf8");
+        assertStringIncludes(xml, 'name="failed assertion"');
+        assertStringIncludes(xml, "fixture failure");
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
 test("registered skipped tests retain their report but do not count as passing files", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-test-evidence-skip-"));
     try {
