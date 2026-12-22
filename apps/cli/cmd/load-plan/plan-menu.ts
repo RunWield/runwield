@@ -10,6 +10,7 @@ import {
     type PlanWriter,
 } from "@runwield/plan-store";
 import { getWorktreeReviewDiff, projectGit, type Project } from "@runwield/projects";
+import type { DirectReviewIntent } from "@runwield/session-runtime/saved-plan-review";
 import { withReviewWriter } from "@runwield/session-runtime/plan-review";
 import { epicChildOrderProblem } from "@runwield/workflow/epic-child-order";
 import {
@@ -40,7 +41,7 @@ type LifecycleAction = Pick<
 interface PlanWorkflows {
     leaveDraft?(): Promise<void>;
     getDraftWriter?(planId: string): PlanWriter | undefined;
-    review(plan: Plan, intent: "review" | "resume" | "replan"): Promise<void>;
+    review(plan: Plan, intent: DirectReviewIntent): Promise<void>;
     execute(plan: Plan, evidence: PlanActionEvidence): Promise<void>;
     validate(plan: Plan): Promise<void>;
     followUp?(plan: Plan, confirm: (owner: string) => Promise<boolean>): Promise<void>;

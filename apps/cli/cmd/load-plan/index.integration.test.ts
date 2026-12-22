@@ -191,14 +191,31 @@ test("the Epic shortcut skips completed children and disappears when none remain
         const epic = await plans.write({ name: "feature", type: "epic", body: "# Feature" });
         const child = (name: string, order: number) =>
             plans.write({ name, parentId: epic.id, body: "# " + name, settings: { order } });
-        const next = await child("next", 2);
+        const next = await child("next", 4);
         const done = await child("done", 1);
+        const closed = await child("closed", 2);
+        const verified = await child("verified", 3);
         const verify = async (id: string) => {
             const writer = await plans.lock(id, "User");
             await plans.advance(writer, { type: "user_verify", at: new Date().toISOString(), note: "Checked" });
             await plans.unlock(writer);
         };
         await verify(done.id);
+        const closing = await plans.lock(closed.id, "User");
+        await plans.advance(closing, { type: "set_status", status: "closed_without_verification" });
+        await plans.unlock(closing);
+        await plans.approve(verified.id, approvalHash(verified.body));
+        const delivery = await plans.lock(verified.id, "Engineer");
+        await plans.start(delivery);
+        for (const event of [
+            { type: "implement" },
+            { type: "validation", outcome: { status: "passed" } },
+            { type: "set_status", status: "reviewed" },
+            { type: "publication", outcome: { status: "in_place" } },
+            { type: "verify", at: new Date().toISOString() },
+        ] as const)
+            await plans.advance(delivery, event);
+        await plans.unlock(delivery);
         const flow = scenario(["children", "next_child", "plan"]);
         await runSavedPlanMenu(project, epic.id, flow.ui, flow.workflows);
         expect(flow.reviewed).toEqual([next.id]);
@@ -206,11 +223,11 @@ test("the Epic shortcut skips completed children and disappears when none remain
         await verify(next.id);
         const complete = scenario(["children"]);
         await runSavedPlanMenu(project, epic.id, complete.ui, complete.workflows);
-        expect(complete.menus[1]).toHaveLength(2);
+        expect(complete.menus[1]).toHaveLength(4);
         await child("ambiguous", 1);
         const ambiguous = scenario(["children"]);
         await runSavedPlanMenu(project, epic.id, ambiguous.ui, ambiguous.workflows);
-        expect(ambiguous.menus[1]).toHaveLength(3);
+        expect(ambiguous.menus[1]).toHaveLength(5);
         expect(ambiguous.messages.join(" ")).toContain("duplicate order");
     });
 });

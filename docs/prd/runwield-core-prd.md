@@ -1063,7 +1063,8 @@ reviewed and I can retry publication.
 **Replan without losing the implementation.** For an implemented Plan, including a child, I can return
 the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review
 keeps the current worktree, commits, staged and unstaged changes, and untracked files. If the recorded worktree
-is missing or on another branch, RunWield stops before changing the Plan. If no worktree was recorded, the
+is missing or on another branch, RunWield stops before changing the Plan. Later turns, including after
+a restart, stay in that worktree. If no worktree was recorded, the
 confirmation says so and existing files stay as they are. Approve & Run resumes with the
 newly approved Plan and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
 was open. An explicit reset or abandonment ends that execution. A later approval leaves the abandoned

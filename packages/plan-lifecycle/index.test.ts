@@ -38,6 +38,8 @@ describe("Plan lifecycle", () => {
         const pending = transition(checked, { type: "begin_execution_reset", executionId: "second" });
         expect(() => transition(pending, { type: "set_status", status: "implemented" })).toThrow("unfinished");
         expect(() => transition(pending, { type: "reset_to_draft" })).toThrow();
+        const closed = transition(pending, { type: "set_status", status: "closed_without_verification" });
+        expect(closed.executionResetPending).toBeUndefined();
         const reset = transition(pending, { type: "finish_execution_reset" });
         expect(reset).toEqual({ ...initialState(), executionId: "second", execution });
     });

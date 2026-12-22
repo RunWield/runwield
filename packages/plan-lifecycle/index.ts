@@ -144,7 +144,7 @@ export function isClosed(status: PlanStatus): boolean {
 function setStatus(state: PlanState, status: PlanStatus): PlanState {
     if (state.status === status) return state;
     if (state.executionResetPending && status !== PlanStatuses.CLOSED_WITHOUT_VERIFICATION)
-        throw new Error("Confirm the unfinished worktree reset before resuming execution.");
+        throw new Error("Confirm the unfinished worktree reset before changing the Plan status.");
     if (!isClosed(state.status)) {
         if (status === PlanStatuses.ON_HOLD) return { ...state, status, heldFromStatus: state.status };
         if (status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION) return { ...state, status, heldFromStatus: null };

@@ -49,8 +49,11 @@ export interface DirectReviewPresentation {
     promptSelect(prompt: string, options: RuntimeInteractionOption[]): Promise<string | null>;
 }
 
+/** Review the saved Plan, continue a draft, or make a Plan with a worktree a draft and continue there. */
+export type DirectReviewIntent = "review" | "resume" | "replan";
+
 export interface DirectReviewOptions {
-    intent?: "review" | "resume" | "replan";
+    intent?: DirectReviewIntent;
     projectRoot: string;
     plan: Plan;
     agentName: string;
