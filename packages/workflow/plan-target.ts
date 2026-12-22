@@ -1,4 +1,4 @@
-import type { PlanDelivery } from "@runwield/plan-lifecycle";
+import { type PlanDelivery, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecycle";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { projectGit, type Project } from "@runwield/projects";
 import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -36,7 +36,7 @@ export async function resolvePlanTarget(project: Project, plan: Plan): Promise<s
             if (branch) return branch;
             // Ready children saved before planning checkouts existed used the Project target or current branch.
             if (
-                !["approved", "ready_for_work"].includes(plan.state.status) ||
+                !([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK] as PlanStatus[]).includes(plan.state.status) ||
                 (await projectGit.planningCheckoutFor(project, plan.id))
             )
                 throw new Error(`Epic ${parent.name} has no registered integration branch.`);

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { ReviewConversation, ReviewServerOutput } from "@runwield/session-runtime/interactions";
 import type { ReviewPayload, ReviewRequestState } from "../routes/api/review-handlers.ts";
 import type { ReviewAgentPayload } from "../routes/api/review-agent-handlers.ts";
@@ -171,7 +172,9 @@ function linkedRecordNotices(markdown: string): string[] {
         const { attrs } = extractYaml(markdown);
         if (attrs.kind !== "work_record") return [];
         return [
-            ...(attrs.completionMode === "user_verified" ? ["Completion verification was attested by the user."] : []),
+            ...(attrs.completionMode === PlanStatuses.USER_VERIFIED
+                ? ["Completion verification was attested by the user."]
+                : []),
             ...(typeof attrs.supersededBy === "string"
                 ? [`This record was superseded by ${attrs.supersededBy.slice(0, 8)}.`]
                 : []),

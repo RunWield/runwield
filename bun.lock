@@ -153,6 +153,7 @@
         "@runwield/agents": "workspace:*",
         "@runwield/design-system": "workspace:*",
         "@runwield/parsing": "workspace:*",
+        "@runwield/plan-lifecycle": "workspace:*",
         "@runwield/plan-store": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
@@ -324,6 +325,7 @@
     "packages/workflow-presentation": {
       "name": "@runwield/workflow-presentation",
       "dependencies": {
+        "@runwield/plan-lifecycle": "workspace:*",
         "@runwield/session-runtime": "workspace:*",
         "@runwield/workflow": "workspace:*",
       },

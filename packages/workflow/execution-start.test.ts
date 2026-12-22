@@ -520,7 +520,10 @@ describe("execution with the Plan Store", () => {
         const takeover = await startActiveExecutionWorkflow({
             project,
             planId: a.id,
-            host: executionHost(cwd, () => Promise.resolve(proceed)),
+            host: executionHost(cwd, ({ options }) => {
+                expect(options.map(({ label }) => label)).toEqual(["Cancel", "Take over Plan"]);
+                return Promise.resolve({ outcome: "selected", value: options[1].value });
+            }),
         });
         expect(takeover.executionId).toBe(first.executionId);
         await expect(attempt.acceptCompletion({})).rejects.toThrow("Plan lock lost");

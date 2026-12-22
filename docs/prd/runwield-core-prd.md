@@ -337,7 +337,8 @@ Only one client can change that Plan at a time, from the start of work until the
 
 **Acceptance:** A user opens the same Plan for work in a second client before the first save.
 Canceling takeover leaves the first client in control. Confirming takeover lets the new client continue
-from the last save. The first client can no longer overwrite changes. After a crash the user can take
+from the last save. Every takeover asks the same question and lists Cancel first. The first client can no longer
+overwrite changes. After a crash the user can take
 over immediately, without waiting or fixing files by hand.
 
 #### Plan identity and contents
@@ -421,7 +422,8 @@ changed or taken over. A stale answer cannot approve part of the group or start 
 keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
 
 **Requirement: Return work to planning.** Users can send a ready Plan back to Planner or a ready Epic outside
-a Sequence back to Architect. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
+a Sequence back to Architect. In `/load-plan`, **Return to planning** does this for ready Plans and for held Plans
+without execution. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
 their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect.
 
 **Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
@@ -541,6 +543,10 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
   Within each status, Epics and Sequences come before Planned Changes. Each group sorts by title.
 - Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
   Project as it was.
+- The Plan menu lists the next useful step first, so Enter continues the Plan. Ways to review and inspect it come
+  next, then **Return to planning** and resetting the worktree. Hold, User Verified, Close, and Archive come last. An
+  unfinished worktree reset comes first because the user must confirm it before work can continue.
+- An Epic in progress lists its children before integration review until every child is complete or closed.
 - When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
   previous Project, even if the names match.
 - Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and

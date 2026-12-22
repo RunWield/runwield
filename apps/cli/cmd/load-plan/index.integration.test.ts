@@ -265,8 +265,15 @@ test("an in-progress Plan closes without verification and keeps unpublished work
 
         const flow = scenario(["close"], "Work is no longer needed");
         await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
-        expect(flow.menus[0]?.[1]).toBe("Review Plan");
-        expect(flow.menus[0]).not.toContain("Archive Plan");
+        expect(flow.menus[0]).toEqual([
+            "Resume execution",
+            "Review Plan",
+            "Inspect execution worktree",
+            "Reset execution worktree to baseline",
+            "Put Plan on hold",
+            "Mark as User Verified",
+            "Close without verification",
+        ]);
         expect(flow.prompts.at(-1)).toContain("keep the execution worktree and any unpublished changes");
         expect(await plans.get(plan.id)).toMatchObject({
             archived: false,
@@ -308,8 +315,9 @@ test("hold and resume use the saved lifecycle and recheck the Plan writer", asyn
         const { plans } = openPlanStore(project);
         const plan = await plans.write({ name: "change", body: "Draft" });
         const writer = await plans.lock(plan.id, "another client");
-        const held = scenario(["hold", "takeover"], "Waiting on a decision");
+        const held = scenario(["hold", "confirm"], "Waiting on a decision");
         await runSavedPlanMenu(project, plan.id, held.ui, held.workflows);
+        expect(held.menus.at(-1)).toEqual(["Cancel", "Take over Plan"]);
         expect((await plans.get(plan.id)).state).toMatchObject({
             status: "on_hold",
             holdReason: "Waiting on a decision",
@@ -318,6 +326,65 @@ test("hold and resume use the saved lifecycle and recheck the Plan writer", asyn
         const resumed = scenario(["resume", "resume"]);
         await runSavedPlanMenu(project, plan.id, resumed.ui, resumed.workflows);
         expect((await plans.get(plan.id)).state.status).toBe("draft");
+    });
+});
+
+for (const status of ["ready_for_work", "on_hold"] as const) {
+    test(`Return to planning asks first, then reopens a Plan that is ${status}`, async () => {
+        await withProject(async (project) => {
+            const { plans } = openPlanStore(project);
+            const plan = await plans.write({ name: "change", body: "Approved Plan" });
+            await plans.approve(plan.id, approvalHash(plan.body));
+            const writer = await plans.lock(plan.id, "test");
+            await plans.advance(writer, { type: "manual_move", status: "ready_for_work" });
+            if (status === "on_hold") await plans.advance(writer, { type: "set_status", status });
+            await plans.unlock(writer);
+
+            const declined = scenario(["return_to_planning", "cancel"]);
+            await runSavedPlanMenu(project, plan.id, declined.ui, declined.workflows);
+            expect(declined.menus[0]).toEqual(
+                status === "on_hold"
+                    ? ["Resume Plan", "Review Plan", "Return to planning", "Close without verification"]
+                    : [
+                          "Execute Plan",
+                          "Review Plan",
+                          "Return to planning",
+                          "Put Plan on hold",
+                          "Mark as User Verified",
+                          "Close without verification",
+                      ],
+            );
+            expect((await plans.get(plan.id)).state).toMatchObject({ status, approvedHash: approvalHash(plan.body) });
+            expect(declined.reviewed).toEqual([]);
+
+            const confirmed = scenario(["return_to_planning", "confirm"]);
+            await runSavedPlanMenu(project, plan.id, confirmed.ui, confirmed.workflows);
+            expect((await plans.get(plan.id)).state).toMatchObject({ status: "draft", approvedHash: null });
+            expect(confirmed.reviewed).toEqual([plan.id]);
+            expect(confirmed.intents).toEqual(["resume"]);
+        });
+    });
+}
+
+test("an Epic opens a child first until every child is closed, then offers integration first", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "Epic" });
+        const child = await plans.write({ name: "part", parentId: epic.id, body: "Child" });
+        await plans.approve(epic.id, approvalHash(epic.body));
+        const writer = await plans.lock(epic.id, "test");
+        await plans.start(writer);
+        await plans.unlock(writer);
+        const working = scenario([]);
+        await runSavedPlanMenu(project, epic.id, working.ui, working.workflows);
+        expect(working.menus[0]?.slice(0, 2)).toEqual(["Open a child Plan", "Run Epic integration review"]);
+
+        const childWriter = await plans.lock(child.id, "test");
+        await plans.advance(childWriter, { type: "user_verify", at: new Date().toISOString(), note: "Checked" });
+        await plans.unlock(childWriter);
+        const settled = scenario([]);
+        await runSavedPlanMenu(project, epic.id, settled.ui, settled.workflows);
+        expect(settled.menus[0]?.slice(0, 2)).toEqual(["Run Epic integration review", "Open a child Plan"]);
     });
 });
 

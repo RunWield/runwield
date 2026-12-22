@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, PlanInUse, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
@@ -80,7 +81,14 @@ export interface DirectPlanReviewResult {
 }
 
 export function getDirectPlanReviewEligibility(plan: Plan): DirectPlanReviewEligibility {
-    if (plan.archived || ["verified", "user_verified", "closed_without_verification"].includes(plan.state.status)) {
+    if (
+        plan.archived ||
+        new Set<string>([
+            PlanStatuses.VERIFIED,
+            PlanStatuses.USER_VERIFIED,
+            PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
+        ]).has(plan.state.status)
+    ) {
         return {
             eligible: false,
             reason: "unsupported_status",
@@ -113,7 +121,7 @@ export async function reviewLoadedPlanDirectly({
         return (await uiAPI.promptSelect(takeover.prompt, takeover.options || [])) === "confirm";
     };
     if (intent === "resume") {
-        if (plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+        if (plan.state.status !== PlanStatuses.DRAFT) throw new Error("This Plan is no longer a draft.");
         try {
             const outcome = await withReviewWriter(
                 plans,
@@ -122,7 +130,7 @@ export async function reviewLoadedPlanDirectly({
                 confirm,
                 async (writer, retain) => {
                     const draft = await plans.checkWriter(writer);
-                    if (draft.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+                    if (draft.state.status !== PlanStatuses.DRAFT) throw new Error("This Plan is no longer a draft.");
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
                     return await session.runPlanningAgent({
                         agentName,

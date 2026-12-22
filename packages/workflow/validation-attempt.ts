@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { randomUUID } from "node:crypto";
 import {
     approvalHash,
@@ -156,7 +157,8 @@ export class ValidationAttempt {
         if (planRevision(current) !== planRevision(this.plan)) {
             // Preserve formatting edits and the checklist saved by the verified Plan's QA handoff.
             const comparable = { ...current, body: this.plan.body };
-            if (this.plan.state.status === "verified") comparable.manualQaAttachment = this.plan.manualQaAttachment;
+            if (this.plan.state.status === PlanStatuses.VERIFIED)
+                comparable.manualQaAttachment = this.plan.manualQaAttachment;
             if (planRevision(comparable) !== planRevision(this.plan))
                 throw new Error("The Plan changed during validation. Load it again to continue.");
             this.plan = current;

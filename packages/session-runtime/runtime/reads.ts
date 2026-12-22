@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { liveSession } from "../live/host.ts";
 import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
@@ -234,7 +235,7 @@ export class RuntimeReads {
                   livePlanReview,
                   liveCodeReview,
                   liveReviewUrl: liveReview?.request?.reviewUrl || codeReviewUrl || undefined,
-                  ...(baseWorkflowContext.canRun === true || activeWorkflowMeta.status === "ready_for_work"
+                  ...(baseWorkflowContext.canRun === true || activeWorkflowMeta.status === PlanStatuses.READY_FOR_WORK
                       ? { canRun: true }
                       : {}),
                   ...(baseWorkflowContext.canResume === true || hasValidationCheckpoint ? { canResume: true } : {}),

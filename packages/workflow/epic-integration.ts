@@ -8,7 +8,7 @@ import { mkdtemp, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
-import { isComplete } from "@runwield/plan-lifecycle";
+import { isComplete, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecycle";
 import { projectGit, projects } from "@runwield/projects";
 import { gitContains, verifyPublication } from "./publication-receipt.ts";
 import { publicationUpstream } from "./publication-target.ts";
@@ -159,13 +159,13 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
                 ? publication.landingBranch
                 : undefined;
         const settled =
-            status === "closed_without_verification" ||
+            status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
             (isComplete(status) &&
                 (!delivery || !!independentTarget || (await gitContains(project.root, delivery.to, head))));
         children.push({ name: child.name, id: child.id, status, settled, delivery, independentTarget });
     }
     const gateReady =
-        ["in_progress", "implemented"].includes(epic.state.status) &&
+        ([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED] as PlanStatus[]).includes(epic.state.status) &&
         children.length > 0 &&
         children.every((child) => child.settled) &&
         epic.state.approvedHash === approvalHash(epic.body);
@@ -190,7 +190,7 @@ export async function confirmReviewedEpicDelivery(
     if (
         plan.type !== "epic" ||
         plan.archived ||
-        plan.state.status !== "reviewed" ||
+        plan.state.status !== PlanStatuses.REVIEWED ||
         plan.state.approvedHash !== approvalHash(plan.body) ||
         execution?.mode !== "worktree" ||
         !execution.implementationCommit
@@ -546,7 +546,7 @@ export async function runEpicIntegrationGate(
     try {
         let current = await plans.checkWriter(writer);
         if (planRevision(current) !== planRevision(epic)) throw new Error("The Epic changed. Run the check again.");
-        if (current.state.status === "in_progress")
+        if (current.state.status === PlanStatuses.IN_PROGRESS)
             current = await plans.advance(writer, { type: "implement", commit: head }, planRevision(current));
         const saved: EpicReview | undefined = current.validationCheckpoint
             ? JSON.parse(current.validationCheckpoint)

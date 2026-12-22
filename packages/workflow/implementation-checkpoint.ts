@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import type { ActiveExecutionWorkflow } from "./state.ts";
 import type { WorkflowTaskCompletionHost } from "./events.ts";
@@ -31,16 +32,16 @@ export async function finalizePlanImplementation(
     let plan = await plans.checkWriter(writer);
     if (plan.state.executionId !== executionId) throw new Error("The recorded execution attempt changed.");
     if (
-        plan.state.status === "implemented" ||
-        plan.state.status === "reviewed" ||
-        plan.state.status === "verified" ||
-        plan.state.status === "user_verified"
+        plan.state.status === PlanStatuses.IMPLEMENTED ||
+        plan.state.status === PlanStatuses.REVIEWED ||
+        plan.state.status === PlanStatuses.VERIFIED ||
+        plan.state.status === PlanStatuses.USER_VERIFIED
     ) {
         const execution = plan.state.execution;
         if (execution?.mode !== "worktree") return {};
         return execution.implementationCommit ? { implementationCommit: execution.implementationCommit } : {};
     }
-    if (plan.state.status !== "in_progress")
+    if (plan.state.status !== PlanStatuses.IN_PROGRESS)
         throw new Error(`Cannot complete implementation while the Plan is ${plan.state.status}.`);
     const hash = approvalHash(plan.body);
     if (hash !== plan.state.approvedHash) throw new Error("Confirm the changed Plan before completing implementation.");

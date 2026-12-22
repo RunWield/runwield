@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import {
     reopenSavedPlanReview,
     resolveSavedPlanReview,
@@ -350,7 +351,11 @@ export class RuntimeWorkflows {
                 if (
                     selected.archived ||
                     planRevision(selected) !== planRevision(plan) ||
-                    !["approved", "ready_for_work", "ready_for_decomposition"].includes(selected.state.status)
+                    !new Set<string>([
+                        PlanStatuses.APPROVED,
+                        PlanStatuses.READY_FOR_WORK,
+                        PlanStatuses.READY_FOR_DECOMPOSITION,
+                    ]).has(selected.state.status)
                 ) {
                     throw new Error("Plan changed. Refresh before opening review.");
                 }
@@ -494,10 +499,12 @@ export class RuntimeWorkflows {
                 ) {
                     throw new Error("Plan identity changed. Refresh before continuing execution.");
                 }
-                const interrupted = ["in_progress", "failed"].includes(plan.state.status);
+                const interrupted = new Set<string>([PlanStatuses.IN_PROGRESS, PlanStatuses.FAILED]).has(
+                    plan.state.status,
+                );
                 const acceptedPreparation =
                     interrupted &&
-                    options.approvalEvidence?.status === "in_progress" &&
+                    options.approvalEvidence?.status === PlanStatuses.IN_PROGRESS &&
                     Boolean(options.approvalEvidence.reviewOperationId);
                 if (interrupted && reviewOperationId && !acceptedPreparation)
                     throw new Error("The accepted Plan changed before execution could start.");

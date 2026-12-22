@@ -12,7 +12,7 @@ export type {
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
-import type { PlanDelivery } from "@runwield/plan-lifecycle";
+import { type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta {
@@ -232,9 +232,9 @@ export function validationPhaseForStatus(
     status: string | undefined,
     passedPhase?: ValidationCheckpointPhase,
 ): ValidationCheckpointPhase | null {
-    if (status === "implemented") return passedPhase === "semantic" ? "semantic" : "mechanical";
+    if (status === PlanStatuses.IMPLEMENTED) return passedPhase === "semantic" ? "semantic" : "mechanical";
     if (status === "validated_ci") return "semantic";
-    if (status === "reviewed") return "delivery";
+    if (status === PlanStatuses.REVIEWED) return "delivery";
     return null;
 }
 
@@ -258,7 +258,7 @@ export function validationCheckpointCanResume(
     const currentPhase = validationPhaseForStatus(currentStatus, currentPassedPhase);
     const expectedPhase = validationPhaseForStatus(
         checkpoint.expectedStatus,
-        checkpoint.expectedStatus === "implemented" ? checkpoint.nextPhase : undefined,
+        checkpoint.expectedStatus === PlanStatuses.IMPLEMENTED ? checkpoint.nextPhase : undefined,
     );
     if (!currentPhase || expectedPhase !== checkpoint.nextPhase) return false;
     const rememberedIndex = VALIDATION_PHASE_ORDER.indexOf(checkpoint.nextPhase);

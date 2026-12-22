@@ -22,6 +22,20 @@ test("apps and tests use public entry points for storage and identity", () => {
         );
     }
 });
+test("browser code can import Plan statuses, but no other lifecycle subpath", () => {
+    const violations = inspectPlanStoreImports(
+        "apps/workspace/use.tsx",
+        [
+            'import { PlanStatuses } from "@runwield/plan-lifecycle/status";',
+            'import { PlanStatuses } from "../../packages/plan-lifecycle/status.ts";',
+            'import { approvalHash } from "@runwield/plan-lifecycle/approval-hash";',
+        ].join("\n"),
+    );
+    deepStrictEqual(
+        violations.map((v) => v.line),
+        [2, 3],
+    );
+});
 test("lifecycle and identity are independent and Plan Server can only be a caller", () => {
     for (const [owner, dependency] of [
         ["plan-store", "plan-server"],

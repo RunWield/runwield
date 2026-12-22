@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import type { Project } from "@runwield/projects";
 import { verifyPublication } from "./publication-receipt.ts";
@@ -9,7 +10,10 @@ export async function readSettledHostPublication(
     plan: Plan,
 ): Promise<VerifiedHostValidationResult | undefined> {
     const { publication } = plan.state;
-    if (plan.state.status !== "verified" || (publication.status !== "published" && publication.status !== "in_place"))
+    if (
+        plan.state.status !== PlanStatuses.VERIFIED ||
+        (publication.status !== "published" && publication.status !== "in_place")
+    )
         return;
     if (!(await verifyPublication(project, publication).catch(() => false))) return;
     const { workRecords } = openPlanStore(project);

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, PlanInUse, planRevision, type PlanStatus, type PlanWriter } from "@runwield/plan-store";
 import { projects, projectGit, captureWorktreeTree, type Project } from "@runwield/projects";
 import { captureWorkflowOutcome } from "./outcome-observations.ts";
@@ -138,7 +139,7 @@ export async function checkPlanResume(project: Project, planId: string) {
         const plan = await openPlanStore(project).plans.get(planId);
         const { state } = plan;
         const held = state.heldWorktree;
-        if (state.status !== "on_hold" || !state.heldFromStatus) failures.push("The Plan is not on hold.");
+        if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus) failures.push("The Plan is not on hold.");
         if (state.executionResetPending)
             failures.push("Confirm the unfinished worktree reset before resuming execution.");
         const current = await worktreeSnapshot(project, planId);
@@ -200,14 +201,14 @@ export async function executePlanAction(
                     case "close_without_verification":
                         return advance({
                             type: "set_status",
-                            status: "closed_without_verification",
+                            status: PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
                             at,
                             reason: request.closedWithoutVerificationReason!.trim(),
                         });
                     case "put_on_hold":
                         return advance({
                             type: "set_status",
-                            status: "on_hold",
+                            status: PlanStatuses.ON_HOLD,
                             at,
                             reason: request.holdReason?.trim(),
                             heldWorktree: await worktreeSnapshot(project, writer.id),
@@ -217,9 +218,9 @@ export async function executePlanAction(
                         if (!check.ok || (check.warnings.length && !request.acceptResumeWarnings))
                             throw new Error(check.message);
                         const { state } = await plans.get(writer.id);
-                        if (state.status !== "on_hold" || !state.heldFromStatus)
+                        if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus)
                             throw new Error("The Plan is not on hold.");
-                        return state.heldFromStatus === "in_progress"
+                        return state.heldFromStatus === PlanStatuses.IN_PROGRESS
                             ? plans.start(writer, evidence.revision)
                             : advance({ type: "set_status", status: state.heldFromStatus });
                     }
@@ -248,8 +249,8 @@ export async function executePlanAction(
             const executionId = plan.state.executionId;
             if (
                 request.action === "close_without_verification" &&
-                evidence.status !== "closed_without_verification" &&
-                plan.state.status === "closed_without_verification" &&
+                evidence.status !== PlanStatuses.CLOSED_WITHOUT_VERIFICATION &&
+                plan.state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION &&
                 executionId
             ) {
                 await captureWorkflowOutcome(project.root, {

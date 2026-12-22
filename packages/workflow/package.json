@@ -10,6 +10,7 @@
         "./attached-record-encoding": "./attached/record-encoding.ts",
         "./attached-record-store": "./attached/record-store.ts",
         "./plan-summary": "./plan-summary.ts",
+        "./plan-takeover": "./plan-takeover.ts",
         "./plan-target": "./plan-target.ts",
         "./completion-outbox": "./completion-outbox.ts",
         "./decisions": "./decisions.ts",
