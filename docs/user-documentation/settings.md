@@ -190,13 +190,13 @@ Type: object.
 
 Defines named groups of agent overrides. RunWield includes these presets without requiring a `modelPresets` setting:
 
-| Preset         | Model assignments                                                                                              | Required access                |
-| -------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `codex`        | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GPT-6 Astra for planning/review                     | Codex account                  |
-| `opencode`     | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GLM 5.3 for Slicer/planning; GPT-6 Astra for review | OpenCode Zen API key           |
-| `claude-mixed` | Sonnet for Router/execution; Opus for planning/review                                                          | Claude Code sign-in            |
-| `claude-opus`  | Opus for every Agent, including Router                                                                         | Claude Code sign-in            |
-| `codex-claude` | Codex Luna/Sol for Router/execution; Claude Opus for planning/review                                           | Codex and Claude Code accounts |
+| Preset         | Model assignments                                                                                                | Required access                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `codex`        | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GPT-6.3 Astra for planning/review                     | Codex account                  |
+| `opencode`     | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GLM 5.3 for Slicer/planning; GPT-6.3 Astra for review | OpenCode Zen API key           |
+| `claude-mixed` | Sonnet for Router/execution; Opus for planning/review                                                            | Claude Code sign-in            |
+| `claude-opus`  | Opus for every Agent, including Router                                                                           | Claude Code sign-in            |
+| `codex-claude` | Codex Luna/Sol for Router/execution; Claude Opus for planning/review                                             | Codex and Claude Code accounts |
 
 Planning means Ideator, Planner, and Architect; review means Reviewer. Execution includes Guide, Engineer, Frontend
 Engineer, and Init. Slicer uses Sol in the Codex presets and Sonnet in `claude-mixed`. Operator uses Sonnet in

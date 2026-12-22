@@ -203,8 +203,8 @@ Plan writer. _Avoid_: Plan owner Session, Session owner, planName link
 Only `planning` and `review` on an idle planning segment can make a Session a safe planning resume candidate. _Avoid_:
 Plan status, Session status, ownership reason
 
-**Session Name**: The persisted short human label for a Session, initially derived from Router Triage for fresh user
-requests. It is distinct from the terminal window or tab title. _Avoid_: Tab title, conversation name
+**Session Name**: The saved label for a Session. RunWield can derive it from Router Triage, a Plan title, or a Named
+Invocation. The terminal window or tab title displays this name in its own format. _Avoid_: Tab title, conversation name
 
 **Remote SSH connection**: Connected-only Core execution started with `wld remote` in an existing directory on a remote
 Linux host. It prepares a matching runtime and personal mount, runs the normal TUI, Agents, project tools, and delivery

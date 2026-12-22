@@ -167,6 +167,17 @@ keep their labels and Work Record notices; other Markdown uses **Document**.
 **Requirement: Identify the Session in the terminal title.** Named Sessions use `W. <session title>` with no hyphen.
 Unnamed Sessions use `W.`. Session names are sanitized before display.
 
+**Requirement: Name Sessions when work starts.** When a user chooses to continue work on a saved Plan through
+`/load-plan`, use the Plan's first level-one heading as the Session Name. If there is no level-one heading, use the
+saved Plan name. When a Prompt Template or Skill starts work in an unnamed Session, use the resolved template or Skill name.
+
+**Acceptance scenarios:**
+
+- Given a saved Plan, choosing Resume planning, Execute Plan, or Continue validation and publication sets the Session
+  Name to the Plan title. Browsing or canceling the Plan menu leaves the name unchanged.
+- Given an unnamed Session, invoking a Prompt Template or Skill sets its Session Name. A Skill alias uses the Skill's
+  declared name. An existing Session Name stays unchanged.
+
 **Requirement: Copy selected TUI text on macOS.** Selecting text in the fullscreen TUI copies it through the native
 clipboard command, shared with `/copy`. RunWield reports copy failure when the command fails. Copying does not depend
 on the terminal accepting OSC 52 clipboard writes.
@@ -783,6 +794,9 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 - If a failed check leaves Validation Repair Engineer waiting for a decision, I can ask an ordinary question and
   reopen the same Session to answer it. The Engineer sees the earlier exchange. One accepted report resumes validation
   for that repair. A message or a report from a different repair does not advance validation.
+- If the landing branch advances during publication repair, RunWield keeps the accepted resolution and merges the new
+  commits into it. A clean merge continues to publication without repeating validation or review. If new conflicts
+  occur, RunWield resumes repair in the same staging checkout with the earlier resolution preserved.
 - If the network drops after delivery may have finished, reconnect reports what RunWield can confirm before I retry.
   A report from earlier work cannot finish a newer execution.
 - If all automatic retries fail, the Session shows the cause, the work it preserved, and the next available action.
