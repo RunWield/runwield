@@ -1262,6 +1262,10 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     padding: 1rem 0;
 }
 
+.rw-plan-review .rw-plan-document-canvas article[data-print-region="article"] {
+    padding-inline: 2rem;
+}
+
 .rw-plan-diff-canvas {
     align-items: flex-start;
     padding-inline: 1rem;
