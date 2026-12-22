@@ -86,6 +86,7 @@ export interface PlanReviewDecision {
 
 export class PlanReviewConflict extends Error {}
 
+export type { PlanCleanup, PlanCleanupReceipt } from "./management.ts";
 export type { WriteWorkRecord, PendingProposal } from "./work-records.ts";
 export type { WorkRecordProposal } from "./adapter.ts";
 

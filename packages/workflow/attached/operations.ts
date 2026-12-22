@@ -1,4 +1,4 @@
-import type { WorkRecord, WritePlan, PlanSettings } from "@runwield/plan-store";
+import type { WorkRecord, WritePlan, PlanSettings, PlanCleanupReceipt } from "@runwield/plan-store";
 import type {
     ValidationCheckpointPhase,
     ValidationCheckpointState,
@@ -188,10 +188,13 @@ export interface TriageReportPayload {
     outcome: TriageOutcomeInput;
 }
 
-export interface WritePlanPayload extends Pick<WritePlan, "name" | "body" | "expectedHash" | "settings"> {
+export interface WritePlanSubmission extends Pick<WritePlan, "name" | "body" | "expectedHash" | "settings"> {
     actionId: string;
     mode?: "review";
 }
+
+export type WritePlanPayload =
+    WritePlanSubmission | (NonNullable<ReturnType<typeof prepareCleanup>> & { actionId: string });
 
 export interface StartExecutionPayload {
     actionId?: string;
@@ -462,6 +465,7 @@ export type AttachedOperationResult =
           ok: true;
           /** Transient browser delivery only; never retained in an operation receipt. */
           reviewReply?: AttachedChatReply;
+          cleanup?: PlanCleanupReceipt;
           compatibility?: CompatibilityAssessment;
           operation: AttachedOperationName | "plan_written"; // Stored acceptance receipts.
           workflow: AttachedWorkflowView;
@@ -693,7 +697,8 @@ export function parseTriageReportInput(projectRoot: string, input: AttachedJsonV
     );
 }
 
-const { executionAgents, collaborationModes } = toolRegistry.get("write_plan");
+const { executionAgents, collaborationModes, cleanupModes, cleanupIdPattern, userVerificationNote, prepareCleanup } =
+    toolRegistry.get("write_plan");
 const writePlanSettingValues: Record<string, readonly string[]> = {
     workKind: workKinds,
     complexity: complexities,
@@ -720,7 +725,9 @@ const attachedPlanSettingsProperties: AttachedJsonObject = {
 const planHashPattern = "^[a-f0-9]{64}$";
 const planHash = new RegExp(planHashPattern);
 const attachedPlanWriteProperties: AttachedJsonObject = {
-    mode: { type: "string", enum: ["review"] },
+    mode: { type: "string", enum: ["review", ...cleanupModes] },
+    id: { type: "string", pattern: cleanupIdPattern, description: "Stable Plan ID. Use only for cleanup modes." },
+    userVerificationNote: { type: "string", ...userVerificationNote },
     name: { type: "string", minLength: 1, maxLength: MAX_SHORT_TEXT_LENGTH },
     body: { type: "string", minLength: 1 },
     expectedHash: { type: "string", pattern: planHashPattern },
@@ -761,13 +768,22 @@ export function parseWritePlanInput(projectRoot: string, input: AttachedJsonValu
     const keys = ["actionId", ...Object.keys(attachedPlanWriteProperties)];
     return parse(input, (): WritePlanEnvelope =>
         readWorkflowEnvelope(projectRoot, input, keys, (payload) => {
-            const { mode, expectedHash } = payload;
+            const { actionId: _actionId, ...fields } = payload;
+            const actionId = readIdentifier(payload, "actionId", "payload.actionId");
+            try {
+                const cleanup = prepareCleanup(fields);
+                if (cleanup) return { actionId, ...cleanup };
+            } catch (error) {
+                reject("invalid_input", "payload", error instanceof Error ? error.message : String(error));
+            }
+            if (fields.id !== undefined) rejectUnknownField("payload.id");
+            const { mode, expectedHash } = fields;
             if (mode !== undefined && mode !== "review")
-                reject("invalid_input", "payload.mode", 'Use mode: "review" or omit mode.');
+                reject("invalid_input", "payload.mode", 'Use a cleanup mode, "review", or omit mode.');
             if (expectedHash !== undefined && (typeof expectedHash !== "string" || !planHash.test(expectedHash)))
                 reject("invalid_input", "payload.expectedHash", "Copy the exact Plan revision from read_plan.");
             return {
-                actionId: readIdentifier(payload, "actionId", "payload.actionId"),
+                actionId,
                 mode,
                 name: readOptionalText(payload, "name", "payload.name", MAX_SHORT_TEXT_LENGTH),
                 body: readOptionalText(payload, "body", "payload.body", MAX_ATTACHED_INPUT_BYTES),
@@ -1114,6 +1130,7 @@ export const ATTACHED_OPERATIONS: AttachedOperationDescriptor[] = [
         description:
             "Save a draft for the pending Planner action. The workflow selects the Plan. Create with name and full Markdown body, including verification. " +
             "For replacement bodies, pass read_plan's planRevision as expectedHash. Use mode: review to open review after any changes, or to review the linked Plan unchanged. " +
+            "For cleanup only, pass the stable Plan id and mode: delete for an obsolete draft with no children, dependents or unpublished work; archive for a non-draft; or verify_and_archive after the user explicitly confirms verification and gives their userVerificationNote. Do not send edit fields with cleanup. " +
             "Repeating an accepted operationId returns the saved result.",
         inputSchema: workflowOperationSchema(["actionId"], {
             actionId: IDENTIFIER_SCHEMA,

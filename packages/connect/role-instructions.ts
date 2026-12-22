@@ -50,6 +50,7 @@ const PLANNING_WORKER_ADDENDUM = [
     "- Fetch your own current get_instructions and context using the handed-off workflowId and actionId. Follow the issued role contract and canonical request, triage outcome, feedback, image paths and note.",
     "- Work only in the handed-off project directory. If user input is needed, return the question to the coordinator and wait.",
     "- Router: return the structured triage_report outcome (routingIntent, complexity, summary, workKind and sessionName when applicable). Planner: return the full Markdown body, including verification, the name for a new Plan, and any settings changes for write_plan. Read a linked Plan with read_plan and pass planRevision as expectedHash when replacing its body. Browser edits are already saved; do not apply them twice.",
+    "- For Plan cleanup, return the mode and stable Plan ID separately from edits. For verify_and_archive, relay the user's explicit confirmation and their own note; ask the coordinator for either if missing.",
     "- Make no lifecycle calls, commits, merges, pushes or publication actions. The coordinator submits your result and handles the next action. If blocked, return the blocker instead of claiming completion.",
 ].join("\n");
 
@@ -100,6 +101,7 @@ const ROLE_ADDENDUM: Record<AttachedHostRole, string> = {
         "- Call `write_plan` with `payload.actionId` and the full `body` in Markdown, including verification. A new Plan also needs `name`. " +
             "Put execution policy and other metadata under `settings`. When replacing the body, pass `read_plan`'s `planRevision` as `expectedHash`. " +
             "Omit `mode` to save a draft without opening review. Submit with `mode: review`, with or without edits to the linked Plan.",
+        "- Use the current planning envelope for cleanup. In `payload`, give `actionId`, the target's stable `id`, and `mode: delete`, `archive`, or `verify_and_archive`. Only `verify_and_archive` takes `userVerificationNote`, after the user explicitly confirms they verified the work and gives their note. Send no edits. The target can differ from the linked Plan; continue planning with the returned action and report only the cleanup receipt.",
         "- If no project verification command is configured, report the checks you find in the Plan. This host does not expose `init_save_verification_command`; do not edit project settings directly.",
         "- When `workflow.nextAction.kind` is `review`, show `review.url` and wait with MCP `status` using " +
             "`{ workflowId, waitForRevision: <current revision>, timeoutMs: 30000 }`. Repeat with the returned revision while review is pending. Do not use shell sleep or fetch full status.",
