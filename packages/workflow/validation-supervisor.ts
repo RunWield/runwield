@@ -64,10 +64,15 @@ import {
     completePlanPublicationRepair,
     finishPlanPublication,
     inspectPlanPublicationRepair,
+    preparePlanPublicationRepair,
     PublicationCommitChanged,
     publishValidatedPlan,
 } from "./publication.ts";
-import { PublicationConflict, PublicationRepairIncomplete } from "./isolated-publication.ts";
+import {
+    PublicationConflict,
+    PublicationReintegrationRequired,
+    PublicationRepairIncomplete,
+} from "./isolated-publication.ts";
 import { executionGit } from "./execution-git.ts";
 
 type Runtime =
@@ -1320,7 +1325,8 @@ async function runSteps(
                     expectedTree: saved.tree,
                     signal,
                 };
-                const stage = await inspectPlanPublicationRepair(inputs);
+                const stage = await preparePlanPublicationRepair(inputs, () => attempt.assertCurrent());
+                const reintegrationCommitted = Boolean(repair.evidence.previousRepairCommit && !stage.merging);
                 if (session && repair.sessionId !== session.segmentSessionId) {
                     const generation = repair.sessionId ? randomUUID() : repair.generation;
                     repair = { ...repair, sessionId: session.segmentSessionId, generation };
@@ -1358,7 +1364,7 @@ async function runSteps(
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let completed;
                 let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
-                if (!reportedCompletion && session) {
+                if (!reportedCompletion && !reintegrationCommitted && session) {
                     const request = { userRequest: prompt, cwd: stage.cwd, repairGeneration: repair.generation };
                     if (session.runSavedRepairTurn) {
                         completed = await session.runSavedRepairTurn(request);
@@ -1383,7 +1389,7 @@ async function runSteps(
                     if (!completed.completed)
                         return pause(completed.blockerText || "The publication repair is still open.");
                     repairReport = completed.report;
-                } else if (!reportedCompletion) {
+                } else if (!reportedCompletion && !reintegrationCommitted) {
                     const request = await awaitHost({
                         kind: "repair",
                         identity: { ...identity(), repairGeneration: repair.generation },
@@ -1500,11 +1506,12 @@ async function runSteps(
                         // The candidate check restarts validation for the new commit.
                         break;
                     }
-                    if (!(error instanceof PublicationConflict)) throw error;
-                    await attempt.advance({
-                        type: "publication",
-                        outcome: { status: "failed", reason: error.message },
-                    });
+                    if (error instanceof PublicationConflict) {
+                        await attempt.advance({
+                            type: "publication",
+                            outcome: { status: "failed", reason: error.message },
+                        });
+                    } else if (!(error instanceof PublicationReintegrationRequired)) throw error;
                     await attempt.save({
                         step: "publication_repair",
                         pending: undefined,
