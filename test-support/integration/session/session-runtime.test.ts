@@ -1479,6 +1479,18 @@ for (const origin of ["planning", "execution"]) {
                 equal((await runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Continue." })).ok, true);
                 assertStringIncludes(directory, path);
                 assertStringIncludes(directory, "Only in the child worktree");
+
+                // A finished Plan's worktree must not get in the way of a new topic.
+                await runtime.leaveDraft(resumed.sessionId);
+                const closing = await plans.lock(child.id, "User");
+                await plans.advance(closing, { type: "user_verify", at: new Date().toISOString(), note: "Checked" });
+                await plans.unlock(closing);
+                await git(path, ["switch", "--discard-changes", "unrelated"]);
+                setModelResponseFactories([() => fauxAssistantMessage(fauxText("A new topic."))]);
+                equal(
+                    (await runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Something else." })).ok,
+                    true,
+                );
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
             }

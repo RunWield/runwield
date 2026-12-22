@@ -62,9 +62,11 @@ function executionStarted({ state }: Plan) {
     return Boolean(state.execution) && state.status !== PlanStatuses.DRAFT;
 }
 
-/** The worktree a Plan already owns, whether planning or execution created it. */
-async function ownedWorktree(project: Project, planId: string) {
-    const owned = await projectGit.worktree(project, planId);
+/** The worktree a draft already owns, whether planning or execution created it. */
+async function ownedWorktree(project: Project, plan: Plan) {
+    const owned = await projectGit.worktree(project, plan.id);
+    if (!owned && plan.state.execution?.mode === "worktree")
+        throw new Error(`The saved worktree for ${plan.name} is unavailable. Restore it to continue planning.`);
     if (owned && owned.branch !== owned.ownedBranch)
         throw new Error(
             `The Plan checkout at ${owned.path} is on ${owned.branch}. Restore ${owned.ownedBranch} to continue.`,
@@ -76,7 +78,7 @@ async function resumeSessionCheckout(
     hostedSession: HostedSession,
     project: Project,
     checkout: Pick<PlanningCheckout, "id" | "planId" | "pendingPlanId">,
-    open: () => Promise<{ path: string }>,
+    open: (plan?: Plan) => Promise<{ path: string } | undefined>,
 ) {
     const planId = checkout.planId ?? checkout.pendingPlanId;
     const plan = planId ? await reservedPlan(project, planId) : undefined;
@@ -92,7 +94,8 @@ async function resumeSessionCheckout(
             () => Promise.resolve(false),
             async (writer, retain) => {
                 if (executionStarted(await plans.checkWriter(writer))) return;
-                const tree = await open();
+                const tree = await open(plan);
+                if (!tree) return;
                 if (checkout.pendingPlanId && !(await openRegistry(project).bindCheckout(checkout.id, plan.id)))
                     throw new Error("The Plan’s worktree registration conflicts with its planning checkout.");
                 if (writer.token !== existing?.token)
@@ -142,10 +145,8 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
                 throw new Error("The Plan’s worktree registration conflicts with its planning checkout.");
             return { path: tree.path, checkoutId: saved.id };
         }
-        const owned = await ownedWorktree(project, plan.id);
+        const owned = await ownedWorktree(project, plan);
         if (owned) return { path: owned.path, checkoutId: owned.id };
-        if (plan.state.execution?.mode === "worktree")
-            throw new Error(`The saved worktree for ${plan.name} is unavailable. Restore it to continue planning.`);
         // Children and older drafts get their own checkout at the target their work lands on.
         const target =
             (await resolvePlanTarget(project, plan)) ?? (await startingSource(project, hostedSession.cwd)).branch;
@@ -164,10 +165,9 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
     // Execution can create a Plan's worktree without a planning checkout record.
     if (marker?.planId && !registry.some(({ id }) => id === recorded)) {
         const { checkoutId: id, planId: owner } = marker;
-        const owned = await ownedWorktree(project, owner);
-        const tree =
-            owned &&
-            (await resumeSessionCheckout(hostedSession, project, { id, planId: owner }, () => Promise.resolve(owned)));
+        const tree = await resumeSessionCheckout(hostedSession, project, { id, planId: owner }, (draft) =>
+            draft ? ownedWorktree(project, draft) : Promise.resolve(undefined),
+        );
         if (tree) return { path: tree.path, checkoutId: id };
     }
     const candidates = [
