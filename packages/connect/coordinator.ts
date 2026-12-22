@@ -1,4 +1,9 @@
-import { assertPlanningWrite, incompleteDependenciesMessage } from "@runwield/plan-lifecycle";
+import {
+    assertPlanningWrite,
+    incompleteDependenciesMessage,
+    PlanStatuses,
+    type PlanStatus,
+} from "@runwield/plan-lifecycle";
 import {
     approvalHash,
     hasPlanEdits,
@@ -462,15 +467,28 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
             };
     }
 
-    if (record.state === "validating" && ["implemented", "reviewed", "verified", "failed"].includes(status)) {
+    if (
+        record.state === "validating" &&
+        (
+            [PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED, PlanStatuses.VERIFIED, PlanStatuses.FAILED] as (
+                PlanStatus | "archived"
+            )[]
+        ).includes(status)
+    ) {
         return record;
     }
-    if (record.state === "reviewed" && status === "reviewed") return record;
-    if (status === "in_progress" && (record.execution || record.executionWriter)) return record;
-    if (status === "implemented" && record.execution && !plan.validationCheckpoint) {
+    if (record.state === "reviewed" && status === PlanStatuses.REVIEWED) return record;
+    if (status === PlanStatuses.IN_PROGRESS && (record.execution || record.executionWriter)) return record;
+    if (status === PlanStatuses.IMPLEMENTED && record.execution && !plan.validationCheckpoint) {
         return record.state === "implemented" ? record : { ...record, state: "implemented", pendingAction: null };
     }
-    if (["approved", "ready_for_work", "ready_for_decomposition"].includes(status)) {
+    if (
+        (
+            [PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK, PlanStatuses.READY_FOR_DECOMPOSITION] as (
+                PlanStatus | "archived"
+            )[]
+        ).includes(status)
+    ) {
         if (
             record.state === "awaiting_review" &&
             record.review?.status === "pending" &&
@@ -493,7 +511,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
         if (record.state === "awaiting_consent" || record.state === "implementing") return record;
         return record.state === "plan_ready" ? record : { ...record, state: "plan_ready", pendingAction: null };
     }
-    if (status === "draft") {
+    if (status === PlanStatuses.DRAFT) {
         if (record.state === "awaiting_review") return record;
         if (record.sequence) {
             return {
@@ -563,11 +581,24 @@ async function nextAttachedSequenceChild(record: AttachedWorkflowRecord): Promis
     if (!parent || parent.archived || parent.type !== "sequence") return;
     const { plans } = attachedPlanStore(root);
     const next = nextSequenceChild(await sequenceChildren(plans, parent));
-    if (!next || !["draft", "approved", "ready_for_work"].includes(next.state.status)) return;
+    if (
+        !next ||
+        !new Set<PlanStatus>([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
+            next.state.status,
+        )
+    )
+        return;
     const dependencies = await Promise.all(
         next.dependencies.map((id) => readAttachedPlan(root, { planId: id, planName: id })),
     );
-    if (dependencies.some((plan) => !plan || !["verified", "user_verified"].includes(plan.state.status))) return;
+    if (
+        dependencies.some(
+            (plan) =>
+                !plan ||
+                !new Set<PlanStatus>([PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED]).has(plan.state.status),
+        )
+    )
+        return;
     return planReference(next);
 }
 
@@ -1227,7 +1258,7 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                 preparationSource = current.plan
                     ? await (await openAttachedPlanWorkflow(current)).reconcilePreparation()
                     : undefined;
-                if (preparationSource?.status !== "ready_for_work") {
+                if (preparationSource?.status !== PlanStatuses.READY_FOR_WORK) {
                     current = await reconcilePlanPosition(current);
                 }
             } catch (error) {
@@ -1759,14 +1790,17 @@ async function applySavedReview(
                     for (const document of documents) {
                         const locked = writers.get(document.planId)!;
                         let plan = await plans.checkWriter(locked);
-                        if (outcome.kind === "approved" && plan.state.status === "approved")
-                            plan = await plans.advance(locked, { type: "set_status", status: "ready_for_work" });
+                        if (outcome.kind === "approved" && plan.state.status === PlanStatuses.APPROVED)
+                            plan = await plans.advance(locked, {
+                                type: "set_status",
+                                status: PlanStatuses.READY_FOR_WORK,
+                            });
                         if (
                             outcome.kind === "feedback" &&
                             plan.state.approvedHash &&
                             document.beforeHash !== document.approvedHash &&
                             document.beforeHash === document.afterHash &&
-                            plan.state.status !== "on_hold"
+                            plan.state.status !== PlanStatuses.ON_HOLD
                         ) {
                             plan = await plans.decideDeviation(plan.id, document.afterHash, null, locked);
                         }
@@ -1774,7 +1808,10 @@ async function applySavedReview(
                     }
                     const selected = submission.runPlanId && settled.get(submission.runPlanId);
                     const ready =
-                        selected && ["approved", "ready_for_work"].includes(selected.state.status)
+                        selected &&
+                        new Set<PlanStatus>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
+                            selected.state.status,
+                        )
                             ? selected
                             : undefined;
                     if (ready) {
@@ -1809,7 +1846,7 @@ async function applySavedReview(
                             : next;
                     }
                     const next = settleAttachedReview(current, outcome, ready);
-                    return outcome.kind === "feedback" && settled.get(primary.id)?.state.status === "on_hold"
+                    return outcome.kind === "feedback" && settled.get(primary.id)?.state.status === PlanStatuses.ON_HOLD
                         ? {
                               ...next,
                               state: "closed" as const,
@@ -1930,7 +1967,10 @@ export async function applyAttachedReviewDecision(
             if (
                 current.sequence &&
                 outcome.approvalAction === "run" &&
-                (!nextChild || !["draft", "approved", "ready_for_work"].includes(nextChild.state.status))
+                (!nextChild ||
+                    !new Set<PlanStatus>([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
+                        nextChild.state.status,
+                    ))
             ) {
                 throw new Error("The Sequence has no eligible child to run.");
             }

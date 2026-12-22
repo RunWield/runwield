@@ -3,6 +3,7 @@
  * The option shapes Session runtime workflow operations accept.
  */
 
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { toolRegistry } from "@runwield/tools";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
@@ -152,16 +153,16 @@ export function isValidationTriageMeta(
 ): value is import("@runwield/workflow/state").TriageMeta {
     const classifications = new Set(["QUICK_FIX", "PLANNED_CHANGE", "PROJECT"]);
     const complexities = new Set(["LOW", "MEDIUM", "HIGH"]);
-    const statuses = new Set([
-        "approved",
-        "draft",
-        "ready_for_decomposition",
-        "ready_for_work",
-        "in_progress",
-        "failed",
-        "implemented",
+    const statuses = new Set<string>([
+        PlanStatuses.APPROVED,
+        PlanStatuses.DRAFT,
+        PlanStatuses.READY_FOR_DECOMPOSITION,
+        PlanStatuses.READY_FOR_WORK,
+        PlanStatuses.IN_PROGRESS,
+        PlanStatuses.FAILED,
+        PlanStatuses.IMPLEMENTED,
         "validated_ci",
-        "reviewed",
+        PlanStatuses.REVIEWED,
         "validated",
         "blocked",
         "canceled",

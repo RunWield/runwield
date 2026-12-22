@@ -1,4 +1,5 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { CodeFilePopout } from "@plannotator/ui/components/CodeFilePopout.tsx";
 import { PlanBodyEditor } from "../islands/PlanBodyEditor.tsx";
 import { submitWorkflowAction } from "../browser/workflow-action.ts";
@@ -44,7 +45,8 @@ function buildPresentation(payload, progress) {
         intent: payload.classification,
         classification: payload.classification,
         projectPlanType: payload.type || payload.attrs?.type,
-        status: progress?.overall?.state === "completed" ? "verified" : progress?.plan?.status || payload.status,
+        status:
+            progress?.overall?.state === "completed" ? PlanStatuses.VERIFIED : progress?.plan?.status || payload.status,
         validationPhase: progress?.plan?.validationPhase || payload.attrs?.validationPhase,
         progressFacts: progressFacts(progress || payload.workflow),
         degradedMessage:

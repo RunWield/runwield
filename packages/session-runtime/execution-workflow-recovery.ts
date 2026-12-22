@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { projects, projectGit } from "@runwield/projects";
 import type { HostedSession } from "./hosted-session.ts";
@@ -33,7 +34,9 @@ export async function normalizeExecutionWorkflowSnapshot({ workflow }: Execution
     if (
         !workflow.executionId ||
         workflow.executionId !== plan.state.executionId ||
-        !["in_progress", "implemented", "reviewed"].includes(plan.state.status)
+        !new Set<string>([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED]).has(
+            plan.state.status,
+        )
     )
         return null;
     const tree = await projectGit.worktree(project, id).catch(() => undefined);

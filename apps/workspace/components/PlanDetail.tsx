@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import type { WorkflowPresentationInput } from "@runwield/workflow-presentation";
 import type { PlanBodyEditorPlan } from "../islands/PlanBodyEditor.tsx";
 import type { LifecycleActions, PlanLifecycleActionPlan } from "../islands/PlanLifecycleActions.tsx";
@@ -154,10 +155,15 @@ interface TicketReferenceGroupProps {
     tickets: TicketLink[];
 }
 
-const CLOSED_STATUSES = new Set(["validated", "verified", "user_verified", "closed_without_verification"]);
+const CLOSED_STATUSES = new Set<string>([
+    "validated",
+    PlanStatuses.VERIFIED,
+    PlanStatuses.USER_VERIFIED,
+    PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
+]);
 
 export function tabForPlanStatus(status: string) {
-    if (status === "on_hold") return "on-hold";
+    if (status === PlanStatuses.ON_HOLD) return "on-hold";
     if (CLOSED_STATUSES.has(status)) return "closed";
     return "active";
 }
@@ -514,7 +520,7 @@ function EpicSummary({ epic }: EpicSummaryProps) {
                         Epic marked done enough{epic.epicDoneEnoughAt ? ` at ${epic.epicDoneEnoughAt}` : ""}
                     </span>
                 ) : null}
-                {epic.status === "on_hold" ? (
+                {epic.status === PlanStatuses.ON_HOLD ? (
                     <span className="badge muted">
                         Epic on hold{epic.heldFromStatus ? ` from ${epic.heldFromStatus}` : ""}
                         {epic.heldAt ? ` at ${epic.heldAt}` : ""}
@@ -530,7 +536,7 @@ function EpicSummary({ epic }: EpicSummaryProps) {
             {epic.doneEnough && epic.epicDoneEnoughSummary ? (
                 <p className="notice success">Done enough: {epic.epicDoneEnoughSummary}</p>
             ) : null}
-            {epic.status === "on_hold" ? (
+            {epic.status === PlanStatuses.ON_HOLD ? (
                 <p className="notice muted">
                     Held Epic only blocks child work in UI context; child statuses are shown unchanged.{" "}
                     {holdMetadata(epic)}
@@ -739,7 +745,9 @@ export function PlanDetail({
             <div className="rw-plan-detail-context">
                 <p>{plan.summary || "No summary provided."}</p>
                 {isEpic ? <EpicSummary epic={plan} /> : null}
-                {!isEpic && plan.status === "on_hold" ? <p className="notice muted">{holdMetadata(plan)}</p> : null}
+                {!isEpic && plan.status === PlanStatuses.ON_HOLD ? (
+                    <p className="notice muted">{holdMetadata(plan)}</p>
+                ) : null}
                 {plan.hierarchyRole === "orphan-child" || plan.blockedByDependencies ? (
                     <div className="detail-actions" aria-label="Plan warnings">
                         {plan.hierarchyRole === "orphan-child" ? (

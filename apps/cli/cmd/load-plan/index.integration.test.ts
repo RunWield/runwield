@@ -3,7 +3,14 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { approvalHash, openPlanStore, type Plan, type PlanStatus, type PlanSummary } from "@runwield/plan-store";
+import {
+    approvalHash,
+    openPlanStore,
+    planRevision,
+    type Plan,
+    type PlanStatus,
+    type PlanSummary,
+} from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
@@ -268,8 +275,15 @@ test("an in-progress Plan closes without verification and keeps unpublished work
 
         const flow = scenario(["close"], "Work is no longer needed");
         await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
-        expect(flow.menus[0]?.[1]).toBe("Review Plan");
-        expect(flow.menus[0]).not.toContain("Archive Plan");
+        expect(flow.menus[0]).toEqual([
+            "Resume execution",
+            "Review Plan",
+            "Inspect execution worktree",
+            "Reset execution worktree to baseline",
+            "Put Plan on hold",
+            "Mark as User Verified",
+            "Close without verification",
+        ]);
         expect(flow.prompts.at(-1)).toContain("keep the execution worktree and any unpublished changes");
         expect(await plans.get(plan.id)).toMatchObject({
             archived: false,
@@ -311,8 +325,12 @@ test("hold and resume use the saved lifecycle and recheck the Plan writer", asyn
         const { plans } = openPlanStore(project);
         const plan = await plans.write({ name: "change", body: "Draft" });
         const writer = await plans.lock(plan.id, "another client");
-        const held = scenario(["hold", "takeover"], "Waiting on a decision");
+        const declined = scenario(["hold", "cancel"], "Waiting on a decision");
+        await runSavedPlanMenu(project, plan.id, declined.ui, declined.workflows);
+        expect(await plans.checkWriter(writer)).toEqual(plan);
+        const held = scenario(["hold", "confirm"], "Waiting on a decision");
         await runSavedPlanMenu(project, plan.id, held.ui, held.workflows);
+        expect(held.menus.at(-1)).toEqual(["Cancel", "Take over Plan"]);
         expect((await plans.get(plan.id)).state).toMatchObject({
             status: "on_hold",
             holdReason: "Waiting on a decision",
@@ -321,6 +339,127 @@ test("hold and resume use the saved lifecycle and recheck the Plan writer", asyn
         const resumed = scenario(["resume", "resume"]);
         await runSavedPlanMenu(project, plan.id, resumed.ui, resumed.workflows);
         expect((await plans.get(plan.id)).state.status).toBe("draft");
+    });
+});
+
+for (const status of ["ready_for_work", "on_hold"] as const) {
+    test(`Return to planning asks first, then reopens a Plan that is ${status}`, async () => {
+        await withProject(async (project) => {
+            const { plans } = openPlanStore(project);
+            const plan = await plans.write({ name: "change", body: "Approved Plan" });
+            await plans.approve(plan.id, approvalHash(plan.body));
+            const writer = await plans.lock(plan.id, "test");
+            await plans.advance(writer, { type: "manual_move", status: "ready_for_work" });
+            if (status === "on_hold") await plans.advance(writer, { type: "set_status", status });
+            await plans.unlock(writer);
+
+            const declined = scenario(["return_to_planning", "cancel"]);
+            await runSavedPlanMenu(project, plan.id, declined.ui, declined.workflows);
+            expect(declined.menus[0]).toEqual(
+                status === "on_hold"
+                    ? ["Resume Plan", "Review Plan", "Return to planning", "Close without verification"]
+                    : [
+                          "Execute Plan",
+                          "Review Plan",
+                          "Return to planning",
+                          "Put Plan on hold",
+                          "Mark as User Verified",
+                          "Close without verification",
+                      ],
+            );
+            expect((await plans.get(plan.id)).state).toMatchObject({ status, approvedHash: approvalHash(plan.body) });
+            expect(declined.reviewed).toEqual([]);
+            expect(declined.menus[1]?.[1]).toBe("Return to planning");
+            expect(declined.prompts[1]).toContain("opens it with Planner");
+
+            const confirmed = scenario(["return_to_planning", "confirm"]);
+            await runSavedPlanMenu(project, plan.id, confirmed.ui, confirmed.workflows);
+            expect((await plans.get(plan.id)).state).toMatchObject({ status: "draft", approvedHash: null });
+            expect(confirmed.reviewed).toEqual([plan.id]);
+            expect(confirmed.intents).toEqual(["resume"]);
+        });
+    });
+}
+
+for (const [type, status, agent] of [
+    ["epic", "ready_for_decomposition", "Architect"],
+    ["epic", "ready_for_work", "Architect"],
+    ["sequence", "on_hold", "Architect"],
+] as const) {
+    test(`Return to planning opens a ${type} that is ${status} with ${agent}`, async () => {
+        await withProject(async (project) => {
+            const { plans } = openPlanStore(project);
+            const plan = await plans.write({ name: "parent", type, body: "Parent" });
+            await plans.approve(plan.id, approvalHash(plan.body));
+            const writer = await plans.lock(plan.id, "test");
+            await plans.advance(
+                writer,
+                status === "on_hold" ? { type: "set_status", status } : { type: "manual_move", status },
+            );
+            await plans.unlock(writer);
+            const flow = scenario(["return_to_planning", "confirm"]);
+            await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+            expect(flow.prompts[1]).toContain(`opens it with ${agent}`);
+            expect((await plans.get(plan.id)).state.status).toBe("draft");
+            expect(flow.intents).toEqual(["resume"]);
+        });
+    });
+}
+
+test("an unfinished worktree reset comes before every other option", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "change", body: "Approved Plan" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const writer = await plans.lock(plan.id, "test");
+        const started = await plans.start(writer, undefined, {
+            mode: "worktree",
+            baseBranch: "main",
+            baseCommit: "base",
+            baselineTree: "tree",
+        });
+        await expect(
+            plans.resetExecution(writer, planRevision(started), () =>
+                Promise.resolve(() => Promise.reject(new Error("Interrupted"))),
+            ),
+        ).rejects.toThrow("The worktree reset is unfinished");
+        await plans.unlock(writer);
+        const flow = scenario([]);
+        await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+        expect(flow.menus[0]).toEqual([
+            "Reset execution worktree to baseline",
+            "Review Plan",
+            "Inspect execution worktree",
+            "Close without verification",
+        ]);
+    });
+});
+
+test("an Epic opens a child first until every child is closed, then offers integration first", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "Epic" });
+        const first = await plans.write({ name: "first", parentId: epic.id, body: "Child" });
+        const second = await plans.write({ name: "second", parentId: epic.id, body: "Child" });
+        await plans.approve(epic.id, approvalHash(epic.body));
+        const writer = await plans.lock(epic.id, "test");
+        await plans.start(writer);
+        await plans.unlock(writer);
+        const at = new Date().toISOString();
+        const firstWriter = await plans.lock(first.id, "test");
+        await plans.advance(firstWriter, { type: "user_verify", at, note: "Checked" });
+        await plans.unlock(firstWriter);
+        const working = scenario([]);
+        await runSavedPlanMenu(project, epic.id, working.ui, working.workflows);
+        expect(working.menus[0]?.slice(0, 2)).toEqual(["Open a child Plan", "Run Epic integration review"]);
+
+        const secondWriter = await plans.lock(second.id, "test");
+        const status = "closed_without_verification";
+        await plans.advance(secondWriter, { type: "set_status", status, at, reason: "Not needed" });
+        await plans.unlock(secondWriter);
+        const settled = scenario([]);
+        await runSavedPlanMenu(project, epic.id, settled.ui, settled.workflows);
+        expect(settled.menus[0]?.slice(0, 2)).toEqual(["Run Epic integration review", "Open a child Plan"]);
     });
 });
 

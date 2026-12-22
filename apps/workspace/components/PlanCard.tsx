@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { PLAN_UI_TOKEN_QUERY } from "@runwield/browser-review/server/request";
 import type { PlanReadAvailability } from "../server/plan-adapter.ts";
 import { PLAN_SEARCH_QUERY_PARAM } from "../constants.ts";
@@ -150,7 +151,7 @@ export function PlanCard({ plan, url, compact = false, roleLabel = "Plan", dragg
             {plan.readAvailability?.kind === "pending" ? (
                 <p className="notice muted">{plan.readAvailability.message}</p>
             ) : null}
-            {plan.status === "on_hold" ? <p className="hold-summary">{holdMetadata(plan)}</p> : null}
+            {plan.status === PlanStatuses.ON_HOLD ? <p className="hold-summary">{holdMetadata(plan)}</p> : null}
             <div className="badge-row">
                 {plan.blockedByDependencies ? <span className="badge warning">Blocked by dependency</span> : null}
                 {plan.unverifiedDependencyCount ? (
@@ -162,8 +163,12 @@ export function PlanCard({ plan, url, compact = false, roleLabel = "Plan", dragg
                 {plan.hierarchyRole === "orphan-child" ? (
                     <span className="badge warning">Missing parent Epic</span>
                 ) : null}
-                {isChildCard && plan.status === "on_hold" ? <span className="badge muted">Child on hold</span> : null}
-                {isChildCard && plan.status === "failed" ? <span className="badge danger">Failed child</span> : null}
+                {isChildCard && plan.status === PlanStatuses.ON_HOLD ? (
+                    <span className="badge muted">Child on hold</span>
+                ) : null}
+                {isChildCard && plan.status === PlanStatuses.FAILED ? (
+                    <span className="badge danger">Failed child</span>
+                ) : null}
             </div>
         </RunWieldCard>
     );

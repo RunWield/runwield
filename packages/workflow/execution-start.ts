@@ -10,6 +10,7 @@ import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
 import { ensurePlanBranch, repositoryDefaultBranch } from "./plan-branch.ts";
 import { readTargetTip, refreshPlanningCheckout } from "./checkout-refresh.ts";
+import { planTakeoverPrompt, takeoverConfirmed } from "./plan-takeover.ts";
 import { resolveExecutionDelivery } from "./plan-target.ts";
 
 export interface ExecutionStartOptions {
@@ -40,6 +41,12 @@ async function confirm(host: ExecutionPreparationHost | undefined, prompt: strin
     });
     host?.assertLive();
     return response?.outcome === "selected" && response.value === "proceed";
+}
+
+async function confirmTakeover(host: ExecutionPreparationHost | undefined, planName: string, owner: string) {
+    const response = await host?.requestInteraction({ type: "select", ...planTakeoverPrompt(planName, owner) });
+    host?.assertLive();
+    return response?.outcome === "selected" && takeoverConfirmed(response.value);
 }
 
 async function reviewedPlan(plans: Plans, writer: PlanWriter, host?: ExecutionPreparationHost) {
@@ -127,9 +134,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     return undefined;
                 },
             ))) ??
-        (await plans.lock(selected.id, "execution", (owner) =>
-            confirm(host, `Plan ${selected.name} is in use by ${owner}. Take over its writer?`, "Take over Plan"),
-        ));
+        (await plans.lock(selected.id, "execution", (owner) => confirmTakeover(host, selected.name, owner)));
     let started = false;
     try {
         const current = await plans.get(writer.id);

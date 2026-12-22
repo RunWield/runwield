@@ -1,5 +1,6 @@
 /** @module ui/workspace/routes/owner-api */
 
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import {
     ProjectChoiceRequiredError,
     projects,
@@ -681,25 +682,28 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
             : "";
         const continuable = Boolean(
             !live &&
-            (effectiveSessionId || ["approved", "ready_for_work", "on_hold"].includes(progress.plan.status)) &&
+            (effectiveSessionId ||
+                new Set<string>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK, PlanStatuses.ON_HOLD]).has(
+                    progress.plan.status,
+                )) &&
             progress.overall?.state !== "completed" &&
             !progress.degraded &&
             [
-                "approved",
-                "ready_for_work",
-                "on_hold",
-                "in_progress",
-                "failed",
-                "ready_for_decomposition",
-                "implemented",
+                PlanStatuses.APPROVED,
+                PlanStatuses.READY_FOR_WORK,
+                PlanStatuses.ON_HOLD,
+                PlanStatuses.IN_PROGRESS,
+                PlanStatuses.FAILED,
+                PlanStatuses.READY_FOR_DECOMPOSITION,
+                PlanStatuses.IMPLEMENTED,
                 "validated_ci",
-                "reviewed",
+                PlanStatuses.REVIEWED,
                 "validated",
             ].includes(progress.plan.status),
         );
         const canRecover = continuable && progress.overall?.state === "needs_attention";
         const evidence =
-            progress.plan.status === "on_hold"
+            progress.plan.status === PlanStatuses.ON_HOLD
                 ? await loadPlanActionEvidence(
                       requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId),
                       ctx.params.planId,

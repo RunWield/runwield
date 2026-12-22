@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { projects, type Project, type projectGit } from "@runwield/projects";
 import { openPlanStore, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { acceptedTakeover, planTakeoverRequest, planTriage } from "./plan-review.ts";
@@ -267,7 +268,7 @@ export async function runWorkflowValidationToStableBoundary(
     for (let phase = 0; phase < 5; phase += 1) {
         if (result?.kind !== "paused" || !result.continueValidation) break;
         const plan = await validationPlan(args);
-        if (plan.state.status !== "reviewed" && plan.state.status !== "implemented") break;
+        if (plan.state.status !== PlanStatuses.REVIEWED && plan.state.status !== PlanStatuses.IMPLEMENTED) break;
         args = {
             ...args,
             reviewerInput: undefined,

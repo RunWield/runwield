@@ -9,6 +9,7 @@ import {
     type PlanExecution,
     type PlanDependency,
     type PlanDelivery,
+    PlanStatuses,
 } from "@runwield/plan-lifecycle";
 import { openRegistry, projectGit, type Project } from "@runwield/projects";
 import type { Entry, DocumentKind, Plan, PlanType, PlanSettings, PlanWriter, StorageAdapter } from "./adapter.ts";
@@ -344,9 +345,9 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         const state = transition(plan.state, event);
         const next = { ...plan, state };
         if (
-            state.status === "draft" ||
-            state.status === "user_verified" ||
-            state.status === "closed_without_verification" ||
+            state.status === PlanStatuses.DRAFT ||
+            state.status === PlanStatuses.USER_VERIFIED ||
+            state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
             event.type === "begin_execution_reset"
         )
             delete next.validationCheckpoint;
@@ -429,8 +430,11 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     }
                     const delivery = documents[index].delivery;
                     if (approved && delivery) next = { ...next, state: { ...next.state, approvedDelivery: delivery } };
-                    if (index === 0 && approved && next.type === "epic" && next.state.status === "approved")
-                        next = transitionPlan(next, { type: "set_status", status: "ready_for_decomposition" });
+                    if (index === 0 && approved && next.type === "epic" && next.state.status === PlanStatuses.APPROVED)
+                        next = transitionPlan(next, {
+                            type: "set_status",
+                            status: PlanStatuses.READY_FOR_DECOMPOSITION,
+                        });
                     return { plan, next, edited };
                 });
                 for (const { plan, next, edited } of updates) {
@@ -466,7 +470,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
     async function startEvent(plan: Plan, expected?: string, execution?: PlanExecution): Promise<PlanEvent> {
         checkRevision(plan, expected);
-        if (plan.parentId && (await get(plan.parentId)).state.status === "on_hold")
+        if (plan.parentId && (await get(plan.parentId)).state.status === PlanStatuses.ON_HOLD)
             throw new Error("Resume the parent Plan before starting a child.");
         return {
             type: "start",
@@ -530,7 +534,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 event.type === "reset_to_draft" ||
                 event.type === "return_to_planning" ||
                 (event.type === "set_status" &&
-                    (event.status === "on_hold" || event.status === "closed_without_verification"));
+                    (event.status === PlanStatuses.ON_HOLD ||
+                        event.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION));
             if (!recovery && plan.state.approvedHash && approvalHash(plan.body) !== plan.state.approvedHash)
                 throw new Error("Confirm the changed Plan before proceeding.");
             return apply(plan, event);

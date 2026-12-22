@@ -1,4 +1,5 @@
 import { agentRegistry } from "@runwield/agents";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, planRevision, planTitle } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
@@ -193,14 +194,14 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
             },
             reconcileEpicDelivery: async (plan, confirm) => {
                 const store = openPlanStore(project);
-                if (plan.state.status === "reviewed") {
+                if (plan.state.status === PlanStatuses.REVIEWED) {
                     const { confirmReviewedEpicDelivery } = await import("@runwield/workflow/epic-integration");
                     if (!(await confirmReviewedEpicDelivery(project.root, plan.id, confirm))) return plan;
                     plan = await store.plans.get(plan.id);
                     ui.appendSystemMessage(`Verified delivery for ${plan.name}.`, false, "RunWield");
                 }
                 if (
-                    plan.state.status === "verified" &&
+                    plan.state.status === PlanStatuses.VERIFIED &&
                     plan.state.publication.status === "published" &&
                     !(await store.workRecords.list(true)).some(({ planIds }) => planIds.includes(plan.id))
                 ) {
