@@ -267,6 +267,171 @@ async function showWorktreeChanges(project: Project, plan: Plan, ui: PlanMenuUi)
     );
 }
 
+/** Run one menu choice. Reports when the user cancels its question, so the menu can open again. */
+async function runMenuAction(
+    project: Project,
+    plan: Plan,
+    action: string | null,
+    ui: PlanMenuUi,
+    workflows: PlanWorkflows,
+): Promise<"canceled" | void> {
+    const { plans } = openPlanStore(project);
+    const finishDraft = async (ready: Plan, outcome: LifecycleAction) => {
+        const writer = workflows.getDraftWriter?.(ready.id);
+        if (!writer) return runLifecycleAction(project, ready, ui, outcome);
+        await withWriter(
+            plans,
+            ready,
+            ui,
+            async (current) => {
+                if (await runLifecycleAction(project, ready, ui, outcome, current)) await workflows.leaveDraft?.();
+            },
+            writer,
+        );
+    };
+    switch (action) {
+        case "plan":
+            return workflows.review(plan, "resume");
+        case "return_to_planning": {
+            const action = planningAction(plan);
+            if (!action) return;
+            const { status, execution } = plan.state;
+            const worktree = execution?.mode === "worktree";
+            const started = status === PlanStatuses.IN_PROGRESS || status === PlanStatuses.IMPLEMENTED;
+            const agent = agentRegistry.displayName(planningAgentFor(plan.type), project.root);
+            const files = worktree
+                ? ` ${agent} continues in the Plan's worktree. Its commits and uncommitted changes stay.`
+                : started
+                  ? " No execution worktree is recorded, so existing files stay as they are."
+                  : "";
+            const confirmed = await ui.promptSelect(
+                `Return ${plan.name} to planning? This clears its approval, makes it a draft, and opens it with ${agent}.${files}`,
+                [
+                    { value: "cancel", label: "Keep current status" },
+                    { value: "confirm", label: "Return to planning" },
+                ],
+            );
+            if (confirmed !== "confirm") return "canceled";
+            // The review checks the worktree before it changes the Plan.
+            if (worktree) return workflows.review(plan, "replan");
+            if (await runLifecycleAction(project, plan, ui, { action }))
+                await workflows.review(await plans.get(plan.id), "resume");
+            return;
+        }
+        case "archive": {
+            const writer = workflows.getDraftWriter?.(plan.id);
+            await plans.archive(plan.id, plan, writer);
+            if (writer) await workflows.leaveDraft?.();
+            ui.appendSystemMessage(`Archived ${plan.name}.`, false, "RunWield");
+            return;
+        }
+        case "reset_worktree": {
+            const { cwd, revision } = await preparePlanWorktreeReset(project, plan);
+            const outcome = resetReturnsToDraft(plan.state) ? " and return the Plan to draft, clearing approval" : "";
+            const confirmed = await ui.promptSelect(
+                `Reset ${plan.name}'s execution worktree to its saved baseline${outcome}? This discards later commits and changes, including untracked files, in ${cwd}.`,
+                [
+                    { value: "cancel", label: "Keep worktree changes" },
+                    { value: "confirm", label: "Reset execution worktree" },
+                ],
+            );
+            if (confirmed !== "confirm") return "canceled";
+            await runLifecycleAction(project, plan, ui, {
+                action: "reset_worktree",
+                confirmedWorktreeRevision: revision,
+            });
+            return;
+        }
+        case "review":
+            return workflows.review(plan, "review");
+        case "execute": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (ready) await workflows.execute(ready, await actionEvidence(project, ready));
+            return;
+        }
+        case "slicer": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (ready) await workflows.decompose(ready);
+            return;
+        }
+        case "validate": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (ready) await workflows.validate(ready);
+            return;
+        }
+        case "follow_up": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (ready) await workflows.followUp?.(ready, confirmTakeover(ui, ready));
+            return;
+        }
+        case "confirm_delivery": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (!ready) return;
+            const saved = await workflows.reconcileEpicDelivery(ready, confirmTakeover(ui, ready));
+            if (saved.state.status !== PlanStatuses.VERIFIED)
+                ui.appendSystemMessage(
+                    "The target branch does not yet contain the reviewed Epic commit.",
+                    false,
+                    "RunWield",
+                );
+            return;
+        }
+        case "integrate": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (ready) await workflows.integrate(ready);
+            return;
+        }
+        case "hold": {
+            const reason = await ui.promptText("Why are you putting this Plan on hold?", { allowEmpty: true });
+            if (reason === null) return "canceled";
+            await finishDraft(plan, { action: "put_on_hold", holdReason: reason });
+            return;
+        }
+        case "resume": {
+            const check = await checkPlanResume(project, plan.id);
+            if (!check.ok) throw new Error(check.failures.join("\n"));
+            if (check.warnings.length) {
+                const resume = await ui.promptSelect(check.warnings.join("\n"), [
+                    { value: "cancel", label: "Keep on hold" },
+                    { value: "resume", label: "Resume Plan" },
+                ]);
+                if (resume !== "resume") return "canceled";
+            }
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (ready) {
+                const resumed = await runLifecycleAction(project, ready, ui, {
+                    action: "resume_from_hold",
+                    acceptResumeWarnings: check.warnings.length > 0,
+                });
+                if (resumed) await runSavedPlanMenu(project, plan.id, ui, workflows);
+            }
+            return;
+        }
+        case "verify": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (!ready) return;
+            const note = await ui.promptText("What did you verify?", { allowEmpty: false });
+            if (!note?.trim()) return "canceled";
+            await finishDraft(ready, { action: "user_verify", userVerificationNote: note });
+            return;
+        }
+        case "close": {
+            const prompt = "Why are you closing this Plan without verification?";
+            const reason = await ui.promptText(
+                plan.state.execution?.mode === "worktree"
+                    ? `${prompt} RunWield will keep the execution worktree and any unpublished changes.`
+                    : prompt,
+                { allowEmpty: false },
+            );
+            if (!reason?.trim()) return "canceled";
+            await finishDraft(plan, {
+                action: "close_without_verification",
+                closedWithoutVerificationReason: reason,
+            });
+        }
+    }
+}
+
 export async function runSavedPlanMenu(
     project: Project,
     ref: string | undefined,
@@ -322,171 +487,21 @@ export async function runSavedPlanMenu(
         if (action === STOP_OR_FINISH) {
             const finish = finishOptions(plan);
             action = await ui.promptSelect(`Stop or finish ${plan.name}`, finish);
-            if (finish.some(({ value }) => value === action)) break;
-            continue;
+            if (!finish.some(({ value }) => value === action)) continue;
         }
         if (action === "inspect") {
             await showWorktreeChanges(project, plan, ui);
             plan = await plans.get(plan.id, { refreshTitle: true });
             continue;
         }
-        if (action !== "children") break;
+        if (action !== "children") {
+            if ((await runMenuAction(project, plan, action, ui, workflows)) !== "canceled") return;
+            plan = await plans.get(plan.id, { refreshTitle: true });
+            continue;
+        }
         const pickChild = plan.type === "epic" && !plan.archived ? pickEpicChild : pickPlan;
         const child = await pickChild(ui, "Open child Plan", children.sort(compareChildren));
         if (!child) continue;
         plan = await plans.get(child, { refreshTitle: true });
-    }
-
-    const finishDraft = async (ready: Plan, outcome: LifecycleAction) => {
-        const writer = workflows.getDraftWriter?.(ready.id);
-        if (!writer) return runLifecycleAction(project, ready, ui, outcome);
-        await withWriter(
-            plans,
-            ready,
-            ui,
-            async (current) => {
-                if (await runLifecycleAction(project, ready, ui, outcome, current)) await workflows.leaveDraft?.();
-            },
-            writer,
-        );
-    };
-    switch (action) {
-        case "plan":
-            return workflows.review(plan, "resume");
-        case "return_to_planning": {
-            const action = planningAction(plan);
-            if (!action) return;
-            const { status, execution } = plan.state;
-            const worktree = execution?.mode === "worktree";
-            const started = status === PlanStatuses.IN_PROGRESS || status === PlanStatuses.IMPLEMENTED;
-            const agent = agentRegistry.displayName(planningAgentFor(plan.type), project.root);
-            const files = worktree
-                ? ` ${agent} continues in the Plan's worktree. Its commits and uncommitted changes stay.`
-                : started
-                  ? " No execution worktree is recorded, so existing files stay as they are."
-                  : "";
-            const confirmed = await ui.promptSelect(
-                `Return ${plan.name} to planning? This clears its approval, makes it a draft, and opens it with ${agent}.${files}`,
-                [
-                    { value: "cancel", label: "Keep current status" },
-                    { value: "confirm", label: "Return to planning" },
-                ],
-            );
-            if (confirmed !== "confirm") return;
-            // The review checks the worktree before it changes the Plan.
-            if (worktree) return workflows.review(plan, "replan");
-            if (await runLifecycleAction(project, plan, ui, { action }))
-                await workflows.review(await plans.get(plan.id), "resume");
-            return;
-        }
-        case "archive": {
-            const writer = workflows.getDraftWriter?.(plan.id);
-            await plans.archive(plan.id, plan, writer);
-            if (writer) await workflows.leaveDraft?.();
-            ui.appendSystemMessage(`Archived ${plan.name}.`, false, "RunWield");
-            return;
-        }
-        case "reset_worktree": {
-            const { cwd, revision } = await preparePlanWorktreeReset(project, plan);
-            const outcome = resetReturnsToDraft(plan.state) ? " and return the Plan to draft, clearing approval" : "";
-            const confirmed = await ui.promptSelect(
-                `Reset ${plan.name}'s execution worktree to its saved baseline${outcome}? This discards later commits and changes, including untracked files, in ${cwd}.`,
-                [
-                    { value: "cancel", label: "Keep worktree changes" },
-                    { value: "confirm", label: "Reset execution worktree" },
-                ],
-            );
-            if (confirmed === "confirm")
-                await runLifecycleAction(project, plan, ui, {
-                    action: "reset_worktree",
-                    confirmedWorktreeRevision: revision,
-                });
-            return;
-        }
-        case "review":
-            return workflows.review(plan, "review");
-        case "execute": {
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (ready) await workflows.execute(ready, await actionEvidence(project, ready));
-            return;
-        }
-        case "slicer": {
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (ready) await workflows.decompose(ready);
-            return;
-        }
-        case "validate": {
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (ready) await workflows.validate(ready);
-            return;
-        }
-        case "follow_up": {
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (ready) await workflows.followUp?.(ready, confirmTakeover(ui, ready));
-            return;
-        }
-        case "confirm_delivery": {
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (!ready) return;
-            const saved = await workflows.reconcileEpicDelivery(ready, confirmTakeover(ui, ready));
-            if (saved.state.status !== PlanStatuses.VERIFIED)
-                ui.appendSystemMessage(
-                    "The target branch does not yet contain the reviewed Epic commit.",
-                    false,
-                    "RunWield",
-                );
-            return;
-        }
-        case "integrate": {
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (ready) await workflows.integrate(ready);
-            return;
-        }
-        case "hold": {
-            const reason = await ui.promptText("Why are you putting this Plan on hold?", { allowEmpty: true });
-            if (reason !== null) await finishDraft(plan, { action: "put_on_hold", holdReason: reason });
-            return;
-        }
-        case "resume": {
-            const check = await checkPlanResume(project, plan.id);
-            if (!check.ok) throw new Error(check.failures.join("\n"));
-            if (check.warnings.length) {
-                const resume = await ui.promptSelect(check.warnings.join("\n"), [
-                    { value: "cancel", label: "Keep on hold" },
-                    { value: "resume", label: "Resume Plan" },
-                ]);
-                if (resume !== "resume") return;
-            }
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (ready) {
-                const resumed = await runLifecycleAction(project, ready, ui, {
-                    action: "resume_from_hold",
-                    acceptResumeWarnings: check.warnings.length > 0,
-                });
-                if (resumed) await runSavedPlanMenu(project, plan.id, ui, workflows);
-            }
-            return;
-        }
-        case "verify": {
-            const ready = await confirmCurrentBody(plans, plan, ui);
-            if (!ready) return;
-            const note = await ui.promptText("What did you verify?", { allowEmpty: false });
-            if (note?.trim()) await finishDraft(ready, { action: "user_verify", userVerificationNote: note });
-            return;
-        }
-        case "close": {
-            const prompt = "Why are you closing this Plan without verification?";
-            const reason = await ui.promptText(
-                plan.state.execution?.mode === "worktree"
-                    ? `${prompt} RunWield will keep the execution worktree and any unpublished changes.`
-                    : prompt,
-                { allowEmpty: false },
-            );
-            if (reason?.trim())
-                await finishDraft(plan, {
-                    action: "close_without_verification",
-                    closedWithoutVerificationReason: reason,
-                });
-        }
     }
 }

@@ -573,8 +573,8 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
   next, then **Return to planning** and resetting the worktree. **Stop or finish this Plan** comes last and holds Hold,
   User Verified, Close, and Archive. A lone choice appears directly in the menu. Drafts do not offer User Verified. An
   unfinished worktree reset comes first because the user must confirm it before work can continue.
-- Inspecting a worktree, or canceling the child picker or the stop choices, returns to the Plan's menu. Resuming a held
-  Plan asks first only when RunWield has a warning to show.
+- Inspecting a worktree, or canceling the child picker, the stop choices, or a question the menu asks, returns to the
+  Plan's menu with nothing changed. Resuming a held Plan asks first only when RunWield has a warning to show.
 - An Epic in progress lists its children before integration review until every child is complete or closed.
 - When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
   previous Project, even if the names match.

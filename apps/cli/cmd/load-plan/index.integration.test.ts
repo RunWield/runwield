@@ -654,9 +654,10 @@ test("resuming asks first when the worktree changed while the Plan was on hold",
         await runSavedPlanMenu(project, plan.id, held.ui, held.workflows);
         await writeFile(join(started.executionCwd!, "edited.txt"), "Edited while on hold");
 
-        const declined = scenario(["resume", "cancel"]);
+        const declined = scenario(["resume", "cancel", ""]);
         await runSavedPlanMenu(project, plan.id, declined.ui, declined.workflows);
         expect(declined.prompts[1]).toContain("may have changed while the Plan was on hold");
+        expect(declined.prompts[2]).toBe("Work on change");
         expect((await plans.get(plan.id)).state.status).toBe("on_hold");
         const accepted = scenario(["resume", "resume"]);
         await runSavedPlanMenu(project, plan.id, accepted.ui, accepted.workflows);
@@ -693,6 +694,37 @@ test("canceling the child picker or the stop choices returns to the Plan's menu"
         ]);
         expect(flow.reviewed).toEqual([epic.id]);
         expect(flow.messages.filter((message) => message.startsWith("feature ·"))).toHaveLength(1);
+    });
+});
+
+test("canceling a question returns to the Plan's menu and changes nothing", async () => {
+    await withProject(async (project) => {
+        const git = (...args: string[]) =>
+            execFileSync("git", ["-C", project.root, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+        git("init", "-b", "main");
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "Base");
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "change", body: "Approved Plan" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const started = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.advance(started.writer!, { type: "implement", commit: git("rev-parse", "HEAD") });
+        await plans.unlock(started.writer!);
+        const before = await plans.get(plan.id);
+        for (const [choices, question] of [
+            [["return_to_planning", "cancel"], "to planning?"],
+            [["reset_worktree", "cancel"], "execution worktree"],
+            [["stop_or_finish", "hold"], "Why are you putting"],
+            [["stop_or_finish", "verify"], "What did you verify?"],
+            [["stop_or_finish", "close"], "Why are you closing"],
+        ] as const) {
+            const flow = scenario([...choices, "review"]);
+            await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+            expect(flow.prompts.at(-2)).toContain(question);
+            expect(flow.prompts.at(-1)).toBe("Work on change");
+            expect(flow.menus.at(-1)).toEqual(flow.menus[0]);
+            expect(flow.reviewed).toEqual([plan.id]);
+            expect(await plans.get(plan.id)).toEqual(before);
+        }
     });
 });
 

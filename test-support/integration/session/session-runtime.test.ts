@@ -1211,8 +1211,10 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for A
                             throw new Error("Only the menu should be active.");
                         },
                         requestRender() {},
-                        promptSelect(_title, options) {
-                            equal(++prompts, 1, "This Session should reuse its own draft writer.");
+                        promptSelect(title, options) {
+                            equal(title, `Work on ${selected.name}`, "This Session should reuse its own draft writer.");
+                            // Canceling the reason opens the menu again. Leave it there.
+                            if (++prompts === 2) return Promise.resolve(null);
                             assert(options.some(({ value }) => value === "hold"));
                             return Promise.resolve("hold");
                         },
@@ -1224,7 +1226,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for A
                         abortActivePrompt() {},
                     },
                 });
-                equal(prompts, 1);
+                equal(prompts, answer === null ? 2 : 1);
                 if (answer === null)
                     await rejects(plans.lock(selected.id, "Concurrent Session after the menu"), PlanInUse);
             };
