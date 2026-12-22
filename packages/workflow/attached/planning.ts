@@ -25,7 +25,7 @@ export async function resolvePlanningSelection(
         throw new Error(`The selected Plan ${planName} has a different target branch. Nothing was changed.`);
     }
     if (
-        !([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK] as PlanStatus[]).includes(
+        !new Set<PlanStatus>([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
             location.state.status,
         ) ||
         location.type !== "change"

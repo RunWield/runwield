@@ -583,7 +583,7 @@ async function nextAttachedSequenceChild(record: AttachedWorkflowRecord): Promis
     const next = nextSequenceChild(await sequenceChildren(plans, parent));
     if (
         !next ||
-        !([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK] as PlanStatus[]).includes(
+        !new Set<PlanStatus>([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
             next.state.status,
         )
     )
@@ -595,7 +595,7 @@ async function nextAttachedSequenceChild(record: AttachedWorkflowRecord): Promis
         dependencies.some(
             (plan) =>
                 !plan ||
-                !([PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED] as PlanStatus[]).includes(plan.state.status),
+                !new Set<PlanStatus>([PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED]).has(plan.state.status),
         )
     )
         return;
@@ -1809,7 +1809,7 @@ async function applySavedReview(
                     const selected = submission.runPlanId && settled.get(submission.runPlanId);
                     const ready =
                         selected &&
-                        ([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK] as PlanStatus[]).includes(
+                        new Set<PlanStatus>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
                             selected.state.status,
                         )
                             ? selected
@@ -1968,9 +1968,9 @@ export async function applyAttachedReviewDecision(
                 current.sequence &&
                 outcome.approvalAction === "run" &&
                 (!nextChild ||
-                    !(
-                        [PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK] as PlanStatus[]
-                    ).includes(nextChild.state.status))
+                    !new Set<PlanStatus>([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
+                        nextChild.state.status,
+                    ))
             ) {
                 throw new Error("The Sequence has no eligible child to run.");
             }

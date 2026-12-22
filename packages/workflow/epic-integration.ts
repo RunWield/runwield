@@ -165,7 +165,7 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
         children.push({ name: child.name, id: child.id, status, settled, delivery, independentTarget });
     }
     const gateReady =
-        ([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED] as PlanStatus[]).includes(epic.state.status) &&
+        new Set<PlanStatus>([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED]).has(epic.state.status) &&
         children.length > 0 &&
         children.every((child) => child.settled) &&
         epic.state.approvedHash === approvalHash(epic.body);

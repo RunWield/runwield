@@ -36,7 +36,7 @@ export async function resolvePlanTarget(project: Project, plan: Plan): Promise<s
             if (branch) return branch;
             // Ready children saved before planning checkouts existed used the Project target or current branch.
             if (
-                !([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK] as PlanStatus[]).includes(plan.state.status) ||
+                !new Set<PlanStatus>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(plan.state.status) ||
                 (await projectGit.planningCheckoutFor(project, plan.id))
             )
                 throw new Error(`Epic ${parent.name} has no registered integration branch.`);

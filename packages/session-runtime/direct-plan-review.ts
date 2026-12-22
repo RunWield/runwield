@@ -1,6 +1,7 @@
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, PlanInUse, planTitle, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import { takeoverConfirmed } from "@runwield/workflow/plan-takeover";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { PlanReviewEventPayload } from "@runwield/workflow/events";
@@ -118,7 +119,7 @@ export async function reviewLoadedPlanDirectly({
     const owner = `${agentName} Session ${session.managedRunwieldSessionId || "review"}`;
     const confirm = async (name: string, currentOwner: string) => {
         const takeover = planTakeoverRequest(name, currentOwner);
-        return (await uiAPI.promptSelect(takeover.prompt, takeover.options || [])) === "confirm";
+        return takeoverConfirmed(await uiAPI.promptSelect(takeover.prompt, takeover.options || []));
     };
     if (intent === "resume") {
         if (plan.state.status !== PlanStatuses.DRAFT) throw new Error("This Plan is no longer a draft.");

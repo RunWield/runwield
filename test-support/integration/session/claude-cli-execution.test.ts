@@ -772,10 +772,12 @@ test("Claude CLI Planner can read, save and review; a reader-only role cannot wr
             for (const name of ["read_plan", "write_plan", "init_save_verification_command"])
                 assertEquals(tools.includes(name), true);
             for (const name of ["plan_written", "runwield_plan_written"]) assertEquals(tools.includes(name), false);
-            const results = first.find((entry) => entry.mcp?.calls).mcp.calls;
+            const results = first.findLast((entry) => entry.mcp?.calls).mcp.calls;
+            // Accepting the review stops Claude, which may not receive that last result. `reviews` proves it ran.
+            assertEquals(results.length >= 2, true);
             assertEquals(
-                results.map((result: { isError: boolean }) => result.isError),
-                [false, false, false],
+                results.some((result: { isError: boolean }) => result.isError),
+                false,
             );
             assertStringIncludes(results[0].text, "Original");
             assertStringIncludes(results[1].text, "Saved bridge");

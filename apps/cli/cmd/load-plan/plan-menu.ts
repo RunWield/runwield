@@ -1,4 +1,4 @@
-import { isComplete, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecycle";
+import { isClosed, PlanStatuses } from "@runwield/plan-lifecycle";
 import {
     canResetPlanExecution,
     openPlanStore,
@@ -210,10 +210,6 @@ function menuOptions(plan: Plan, children: PlanSummary[], canFollowUp: boolean, 
     if (status === PlanStatuses.DRAFT && !executionId) finish.push(...archive);
     else finish.push({ value: "close", label: "Close without verification" });
     return [...next, ...inspect, ...undo, ...finish];
-}
-
-function isClosed(status: PlanStatus) {
-    return isComplete(status) || status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION;
 }
 
 function canReturnToPlanning(plan: Plan) {

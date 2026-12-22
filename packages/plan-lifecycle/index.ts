@@ -136,7 +136,8 @@ const nextStatuses: Readonly<Record<PlanStatus, readonly PlanStatus[]>> = {
     [PlanStatuses.FAILED]: [PlanStatuses.DRAFT],
 };
 
-function isClosed(status: PlanStatus): boolean {
+/** The Plan needs no more work: it is verified, or the user closed it. */
+export function isClosed(status: PlanStatus): boolean {
     return isComplete(status) || status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION;
 }
 
@@ -212,14 +213,12 @@ export function canResetExecution(state: PlanState): boolean {
         state.execution?.mode === "worktree" &&
         state.executionId &&
         state.approvedHash &&
-        ((
-            [
-                PlanStatuses.IN_PROGRESS,
-                PlanStatuses.FAILED,
-                PlanStatuses.IMPLEMENTED,
-                PlanStatuses.REVIEWED,
-            ] as PlanStatus[]
-        ).includes(state.status) ||
+        (new Set<PlanStatus>([
+            PlanStatuses.IN_PROGRESS,
+            PlanStatuses.FAILED,
+            PlanStatuses.IMPLEMENTED,
+            PlanStatuses.REVIEWED,
+        ]).has(state.status) ||
             (state.status === PlanStatuses.ON_HOLD && state.executionResetPending)) &&
         !publicationComplete(state.publication),
     );
@@ -227,17 +226,15 @@ export function canResetExecution(state: PlanState): boolean {
 
 export function assertPlanningWrite(state: PlanState) {
     if (
-        (
-            [
-                PlanStatuses.DRAFT,
-                PlanStatuses.APPROVED,
-                PlanStatuses.READY_FOR_WORK,
-                PlanStatuses.READY_FOR_DECOMPOSITION,
-            ] as PlanStatus[]
-        ).includes(state.status)
+        new Set<PlanStatus>([
+            PlanStatuses.DRAFT,
+            PlanStatuses.APPROVED,
+            PlanStatuses.READY_FOR_WORK,
+            PlanStatuses.READY_FOR_DECOMPOSITION,
+        ]).has(state.status)
     )
         return;
-    const next = ([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED] as PlanStatus[]).includes(
+    const next = new Set<PlanStatus>([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED]).has(
         state.status,
     )
         ? "Use a Plan Deviation or pair checkpoint to change active work."
@@ -279,13 +276,11 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         case "manual_move": {
             if (
                 state.status === PlanStatuses.ON_HOLD ||
-                !(
-                    [
-                        PlanStatuses.READY_FOR_WORK,
-                        PlanStatuses.READY_FOR_DECOMPOSITION,
-                        PlanStatuses.IMPLEMENTED,
-                    ] as PlanStatus[]
-                ).includes(event.status)
+                !new Set<PlanStatus>([
+                    PlanStatuses.READY_FOR_WORK,
+                    PlanStatuses.READY_FOR_DECOMPOSITION,
+                    PlanStatuses.IMPLEMENTED,
+                ]).has(event.status)
             )
                 throw new Error("Choose an available manual status.");
             return setStatus(state, event.status);
