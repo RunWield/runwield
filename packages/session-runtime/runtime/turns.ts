@@ -47,7 +47,7 @@ import { registerBackgroundSteeringOwner } from "./background-steering.ts";
 type RuntimeEventsDependency = Pick<RuntimeEvents, "beginBusyOperation" | "emitSessionEvent" | "endBusyOperation">;
 type RuntimeLifecycleDependency = Pick<
     RuntimeLifecycle,
-    "hasPendingProject" | "materializeDeferredManagedShell" | "createSession"
+    "getPendingProject" | "materializeDeferredManagedShell" | "createSession"
 >;
 type RuntimeManagedOperationsDependency = Pick<
     RuntimeManagedOperations,
@@ -63,7 +63,7 @@ type RuntimeImagesDependency = Pick<
 >;
 type RuntimeAgentSettingsDependency = Pick<
     RuntimeAgentSettings,
-    "alignActiveExecutionWorkflowOwner" | "activateSessionAgent" | "setSessionThinkingLevel"
+    "alignActiveExecutionWorkflowOwner" | "activateSessionAgent" | "renameSession" | "setSessionThinkingLevel"
 >;
 type RuntimeWorkflowsDependency = Pick<
     RuntimeWorkflows,
@@ -280,7 +280,7 @@ export class RuntimeTurns {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptUserTurn: session not found");
         let managed = hostedSession.getManagedMetadata?.() || null;
-        const isDeferredFirstTurn = !managed && this.lifecycle.hasPendingProject(sessionId);
+        const pendingCreation = !managed && this.lifecycle.getPendingProject(sessionId);
         const commandCwd = extractInvocationCommand(options.initialRequest)
             ? await hostedCommandDirectory(this.services, hostedSession)
             : hostedSession.getActiveExecutionCwd();
@@ -322,9 +322,13 @@ export class RuntimeTurns {
                 preparedModelOverride ||= imagePreflight.preparedModelOverride;
             }
         }
-        const deferredFirstTurnId = isDeferredFirstTurn ? crypto.randomUUID() : "";
+        const deferredFirstTurnId = pendingCreation ? crypto.randomUUID() : "";
         let deferredBusyStarted = false;
-        if (isDeferredFirstTurn) {
+        if (pendingCreation) {
+            if (namedInvocation.kind !== "ordinary" && !pendingCreation.name) {
+                const renamed = await this.settings.renameSession(sessionId, namedInvocation.name);
+                if (!renamed.ok) throw new Error(`Could not name the Session: ${renamed.error}`);
+            }
             const hasInitialImages = (options.initialImages || []).length > 0;
             if (!hasInitialImages && namedInvocation.kind !== "prompt_template") {
                 this.events.emitSessionEvent(hostedSession.id, {
@@ -587,6 +591,11 @@ export class RuntimeTurns {
                         model: profile.model,
                         thinkingLevel: profile.thinkingLevel,
                     };
+                }
+                const invocation = operationOptions.namedInvocationPayload;
+                if (invocation && !hostedSession.getRootSessionManager()?.getSessionName?.() && !managed.name) {
+                    const renamed = await this.settings.renameSession(sessionId, invocation.source.name);
+                    if (!renamed.ok) throw new Error(`Could not name the Session: ${renamed.error}`);
                 }
                 const result = await this.promptSession(
                     sessionId,

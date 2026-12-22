@@ -29,7 +29,7 @@ export type {
     StoredDocument,
     WorkRecord,
 } from "./adapter.ts";
-export { planRevision, planBodyHash } from "./adapter.ts";
+export { planRevision, planBodyHash, planTitle } from "./adapter.ts";
 export { readWorkRecordSources } from "./filesystem.ts";
 export { approvalHash } from "@runwield/plan-lifecycle";
 export type { PlanEvent, PlanExecution, PlanState, PlanStatus } from "@runwield/plan-lifecycle";
