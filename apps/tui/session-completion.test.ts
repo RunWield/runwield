@@ -41,7 +41,8 @@ for (const columns of [60, 140]) {
                     });
                 }
                 const capture = process.env["RUNWIELD_DELIVERY_SCREENSHOT"] && columns === 140 && choice === "new";
-                const terminal = new VirtualTerminal({ columns, rows: capture ? 54 : 30 });
+                const checkReportUpdate = columns === 140 && choice === "escape";
+                const terminal = new VirtualTerminal({ columns, rows: checkReportUpdate ? 100 : capture ? 54 : 30 });
                 let activeId = sessionId;
                 const tui = new TuiAltScreen(terminal);
                 const view = await createChatView({
@@ -110,8 +111,9 @@ for (const columns of [60, 140]) {
                     tui.renderNow(true);
                     await terminal.flush();
                     assertStringIncludes(terminal.getScreenText(), "Publishing");
-                    emitHostedSessionRuntimeEvent(session, {
+                    const completion = {
                         type: RuntimeEventTypes.SYSTEM_STATUS,
+                        messageId: "delivery-report:fixture-execution",
                         message: "Plan published successfully",
                         validationProgress: {
                             kind: "workflow",
@@ -130,7 +132,27 @@ for (const columns of [60, 140]) {
                                 merge: "passed",
                             },
                         },
-                    });
+                    } as const;
+                    if (checkReportUpdate) {
+                        emitHostedSessionRuntimeEvent(session, {
+                            ...completion,
+                            validationProgress: {
+                                ...completion.validationProgress,
+                                deliveryReport: {
+                                    ...DEV_DELIVERY_REPORT,
+                                    rows: DEV_DELIVERY_REPORT.rows.map((row) =>
+                                        row.label === "Work Record" ? { ...row, outcome: "Unavailable" } : row,
+                                    ),
+                                },
+                            },
+                        });
+                        await waitFor(() => terminal.getScreenText().includes("Work Record: Unavailable"));
+                    }
+                    emitHostedSessionRuntimeEvent(session, completion);
+                    if (checkReportUpdate) {
+                        await waitFor(() => terminal.getScreenText().includes("Work Record: Created"));
+                        assert(!terminal.getScreenText().includes("Work Record: Unavailable"));
+                    }
                     emitHostedSessionRuntimeEvent(session, {
                         type: RuntimeEventTypes.BUSY_CHANGED,
                         busy: false,

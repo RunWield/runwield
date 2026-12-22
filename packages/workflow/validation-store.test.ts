@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { parseDeliveryReport } from "./delivery-report.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import {
     ValidationHostShutdown,
@@ -144,7 +145,7 @@ test("failed CI requires a matching repair completion and a passing rerun before
 });
 
 test("a replaced writer and an answer to changed Plan text leave publication pending", async (t) => {
-    const { store, plan, advance } = await fixture(t, "true");
+    const { project, store, plan, advance } = await fixture(t, "true");
     const reviewer = request(await advance(), "reviewer");
     const newer = await store.plans.lock(plan.id, "replacement", () => Promise.resolve(true));
     const approval = {
@@ -154,7 +155,7 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
         outcome: { approved: true },
     };
     assert.equal((await advance(approval)).kind, "paused");
-    await store.plans.write({ id: plan.id, body: "# Plan\n\nChanged requirements." }, newer);
+    await writeFile(join(project.path, "plans", plan.name, "body.md"), "# Plan\n\nChanged requirements.");
     assert.equal((await advance(approval, newer)).kind, "paused");
     const saved = await store.plans.get(plan.id);
     assert.equal(saved.state.validation.status, "pending");
@@ -162,7 +163,7 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
     assert.equal((await store.workRecords.list()).length, 0);
 });
 
-test("Git validation checks the execution worktree and rejects incomplete or stale reviews", async (t) => {
+async function gitValidationFixture(t: TestContext) {
     const root = await mkdtemp(join(tmpdir(), "runwield-validation-worktree-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const git = (cwd: string, ...args: string[]) =>
@@ -191,7 +192,6 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
         type: "implement",
         commit: git(workspace.path, "rev-parse", "HEAD"),
     });
-    await workflowValidationCommand.save(root, "grep -qxE 'after|edited after review' source.txt");
     setExactProjectCustomSetting("codereview", "none", root);
     const args = {
         projectRoot: root,
@@ -200,6 +200,183 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
         expectedExecutionId: implemented.state.executionId,
         runtime: { kind: "host" as const },
     };
+    return { root, git, project, plans, plan, workspace, args };
+}
+
+test("validation tells the user to restore a missing local target and resumes the saved CI repair", async (t) => {
+    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
+    const repair = request(await runValidationAttempt(args), "repair");
+    const head = git(workspace.path, "rev-parse", "HEAD");
+    git(root, "update-ref", "refs/remotes/origin/main", "refs/heads/main");
+    git(root, "branch", "-m", "main", "primary");
+
+    const paused = await runValidationAttempt(args);
+    assert.equal(paused.kind, "paused");
+    assert.match(paused.reason ?? "", /Review target is unavailable: refs\/heads\/main\. Restore the recorded target/);
+    assert.equal((await plans.get(plan.id)).state.status, "implemented");
+    assert.equal(git(workspace.path, "rev-parse", "HEAD"), head);
+
+    git(root, "branch", "main", "refs/remotes/origin/main");
+    assert.deepEqual(request(await runValidationAttempt(args), "repair").identity, repair.identity);
+});
+
+test("confirmed delivery records failed and passing CI, the repair, and both review outcomes", async (t) => {
+    const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    setExactProjectCustomSetting("codereview", "ask", root);
+    await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
+    const repair = request(await runValidationAttempt(args), "repair");
+    await writeFile(join(workspace.path, "source.txt"), "fixed\n");
+    git(workspace.path, "commit", "-qam", "Fix implementation");
+    const reviewer = request(
+        await runValidationAttempt({
+            ...args,
+            hostResume: { kind: "task_completed", identity: repair.identity, report: "Fixed the implementation." },
+        }),
+        "reviewer",
+    );
+    const offer = request(
+        await runValidationAttempt({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: true },
+                coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+            },
+        }),
+        "decision",
+    );
+    const result = await runValidationAttempt({
+        ...args,
+        hostResume: { kind: "decision", identity: offer.identity, answer: { outcome: "selected", value: "skip" } },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const json = await plans.deliveryReport(plan.id);
+    assert.ok(json, "Confirmed delivery did not save a report.");
+    const report = parseDeliveryReport(json);
+    const row = (label: string) => report.rows.find((entry) => entry.label === label);
+    assert.equal(row("Mechanical tests / CI")?.outcome, "Passed");
+    assert.match(row("Mechanical tests / CI")?.detail ?? "", /2 \/ 1 recorded runs \/ repair cycles started\./);
+    const logDirectory = join(project.path, "validation-logs");
+    const logs = await readdir(logDirectory);
+    assert.equal(logs.length, 2);
+    for (const log of logs) assert.ok(row("Mechanical tests / CI")?.detail.includes(join(logDirectory, log)));
+    assert.equal(row("AI Code Review")?.outcome, "Passed");
+    assert.equal(row("Code Review")?.outcome, "Skipped");
+    assert.equal(row("Work Record")?.outcome, "Disabled");
+    assert.equal(report.deliveredCommit, git(root, "rev-parse", "main"));
+});
+
+test("resuming just after CI preserves the first run in the report", async (t) => {
+    const { project, store, plan, ref, writer } = await fixture(t, "test -f ci-input.txt");
+    const ciInput = join(project.root, "ci-input.txt");
+    await writeFile(ciInput, "Only available to the first run.\n");
+    await workflowExecutionPreferences.update(project.root, "project", {
+        key: "autoGenerateWorkRecords",
+        enabled: false,
+    });
+    setExactProjectCustomSetting("codereview", "none", project.root);
+    const paused = await runValidationAttempt({ ...ref, writer, runtime: { kind: "host" }, singleStep: true });
+    assert.equal(paused.continueValidation, true);
+    const logDirectory = join(project.path, "validation-logs");
+    const [firstLog] = await readdir(logDirectory);
+    assert.ok(firstLog);
+    await rm(ciInput);
+    await store.plans.unlock(writer);
+    const resumedStore = openPlanStore(project);
+    const nextWriter = await resumedStore.plans.lock(plan.id, "resumed");
+    const resume = (hostResume?: ValidationHostResume) =>
+        runValidationAttempt({ ...ref, writer: nextWriter, runtime: { kind: "host" }, hostResume });
+    const review = request(await resume(), "reviewer");
+    const result = await resume({
+        kind: "reviewer",
+        identity: review.identity,
+        outcome: { approved: true },
+        coverage: [],
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const json = await resumedStore.plans.deliveryReport(plan.id);
+    assert.ok(json);
+    const ci = parseDeliveryReport(json).rows.find(({ label }) => label === "Mechanical tests / CI");
+    assert.equal(ci?.outcome, "Passed");
+    assert.match(ci?.detail ?? "", /1 \/ 0 recorded runs \/ repair cycles started\./);
+    assert.ok(ci?.detail.includes(join(logDirectory, firstLog)));
+});
+
+test("the report shows when Code Review takes over from AI review", async (t) => {
+    const { root, store, plan, advance } = await fixture(t, "true");
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    let next = await advance();
+    for (let round = 1; round <= 3; round++) {
+        const review = request(next, "reviewer");
+        const repair = request(
+            await advance({
+                kind: "reviewer",
+                identity: review.identity,
+                coverage: [],
+                outcome: {
+                    approved: false,
+                    findings: [
+                        {
+                            title: "The requested content is missing",
+                            ...(round > 1 && {
+                                id: "R1-1",
+                                status: "fix_rejected" as const,
+                                rejectionReason: "Content is still missing.",
+                            }),
+                        },
+                    ],
+                },
+            }),
+            "repair",
+        );
+        next = await advance({ kind: "task_completed", identity: repair.identity, report: "Updated the content." });
+    }
+    const limit = request(next, "decision");
+    assert.equal(limit.identity.key, "semantic_limit");
+    const human = request(
+        await advance({
+            kind: "decision",
+            identity: limit.identity,
+            answer: { outcome: "selected", value: "code_review" },
+        }),
+        "decision",
+    );
+    const result = await advance({ kind: "decision", identity: human.identity, answer: { outcome: "approved" } });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const json = await store.plans.deliveryReport(plan.id);
+    assert.ok(json);
+    const review = parseDeliveryReport(json).rows.find(({ label }) => label === "AI Code Review");
+    assert.equal(review?.outcome, "Handed to user");
+});
+
+test("a report storage failure leaves confirmed delivery verified", async (t) => {
+    const { root, project, plans, plan, args, git } = await gitValidationFixture(t);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    await workflowValidationCommand.save(root, "true");
+    const review = request(await runValidationAttempt(args), "reviewer");
+    await writeFile(join(project.path, "plans", plan.name, "attachments"), "Block report attachment storage.");
+    const result = await runValidationAttempt({
+        ...args,
+        hostResume: {
+            kind: "reviewer",
+            identity: review.identity,
+            outcome: { approved: true },
+            coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(review.fullDiff) }],
+        },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(result.reason, "Delivery Report unavailable.");
+    assert.equal((await plans.get(plan.id)).state.status, "verified");
+    assert.equal(await plans.deliveryReport(plan.id), undefined);
+    assert.equal(git(root, "show", "main:source.txt"), "after");
+});
+
+test("Git validation checks the execution worktree and rejects incomplete or stale reviews", async (t) => {
+    const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowValidationCommand.save(root, "grep -qxE 'after|edited after review' source.txt");
     const reviewer = request(await runValidationAttempt(args), "reviewer");
     const approval = { kind: "reviewer" as const, identity: reviewer.identity, outcome: { approved: true } };
     const rejected = await runValidationAttempt({ ...args, hostResume: { ...approval, coverage: [] } });
@@ -260,6 +437,54 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
     assert.match(recorder.prompt, /Published commit/);
     assert.equal(git(root, "show", "main:source.txt"), "edited after review");
     assert.equal((await plans.get(plan.id)).state.status, "verified");
+});
+
+test("validation checks and reviews the files again when a publication commit hook changes them", async (t) => {
+    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    setExactProjectCustomSetting("codereview", "always", root);
+    const gitDir = git(workspace.path, "rev-parse", "--absolute-git-dir");
+    await workflowValidationCommand.save(root, 'cat source.txt >> "$(git rev-parse --absolute-git-dir)/checked"');
+    const hooks = join(root, ".git", "hooks");
+    git(root, "config", "core.hooksPath", hooks);
+    await writeFile(
+        join(hooks, "pre-commit"),
+        "#!/bin/sh\nset -e\nprintf 'formatted\\n' > source.txt\ngit add source.txt\n",
+        {
+            mode: 0o755,
+        },
+    );
+    await writeFile(join(workspace.path, "source.txt"), "unformatted\n");
+    const first = request(await runValidationAttempt(args), "reviewer");
+    const approve = (review: typeof first) =>
+        runValidationAttempt({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: review.identity,
+                outcome: { approved: true },
+                coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(review.fullDiff) }],
+            },
+        });
+    const approveCodeReview = async (review: typeof first) => {
+        const decision = request(await approve(review), "decision");
+        assert.equal(decision.interaction.type, "code_review");
+        return runValidationAttempt({
+            ...args,
+            hostResume: { kind: "decision", identity: decision.identity, answer: { outcome: "approved" } },
+        });
+    };
+    assert.match(first.fullDiff, /\+unformatted/);
+    const second = request(await approveCodeReview(first), "reviewer");
+    assert.match(second.fullDiff, /\+formatted/);
+    assert.equal(readFileSync(join(gitDir, "checked"), "utf8"), "unformatted\nformatted\n");
+    assert.equal((await plans.get(plan.id)).state.publication.status, "pending");
+    assert.equal(git(root, "show", "main:source.txt"), "before");
+    const published = await approveCodeReview(second);
+    assert.equal(published.kind, "verified", published.reason ?? "Expected verified delivery.");
+    const delivery = (await plans.get(plan.id)).state.publication;
+    assert.ok(delivery.status === "published");
+    assert.equal(git(root, "show", `${delivery.commit}:source.txt`), "formatted");
 });
 
 test("ordinary validation cannot publish a reviewed Epic", async (t) => {

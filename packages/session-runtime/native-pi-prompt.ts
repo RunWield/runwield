@@ -2,7 +2,10 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import { codingAgent } from "@runwield/pi-ai/coding-agent";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getNativeModelRegistry, type RunWieldModel } from "@runwield/pi-ai/models";
+import { getCwd } from "@runwield/resources/home";
+import { workflowMetrics, type WorkflowMetricResult } from "@runwield/workflow/metrics";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
 import { RuntimeEventTypes, type ImageAttachment, type RuntimeQueuedMessage } from "./events.ts";
 import type { SessionImageInput } from "./execution-backend.ts";
@@ -101,7 +104,7 @@ export async function runPrompt({
     onTransitionSteeringConsumed,
     requestId = `prompt:${crypto.randomUUID()}`,
 }: RunPromptOptions): Promise<AgentMessage[]> {
-    const projectRoot = cwd || (session as SessionModelContext).runWieldProjectRoot;
+    const projectRoot = cwd || (session as SessionModelContext).runWieldProjectRoot || hostedSession?.cwd || getCwd();
     const baseImages = images || [];
     let transitionPrompt = buildAgentTransitionPrompt(userRequest, baseImages, transitionSteering);
     let rawText = transitionPrompt.text;
@@ -112,7 +115,7 @@ export async function runPrompt({
                   (session as SessionModelContext).runWieldModelRegistry ||
                       (session as SessionModelContext).modelRegistry ||
                       getNativeModelRegistry(),
-                  projectRoot!,
+                  projectRoot,
               )
             : undefined;
     let preparedImages = sessionImageAttachments.prepareForTurn({
@@ -155,7 +158,34 @@ export async function runPrompt({
             // Cancellation is best effort; the active prompt still observes the AbortSignal check below.
         }
     };
-    const loopGuard = nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId, hostedSession });
+    const maxModelRequests = modelPreferences.maxModelRequests(projectRoot, agentName);
+    let limitMetric: Promise<WorkflowMetricResult> | undefined;
+    const loopGuard = nativePiRequestGuards.attachRunawayLoopGuard({
+        session,
+        requestId,
+        hostedSession,
+        maxModelRequests,
+        onModelRequestLimit(modelRequestCount) {
+            limitMetric = workflowMetrics.recording.record(
+                {
+                    v: 2,
+                    recorderId: crypto.randomUUID(),
+                    seq: 0,
+                    category: "execution",
+                    event: "model_request_limit_reached",
+                    requestId,
+                    managedSessionId: hostedSession?.id,
+                    agent: agentName,
+                    backend: "pi",
+                    provider: session.model?.provider,
+                    model: session.model?.id,
+                    modelRequestCount,
+                    maxModelRequests,
+                },
+                projectRoot,
+            );
+        },
+    });
 
     nativeEvents.resetTurn(signal);
     try {
@@ -177,7 +207,7 @@ export async function runPrompt({
                         (session as SessionModelContext).runWieldModelRegistry ||
                             (session as SessionModelContext).modelRegistry ||
                             getNativeModelRegistry(),
-                        projectRoot!,
+                        projectRoot,
                     );
                 }
                 preparedImages = sessionImageAttachments.prepareForTurn({
@@ -238,6 +268,7 @@ export async function runPrompt({
         signal?.removeEventListener("abort", abortPrompt);
         // Defensive cleanup handles abort/error paths where thinking_end may never fire.
         nativeEvents.endTurn();
+        if (limitMetric) await limitMetric;
 
         if (debugEnabled) {
             const messages = session.agent.state.messages;

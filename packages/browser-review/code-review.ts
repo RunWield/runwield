@@ -13,6 +13,7 @@ import type {
 } from "@runwield/session-runtime/interactions";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
+import type { ReviewSnapshot, ReviewTrees } from "@runwield/projects";
 import type { BrowserPort } from "@runwield/resources/browser";
 
 const MAX_CODE_REVIEW_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -43,6 +44,7 @@ export interface CodeReviewDecision {
     canceled: boolean;
     conversationTurn?: boolean;
     images?: Array<ReviewImageAttachment | LoadedReviewImage>;
+    globalAttachments?: ReviewImageAttachment[];
 }
 
 interface CodeReviewSurfaceReady {
@@ -56,12 +58,11 @@ interface RunCodeReviewOptions {
     planName: string;
     planTitle?: string;
     diffText: string;
-    readCodeReviewPatch?(): Promise<string>;
+    sourceTrees?: ReviewTrees;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     planContent?: string;
     planAttrs?: Record<string, ReviewData>;
     executionCwd: string;
-    targetBranch?: string;
-    targetBaseRef?: string;
     guidedReview?: GuidedReviewPolicy;
     reviewConversation?: ReviewConversation;
     agentLabel?: string;
@@ -116,6 +117,9 @@ export function normalizeCodeReviewDecision(decision: ReviewData): CodeReviewDec
         canceled,
         ...(decision.conversationTurn === true && { conversationTurn: true }),
         ...(images.length > 0 && { images }),
+        ...(Array.isArray(decision.globalAttachments) && {
+            globalAttachments: normalizeImageAttachments(decision.globalAttachments),
+        }),
     };
 }
 
@@ -175,12 +179,11 @@ export async function runCodeReview({
     planName,
     planTitle,
     diffText,
-    readCodeReviewPatch,
+    sourceTrees,
+    readCodeReviewSnapshot,
     planContent,
     planAttrs,
     executionCwd,
-    targetBranch,
-    targetBaseRef,
     guidedReview,
     reviewConversation,
     agentLabel,
@@ -191,11 +194,10 @@ export async function runCodeReview({
     const server = await startCodeReviewSurface<ReviewData>({
         standaloneReview,
         rawPatch: diffText,
-        readCodeReviewPatch,
+        sourceTrees,
+        readCodeReviewSnapshot,
         gitRef: gitRef || `RunWield workflow diff: ${planName}`,
         agentCwd: executionCwd,
-        targetBranch,
-        targetBaseRef,
         planName,
         planTitle: typeof planTitle === "string" && planTitle.trim() ? planTitle.trim() : planName.trim(),
         planContent,
@@ -223,9 +225,21 @@ export async function runCodeReview({
             : server.waitForDecision());
         const decision = normalizeCodeReviewDecision(rawDecision);
         keepSurfaceOpen = decision.conversationTurn === true || Boolean(standaloneReview && decision.reviewAction);
+        if (
+            standaloneReview?.mode === "pr" &&
+            (decision.reviewAction === "post_comments" || decision.reviewAction === "approve_pr")
+        )
+            return decision;
         if (!decision.images?.length) return decision;
         const attachments = decision.images.filter((image): image is ReviewImageAttachment => "path" in image);
-        const images = await loadCodeReviewImages(attachments, executionCwd);
+        const { forgeReview } = server;
+        const ownedAttachments = forgeReview
+            ? attachments.flatMap(({ path }) => {
+                  const image = forgeReview.image(path);
+                  return image ? [{ path: image.filePath, name: image.name }] : [];
+              })
+            : attachments;
+        const images = await loadCodeReviewImages(ownedAttachments, executionCwd);
         return { ...decision, images };
     } finally {
         if (cancelListener) signal?.removeEventListener("abort", cancelListener);

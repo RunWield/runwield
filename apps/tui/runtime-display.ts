@@ -1,4 +1,5 @@
 /** Shared conversation renderer. It consumes live or replay events, never a Runtime. */
+import { deliveryReportText } from "./delivery-report-text.ts";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { AgentMessageAppender, UiAPI } from "./api.ts";
@@ -45,7 +46,7 @@ function collectRuntimeDisplayImages(event: ToolResult): RuntimeDisplayImage[] {
     return images;
 }
 
-export function createTuiDisplayConsumer(uiAPI: UiAPI) {
+export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
     const assistantMessages = new Map<string, AgentMessageAppender>();
     const thinkingMessages = new Map<string, ReturnType<NonNullable<UiAPI["appendThinkingStart"]>>>();
     return {
@@ -126,9 +127,17 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI) {
                     for (const appender of thinkingMessages.values()) appender.end();
                     thinkingMessages.clear();
                     break;
-                case RuntimeEventTypes.SYSTEM_STATUS:
-                    uiAPI.appendSystemMessage(value.message, value.level === "error", value.header);
+                case RuntimeEventTypes.SYSTEM_STATUS: {
+                    const report = value.validationProgress?.deliveryReport;
+                    uiAPI.appendSystemMessage(
+                        report ? deliveryReportText(report, sessionId) : value.message,
+                        value.level === "error",
+                        value.header,
+                        undefined,
+                        report ? value.messageId : undefined,
+                    );
                     break;
+                }
                 case RuntimeEventTypes.CANCELLATION:
                     if (value.message) uiAPI.appendSystemMessage(value.message, false, "RunWield");
                     break;

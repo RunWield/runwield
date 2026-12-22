@@ -2,6 +2,7 @@
  * @module workflow/validation-types
  * Inputs and results shared by the validation attempt and its phases. */
 
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type {
     ValidationInteractionRequestMetadata,
     ValidationPhaseInput,
@@ -9,6 +10,7 @@ import type {
     WorkflowValidationResult,
 } from "./host-contract.ts";
 import type { ValidationWorkflowState } from "./state.ts";
+import type { ReviewSnapshot } from "@runwield/projects";
 import type { PlanWriter } from "@runwield/plan-store";
 import type { TriageMeta } from "./state.ts";
 import type { GuidedReviewPolicy } from "./review.ts";
@@ -19,14 +21,14 @@ export type ValidationPhaseResult = WorkflowValidationResult & {
     retainTaskCompletionClaim?: true;
 };
 
-export type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
+export type PlanStatus = typeof PlanStatuses.IMPLEMENTED | "validated_ci" | typeof PlanStatuses.REVIEWED | "validated";
 
 /** The live Code Review surface enriches the workflow's decision request. */
 export interface LiveValidationInteractionMetadata extends ValidationInteractionRequestMetadata {
     planTitle?: string;
     planAttrs?: TriageMeta;
     executionCwd?: string;
-    readCodeReviewPatch?(): Promise<string>;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     reviewConversation?: CodeReviewConversation;
     guidedReview?: ValidationGuidedReview;
     agentLabel?: string;

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, PlanInUse, planRevision, type PlanStatus, type PlanWriter } from "@runwield/plan-store";
 import { projects, projectGit, captureWorktreeTree, type Project } from "@runwield/projects";
 import { captureWorkflowOutcome } from "./outcome-observations.ts";
@@ -139,7 +140,7 @@ export async function checkPlanResume(project: Project, planId: string) {
         const plan = await openPlanStore(project).plans.get(planId);
         const { state } = plan;
         const held = state.heldWorktree;
-        if (state.status !== "on_hold" || !state.heldFromStatus) failures.push("The Plan is not on hold.");
+        if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus) failures.push("The Plan is not on hold.");
         if (state.executionResetPending)
             failures.push("Confirm the unfinished worktree reset before resuming execution.");
         const current = await worktreeSnapshot(project, planId);
@@ -201,14 +202,14 @@ export async function executePlanAction(
                     case "close_without_verification":
                         return advance({
                             type: "set_status",
-                            status: "closed_without_verification",
+                            status: PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
                             at,
                             reason: request.closedWithoutVerificationReason!.trim(),
                         });
                     case "put_on_hold":
                         return advance({
                             type: "set_status",
-                            status: "on_hold",
+                            status: PlanStatuses.ON_HOLD,
                             at,
                             reason: request.holdReason?.trim(),
                             heldWorktree: await worktreeSnapshot(project, writer.id),
@@ -218,16 +219,24 @@ export async function executePlanAction(
                         if (!check.ok || (check.warnings.length && !request.acceptResumeWarnings))
                             throw new Error(check.message);
                         const { state } = await plans.get(writer.id);
-                        if (state.status !== "on_hold" || !state.heldFromStatus)
+                        if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus)
                             throw new Error("The Plan is not on hold.");
-                        return state.heldFromStatus === "in_progress"
+                        return state.heldFromStatus === PlanStatuses.IN_PROGRESS
                             ? plans.start(writer, evidence.revision)
                             : advance({ type: "set_status", status: state.heldFromStatus });
                     }
-                    case "reset_to_draft":
-                        if (evidence.worktree.kind === "attempt")
+                    case "reset_to_draft": {
+                        const { type, state } = await plans.get(writer.id);
+                        if (type !== "change" && state.status !== PlanStatuses.ON_HOLD)
+                            throw new Error("Put this Plan on hold before resetting it to draft.");
+                        // A planning checkout that execution has not used stays with the draft.
+                        if (
+                            evidence.worktree.kind === "attempt" &&
+                            (state.execution || !(await projectGit.planningCheckoutFor(project, writer.id)))
+                        )
                             throw new Error("Resolve the Plan worktree before resetting this Plan.");
                         return advance({ type: "reset_to_draft" });
+                    }
                     case "return_to_planning":
                         return advance({ type: "return_to_planning" });
                     case "reset_worktree":
@@ -244,8 +253,8 @@ export async function executePlanAction(
             const executionId = plan.state.executionId;
             if (
                 request.action === "close_without_verification" &&
-                evidence.status !== "closed_without_verification" &&
-                plan.state.status === "closed_without_verification" &&
+                evidence.status !== PlanStatuses.CLOSED_WITHOUT_VERIFICATION &&
+                plan.state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION &&
                 executionId
             ) {
                 await captureWorkflowOutcome(project.root, {
@@ -258,19 +267,21 @@ export async function executePlanAction(
                     outcome: "abandoned",
                 }).catch(() => {});
             }
+            // A reset can end the execution, so its old ID must not carry over.
+            const { executionId: _previous, ...current } = evidence;
             return {
                 kind: "success",
                 message:
                     request.action === "reset_worktree"
-                        ? plan.state.status === "draft"
+                        ? plan.state.status === PlanStatuses.DRAFT
                             ? "The worktree is back at its saved baseline. The Plan is now a draft."
                             : "The execution worktree is back at its saved baseline. Resume execution to start again."
                         : `Plan is now ${plan.state.status}.`,
                 evidence: {
-                    ...evidence,
+                    ...current,
                     revision: planRevision(plan),
                     status: plan.state.status,
-                    executionId: plan.state.executionId,
+                    ...(executionId && { executionId }),
                 },
             };
         } finally {

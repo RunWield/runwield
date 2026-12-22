@@ -126,8 +126,9 @@ export async function compileBun(
     const require = createRequire(import.meta.url);
     const piRoot = dirname(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))));
     const piManifest = JSON.parse(await readFile(join(piRoot, "package.json"), "utf8"));
-    if (piManifest.version !== "1.6.0") {
-        throw new Error("Codemode asset adapter requires Pi 1.6.0; requalify before upgrading.");
+    const qualifiedPiVersion = "1.10.0";
+    if (piManifest.version !== qualifiedPiVersion) {
+        throw new Error(`Codemode asset adapter requires Pi ${qualifiedPiVersion}; requalify before upgrading.`);
     }
     const bun: BunBuildRuntime = require("bun");
     await mkdir(join(ROOT, ".ci-cache"), { recursive: true });
@@ -190,7 +191,9 @@ export async function compileBun(
                             !source.includes("export function setEmbeddedQuickJSWasmPath(path)") ||
                             !source.includes(workerPath)
                         ) {
-                            throw new Error("Pi 1.6.0 codemode asset contract changed; requalify packaging.");
+                            throw new Error(
+                                `Pi ${qualifiedPiVersion} codemode asset contract changed; requalify packaging.`,
+                            );
                         }
                         return {
                             contents:
@@ -205,7 +208,9 @@ export async function compileBun(
                             const source = await readFile(path, "utf8");
                             const bundledWorker = '"./src/utils/image-resize-worker.ts"';
                             if (!source.includes(bundledWorker)) {
-                                throw new Error("Pi 1.6.0 image resize worker contract changed; requalify packaging.");
+                                throw new Error(
+                                    `Pi ${qualifiedPiVersion} image resize worker contract changed; requalify packaging.`,
+                                );
                             }
                             return {
                                 contents: source.replace(bundledWorker, `"./${imageResizeWorker}"`),

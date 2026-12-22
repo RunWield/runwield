@@ -308,6 +308,7 @@ test("chat session startup does not show busy or thinking output before a turn",
             assertEquals(busyStates.includes(true), false);
             assertEquals(thinkingBlocks, 0);
             assertEquals(clearMessages, 0);
+            assertStringIncludes(terminal.getScreenText(), "wld import");
             const snapshot = composition.runtime.getSessionSnapshot(composition.sessionId);
             assertEquals(snapshot?.activeAgent, "router");
             assertEquals(snapshot?.sessionManagerId, null);

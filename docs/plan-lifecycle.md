@@ -13,7 +13,7 @@ RunWield assigns an ID on the first import or write. A rename changes the displa
 A new Plan with the same name as a sibling receives a suffix such as `-2`.
 
 The filesystem adapter stores a Plan under `~/.wld/projects/<project-id>/plans/<name>/`. The file
-`<plan-id>.json` holds the ID, type, initial settings, dependencies, and current state. Markdown that looks
+`<plan-id>.json` holds the ID, type, settings, dependencies, and current state. Markdown that looks
 like front matter stays part of the body. An Epic or Sequence can have a `children/` directory. Each child
 has its own body, metadata, ID, and writer. Children cannot contain other Plans.
 
@@ -35,7 +35,8 @@ comparison. RunWield shows the current body and asks whether to accept a materia
 the previous hash, new hash, and reason. Declining puts the Plan on hold and preserves the current text and
 previous approval. The hashes cannot restore an earlier body.
 
-A write can also check the exact bytes the editor opened. This check prevents an older editor from overwriting
+Read with `read_plan`. Save a draft with `write_plan`, or submit changes or the saved Plan with `mode: "review"`.
+Only review emits `plan_review`. A replacement body requires the exact revision from the reader as `expectedHash`. This check prevents an older editor from overwriting
 a newer save, even when the edit only changed formatting. A Sequence review checks the membership, writers,
 and displayed versions of all documents before it applies the first change.
 
@@ -67,14 +68,22 @@ siblings. If a writer crashes, reopen the Plan and confirm takeover. An earlier 
 release the replacement lock. The lock protects against accidents. Anyone with write access to the personal
 store can edit its files, so protect the folder and its backups.
 
-A Git execution records the starting branch, commit, and tree. RunWield tracks validation and publication
-separately. A failed push can leave a Plan reviewed with successful validation and failed publication. A retry
+Planning in a Git Project starts in a worktree at the committed tip of the branch where you started. Your pending
+application edits stay where they are. A draft save links the worktree to the Plan. You can switch your own checkout
+or restart RunWield without changing the saved target or planning files. A Plan or Project target you specify overrides
+the starting branch.
+
+Review shows the intended target and who merges. First execution refreshes the same worktree against the saved
+target, preserves pending edits and their staging state, and runs setup before recording its baseline. An execution
+records the intended branch, base commit, baseline tree, and actual landing branch. RunWield tracks validation and
+publication separately. A failed push can leave a Plan reviewed with successful validation and failed publication. A retry
 can use the saved staging checkout. After a successful push the receipt identifies the commit, landing branch,
 and upstream when applicable. An Epic child can land on its parent's branch. The Epic still needs integration
 review and delivery to the final target. After merging, open the Epic and select **Check Epic delivery on
 the target branch**. Opening the menu alone leaves delivery unchanged.
 
-Resetting an execution worktree discards work. Check the selected checkout before confirming. If Git stops
+Resetting an execution worktree discards work. An in-progress or implemented Plan becomes a draft and needs fresh
+approval. Check the selected checkout before confirming. If Git stops
 partway through, the Plan stays on hold and the previous validation evidence no longer applies. Inspect the
 worktree before confirming a retry.
 
@@ -83,9 +92,17 @@ saved Plan and its Sessions there. Recover any unfinished Git operation in the o
 
 ## Archive and deletion
 
-Archiving moves the Plan folder and its children to `archive/plans/`. Active listings omit that family.
-Restoring the family keeps its IDs. Pruning uses the time the Plan entered the archive and skips unsafe
-candidates such as Plans with unpublished work.
+Archiving a parent moves its folder and current children to `archive/plans/`. Active listings omit that family.
+Planner and Architect can archive one non-draft child directly into `archive/plans/`. The parent and siblings
+stay active. Restore keeps IDs and refuses active name conflicts. A child archived on its own restores as a
+standalone Plan. Links to archived Plans still resolve by ID. An unfinished archived Plan still blocks its dependents.
+Pruning skips Plans with unpublished work or links from active dependents.
+
+In a planning action, `write_plan` can `delete` an active draft by ID only if it has no children, dependents, or
+unpublished work. `archive` keeps the Plan's lifecycle status and evidence. Use `verify_and_archive` only after
+the user explicitly confirms they verified the work and supplies a nonblank `userVerificationNote`. The archive move
+records `user_verified` on the target only. It preserves validation and publication evidence and cannot replace RunWield
+Verification. A refusal records no verification and leaves the Plan in place. Cleanup does not take over writers.
 
 `wld plans delete <id-or-name>` deletes a Plan directly. Deleting a parent includes every child. With other
 dependents, the default keeps them and removes their links to deleted Plans. `--cascade` also removes the

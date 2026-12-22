@@ -283,14 +283,15 @@ function attach({
                     );
                 }
 
-                if (event.toolName === "plan_written") {
+                const planReview = event.toolName === "write_plan" && event.args?.mode === "review";
+                if (planReview) {
                     endThinking();
                 }
 
-                if (event.toolName === "plan_written" || event.toolName === "user_interview") {
+                if (planReview || event.toolName === "user_interview") {
                     emitRuntimeEvent({
                         type: RuntimeEventTypes.ATTENTION_REQUESTED,
-                        reason: event.toolName === "plan_written" ? "planWritten" : "userInterview",
+                        reason: planReview ? "planWritten" : "userInterview",
                         agentName: agent.displayName,
                     });
                 }

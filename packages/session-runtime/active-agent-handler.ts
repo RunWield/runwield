@@ -7,7 +7,7 @@ import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwiel
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
-import { readPersistedPendingSegmentContinuationEntry } from "./workflow-context-session.ts";
+import { readSavedRepairSegment } from "./execution-workflow-recovery.ts";
 import { compareWorkflowAttempts } from "@runwield/workflow/events";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
@@ -34,6 +34,7 @@ import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validatio
 import { runMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import { switchActiveAgent } from "./active-agent.ts";
+import { isPlanningAgent, selectPlanningCheckout } from "./planning-checkout.ts";
 import { agentRegistry } from "@runwield/agents";
 import {
     emitHostedSessionRuntimeEvent,
@@ -53,7 +54,7 @@ import {
     releaseTaskCompletion,
     type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
-import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
+import { type PlanReviewEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
@@ -275,30 +276,30 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
         }
         let rootWorkflowEvent: WorkflowToolEvent | null = null;
         const pausedReviewer = hostedValidationAgents.reviewer.isPaused(hostedSession);
-        if (!taskCompletion && (resumeCommand || pausedReviewer)) {
+        if (
+            !taskCompletion &&
+            (resumeCommand || pausedReviewer || agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER)
+        ) {
             const workflow = hostedSession.getActiveExecutionWorkflow();
-            if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {
+            if (
+                workflow?.planName &&
+                (workflow.triageMeta.classification !== "QUICK_FIX" || workflow.validationRepairGeneration)
+            ) {
                 const plan = await readPlan(projectRoot, workflow.triageMeta.planId ?? workflow.planName);
                 const checkpoint = readValidationCheckpoint(plan);
                 const resumeReviewer =
                     pausedReviewer &&
                     checkpoint?.step === "review" &&
                     checkpoint.generation === workflow.validationGeneration;
-                const pendingRepair = checkpoint?.repair;
-                const marker =
-                    pendingRepair?.trigger === "review"
-                        ? readPersistedPendingSegmentContinuationEntry(hostedSession.getRootSessionManager())
-                        : null;
-                const continuation = marker && workflowSegmentHandoffs.readRecorded(marker.payload);
+                const savedRepair = readSavedRepairSegment(hostedSession);
+                const matchingRepair =
+                    savedRepair && workflowSegmentHandoffs.matchesPendingRepair(checkpoint, savedRepair.repair);
                 const repairAlreadyDispatched =
-                    marker &&
-                    continuation?.kind === "semantic_repair" &&
-                    continuation.repair.repairGeneration === pendingRepair?.generation &&
-                    workflowSegmentHandoffs.wasDispatched(marker);
+                    matchingRepair && workflowSegmentHandoffs.wasDispatched(savedRepair.marker);
                 if (
                     checkpoint &&
                     checkpoint.attemptId === workflow.executionId &&
-                    (resumeReviewer || (resumeCommand && (checkpoint.step !== "repair" || !repairAlreadyDispatched)))
+                    (resumeReviewer || ((resumeCommand || matchingRepair) && !repairAlreadyDispatched))
                 ) {
                     const validationResult = await runWorkflowValidationToStableBoundary({
                         hostedSession,
@@ -310,7 +311,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         git: projectGit,
                         localCI: sessionMechanicalValidation,
                         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                        supportsSemanticRepairHandoff: true,
+                        supportsValidationRepairHandoff: true,
                         ...(resumeReviewer
                             ? { reviewerInput: { text: resumeCommand ? "" : userRequest, images } }
                             : {}),
@@ -322,13 +323,29 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
         }
         if (!taskCompletion) {
+            // The first planning turn selects the checkout; later turns and new runtimes find it again.
+            const planningPlanId = hostedSession.getWorkflowContext()?.planId;
+            const projectId = hostedSession.getManagedMetadata()?.projectId;
+            const selectedDraft =
+                planningPlanId && projectId && hostedSession.getPlanningWriter(projectId, planningPlanId);
+            const planningCwd = isPlanningAgent(agentName)
+                ? await selectPlanningCheckout(hostedSession, selectedDraft ? planningPlanId : undefined)
+                : undefined;
+            const rootCwd = hostedSession.rootAgentState.readSelection()?.cwd ?? hostedSession.cwd;
+            if (planningCwd && planningCwd !== rootCwd)
+                await switchActiveAgent(hostedSession, {
+                    agentName,
+                    cwd: planningCwd,
+                    ...(customTools ? { customTools } : {}),
+                });
             const rootTurnResult = await runRootTurnUntilRootWorkflowEvent({
                 hostedSession,
                 agentName,
                 userRequest,
                 images,
                 customTools,
-                rootAgentSession,
+                rootAgentSession:
+                    planningCwd && planningCwd !== rootCwd ? hostedSession.getRootAgentSession() : rootAgentSession,
                 signal,
             });
             rootWorkflowEvent = rootTurnResult.event;
@@ -373,10 +390,10 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
         }
 
-        // If plan_written publishes an accepted event, dispatch from that event.
+        // If review publishes an accepted event, dispatch from that event.
         // Tool-result transcript messages are display and audit data only.
-        const planEvent = rootWorkflowEvent?.kind === "plan_written" ? rootWorkflowEvent : null;
-        const outcome = planEvent?.kind === "plan_written" ? (planEvent.payload as PlanWrittenEventPayload) : null;
+        const planEvent = rootWorkflowEvent?.kind === "plan_review" ? rootWorkflowEvent : null;
+        const outcome = planEvent?.kind === "plan_review" ? (planEvent.payload as PlanReviewEventPayload) : null;
         const planningDecision = decidePostPlanning(outcome, {
             planningAgentName: agentName,
             fallbackTriageMeta: {},
@@ -583,7 +600,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     git: projectGit,
                     localCI: sessionMechanicalValidation,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                    supportsSemanticRepairHandoff: true,
+                    supportsValidationRepairHandoff: true,
                 });
                 completeWorkflowTransition();
                 requestAgentStoppedAttention();
@@ -673,8 +690,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         (!savedWorkflow ||
                             !sameSavedPlan(savedWorkflow, workflow) ||
                             compareWorkflowAttempts(savedWorkflow, workflow) !== "match")) ||
-                    (workflow.validationRepairGeneration &&
-                        savedWorkflow?.validationRepairGeneration !== workflow.validationRepairGeneration))
+                    savedWorkflow?.validationRepairGeneration !== workflow.validationRepairGeneration)
             ) {
                 emitSystemStatus(hostedSession, SAVED_EXECUTION_ORIGIN_REQUIRED, {
                     level: "error",
@@ -703,8 +719,9 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 return { kind: "complete" };
             }
 
-            const quickFix = workflow?.triageMeta.classification === "QUICK_FIX";
-            if (workflow && !quickFix && !shouldRunWorkflowValidation(workflow.triageMeta)) {
+            const planRepair = planned && Boolean(workflow?.validationRepairGeneration);
+            const quickFix = workflow?.triageMeta.classification === "QUICK_FIX" && !planRepair;
+            if (workflow && !planRepair && !quickFix && !shouldRunWorkflowValidation(workflow.triageMeta)) {
                 if (planned) {
                     releaseTaskCompletion(hostedSession, acceptedCompletion);
                 } else {
@@ -794,8 +811,11 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     git: projectGit,
                     localCI: sessionMechanicalValidation,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                    supportsSemanticRepairHandoff: true,
-                    ...(acceptedCompletion.completionId ? { taskCompletionId: acceptedCompletion.completionId } : {}),
+                    supportsValidationRepairHandoff: true,
+                    ...(acceptedCompletion.completionId && {
+                        taskCompletionId: acceptedCompletion.completionId,
+                        taskCompletionReport: acceptedCompletion.report,
+                    }),
                 }).catch((error) => {
                     releaseTaskCompletion(hostedSession, acceptedCompletion);
                     throw error;

@@ -31,6 +31,7 @@ interface SlashFixtureOptions {
     skill?: boolean;
     skillName?: string;
     selectedAgent?: string;
+    unnamed?: "deferred" | "managed";
 }
 
 async function writeCatalogFixtures(projectRoot: string, options: SlashFixtureOptions): Promise<void> {
@@ -74,8 +75,11 @@ async function withSlashFixture(
         await writeCatalogFixtures(projectRoot, options);
         setModelResponse("Fixture turn complete.");
         const runtime = createSessionRuntime();
-        const created = await runtime.createSession({ cwd: projectRoot });
-        await runtime.renameSession(created.sessionId, "Slash fixture");
+        const created = await runtime.createSession({
+            cwd: projectRoot,
+            deferPersistenceUntilFirstMessage: options.unnamed === "deferred",
+        });
+        if (!options.unnamed) await runtime.renameSession(created.sessionId, "Slash fixture");
         const messages: string[] = [];
         const submittedRequests: string[] = [];
         runtime.subscribeSessionEvents(created.sessionId, (event) => {
@@ -230,24 +234,28 @@ test("handleSlashCommand keeps hidden init reserved instead of dispatching a sam
 });
 
 test("handleSlashCommand shows expanded prompt template text from the Core runtime", async () => {
-    await withSlashFixture({ promptTemplate: true }, async ({ context, submittedRequests }, projectRoot) => {
-        await setCustomSetting("workflowMetrics", true, "project", projectRoot);
-        assertEquals(await handleSlashCommand(context("/review-fixture focus on tests")), true);
-        assertEquals(submittedRequests, ["Review the fixture carefully.\n\nfocus on tests"]);
-        await workflowMetrics.recording.drain();
-        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line))
-            .filter((row) => row.category === "command" && row.command === "review-fixture");
-        assertEquals(
-            rows.map((row) => row.event),
-            ["command_started", "command_finished"],
-        );
-        assertEquals(new Set(rows.map((row) => row.commandId)).size, 1);
-        assertEquals(rows[0].sourceSurface, "tui");
-        assertEquals(JSON.stringify(rows).includes("focus on tests"), false);
-    });
+    await withSlashFixture(
+        { promptTemplate: true },
+        async ({ context, runtime, sessionId, submittedRequests }, projectRoot) => {
+            await setCustomSetting("workflowMetrics", true, "project", projectRoot);
+            assertEquals(await handleSlashCommand(context("/review-fixture focus on tests")), true);
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.name, "Slash fixture");
+            assertEquals(submittedRequests, ["Review the fixture carefully.\n\nfocus on tests"]);
+            await workflowMetrics.recording.drain();
+            const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line))
+                .filter((row) => row.category === "command" && row.command === "review-fixture");
+            assertEquals(
+                rows.map((row) => row.event),
+                ["command_started", "command_finished"],
+            );
+            assertEquals(new Set(rows.map((row) => row.commandId)).size, 1);
+            assertEquals(rows[0].sourceSurface, "tui");
+            assertEquals(JSON.stringify(rows).includes("focus on tests"), false);
+        },
+    );
 });
 
 test("handleSlashCommand does not submit a template removed from the current checkout", async () => {
@@ -297,3 +305,26 @@ test("handleSlashCommand accepts a Skill's directory alias when its declared nam
         assertEquals(submittedRequests, ["/skill:diagnose-fixture inspect the failure"]);
     });
 });
+
+for (const [command, name, unnamed] of [
+    ["/review-fixture focus on tests", "review-fixture", "deferred"],
+    ["/review-fixture focus on tests", "review-fixture", "managed"],
+    ["/skill:diagnose-fixture inspect the failure", "team-diagnose", "deferred"],
+] as const) {
+    test(`${command.split(" ")[0]} names an unnamed ${unnamed} Session`, async () => {
+        await withSlashFixture(
+            { unnamed, promptTemplate: true, skill: true, skillName: "team-diagnose" },
+            async ({ context, runtime, sessionId }, projectRoot) => {
+                assertEquals(runtime.getSessionSnapshot(sessionId)?.name, null);
+                await handleSlashCommand(context(command));
+                const snapshot = runtime.getSessionSnapshot(sessionId);
+                assertEquals(snapshot?.name, name);
+                const savedId = snapshot?.managed?.runwieldSessionId;
+                if (!savedId) throw new Error("The invocation did not save the Session.");
+                await runtime.closeSession(sessionId);
+                const resumed = await runtime.resumeSession({ cwd: projectRoot, sessionId: savedId });
+                assertEquals(runtime.getSessionSnapshot(resumed.sessionId)?.name, name);
+            },
+        );
+    });
+}

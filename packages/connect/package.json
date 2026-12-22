@@ -12,6 +12,7 @@
     "dependencies": {
         "@runwield/agents": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
+        "@runwield/plan-lifecycle": "workspace:*",
         "@runwield/plan-store": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",

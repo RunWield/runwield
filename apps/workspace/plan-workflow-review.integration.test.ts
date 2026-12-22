@@ -63,14 +63,14 @@ for (const variant of [
                     name: "review",
                     type: seq ? "sequence" : "change",
                     body: "# Review\n\nApproved after review.\n",
-                    initialSettings: { executionAgent: "engineer", targetBranch: "main" },
+                    settings: { executionAgent: "engineer", targetBranch: "main" },
                 });
                 const selected = seq
                     ? await plans.write({
                           name: "first",
                           parentId: plan.id,
                           body: "# First child\n\nImplement the change.\n",
-                          initialSettings: { executionAgent: "engineer", targetBranch: "main" },
+                          settings: { executionAgent: "engineer", targetBranch: "main" },
                       })
                     : plan;
                 await plans.approve(plan.id, approvalHash(plan.body));
@@ -212,7 +212,7 @@ for (const variant of [
                             operationId: opened.operationId,
                             interactionId: interaction.interactionId,
                             requestId: "recover-plan-writer",
-                            response: { outcome: "selected", value: "proceed" },
+                            response: { outcome: "selected", value: "confirm" },
                         });
                     }
                     if (operation.status !== "running") break;

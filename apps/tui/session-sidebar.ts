@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import { isKeyRelease, isKeyRepeat, Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
@@ -134,7 +135,9 @@ export function tuiSessionSidebarProjection(snapshot: TuiSessionSidebarSnapshot)
         !snapshot.busy &&
         !snapshot.workflowContext?.liveQuestion &&
         snapshot.workflowContext?.canReopenPlanReview &&
-        ["draft", "approved", "ready_for_work"].includes(snapshot.workflowContext.status || "draft")
+        new Set<string>([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
+            snapshot.workflowContext.status || PlanStatuses.DRAFT,
+        )
     ) {
         projection.workflow.action = {
             kind: "review_plan",

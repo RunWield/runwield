@@ -3,7 +3,7 @@ import { assertEquals, assertStringIncludes } from "../../test-support/assertion
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
-import { reduceSessionEvents, SessionTimeline } from "./components/SessionTimeline.tsx";
+import { mergeSessionTimelineItems, reduceSessionEvents, SessionTimeline } from "./components/SessionTimeline.tsx";
 
 test("Plan Branch completion card names the landing and the user's next merge", () => {
     const report = buildDeliveryReport({
@@ -62,4 +62,54 @@ test("delivery report survives replay as an inline Session card with safe artifa
     assertEquals(html.includes("in browser"), false);
     assertEquals(html.includes('aria-label="Delivery artifacts"'), false);
     assertEquals(html.includes("<script>fixture"), false);
+});
+
+test("Workspace shows one Delivery Report while the same event is live and saved", () => {
+    const report = buildDeliveryReport({
+        planName: "example",
+        attrs: { planId: "example" },
+        guidedReview: "auto",
+        codeReview: "none",
+        workRecordFailed: false,
+        semanticRequired: true,
+    });
+    const status = {
+        type: "system_status",
+        messageId: "delivery-message",
+        validationProgress: { deliveryReport: report },
+    };
+    const first = { ...status, timestamp: "2026-12-19T00:00:00.000Z" };
+    const committed = reduceSessionEvents([{ ...first, eventId: "saved-delivery-cursor" }]);
+    const live = reduceSessionEvents([first], { source: "transient" });
+    const timeline = mergeSessionTimelineItems(committed, live);
+    assertEquals(
+        timeline.filter(({ kind }) => kind === "delivery-report").map(({ source }) => source),
+        ["committed"],
+    );
+
+    const updatedReport = {
+        ...report,
+        rows: report.rows.map((row) => (row.label === "Work Record" ? { ...row, outcome: "Created" } : row)),
+    };
+    const update = {
+        ...status,
+        timestamp: "2026-12-19T00:00:01.000Z",
+        validationProgress: { deliveryReport: updatedReport },
+    };
+    const updatedLive = reduceSessionEvents([update], { source: "transient" });
+    const replayed = reduceSessionEvents([
+        { ...first, eventId: "saved-delivery-cursor" },
+        { ...update, eventId: "saved-update-cursor" },
+    ]);
+    for (const items of [
+        mergeSessionTimelineItems(committed, updatedLive),
+        mergeSessionTimelineItems(replayed, live),
+        replayed,
+    ]) {
+        const cards = items.filter(({ kind }) => kind === "delivery-report");
+        assertEquals(
+            cards.map(({ report }) => report?.rows),
+            [updatedReport.rows],
+        );
+    }
 });

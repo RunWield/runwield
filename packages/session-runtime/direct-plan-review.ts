@@ -1,8 +1,10 @@
-import { openPlanStore, PlanInUse, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
+import { canTransition, PlanStatuses } from "@runwield/plan-lifecycle";
+import { openPlanStore, PlanInUse, planRevision, planTitle, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import { takeoverConfirmed } from "@runwield/workflow/plan-takeover";
 import { executionLocation, type PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { TriageMeta } from "@runwield/workflow/state";
-import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
+import type { PlanReviewEventPayload } from "@runwield/workflow/events";
 import type { RuntimeInteractionOption } from "./interactions.ts";
 import {
     buildPlanConversationRequest,
@@ -21,7 +23,7 @@ import {
     type PlanReviewRequest,
 } from "./plan-review.ts";
 import { requestRecoverablePlanReview } from "./plan-review-recovery.ts";
-import { approvedPlanOutcome } from "./plan-written-tool/sequence-review-handoff.ts";
+import { approvedPlanOutcome } from "./plan-review-submission/sequence-review-handoff.ts";
 import type { SessionRuntime } from "./session-runtime.ts";
 import type {
     RuntimeExecutePlanOptions,
@@ -34,7 +36,7 @@ interface DirectReviewSession {
     getDraftWriter?(projectId: string, planId: string): PlanWriter | undefined;
     leaveDraft?(): Promise<void>;
     switchAgent(agentName: string): Promise<void>;
-    activateForPlan?(planName: string): Promise<void>;
+    activateForPlan?(title: string): Promise<void>;
     executeApprovedPlan?(options: RuntimeExecutePlanOptions): ReturnType<SessionRuntime["executeApprovedPlan"]>;
     executePlan(options: RuntimeExecutePlanOptions): ReturnType<SessionRuntime["executePlan"]>;
     runPlanningAgent(options: RuntimePlanningOptions): ReturnType<SessionRuntime["runPlanningAgent"]>;
@@ -80,7 +82,14 @@ export interface DirectPlanReviewResult {
 }
 
 export function getDirectPlanReviewEligibility(plan: Plan): DirectPlanReviewEligibility {
-    if (plan.archived || ["verified", "user_verified", "closed_without_verification"].includes(plan.state.status)) {
+    if (
+        plan.archived ||
+        new Set<string>([
+            PlanStatuses.VERIFIED,
+            PlanStatuses.USER_VERIFIED,
+            PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
+        ]).has(plan.state.status)
+    ) {
         return {
             eligible: false,
             reason: "unsupported_status",
@@ -110,10 +119,11 @@ export async function reviewLoadedPlanDirectly({
     const owner = `${agentName} Session ${session.managedRunwieldSessionId || "review"}`;
     const confirm = async (name: string, currentOwner: string) => {
         const takeover = planTakeoverRequest(name, currentOwner);
-        return (await uiAPI.promptSelect(takeover.prompt, takeover.options || [])) === "confirm";
+        return takeoverConfirmed(await uiAPI.promptSelect(takeover.prompt, takeover.options || []));
     };
     if (intent === "resume" || intent === "replan") {
-        if (intent === "resume" && plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+        if (intent === "resume" && plan.state.status !== PlanStatuses.DRAFT)
+            throw new Error("This Plan is no longer a draft.");
         try {
             const outcome = await withReviewWriter(
                 plans,
@@ -124,13 +134,13 @@ export async function reviewLoadedPlanDirectly({
                     const current = await plans.checkWriter(writer);
                     if (
                         intent === "replan" &&
-                        (current.type !== "change" ||
-                            current.state.status !== "implemented" ||
-                            current.state.execution?.mode !== "worktree")
+                        (current.state.execution?.mode !== "worktree" ||
+                            !canTransition(current.state, { type: "return_to_planning" }))
                     )
-                        throw new Error("Choose an implemented Plan with an execution worktree.");
-                    if (intent === "resume" && current.state.status !== "draft")
+                        throw new Error("Choose a ready or implemented Plan with an execution worktree.");
+                    if (intent === "resume" && current.state.status !== PlanStatuses.DRAFT)
                         throw new Error("This Plan is no longer a draft.");
+                    // Check the worktree before changing the Plan, so a missing one leaves the status alone.
                     const worktree =
                         current.state.execution?.mode === "worktree"
                             ? (await executionLocation(project, current)).executionCwd
@@ -140,15 +150,14 @@ export async function reviewLoadedPlanDirectly({
                         intent === "replan"
                             ? await plans.advance(writer, { type: "return_to_planning" }, planRevision(selected))
                             : current;
+                    await session.activateForPlan?.(planTitle(draft.body, draft.name));
                     const guidance =
-                        worktree &&
-                        draft.state.execution?.mode === "worktree" &&
-                        draft.state.execution.implementationCommit
+                        draft.state.execution?.mode === "worktree" && draft.state.execution.implementationCommit
                             ? "Review the implementation in this worktree and preserve all existing work. "
                             : "";
                     return await session.runPlanningAgent({
                         agentName,
-                        cwd: worktree ?? project.root,
+                        ...(worktree && { cwd: worktree }),
                         planName: draft.name,
                         triageMeta: planTriage(draft),
                         initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). ${guidance}Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
@@ -168,7 +177,7 @@ export async function reviewLoadedPlanDirectly({
     }
     const children = await sequenceChildren(plans, plan);
     let answered = false;
-    let outcome: PlanWrittenEventPayload | undefined;
+    let outcome: PlanReviewEventPayload | undefined;
     try {
         outcome = await withReviewWriter(
             plans,
@@ -179,17 +188,21 @@ export async function reviewLoadedPlanDirectly({
                 const decision = await withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
                     const current = await plans.checkWriter(writer);
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
-                    await session.activateForPlan?.(current.name);
+                    await session.activateForPlan?.(planTitle(current.body, current.name));
                     if (activatePlanningAgent) await session.switchAgent(agentName);
                     while (true) {
-                        let snapshot = await capturePlanReview(plans, plan.id);
+                        let snapshot = await capturePlanReview(plans, plan.id, project);
                         const review = await requestRecoverablePlanReview({
                             requestReview: async () => {
-                                snapshot = await capturePlanReview(plans, plan.id);
+                                snapshot = await capturePlanReview(plans, plan.id, project);
                                 return session.reviewPlan({
                                     ...reviewRequest(snapshot, agentName, projectRoot),
                                     refreshPlanReview: async () =>
-                                        reviewRequest(await capturePlanReview(plans, plan.id), agentName, projectRoot),
+                                        reviewRequest(
+                                            await capturePlanReview(plans, plan.id, project),
+                                            agentName,
+                                            projectRoot,
+                                        ),
                                 });
                             },
                             requestRetry: async () => {
@@ -207,7 +220,7 @@ export async function reviewLoadedPlanDirectly({
                         try {
                             const revision = review.response.documentRevision;
                             if (revision && revision !== snapshot.version.documentRevision) {
-                                const current = await capturePlanReview(plans, plan.id);
+                                const current = await capturePlanReview(plans, plan.id, project);
                                 if (current.version.documentRevision === revision) snapshot = current;
                             }
                             if (review.response.conversationTurn) {
@@ -256,7 +269,7 @@ export async function reviewLoadedPlanDirectly({
                     planName: latest.name,
                     initialRequest: answer.conversationTurn
                         ? buildPlanConversationRequest({ planName: latest.name, feedback })
-                        : buildReReviewRevisionRequest(latest.name, feedback),
+                        : buildReReviewRevisionRequest(latest, feedback),
                     triageMeta: planTriage(latest),
                     images: answer.images,
                     intent: "review",
@@ -275,7 +288,7 @@ export async function reviewLoadedPlanDirectly({
 }
 
 async function finishPlanning(
-    outcome: PlanWrittenEventPayload,
+    outcome: PlanReviewEventPayload,
     plans: ReturnType<typeof openPlanStore>["plans"],
     session: DirectReviewSession,
     uiAPI: DirectReviewPresentation,
@@ -290,6 +303,7 @@ async function finishPlanning(
             reviewImages: outcome.images,
         });
     }
+    if (outcome.executionBlocker) uiAPI.appendSystemMessage(outcome.executionBlocker, false, "RunWield");
     if (outcome.outcome === "repair_required" && outcome.feedback) {
         uiAPI.appendSystemMessage(outcome.feedback, true, "RunWield");
     }

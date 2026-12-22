@@ -329,7 +329,7 @@ diff --git a/src/review/feedback.test.js b/src/review/feedback.test.js
 index 3333333..4444444 100644
 --- a/src/review/feedback.test.js
 +++ b/src/review/feedback.test.js
-@@ -1,7 +1,28 @@
+@@ -1,9 +1,30 @@
  import { test } from "node:test";
  import assert from "node:assert/strict";
  import { readFile } from "node:fs/promises";
@@ -462,7 +462,7 @@ index bbbbbbb..ccccccc 100644
 +Verify the following interactions:
 +
 +- Browse committed, staged, unstaged, and untracked changes.
-+- Switch between the Changes list and Files tree.
++- Group files by kind or Git status.
 +- Add inline comments on additions and deletions.
 +- Add a global comment with an annotated image.
 +- Change diff display settings.
@@ -582,7 +582,7 @@ const GUIDED_REVIEW_FIXTURE = {
                 {
                     type: "prose",
                     markdown:
-                        "The **feedback path** now preserves richer annotation context in `createFeedback` instead of flattening comments into unstructured text.",
+                        "The **feedback path** now preserves richer annotation context in `createFeedback` instead of flattening comments into unstructured text. [Read the attachment handoff](code:src/review/feedback.js#L24-L30).",
                 },
                 {
                     type: "callout",
@@ -712,7 +712,17 @@ const QUESTION_PLAN_FIXTURE = PLAN_FIXTURE.replace(
 ## Approach`,
 );
 
-const PLAN_DEV_VARIANTS = ["questions", "feature", "dense", "project", "sequence", "stale", "read-only"];
+const PLAN_DEV_VARIANTS = [
+    "questions",
+    "feature",
+    "auto-merge",
+    "in-place",
+    "dense",
+    "project",
+    "sequence",
+    "stale",
+    "read-only",
+];
 
 function buildCodeReviewDevPayload(variant) {
     const base = {
@@ -886,6 +896,14 @@ export function ReviewDevSurface({ surface, presentation = "standalone", variant
                       classification: "PLANNED_CHANGE",
                       executionAgent: "frontend-engineer",
                       collaborationRecommendation: "autonomous",
+                      delivery:
+                          planVariant === "in-place"
+                              ? { kind: "in_place" }
+                              : {
+                                    kind: "git",
+                                    target: "feature/login",
+                                    merge: planVariant === "auto-merge" ? "runwield" : "user",
+                                },
                   },
                   executionPolicy: {
                       executionAgent: "frontend-engineer",
@@ -926,6 +944,7 @@ export function ReviewDevSurface({ surface, presentation = "standalone", variant
                     classification: "PLANNED_CHANGE",
                     executionAgent: "frontend-engineer",
                     collaborationRecommendation: "autonomous",
+                    delivery: { kind: "git", target: "feature/login", merge: "runwield" },
                 },
             },
             {
@@ -937,6 +956,11 @@ export function ReviewDevSurface({ surface, presentation = "standalone", variant
                     classification: "PLANNED_CHANGE",
                     executionAgent: "engineer",
                     collaborationRecommendation: "pair",
+                    delivery: {
+                        kind: "git",
+                        target: "release/2026-q4-review-feedback-and-saved-link-follow-up",
+                        merge: "runwield",
+                    },
                 },
             },
         ];

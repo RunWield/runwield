@@ -167,6 +167,7 @@ async function main(): Promise<void> {
     await mkdir(sentinel);
     await writeFile(join(sentinel, "sentinel.txt"), "laptop-only sentinel\n");
     let revision = 0;
+    let planId: string | undefined;
     const server = createServer(async (request, response) => {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -206,27 +207,33 @@ async function main(): Promise<void> {
                 complexity: "LOW",
                 summary: "Plan a remote-only sentinel change.",
             });
-        else if (names.includes("plan_written")) {
+        else if (names.includes("write_plan")) {
             const revise = turnText.includes("QUALIFY_REVISE");
             const toolOutput =
                 typeof last?.content === "string"
                     ? last.content
                     : (last?.content?.map((part) => part.text).join("\n") ?? "");
-            const savedRevision =
-                last?.role === "tool" && previous === "plan_written"
-                    ? /(?:^|\n)expectedRevision: ([a-f0-9]{64})\b/.exec(toolOutput)?.[1]
-                    : undefined;
-            if (savedRevision || (!revise && !text.includes("Plan review conversation") && revision === 0)) {
-                revision++;
-                call = tool("plan_written", {
-                    planName: "remote-delivery",
-                    contextMarkdown: `${deliveryContextMarkdown.trim()}\n\n## Live revision ${revision}\n\nRemote browser qualification.`,
-                    ...(savedRevision ? { expectedRevision: savedRevision } : { targetBranch: "main" }),
-                    executionAgent: "engineer",
-                    collaborationRecommendation: "autonomous",
+            const body = () =>
+                `${deliveryContextMarkdown.trim()}\n\n## Live revision ${++revision}\n\nRemote browser qualification.`;
+            if (last?.role === "tool" && previous === "write_plan" && !planId) {
+                planId = /^Saved remote-delivery \(([^)]+)\)/.exec(toolOutput)?.[1];
+                if (planId) call = tool("write_plan", { id: planId, mode: "review" });
+            } else if (revise && last?.role === "tool" && previous === "read_plan" && planId) {
+                const expectedHash = /^Hash: ([a-f0-9]{64})$/m.exec(toolOutput)?.[1];
+                if (expectedHash) call = tool("write_plan", { id: planId, body: body(), expectedHash, mode: "review" });
+            } else if (revise && last?.role !== "tool" && planId) {
+                call = tool("read_plan", { id: planId });
+            } else if (!revise && !text.includes("Plan review conversation") && revision === 0) {
+                call = tool("write_plan", {
+                    name: "remote-delivery",
+                    body: body(),
+                    settings: {
+                        targetBranch: "main",
+                        executionAgent: "engineer",
+                        collaborationRecommendation: "autonomous",
+                    },
                 });
-            } else if (revise && last?.role !== "tool")
-                call = tool("plan_written", { planName: "remote-delivery", readForRevision: true });
+            }
         } else if (names.includes("task_completed")) {
             if (last?.role === "tool" && previous === "write")
                 call = tool("task_completed", {

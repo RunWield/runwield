@@ -110,7 +110,7 @@ export function classifyToolSubUsage<Args>(toolName: string, args?: Args): strin
     if (toolName === "multi_file_edit") return "multi_edit";
     if (toolName === "write" || toolName === "write_docs") return "write";
     if (toolName === "triage_report") return "triage";
-    if (toolName === "plan_written") return "plan_written";
+    if (toolName === "plan_written" || toolName === "read_plan" || toolName === "write_plan") return toolName;
     if (toolName === "task_completed") return "task_completed";
     if (toolName === "user_interview") return "user_interview";
     if (/browser|agent-browser|screenshot|navigate|click|type/i.test(toolName)) {

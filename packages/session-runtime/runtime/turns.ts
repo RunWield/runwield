@@ -2,6 +2,7 @@ import { workflowMetrics, type SlashCommandInvocation } from "@runwield/workflow
 import { restoreSteering } from "./images.ts";
 import type { CancelSessionResult } from "../contract.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
+import { RunawayLoopGuardStoppedError } from "../native-request-guards.ts";
 import { agentRegistry } from "@runwield/agents";
 import { agentTurnControl } from "../agent-turn-control.ts";
 import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
@@ -46,7 +47,7 @@ import { registerBackgroundSteeringOwner } from "./background-steering.ts";
 type RuntimeEventsDependency = Pick<RuntimeEvents, "beginBusyOperation" | "emitSessionEvent" | "endBusyOperation">;
 type RuntimeLifecycleDependency = Pick<
     RuntimeLifecycle,
-    "hasPendingProject" | "materializeDeferredManagedShell" | "createSession"
+    "getPendingProject" | "materializeDeferredManagedShell" | "createSession"
 >;
 type RuntimeManagedOperationsDependency = Pick<
     RuntimeManagedOperations,
@@ -62,11 +63,11 @@ type RuntimeImagesDependency = Pick<
 >;
 type RuntimeAgentSettingsDependency = Pick<
     RuntimeAgentSettings,
-    "alignActiveExecutionWorkflowOwner" | "activateSessionAgent" | "setSessionThinkingLevel"
+    "alignActiveExecutionWorkflowOwner" | "activateSessionAgent" | "renameSession" | "setSessionThinkingLevel"
 >;
 type RuntimeWorkflowsDependency = Pick<
     RuntimeWorkflows,
-    "continueEpicAfterValidation" | "runSemanticRepairSegmentHandoff" | "executeApprovedPlan"
+    "continueEpicAfterValidation" | "runValidationRepairSegmentHandoff" | "executeApprovedPlan"
 >;
 
 export class RuntimeTurns {
@@ -279,7 +280,7 @@ export class RuntimeTurns {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptUserTurn: session not found");
         let managed = hostedSession.getManagedMetadata?.() || null;
-        const isDeferredFirstTurn = !managed && this.lifecycle.hasPendingProject(sessionId);
+        const pendingCreation = !managed && this.lifecycle.getPendingProject(sessionId);
         const commandCwd = extractInvocationCommand(options.initialRequest)
             ? await hostedCommandDirectory(this.services, hostedSession)
             : hostedSession.getActiveExecutionCwd();
@@ -321,9 +322,13 @@ export class RuntimeTurns {
                 preparedModelOverride ||= imagePreflight.preparedModelOverride;
             }
         }
-        const deferredFirstTurnId = isDeferredFirstTurn ? crypto.randomUUID() : "";
+        const deferredFirstTurnId = pendingCreation ? crypto.randomUUID() : "";
         let deferredBusyStarted = false;
-        if (isDeferredFirstTurn) {
+        if (pendingCreation) {
+            if (namedInvocation.kind !== "ordinary" && !pendingCreation.name) {
+                const renamed = await this.settings.renameSession(sessionId, namedInvocation.name);
+                if (!renamed.ok) throw new Error(`Could not name the Session: ${renamed.error}`);
+            }
             const hasInitialImages = (options.initialImages || []).length > 0;
             if (!hasInitialImages && namedInvocation.kind !== "prompt_template") {
                 this.events.emitSessionEvent(hostedSession.id, {
@@ -461,6 +466,13 @@ export class RuntimeTurns {
         } catch (error) {
             commandOutcome = "failed";
             commandErrorReason = "failed";
+            if (error instanceof RunawayLoopGuardStoppedError) {
+                return {
+                    ...buildResult({ ok: false, turns: 0, error: error.message }),
+                    restoreDraft: false,
+                    historyText: submittedRequest.trim() || undefined,
+                };
+            }
             throw error;
         } finally {
             if (invocationId && hostedSession.activeCommandInvocationId === invocationId) {
@@ -580,6 +592,11 @@ export class RuntimeTurns {
                         thinkingLevel: profile.thinkingLevel,
                     };
                 }
+                const invocation = operationOptions.namedInvocationPayload;
+                if (invocation && !hostedSession.getRootSessionManager()?.getSessionName?.() && !managed.name) {
+                    const renamed = await this.settings.renameSession(sessionId, invocation.source.name);
+                    if (!renamed.ok) throw new Error(`Could not name the Session: ${renamed.error}`);
+                }
                 const result = await this.promptSession(
                     sessionId,
                     {
@@ -623,11 +640,11 @@ export class RuntimeTurns {
         const validationResult = result._validationResult;
         if (
             result.ok &&
-            validationResult?.kind === "semantic_repair_handoff" &&
-            validationResult.semanticRepairHandoff
+            validationResult?.kind === "validation_repair_handoff" &&
+            validationResult.validationRepairHandoff
         ) {
             const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
-            result._validationResult = await this.workflows.runSemanticRepairSegmentHandoff(
+            result._validationResult = await this.workflows.runValidationRepairSegmentHandoff(
                 hostedSession.id,
                 {
                     planName: validationResult.planName || workflow?.planName || options.planName || "",
@@ -635,11 +652,7 @@ export class RuntimeTurns {
                     planContent: options.planContent,
                     triageMeta: workflow?.triageMeta || options.triageMeta || {},
                 },
-                {
-                    ...validationResult,
-                    kind: "semantic_repair_handoff",
-                    semanticRepairHandoff: validationResult.semanticRepairHandoff,
-                },
+                validationResult.validationRepairHandoff,
             );
         }
         const settledValidationResult = result._validationResult;
@@ -938,6 +951,7 @@ export class RuntimeTurns {
                 turnId,
                 message: error instanceof Error ? error.message : String(error || "Unknown runtime error"),
                 error: error instanceof Error ? error : String(error || "Unknown runtime error"),
+                ...(error instanceof RunawayLoopGuardStoppedError ? { messageAlreadyReported: true } : {}),
             });
             throw error;
         } finally {

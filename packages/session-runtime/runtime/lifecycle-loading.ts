@@ -1,6 +1,6 @@
 import { projectSegmentReplayEvents, readSavedTranscriptSegments } from "../session-transcript-manifest.ts";
 import { catalogedTranscriptCheckout } from "./cataloged-checkout.ts";
-import { approvalHash, openPlanStore, planRevision, type PlanWriter } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision, planTitle, type PlanWriter } from "@runwield/plan-store";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { findLatestSavedSession } from "../persistence/local-root-session.ts";
 import { currentResumeSegment, SESSION_CHECKOUT_UNAVAILABLE } from "../persistence/session-checkout.ts";
@@ -114,6 +114,7 @@ export class RuntimeLifecycleLoading {
         } = workflow;
         const plans = project && planId && executionId ? openPlanStore(project).plans : undefined;
         const originalWriter = originalWorkflow?.writer;
+        let title = workflow.planName;
         let claimedWriter: PlanWriter | undefined;
         let switchingAgent = false;
         let adopted = false;
@@ -138,6 +139,7 @@ export class RuntimeLifecycleLoading {
                     (options && planRevision(current) !== options.expectedRevision)
                 )
                     throw new Error("The saved Plan changed. Reopen it before continuing with Engineer.");
+                title = planTitle(current.body, current.name);
                 workflow = { ...workflow, writer };
             }
             switchingAgent = true;
@@ -171,7 +173,10 @@ export class RuntimeLifecycleLoading {
                 });
                 if (recorded?.ok === false) throw new Error(recorded.error || "Execution Plan Association failed");
             }
-            if (workflow.planName) await this.settings.renameSession(oldSession.id, workflow.planName);
+            if (title) {
+                const renamed = await this.settings.renameSession(oldSession.id, title);
+                if (!renamed.ok) throw new Error(`Could not name the Session: ${renamed.error}`);
+            }
             this.events.emitSessionEvent(oldSession.id, {
                 type: RuntimeEventTypes.SESSION_REPLACED,
                 oldSessionId: oldSession.id,
@@ -363,6 +368,7 @@ export class RuntimeLifecycleLoading {
         const resumeCwd = admitted.kind === "execution" ? admitted.cwd : await realpath(cwd);
         const adopted = this.lifecycle.adoptResumedSession({ session: managedSession, cwd }, segment, resumeCwd);
         const hostedSession = this.services.sessionHost.requireSession(adopted.sessionId);
+        hostedSession.independentOperation = options.independentOperation === true;
         try {
             await this.managedOperations.hydrateSavedExecution(hostedSession);
             if (modelOverride) this.setPendingModelOverride(hostedSession, modelOverride);

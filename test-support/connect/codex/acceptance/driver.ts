@@ -16,7 +16,7 @@ const EXPECTED_TOOLS = [
     "triage_report",
     "review_reply",
     "status",
-    "plan_written",
+    "write_plan",
     "start_execution",
     "task_completed",
     "start_validation",

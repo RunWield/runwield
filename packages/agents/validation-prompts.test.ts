@@ -201,13 +201,14 @@ test("validation repair engineer keeps working-tree safety and engineering pract
     // These rules arrive through `sharedPractice`, so the assertion follows them to
     // the composed prompt — this agent cannot rely on a skill being loaded at the
     // model's discretion, and a fragment that stops composing would be invisible.
-    // User authority is deliberately absent: this prompt states "You have no user
-    // turn", so a policy built on the user confirming and repeating an instruction
-    // describes a dialogue that can never happen here.
+    // A retained Session can continue the repair. An isolated call still ends at the blocker.
     const { systemPrompt } = await agentRegistry.isolated.load(SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER);
 
     assertEquals(systemPrompt.includes("After one concern, the discussion is complete. The user decides."), false);
-    assertStringIncludes(systemPrompt, "You have no user turn");
+    assertStringIncludes(
+        systemPrompt.replace(/\s+/g, " "),
+        "Continue when the user replies. An isolated repair call ends with the blocker report.",
+    );
     assertStringIncludes(systemPrompt, "`git stash` is the last resort");
     assertStringIncludes(systemPrompt, "The Zero-Trust Implementation Protocol");
     assertStringIncludes(systemPrompt, "No Rogue Commits");

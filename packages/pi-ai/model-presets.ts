@@ -15,6 +15,9 @@ export type ModelThinkingLevel = NonNullable<
     ReturnType<ReturnType<typeof getSettingsManager>["getDefaultThinkingLevel"]>
 >;
 
+/** Default model request limit for one Pi-backed request. */
+export const DEFAULT_MAX_MODEL_REQUESTS = 100;
+
 /** Model declarations that can be set independently for an Agent. */
 export interface AgentModelSettings {
     /** Provider/model reference. */
@@ -25,12 +28,19 @@ export interface AgentModelSettings {
     temperature?: number;
 }
 
+interface PresetAgentModelSettings extends AgentModelSettings {
+    /** Positive model request limit for this Agent. */
+    maxModelRequests?: number;
+}
+
 /** One preset as displayed by the settings menu. */
 export interface ModelPreset {
     /** Optional description explaining what this preset configures. */
     description?: string;
     /** Declared overrides by Agent name. */
-    agents?: Record<string, AgentModelSettings>;
+    agents?: Record<string, PresetAgentModelSettings>;
+    /** Positive model request limit for Agents without an override. */
+    maxModelRequests?: number;
     /** Preset-specific vision model, when declared. */
     visionFallback?: ModelPresetVisionFallback;
     /** Image declaration as entered. The image settings owner applies its validation and merge rules. */
@@ -83,6 +93,10 @@ export interface ModelPreferences {
     visionFallback(projectRoot: string): string | undefined;
     /** Read the active image declaration for the image settings owner's own validation. */
     activeImageGeneration(projectRoot: string): JsonValue | undefined;
+    /** Read the global model request limit or its default. */
+    globalMaxModelRequests(projectRoot: string): number;
+    /** Resolve the Agent, active preset, or global limit for one Pi-backed request. */
+    maxModelRequests(projectRoot: string, agentName: string): number;
     /** Read the persisted default model, provider, and thinking level. */
     defaults(projectRoot?: string): ModelDefaults;
     /** Persist a personal default model. A supplied provider is written with it and an omitted provider stays as set. */
@@ -176,6 +190,27 @@ function asTemperature(value: JsonValue | undefined): number | undefined {
     if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 2) return value;
 }
 
+function asModelRequestLimit(value: JsonValue | undefined): number | undefined {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+}
+
+function globalMaxModelRequests(projectRoot: string): number {
+    return (
+        asModelRequestLimit(getCustomSetting("maxModelRequests", "global", projectRoot)) ?? DEFAULT_MAX_MODEL_REQUESTS
+    );
+}
+
+function maxModelRequests(projectRoot: string, agentName: string): number {
+    const active = readActivePreset(projectRoot);
+    const { base, preset } = readAgentModelDeclarations(projectRoot, active, agentName);
+    return (
+        asModelRequestLimit(preset?.maxModelRequests) ??
+        asModelRequestLimit(base?.maxModelRequests) ??
+        asModelRequestLimit(active.definition?.maxModelRequests) ??
+        globalMaxModelRequests(projectRoot)
+    );
+}
+
 function parseAgentSettings(declaration: JsonRecord | undefined): AgentModelSettings {
     return {
         model: asString(declaration?.model),
@@ -190,12 +225,16 @@ function parsePreset(value: JsonValue): ModelPreset {
     const visionModel = asString(asRecord(preset?.visionFallback)?.model);
     return {
         description: asString(preset?.description),
+        maxModelRequests: asModelRequestLimit(preset?.maxModelRequests),
         agents:
             agents &&
             Object.fromEntries(
-                Object.entries(agents).flatMap(([name, declaration]): [string, AgentModelSettings][] => {
+                Object.entries(agents).flatMap(([name, declaration]): [string, PresetAgentModelSettings][] => {
                     const agent = asRecord(declaration);
-                    return agent ? [[name, parseAgentSettings(agent)]] : [];
+                    if (!agent) return [];
+                    const settings = parseAgentSettings(agent);
+                    const maxModelRequests = asModelRequestLimit(agent.maxModelRequests);
+                    return [[name, { ...settings, maxModelRequests }]];
                 }),
             ),
         visionFallback: visionModel === undefined ? undefined : { model: visionModel },
@@ -211,14 +250,20 @@ function listPresets(projectRoot: string): ModelPresetSelection {
     return { activeName, presets };
 }
 
+function readAgentModelDeclarations(projectRoot: string, active: ActivePreset, agentName?: string) {
+    if (!agentName) return {};
+    return {
+        base: asRecord(asRecord(getScopedModelSetting("agents", projectRoot))?.[agentName]),
+        preset: asRecord(asRecord(active.definition?.agents)?.[agentName]),
+    };
+}
+
 function forAgent(projectRoot: string, agentName?: string): ConfiguredAgentModel {
     if (!projectRoot) throw new Error("Model preferences require a Project root.");
     const active = readActivePreset(projectRoot);
-    const base = agentName
-        ? parseAgentSettings(asRecord(asRecord(getScopedModelSetting("agents", projectRoot))?.[agentName]))
-        : {};
-    const preset =
-        agentName && active.name ? parseAgentSettings(asRecord(asRecord(active.definition?.agents)?.[agentName])) : {};
+    const declarations = readAgentModelDeclarations(projectRoot, active, agentName);
+    const base = parseAgentSettings(declarations.base);
+    const preset = parseAgentSettings(declarations.preset);
     return {
         model: preset.model || base.model,
         thinkingLevel: preset.thinkingLevel || base.thinkingLevel,
@@ -285,6 +330,8 @@ export const modelPreferences: ModelPreferences = {
     activeImageGeneration(projectRoot) {
         return readActivePreset(projectRoot).definition?.imageGeneration;
     },
+    globalMaxModelRequests,
+    maxModelRequests,
     defaults,
     setDefaultModel,
     setDefaultThinkingLevel,

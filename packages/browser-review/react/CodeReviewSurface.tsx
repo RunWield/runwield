@@ -1,5 +1,9 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
 import { RunWieldPanelIcon } from "@runwield/design-system/components/react/RunWieldPrimitives";
+import { ReviewDefinition, useReviewDefinition } from "./ReviewDefinition.tsx";
+import { useReviewImageViews } from "./review-image-views.tsx";
+import { useReviewSource } from "./review-source.ts";
+import { useReviewSemantic } from "./review-semantic.ts";
 import { useReviewRevision } from "./use-review-revision.ts";
 import { updateReviewInteractionUrl } from "../browser/review-navigation.ts";
 import { RunWieldMenu, RunWieldMenuItem } from "@runwield/design-system/components/react/RunWieldMenu";
@@ -8,7 +12,7 @@ import { animateSidebarUpdate } from "@runwield/design-system/components/react/s
 import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { RunWieldSegmentedControl } from "@runwield/design-system/components/react/RunWieldSegmentedControl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import mermaid from "mermaid";
 import { GuideView } from "@plannotator/guide-viewer/GuideView.tsx";
 import { GuideHostProvider } from "@plannotator/guide-viewer/host.tsx";
@@ -18,12 +22,26 @@ import { TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
 import { ApproveButton, FeedbackButton } from "@plannotator/ui/components/ToolbarButtons.tsx";
 import { StandaloneCodeReviewActions } from "./StandaloneCodeReviewActions.tsx";
 import { ReviewCompletion } from "./ReviewCompletion.tsx";
+import { AttachmentsButton } from "@plannotator/ui/components/AttachmentsButton.tsx";
 import { CommentPopover } from "@plannotator/ui/components/CommentPopover.tsx";
+import { CommentUploadContext } from "@plannotator/ui/utils/upload.ts";
 import { configStore, setReviewPanelView, useConfigValue } from "@plannotator/ui/config/index.ts";
 import { AllFilesCodeView } from "../../../third_party/plannotator/packages/review-editor/components/AllFilesCodeView.tsx";
-import { FileTree } from "../../../third_party/plannotator/packages/review-editor/components/FileTree.tsx";
+import {
+    FileTree,
+    type FileGroupBy,
+} from "../../../third_party/plannotator/packages/review-editor/components/FileTree.tsx";
 import { ReviewSidebar } from "../../../third_party/plannotator/packages/review-editor/components/ReviewSidebar.tsx";
-import { SectionsPanel } from "../../../third_party/plannotator/packages/review-editor/components/SectionsPanel.tsx";
+import { useGuideProseRenderer } from "../../../third_party/plannotator/packages/review-editor/components/guide/GuideProseComments.tsx";
+import { GuideAwayContext } from "../../../third_party/plannotator/packages/review-editor/components/guide/guideAway.ts";
+import { createGeneralReviewComment } from "../../../third_party/plannotator/packages/review-editor/reviewDecision.ts";
+import { useGuideChapterKeys } from "../../../third_party/plannotator/packages/review-editor/components/guide/guide.shortcuts.ts";
+import { useScrollMemory } from "../../../third_party/plannotator/packages/review-editor/hooks/useScrollMemory.ts";
+import {
+    filesViewedByTickingSection,
+    sectionsWithAllFilesViewed,
+} from "../../../third_party/plannotator/packages/review-editor/utils/guideReviewedViewed.ts";
+import { getFileStatusOrder } from "../../../third_party/plannotator/packages/review-editor/utils/fileStatusTree.ts";
 import { parseDiffToFiles } from "../../../third_party/plannotator/packages/review-editor/utils/diffParser.ts";
 import { exportReviewFeedback } from "../../../third_party/plannotator/packages/review-editor/utils/exportFeedback.ts";
 import { PlanReviewSettings } from "./PlanReviewSettings.tsx";
@@ -54,7 +72,7 @@ const FILE_PANEL_DEFAULT_WIDTH = 288;
 const FILE_PANEL_MIN_WIDTH = 208;
 const FILE_PANEL_MAX_WIDTH = 520;
 const DIFF_STYLE_STORAGE_KEY = "runwield-code-review-diff-style";
-const FILE_PANEL_MODE_STORAGE_KEY = "runwield-code-review-file-panel-mode";
+const FILE_GROUP_BY_STORAGE_KEY = "runwield-code-review-file-group-by";
 
 function readLocalPreference(key) {
     try {
@@ -72,22 +90,33 @@ function writeLocalPreference(key, value) {
     }
 }
 
+function readReviewDraft(key, revision, postedIds) {
+    if (!key) return [];
+    try {
+        const saved = JSON.parse(globalThis.sessionStorage.getItem(key));
+        if (saved?.revision !== String(revision) || !Array.isArray(saved.annotations)) return [];
+        const posted = new Set(postedIds);
+        return saved.annotations.filter((annotation) => !posted.has(annotation.id));
+    } catch {
+        // Browser storage can be unavailable or contain an unreadable draft.
+        return [];
+    }
+}
+
 function readStoredDiffStyle() {
     const value = readLocalPreference(DIFF_STYLE_STORAGE_KEY);
     return value === "split" || value === "unified" ? value : null;
 }
 
-function readStoredFilePanelMode() {
-    const value = readLocalPreference(FILE_PANEL_MODE_STORAGE_KEY);
-    return value === "tree" || value === "changes" ? value : null;
+function getInitialFileGroupBy(): FileGroupBy {
+    const value = readLocalPreference(FILE_GROUP_BY_STORAGE_KEY);
+    return value === "kind" || value === "status" ? value : "none";
 }
 
-function toReviewPanelView(filePanelMode) {
-    return filePanelMode === "tree" ? "tree" : "sections";
-}
-
-function getInitialFilePanelMode() {
-    return readStoredFilePanelMode() || "tree";
+// The order the main view draws files in, matching the file tree's rows.
+function toAllFilesOrder(fileGroupBy) {
+    if (fileGroupBy === "status") return "list";
+    return fileGroupBy === "kind" ? "kind" : "tree";
 }
 
 function getInitialDiffStyle() {
@@ -98,13 +127,21 @@ function clampFilePanelWidth(width) {
     return Math.min(FILE_PANEL_MAX_WIDTH, Math.max(FILE_PANEL_MIN_WIDTH, width));
 }
 
+function reviewAgentUrl(path, token) {
+    return `${path}?token=${encodeURIComponent(token)}`;
+}
+
+async function readGuide(jobId, token, options) {
+    const response = await fetch(reviewAgentUrl(`/api/guide/${encodeURIComponent(jobId)}`, token), options);
+    if (!response.ok) throw new Error((await response.text()) || `Guide load failed: ${response.status}`);
+    return await response.json();
+}
+
 async function waitForGuideJob(jobId, token, setGuideJob) {
     const started = Date.now();
     while (Date.now() - started < 120000) {
         await new Promise((resolve) => globalThis.setTimeout(resolve, 750));
-        const response = await fetch(`/api/agents/jobs?token=${encodeURIComponent(token)}`, {
-            headers: { "x-runwield-review-token": token },
-        });
+        const response = await fetch(reviewAgentUrl("/api/agents/jobs", token));
         if (!response.ok) throw new Error((await response.text()) || `Guide job status failed: ${response.status}`);
         const data = await response.json();
         const job = (data.jobs || []).find((candidate) => candidate.id === jobId);
@@ -129,6 +166,10 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [reviewRevision, setReviewRevision] = useState(initialPayload.reviewRevision || 0);
     const [activeRawPatch, setActiveRawPatch] = useState(initialPayload.rawPatch || "");
     const [documentRevision, setDocumentRevision] = useState(initialPayload.documentRevision);
+    const [sourceReadable, setSourceReadable] = useState(initialPayload.sourceReadable);
+    const sourceRevision = documentRevision ?? reviewRevision;
+    const reviewSource = useReviewSource(initialPayload.token, sourceRevision, sourceReadable);
+    const semanticProps = useReviewSemantic(reviewSource, sourceRevision);
     const [activeReviewStatus, setActiveReviewStatus] = useState(initialPayload.reviewStatus || null);
     const files = useMemo(() => parseDiffToFiles(activeRawPatch), [activeRawPatch]);
     const codeReviewPlanTitle =
@@ -143,7 +184,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [codeReviewHeading]);
     const highlightingReady = useCodeReviewHighlighting(files);
     const [activeFileIndex, setActiveFileIndex] = useState(0);
-    const [annotations, setAnnotations] = useState([]);
+    const draftScope = initialPayload.operationStatusUrl || initialPayload.token;
+    const draftKey = draftScope && initialPayload.mode !== "dev" ? `runwield-review-draft:${draftScope}` : null;
+    const [annotations, setAnnotations] = useState(() =>
+        readReviewDraft(draftKey, sourceRevision, initialPayload.standaloneReview?.postedAnnotationIds),
+    );
     const editSuggestions = useConfigValue("editSuggestions") === true;
     const addSuggestionsForFile = useCallback((filePath, hunks) => {
         const additions = editHunksToAnnotations(filePath, hunks);
@@ -158,8 +203,10 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [pendingSelection, setPendingSelection] = useState(null);
     const [globalCommentOpen, setGlobalCommentOpen] = useState(false);
     const [editingGlobalComment, setEditingGlobalComment] = useState(null);
+    const selectedComment = annotations.find((annotation) => annotation.id === selectedAnnotationId);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [compactLayout, setCompactLayout] = useState(false);
+    const imageViews = useReviewImageViews(files, sourceReadable ? String(sourceRevision) : undefined, compactLayout);
     const [fileTreeOpen, setFileTreeOpen] = useState(true);
     useEffect(() => {
         const media = globalThis.matchMedia("(max-width: 980px)");
@@ -171,7 +218,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         media.addEventListener("change", syncLayout);
         return () => media.removeEventListener("change", syncLayout);
     }, []);
-    const [filePanelMode, setFilePanelMode] = useState(getInitialFilePanelMode);
+    const [storedFileGroupBy, setStoredFileGroupBy] = useState(getInitialFileGroupBy);
     const [filePanelWidth, setFilePanelWidth] = useState(FILE_PANEL_DEFAULT_WIDTH);
     const [resizingFilePanel, setResizingFilePanel] = useState(false);
     const [annotationsOpen, setAnnotationsOpen] = useReviewAnnotations(annotations.length);
@@ -184,6 +231,21 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [queuedConversation]);
     const [submitting, setSubmitting] = useState(null);
     const [submitted, setSubmitted] = useState(null);
+    const [draftError, setDraftError] = useState("");
+    useEffect(() => {
+        if (!draftKey) return;
+        try {
+            if (submitted || annotations.length === 0) globalThis.sessionStorage?.removeItem(draftKey);
+            else
+                globalThis.sessionStorage.setItem(
+                    draftKey,
+                    JSON.stringify({ revision: String(sourceRevision), annotations }),
+                );
+            setDraftError("");
+        } catch {
+            if (!submitted && annotations.length > 0) setDraftError("Unable to save review drafts in this browser.");
+        }
+    }, [annotations, draftKey, sourceRevision, submitted]);
     const [error, setError] = useState("");
     const { fields: reviewRevisionFields, update: updateReviewRevision } = useReviewRevision(
         initialPayload,
@@ -194,12 +256,24 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [fileNavigationTarget, setFileNavigationTarget] = useState(null);
     const [allFilesContentFits, setAllFilesContentFits] = useState(false);
     const [guideOpen, setGuideOpen] = useState(false);
+    const definition = useReviewDefinition(reviewSource, guideOpen);
     const [guideJob, setGuideJob] = useState(initialPayload.devGuideJob || null);
-    const [guideCapabilities, setGuideCapabilities] = useState(
-        initialPayload.devGuideCapabilities ||
-            (initialPayload.mode === "workspace" ? { available: false, providers: [] } : null),
+    const [guideCapabilities, setGuideCapabilities] = useState(initialPayload.devGuideCapabilities || null);
+    const [displayedGuide, setDisplayedGuide] = useState(() =>
+        initialPayload.guidedReviewFixture
+            ? {
+                  guide: initialPayload.guidedReviewFixture,
+                  job: initialPayload.devGuideJob,
+                  revision: String(sourceRevision),
+              }
+            : null,
     );
-    const [guide, setGuide] = useState(initialPayload.guidedReviewFixture || null);
+    const guide = displayedGuide?.guide;
+    const guideIdentity = displayedGuide
+        ? `${displayedGuide.revision}:${displayedGuide.job?.id ?? "guide"}`
+        : undefined;
+    const currentSourceRevision = useRef(String(sourceRevision));
+    currentSourceRevision.current = String(sourceRevision);
     const [guideGenerating, setGuideGenerating] = useState(false);
     const [guideError, setGuideError] = useState("");
     const [aiReviewJob, setAiReviewJob] = useState(null);
@@ -257,11 +331,13 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         writeLocalPreference(DIFF_STYLE_STORAGE_KEY, style);
         configStore.setLocal("diffStyle", style);
     }, []);
-    const setRememberedFilePanelMode = useCallback((mode) => {
-        setFilePanelMode(mode);
-        writeLocalPreference(FILE_PANEL_MODE_STORAGE_KEY, mode);
-        setReviewPanelView(toReviewPanelView(mode));
+    const selectFileGroupBy = useCallback((groupBy: FileGroupBy) => {
+        setStoredFileGroupBy(groupBy);
+        writeLocalPreference(FILE_GROUP_BY_STORAGE_KEY, groupBy);
+        setReviewPanelView(groupBy === "status" ? "sections" : "tree");
     }, []);
+    const statusGroupingAvailable = Boolean(activeReviewStatus);
+    const fileGroupBy = storedFileGroupBy === "status" && !statusGroupingAvailable ? "none" : storedFileGroupBy;
     const currentFile = files[activeFileIndex] || files[0] || null;
     const sections = useMemo(() => buildReviewSections(files, activeReviewStatus), [files, activeReviewStatus]);
     const stagedFiles = useMemo(
@@ -274,8 +350,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         [sections],
     );
     const accordionFiles = useMemo(
-        () => (filePanelMode === "changes" ? orderFilesForChanges(files, sections, stagedFiles) : files),
-        [filePanelMode, files, sections, stagedFiles],
+        () => (fileGroupBy === "status" ? orderFilesByGitStatus(files, sections, stagedFiles) : files),
+        [fileGroupBy, files, sections, stagedFiles],
     );
     const feedbackMarkdown = useMemo(
         () => (annotations.length > 0 ? exportReviewFeedbackWithImages(annotations) : ""),
@@ -283,16 +359,14 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     );
     const [standaloneReview, setStandaloneReview] = useState(initialPayload.standaloneReview);
     const [reviewDestination, setReviewDestination] = useState("forge");
+    const { standalonePageId, token } = initialPayload;
     useEffect(() => {
-        if (!initialPayload.standaloneReview || !initialPayload.token) return;
-        const exit = () =>
-            navigator.sendBeacon(
-                `/api/review/exit?token=${encodeURIComponent(initialPayload.token)}`,
-                new Blob(["{}"], { type: "application/json" }),
-            );
+        if (!standalonePageId || !token) return;
+        const query = new URLSearchParams({ token, page: standalonePageId });
+        const exit = () => navigator.sendBeacon(`/api/review/exit?${query}`);
         globalThis.addEventListener("pagehide", exit);
         return () => globalThis.removeEventListener("pagehide", exit);
-    }, [initialPayload.standaloneReview, initialPayload.token]);
+    }, [standalonePageId, token]);
     const [standaloneResult, setStandaloneResult] = useState("");
     const agentLabel = initialPayload.agentLabel || "Reviewer Feedback Engineer";
     const attachedContextLabel =
@@ -303,7 +377,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         {
             type: "annotations",
             label: "annotations",
-            count: annotations.filter((item) => !isEditSuggestion(item) && item.text?.trim()).length,
+            count: annotations.filter((item) => !isEditSuggestion(item) && hasAnnotationNote(item)).length,
         },
         {
             type: "attachments",
@@ -319,6 +393,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         reasons: [],
     };
     const guideReady = Boolean(guide);
+    const workspaceGuideAvailable = initialPayload.mode === "workspace" && initialPayload.guideAvailable === true;
+    const guideToken =
+        workspaceGuideAvailable && initialPayload.operationId
+            ? `workspace:${initialPayload.operationId}:${activeInteractionId}`
+            : initialPayload.token;
     const guideCapabilitiesKnown = initialPayload.mode === "dev" || guideCapabilities !== null;
     const guideProviderAvailable =
         initialPayload.mode === "dev" ? guideCapabilities?.available !== false : Boolean(guideCapabilities?.available);
@@ -334,75 +413,92 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [activeFileIndex, files.length]);
 
     useEffect(() => {
-        let canceled = false;
-        if (!initialPayload.token || initialPayload.mode === "dev" || initialPayload.mode === "workspace") {
-            return undefined;
+        if (!initialPayload.token || initialPayload.mode === "dev") return;
+        if (initialPayload.mode === "workspace" && !workspaceGuideAvailable) {
+            setGuideCapabilities({ available: false, providers: [] });
+            return;
         }
-        fetch(`/api/agents/capabilities?token=${encodeURIComponent(initialPayload.token)}`, {
-            headers: { "x-runwield-review-token": initialPayload.token },
-        })
-            .then((response) => (response.ok ? response.json() : null))
-            .then((capabilities) => {
-                if (!canceled) setGuideCapabilities(capabilities);
-            })
-            .catch(() => {
-                if (!canceled) setGuideCapabilities({ available: false, providers: [] });
-            });
-        return () => {
-            canceled = true;
-        };
-    }, [initialPayload.mode, initialPayload.token]);
+        const controller = new AbortController();
+        async function discoverGuide() {
+            let capabilities;
+            try {
+                const options = { signal: controller.signal };
+                const response = await fetch(reviewAgentUrl("/api/agents/capabilities", guideToken), options);
+                if (!response.ok) throw new Error("Review capabilities are unavailable.");
+                capabilities = await response.json();
+                if (capabilities.available && !initialPayload.guidedReviewFixture) {
+                    const jobsResponse = await fetch(reviewAgentUrl("/api/agents/jobs", guideToken), options);
+                    if (!jobsResponse.ok) throw new Error("Unable to restore the Guided Review.");
+                    const { jobs } = await jobsResponse.json();
+                    const job = jobs?.findLast((entry) => entry.provider === "guide" && entry.status === "done");
+                    if (job) {
+                        const restored = await readGuide(job.id, guideToken, options);
+                        controller.signal.throwIfAborted();
+                        const revision = job.revision ?? currentSourceRevision.current;
+                        setGuideJob(job);
+                        setDisplayedGuide({
+                            guide: { ...restored, moved: revision !== currentSourceRevision.current },
+                            job,
+                            revision,
+                        });
+                    }
+                }
+            } catch (err) {
+                if (!controller.signal.aborted) setGuideError(err.message);
+            }
+            if (!controller.signal.aborted) setGuideCapabilities(capabilities || { available: false, providers: [] });
+        }
+        void discoverGuide();
+        return () => controller.abort();
+    }, [initialPayload, workspaceGuideAvailable]);
 
     const generateGuide = useCallback(async () => {
-        if (guideGenerating) return;
+        if (guideGenerating) return false;
         setGuideError("");
         setGuideGenerating(true);
+        const revision = String(sourceRevision);
         try {
             if (initialPayload.mode === "dev") {
                 await new Promise((resolve) => globalThis.setTimeout(resolve, 300));
                 if (initialPayload.devGuideFailure) throw new Error(initialPayload.devGuideFailure);
                 if (!initialPayload.guidedReviewFixture) throw new Error("No dev Guided Review fixture is configured.");
-                setGuide(initialPayload.guidedReviewFixture);
-                setGuideJob(
-                    initialPayload.devGuideJobDone || {
-                        id: "dev-guide",
-                        provider: "guide",
-                        status: "done",
-                        label: "Guided Review Explainer",
-                    },
-                );
-                return;
+                const job = initialPayload.devGuideJobDone || {
+                    id: "dev-guide",
+                    provider: "guide",
+                    status: "done",
+                    label: "Guided Review Explainer",
+                };
+                setDisplayedGuide({ guide: initialPayload.guidedReviewFixture, job, revision });
+                setGuideJob(job);
+                return true;
             }
-            const response = await fetch(`/api/agents/jobs?token=${encodeURIComponent(initialPayload.token)}`, {
-                method: "POST",
-                headers: {
-                    "content-type": "application/json",
-                    "x-runwield-review-token": initialPayload.token,
-                },
-                body: JSON.stringify({ provider: "guide", label: "Guided Review Explainer" }),
-            });
+            const headers = { "content-type": "application/json" };
+            if (initialPayload.csrfToken) headers["x-runwield-csrf"] = initialPayload.csrfToken;
+            const url = `${reviewAgentUrl("/api/agents/jobs", guideToken)}&revision=${encodeURIComponent(revision)}`;
+            const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ provider: "guide" }) });
             if (!response.ok) throw new Error((await response.text()) || `Guide launch failed: ${response.status}`);
-            const data = await response.json();
-            const job = data.job;
+            const { job } = await response.json();
             setGuideJob(job);
-            const readyJob = await waitForGuideJob(job.id, initialPayload.token, setGuideJob);
+            const readyJob = await waitForGuideJob(job.id, guideToken, setGuideJob);
             if (readyJob.status !== "done") throw new Error(readyJob.error || `Guide generation ${readyJob.status}`);
-            const guideResponse = await fetch(
-                `/api/guide/${encodeURIComponent(job.id)}?token=${encodeURIComponent(initialPayload.token)}`,
-                {
-                    headers: { "x-runwield-review-token": initialPayload.token },
-                },
-            );
-            if (!guideResponse.ok) {
-                throw new Error((await guideResponse.text()) || `Guide load failed: ${guideResponse.status}`);
-            }
-            setGuide(await guideResponse.json());
+            const generated = await readGuide(job.id, guideToken);
+            setDisplayedGuide({
+                guide: { ...generated, moved: revision !== currentSourceRevision.current },
+                job: readyJob,
+                revision,
+            });
+            return true;
         } catch (err) {
             setGuideError(err instanceof Error ? err.message : String(err));
+            return false;
         } finally {
             setGuideGenerating(false);
         }
-    }, [guideGenerating, initialPayload]);
+    }, [guideGenerating, guideToken, initialPayload, sourceRevision]);
+
+    function markGuideMoved() {
+        setDisplayedGuide((current) => current && { ...current, guide: { ...current.guide, moved: true } });
+    }
 
     const aiReviewAvailable =
         Boolean(initialPayload.standaloneReview) &&
@@ -560,6 +656,17 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         }
     }, []);
 
+    const setFilesViewed = useCallback((paths: string[], viewed: boolean) => {
+        setViewedFiles((items) => {
+            const next = new Set(items);
+            for (const path of paths) {
+                if (viewed) next.add(path);
+                else next.delete(path);
+            }
+            return next;
+        });
+    }, []);
+
     const toggleViewedFile = useCallback(
         (filePath) => {
             const wasViewed = viewedFiles.has(filePath);
@@ -694,7 +801,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         };
     }, [
         files,
-        filePanelMode,
+        fileGroupBy,
         diffStyle,
         diffOverflow,
         diffIndicators,
@@ -743,9 +850,9 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         setPendingSelection(null);
     }
 
-    function addFileComment(filePath, text) {
+    function addFileComment(filePath, text, images) {
         const trimmed = text.trim();
-        if (!trimmed) return;
+        if (!trimmed && !images?.length) return;
         const next = {
             id: crypto.randomUUID(),
             type: "comment",
@@ -755,6 +862,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             lineEnd: 1,
             side: "new",
             text: trimmed,
+            ...(images?.length ? { images } : {}),
             createdAt: Date.now(),
         };
         setAnnotations((items) => [...items, next]);
@@ -781,22 +889,30 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         );
     }
 
-    function addGlobalComment(text, images) {
-        const next = {
-            id: crypto.randomUUID(),
-            type: "comment",
-            scope: "general",
-            filePath: "",
-            lineStart: 0,
-            lineEnd: 0,
-            side: "new",
-            text,
-            ...(images?.length ? { images } : {}),
-            createdAt: Date.now(),
-        };
+    function addGlobalComment(text, images, prose, guideIdentity) {
+        const comment = createGeneralReviewComment(text, undefined, prose, images);
+        if (!comment) return false;
+        const next = guideIdentity ? { ...comment, guideIdentity } : comment;
         setAnnotations((items) => [...items, next]);
         setSelectedAnnotationId(next.id);
         setGlobalCommentOpen(false);
+        return true;
+    }
+
+    function showGeneralComment(id) {
+        const comment = annotations.find((annotation) => annotation.id === id && annotation.scope === "general");
+        if (!comment) return;
+        setSelectedAnnotationId(id);
+        setEditingGlobalComment(comment);
+        setAnnotationsOpen(true);
+        setRightSidebarView("annotations");
+        setGlobalCommentOpen(true);
+    }
+
+    function updateCommentImages(id, update) {
+        setAnnotations((items) =>
+            items.map((item) => (item.id === id ? { ...item, images: update(item.images ?? []) } : item)),
+        );
     }
 
     function buildReviewPayload() {
@@ -824,20 +940,32 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 }
                 if (next.revision > status.revision) {
                     setStandaloneReview(next.standaloneReview);
+                    const posted = new Set(next.standaloneReview?.postedAnnotationIds);
+                    setAnnotations((items) => items.filter((item) => !posted.has(item.id)));
                     setStandaloneResult(next.standaloneReview?.resultMessage || "");
-                    if (next.rawPatch !== activeRawPatch || next.gitRef !== status.gitRef) {
-                        setAnnotations([]);
+                    setSourceReadable(next.sourceReadable);
+                    if (
+                        next.rawPatch !== activeRawPatch ||
+                        next.gitRef !== status.gitRef ||
+                        (Number.isInteger(next.reviewRevision) && next.reviewRevision !== status.reviewRevision)
+                    ) {
+                        const isForgeAction = reviewAction === "post_comments" || reviewAction === "approve_pr";
+                        setAnnotations((items) =>
+                            isForgeAction
+                                ? items.map((item) => (item.scope === "line" ? { ...item, outdated: true } : item))
+                                : [],
+                        );
                         setSelectedAnnotationId(null);
                         setScrollTargetAnnotation(null);
                         setPendingSelection(null);
                         setFileNavigationTarget(null);
                         setViewedFiles(new Set());
                         setConversationContextAttached(false);
-                        setGuide((current) => (current ? { ...current, moved: true } : current));
+                        markGuideMoved();
                         setStandaloneResult(
                             `${
                                 next.standaloneReview?.resultMessage || "Review changed."
-                            } Annotations cleared. Select the current lines to add them again.`,
+                            } ${isForgeAction ? "Drafts kept. Add line comments at their current locations and remove the outdated copies before posting." : "Annotations cleared. Select the current lines to add them again."}`,
                         );
                     }
                     if (Number.isInteger(next.reviewRevision)) setReviewRevision(next.reviewRevision);
@@ -902,6 +1030,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 const event = snapshot.events.at(-1);
                 applyAgentRevision({
                     rawPatch: snapshot.rawPatch,
+                    sourceReadable: snapshot.sourceReadable,
+                    reviewRevision: snapshot.reviewRevision,
                     reviewStatus: snapshot.reviewStatus || null,
                     interactionId: `conversation-${snapshot.revision}`,
                     reply: event?.delta,
@@ -1054,6 +1184,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 if (Number.isInteger(conversation.reviewRevision)) setReviewRevision(conversation.reviewRevision);
                 applyAgentRevision({
                     rawPatch: conversation.rawPatch,
+                    sourceReadable: conversation.sourceReadable,
+                    reviewRevision: conversation.reviewRevision,
                     reviewStatus: conversation.reviewStatus || null,
                     interactionId: `conversation-${conversation.revision}`,
                     reply: reply.text || "Code Review is ready to continue.",
@@ -1088,6 +1220,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 applyAgentRevision({
                     rawPatch: codeReview.rawPatch,
                     documentRevision: codeReview.documentRevision,
+                    sourceReadable: codeReview.sourceReadable,
                     reviewStatus: codeReview.reviewStatus || null,
                     interactionId: interaction.interactionId,
                     reply:
@@ -1116,6 +1249,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         const nextFileIndex = nextFiles.findIndex((file) => file.path === currentFile?.path);
         setActiveFileIndex(nextFileIndex < 0 ? 0 : nextFileIndex);
         setActiveRawPatch(options.rawPatch);
+        if (typeof options.sourceReadable === "boolean") setSourceReadable(options.sourceReadable);
         if (initialPayload.interactionAnswerUrl) setDocumentRevision(options.documentRevision);
         setActiveReviewStatus(options.reviewStatus);
         setActiveInteractionId(options.interactionId);
@@ -1129,9 +1263,13 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 // In-place diff refresh remains usable when browser history is unavailable.
             }
         }
-        if (options.rawPatch !== activeRawPatch || initialPayload.standaloneReview) {
+        if (
+            options.rawPatch !== activeRawPatch ||
+            (options.documentRevision ?? options.reviewRevision ?? sourceRevision) !== sourceRevision ||
+            initialPayload.standaloneReview
+        ) {
             // Keep the guide's organization, but label prose from a changed patch as stale.
-            setGuide((current) => (current ? { ...current, moved: true } : current));
+            markGuideMoved();
             setViewedFiles(new Set());
             setFileNavigationTarget(null);
         }
@@ -1177,6 +1315,19 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             annotationsOpen={annotationsOpen}
             fileTreeOpen={fileTreeOpen}
             onOpenSettings={() => setSettingsOpen(true)}
+            onExit={
+                standaloneReview
+                    ? async () => {
+                          try {
+                              await submit("exit", {});
+                              setStandaloneResult("Review ended.");
+                              setSubmitted("standalone");
+                          } catch {
+                              // submit() shows HTTP errors in the review.
+                          }
+                      }
+                    : undefined
+            }
             onToggleAnnotations={() => animateSidebarUpdate(() => setAnnotationsOpen((open) => !open))}
             onToggleFileTree={() =>
                 animateSidebarUpdate(() => {
@@ -1186,6 +1337,27 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             }
         />
     );
+
+    const workspaceImageUpload = useMemo(() => {
+        if (!initialPayload.csrfToken) return null;
+        return {
+            async upload(file, { signal } = {}) {
+                const body = new FormData();
+                body.append("file", file);
+                const response = await fetch("/api/upload", {
+                    method: "POST",
+                    headers: { "x-runwield-csrf": initialPayload.csrfToken },
+                    body,
+                    signal,
+                });
+                if (!response.ok) {
+                    const message = (await response.text()).trim();
+                    throw new Error(message || "Unable to attach the picture.");
+                }
+                return await response.json();
+            },
+        };
+    }, [initialPayload.csrfToken]);
 
     const reviewActions = (
         <div className="rw-plannotator-actions">
@@ -1200,7 +1372,18 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 />
             )}
             <StandaloneCodeReviewActions
-                review={standaloneReview}
+                review={
+                    standaloneReview?.forge && annotations.some((item) => item.outdated)
+                        ? {
+                              ...standaloneReview,
+                              forge: {
+                                  ...standaloneReview.forge,
+                                  postEnabled: false,
+                                  postDisabledReason: "Replace or remove outdated line comments before posting.",
+                              },
+                          }
+                        : standaloneReview
+                }
                 destination={reviewDestination}
                 busy={submitting !== null || agentWorking}
                 hasAnnotations={annotations.length > 0}
@@ -1212,7 +1395,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         </div>
     );
 
-    return (
+    const surface = (
         <ThemeProvider
             defaultTheme="dark"
             defaultColorTheme="runwield"
@@ -1246,9 +1429,9 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                             <ReviewContextBar context={initialPayload.reviewContext} artifactLabel="Code review" />
                         </>
                     )}
-                    {error && (
+                    {(error || draftError) && (
                         <p className="rw-review-error" role="alert">
-                            {error}
+                            {error || draftError}
                         </p>
                     )}
                     <div
@@ -1260,35 +1443,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                     >
                         {fileTreeOpen && (
                             <aside className="rw-review-file-tree">
-                                <div className="rw-code-file-tabs">
-                                    <div
-                                        className="rw-underline-tabs rw-review-sidebar-tabs"
-                                        role="tablist"
-                                        aria-label="Code review files"
-                                    >
-                                        <button
-                                            aria-selected={filePanelMode === "tree"}
-                                            className={filePanelMode === "tree" ? "active" : ""}
-                                            onClick={() => setRememberedFilePanelMode("tree")}
-                                            role="tab"
-                                            title="Files"
-                                            type="button"
-                                        >
-                                            <FileTreeIcon />
-                                            <span>Files</span>
-                                        </button>
-                                        <button
-                                            aria-selected={filePanelMode === "changes"}
-                                            className={filePanelMode === "changes" ? "active" : ""}
-                                            onClick={() => setRememberedFilePanelMode("changes")}
-                                            role="tab"
-                                            title="Changes"
-                                            type="button"
-                                        >
-                                            <CodeToggleIcon name="changes" />
-                                            <span>Changes</span>
-                                        </button>
-                                    </div>
+                                <div className="rw-code-file-header">
+                                    <h2 className="rw-code-file-title">
+                                        <FileTreeIcon />
+                                        <span>Files</span>
+                                    </h2>
                                     <RunWieldIconButton
                                         className="rw-code-file-sidebar-close"
                                         type="button"
@@ -1315,34 +1474,23 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                     tabIndex={0}
                                 />
                                 <div className="rw-code-file-panel">
-                                    {filePanelMode === "tree" ? (
-                                        <FileTree
-                                            files={files}
-                                            activeFileIndex={activeFileIndex}
-                                            scrollHighlightIndex={activeFileIndex}
-                                            onSelectFile={navigateToFile}
-                                            annotations={annotations}
-                                            viewedFiles={viewedFiles}
-                                            stagedFiles={stagedFiles}
-                                            onToggleViewed={toggleViewedFile}
-                                            onSelectDiff={() => {}}
-                                            activeDiffType="working"
-                                            onSelectPanelView={() => {}}
-                                        />
-                                    ) : (
-                                        <SectionsPanel
-                                            files={files}
-                                            sections={sections}
-                                            activeFileIndex={activeFileIndex}
-                                            scrollHighlightIndex={activeFileIndex}
-                                            onSelectFile={navigateToFile}
-                                            annotations={annotations}
-                                            viewedFiles={viewedFiles}
-                                            stagedFiles={stagedFiles}
-                                            onToggleViewed={toggleViewedFile}
-                                            onSelectPanelView={() => {}}
-                                        />
-                                    )}
+                                    <FileTree
+                                        files={files}
+                                        activeFileIndex={activeFileIndex}
+                                        scrollHighlightIndex={activeFileIndex}
+                                        onSelectFile={navigateToFile}
+                                        annotations={annotations}
+                                        viewedFiles={viewedFiles}
+                                        onSetFilesViewed={setFilesViewed}
+                                        enableKeyboardNav={!guideOpen}
+                                        stagedFiles={stagedFiles}
+                                        activeDiffType="working"
+                                        width={filePanelWidth}
+                                        groupBy={fileGroupBy}
+                                        onSelectGroupBy={selectFileGroupBy}
+                                        statusGroupingAvailable={statusGroupingAvailable}
+                                        sinceBaseSections={sections}
+                                    />
                                 </div>
                             </aside>
                         )}
@@ -1375,12 +1523,12 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 guideJob={guideJob}
                                 guideCapabilities={guideCapabilities}
                                 guidePolicy={guidePolicy}
-                                onToggleGuide={() => {
+                                onToggleGuide={async () => {
+                                    if (!guideReady && !(await generateGuide())) return;
                                     animateSidebarUpdate(() => {
                                         if (!guideOpen) setFileTreeOpen(false);
-                                        if (guideReady) setGuideOpen(!guideOpen);
+                                        setGuideOpen(!guideOpen);
                                     });
-                                    if (!guideReady) generateGuide();
                                 }}
                                 globalCommentButtonRef={globalCommentButtonRef}
                                 onToggleGlobalComment={() => {
@@ -1395,26 +1543,32 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                     </div>
                                 )}
                                 {guide && (
-                                    <div className="rw-code-review-retained-view" hidden={!guideOpen}>
+                                    <div
+                                        className="rw-code-review-retained-view"
+                                        hidden={!guideOpen}
+                                        inert={Boolean(definition.target)}
+                                        data-guide-away={definition.target ? "true" : undefined}
+                                    >
                                         <GuidedReviewExplainer
                                             guide={guide}
-                                            job={guideJob}
-                                            onRegenerate={generateGuide}
-                                            isActive={guideOpen}
-                                            files={files}
-                                            token={initialPayload.token}
-                                            onToggleReviewed={(index) =>
-                                                setGuide((current) => ({
-                                                    ...current,
-                                                    reviewed: current.sections.map((_, sectionIndex) =>
-                                                        sectionIndex === index
-                                                            ? !current.reviewed?.[sectionIndex]
-                                                            : !!current.reviewed?.[sectionIndex],
-                                                    ),
-                                                }))
+                                            job={displayedGuide.job}
+                                            key={guideIdentity}
+                                            guideIdentity={guideIdentity}
+                                            onRegenerate={
+                                                guideProviderAvailable && !guideGenerating ? generateGuide : undefined
                                             }
+                                            isVisible={guideOpen}
+                                            isActive={guideOpen && !definition.target}
+                                            files={files}
+                                            token={guideToken}
+                                            revision={sourceRevision}
+                                            semanticProps={semanticProps}
+                                            onCodeNavRequest={definition.request}
+                                            setFilesViewed={setFilesViewed}
+                                            onAddGlobalComment={addGlobalComment}
+                                            onShowGlobalComment={showGeneralComment}
                                             diffProps={{
-                                                fileNavigationTarget,
+                                                fileNavigationTarget: guideOpen ? fileNavigationTarget : null,
                                                 diffStyle,
                                                 diffOverflow,
                                                 diffIndicators,
@@ -1460,6 +1614,10 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                                 diffFontSize,
                                             ].join("|")}
                                             files={accordionFiles}
+                                            {...imageViews}
+                                            {...semanticProps}
+                                            minimap
+                                            compactTouchLayout={compactLayout}
                                             enableEditSuggestions={editSuggestions}
                                             onAddSuggestionsForFile={addSuggestionsForFile}
                                             onAddEditorCommentForFile={addEditorCommentForFile}
@@ -1495,13 +1653,14 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                             activeSearchMatchId={fileNavigationTarget?.id ?? null}
                                             activeSearchMatch={fileNavigationTarget}
                                             onVisibleFileChange={handleVisibleFileChange}
-                                            fileOrder={filePanelMode === "tree" ? "tree" : "list"}
+                                            fileOrder={toAllFilesOrder(fileGroupBy)}
                                             isActive={!guideOpen}
                                         />
                                     ) : (
                                         <div className="rw-empty-diff">No diff content.</div>
                                     )}
                                 </div>
+                                {guideOpen && <ReviewDefinition definition={definition} />}
                                 {guideError && (
                                     <p className="rw-review-error" role="alert">
                                         {guideError}
@@ -1616,8 +1775,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                                 setSelectedAnnotationId(id);
                                                 const annotation = annotations.find((item) => item.id === id);
                                                 if (annotation?.scope === "general") {
-                                                    setEditingGlobalComment(annotation);
-                                                    setGlobalCommentOpen(true);
+                                                    showGeneralComment(id);
                                                 } else if (id) setScrollTargetAnnotation({ id, token: Date.now() });
                                             }}
                                             onDeleteAnnotation={(id) =>
@@ -1626,6 +1784,28 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                             feedbackMarkdown={feedbackMarkdown}
                                             activeFilePath={currentFile?.path}
                                         />
+                                        {selectedComment?.type === "comment" && !globalCommentOpen && (
+                                            <div
+                                                className="rw-review-comment-pictures"
+                                                aria-label="Selected comment pictures"
+                                            >
+                                                <AttachmentsButton
+                                                    key={selectedComment.id}
+                                                    images={selectedComment.images ?? []}
+                                                    onAdd={(image) =>
+                                                        updateCommentImages(selectedComment.id, (images) => [
+                                                            ...images.filter((item) => item.path !== image.path),
+                                                            image,
+                                                        ])
+                                                    }
+                                                    onRemove={(path) =>
+                                                        updateCommentImages(selectedComment.id, (images) =>
+                                                            images.filter((image) => image.path !== path),
+                                                        )
+                                                    }
+                                                />
+                                            </div>
+                                        )}
                                     </>
                                 ) : (
                                     <ArtifactConversationSidebar
@@ -1701,6 +1881,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             </TooltipProvider>
         </ThemeProvider>
     );
+    return <CommentUploadContext.Provider value={workspaceImageUpload}>{surface}</CommentUploadContext.Provider>;
 
     async function submit(endpoint, body) {
         setError("");
@@ -1889,12 +2070,35 @@ function pause(milliseconds) {
     return new Promise((resolve) => globalThis.setTimeout(resolve, milliseconds));
 }
 
-function GuidedReviewExplainer({ guide, job, files, token, onToggleReviewed, onRegenerate, isActive, diffProps }) {
+const GuideActivity = createContext(false);
+
+function GuidedFileDiff(props) {
+    const active = useContext(GuideActivity);
+    return <AllFilesCodeView {...props} isActive={active && props.isActive} />;
+}
+
+function GuidedReviewExplainer({
+    guide,
+    job,
+    files,
+    token,
+    revision,
+    setFilesViewed,
+    onRegenerate,
+    guideIdentity,
+    isVisible,
+    isActive,
+    onAddGlobalComment,
+    onShowGlobalComment,
+    onCodeNavRequest,
+    semanticProps,
+    diffProps,
+}) {
     const [focusedFile, setFocusedFile] = useState(null);
     const [revealFile, setRevealFile] = useState(null);
     const revealToken = useRef(0);
-    const reveal = useCallback((path) => {
-        setRevealFile({ path, token: ++revealToken.current });
+    const reveal = useCallback((path, lines) => {
+        setRevealFile({ path, lines, token: ++revealToken.current });
     }, []);
     useEffect(() => {
         if (diffProps.fileNavigationTarget) reveal(diffProps.fileNavigationTarget.filePath);
@@ -1906,19 +2110,15 @@ function GuidedReviewExplainer({ guide, job, files, token, onToggleReviewed, onR
     // Keep the existing block format: prose becomes the chapter overview, while
     // diagrams, callouts, widgets, and checkpoints accompany it as chapter notes.
     const chapters = useMemo(() => {
-        const placed = new Set();
         const sections = (guide.sections || []).map((section) => ({
             title: section.title,
             overview: (section.blocks || [])
                 .filter((block) => block.type === "prose")
                 .map((block) => block.markdown || block.text || "")
                 .join("\n\n"),
-            diffs: (section.blocks || []).filter((block) => {
-                if (block.type !== "diff" || placed.has(block.file)) return false;
-                placed.add(block.file);
-                return true;
-            }),
+            diffs: (section.blocks || []).filter((block) => block.type === "diff"),
         }));
+        const placed = new Set(sections.flatMap((section) => section.diffs.map((ref) => ref.file)));
         const remaining = [
             ...(guide.everythingElse || []).map((ref) => ref.file),
             ...files.map((file) => file.path),
@@ -1929,28 +2129,102 @@ function GuidedReviewExplainer({ guide, job, files, token, onToggleReviewed, onR
         });
         return {
             title: guide.title || "Guided Review",
-            intent: guide.intent,
+            overview: guide.intent ? { text: guide.intent } : undefined,
             moved: guide.moved,
             sections,
             unplacedFiles: remaining,
         };
     }, [guide, files]);
-    const sectionNotes = (guide.sections || []).map((section, index) => (
-        <div key={index} className="rw-guide-notes">
-            {(section.blocks || [])
-                .filter((block) => !["prose", "diff"].includes(block.type))
-                .map((block, index) => (
-                    <GuideBlock key={index} block={block} token={token} />
-                ))}
-        </div>
-    ));
+    const scroll = useScrollMemory(`${token}:guided-review`, isVisible);
+    const [outsideFocus, setOutsideFocus] = useState(false);
+    const chapterStepRef = useRef(null);
+    useEffect(() => {
+        const syncFocus = () => {
+            const focus = document.activeElement;
+            setOutsideFocus(focus !== document.body && !scroll.ref.current?.closest("main")?.contains(focus));
+        };
+        syncFocus();
+        document.addEventListener("focusin", syncFocus);
+        return () => document.removeEventListener("focusin", syncFocus);
+    }, [scroll.ref]);
+    useGuideChapterKeys(chapterStepRef, !isActive || outsideFocus);
+
+    const filesInDiff = useMemo(() => new Set(files.map((file) => file.path)), [files]);
+    const completed = useMemo(
+        () => sectionsWithAllFilesViewed(chapters.sections, filesInDiff, diffProps.viewedFiles),
+        [chapters, filesInDiff, diffProps.viewedFiles],
+    );
+    const previousCompletion = useRef(null);
+    const [chapterReview, setChapterReview] = useState(null);
+    const reviewed = chapterReview?.guide === guide && chapterReview.revision === revision ? chapterReview.marks : [];
+    useEffect(() => {
+        const previous = previousCompletion.current;
+        const before = previous?.guide === guide && previous.revision === revision ? previous.completed : new Set();
+        previousCompletion.current = { guide, revision, completed };
+        const newlyComplete = [...completed].filter((index) => !before.has(index));
+        if (newlyComplete.length === 0) return;
+        setChapterReview((current) => ({
+            guide,
+            revision,
+            marks: chapters.sections.map(
+                (_, index) =>
+                    newlyComplete.includes(index) ||
+                    (current?.guide === guide && current.revision === revision && Boolean(current.marks[index])),
+            ),
+        }));
+    }, [guide, revision, completed, chapters.sections]);
+    function toggleChapter(index) {
+        const paths = filesViewedByTickingSection(chapters.sections, reviewed, index, filesInDiff);
+        if (paths.length > 0) setFilesViewed(paths, true);
+        setChapterReview({
+            guide,
+            revision,
+            marks: chapters.sections.map((_, i) => (i === index ? !reviewed[i] : Boolean(reviewed[i]))),
+        });
+    }
+    const generalAnnotations = useMemo(
+        () => diffProps.annotations.filter((annotation) => annotation.scope === "general"),
+        [diffProps.annotations],
+    );
+    const currentProseAnnotations = useMemo(
+        () => generalAnnotations.filter((annotation) => annotation.guideIdentity === guideIdentity),
+        [generalAnnotations, guideIdentity],
+    );
+    const proseRenderer = useGuideProseRenderer(
+        currentProseAnnotations,
+        (text, prose, images) => onAddGlobalComment(text, images, prose, guideIdentity),
+        onShowGlobalComment,
+        diffProps.selectedAnnotationId,
+    );
     const host = {
         files,
-        DiffRenderer: AllFilesCodeView,
+        DiffRenderer: GuidedFileDiff,
+        opensWholeFiles: Boolean(semanticProps.fetchFileContent),
+        renderProse: proseRenderer,
+        globalComments: {
+            comments: generalAnnotations.map((annotation) => ({
+                id: annotation.id,
+                text: annotation.text || annotation.images?.map((image) => image.name).join(", ") || "",
+                quote: annotation.guideProse?.originalText,
+            })),
+            onSelect: onShowGlobalComment,
+            selectedId: diffProps.selectedAnnotationId,
+        },
+        renderSectionFooter(index) {
+            const notes = guide.sections[index]?.blocks?.filter((block) => !["prose", "diff"].includes(block.type));
+            if (!notes?.length) return null;
+            return (
+                <div className="rw-guide-notes">
+                    {notes.map((block, i) => (
+                        <GuideBlock key={i} block={block} token={token} />
+                    ))}
+                </div>
+            );
+        },
         revealFile,
         onRevealFile: reveal,
         getDiffRendererProps: ({ focused }) => ({
-            isActive: isActive && focused,
+            ...semanticProps,
             diffStyle: diffProps.diffStyle,
             diffOverflow: diffProps.diffOverflow,
             diffIndicators: diffProps.diffIndicators,
@@ -1974,6 +2248,7 @@ function GuidedReviewExplainer({ guide, job, files, token, onToggleReviewed, onR
             onSelectAnnotation: diffProps.setSelectedAnnotationId,
             onDeleteAnnotation: (id) => diffProps.setAnnotations((items) => items.filter((item) => item.id !== id)),
             onAddFileCommentForFile: diffProps.addFileComment,
+            onCodeNavRequest,
             viewedFiles: diffProps.viewedFiles,
             onToggleViewed: diffProps.toggleViewedFile,
             stagedFiles: diffProps.stagedFiles,
@@ -1981,22 +2256,48 @@ function GuidedReviewExplainer({ guide, job, files, token, onToggleReviewed, onR
             activeSearchMatch: diffProps.fileNavigationTarget,
         }),
     };
+    const engine = formatGuidedReviewGenerator(job);
+    const reviewedCount = reviewed.filter(Boolean).length;
     return (
-        <article className="rw-guide-explainer" aria-label="Guided Review Explainer">
-            <GuideHostProvider value={host}>
-                <GuideView
-                    guide={chapters}
-                    onRegenerate={onRegenerate}
-                    showTitle={false}
-                    engineLabel={formatGuidedReviewGenerator(job)}
-                    sectionNotes={sectionNotes}
-                    reviewed={guide.reviewed || []}
-                    onToggleReviewed={onToggleReviewed}
-                    focusedFile={focusedFile}
-                    onFocusFile={setFocusedFile}
-                />
-            </GuideHostProvider>
-        </article>
+        <div
+            ref={scroll.ref}
+            onScroll={scroll.onScroll}
+            className="rw-guide-explainer"
+            role="region"
+            aria-label="Guided Review Explainer"
+        >
+            <GuideActivity.Provider value={isActive}>
+                <GuideAwayContext.Provider value={!isActive}>
+                    <GuideHostProvider value={host}>
+                        <div className="rw-guide-progress" aria-live="polite">
+                            <strong>{chapters.title}</strong>
+                            {" · "}
+                            {reviewedCount}/{chapters.sections.length} chapters reviewed
+                            {engine && ` · generated by ${engine}`}
+                            {guide.moved && (
+                                <span>
+                                    {" "}
+                                    · Earlier revision{" "}
+                                    <button type="button" disabled={!onRegenerate} onClick={onRegenerate}>
+                                        Regenerate
+                                    </button>
+                                </span>
+                            )}
+                        </div>
+                        <GuideView
+                            guide={chapters}
+                            bare
+                            fitFileHeights
+                            chapterStepRef={chapterStepRef}
+                            reviewed={reviewed}
+                            onToggleReviewed={toggleChapter}
+                            focusedFile={focusedFile}
+                            onFocusFile={setFocusedFile}
+                        />
+                    </GuideHostProvider>
+                </GuideAwayContext.Provider>
+            </GuideActivity.Provider>
+        </div>
     );
 }
 
@@ -2103,30 +2404,13 @@ function buildReviewSections(files, reviewStatus) {
     };
 }
 
-function orderFilesForChanges(files, sections, stagedFiles) {
-    const grouped = {
-        committed: [],
-        changes: [],
-        untracked: [],
-    };
-
-    files.forEach((file, index) => {
-        const entry = sections.files[file.path];
-        const staged = stagedFiles.has(file.path);
-        let group = entry?.group ?? "committed";
-
-        if (group === "untracked" && staged) {
-            group = "changes";
-        } else if (group === "changes" && entry?.staged && !staged && file.status === "added") {
-            group = "untracked";
-        }
-
-        grouped[group].push({ file, index, staged });
-    });
-
-    grouped.changes.sort((left, right) => Number(right.staged) - Number(left.staged) || left.index - right.index);
-
-    return [...grouped.committed, ...grouped.changes, ...grouped.untracked].map(({ file }) => file);
+// The file tree's "By git status" row order. A file the tree has no row for
+// (the same path is also a folder) goes last, as the tree draws it.
+function orderFilesByGitStatus(files, sections, stagedFiles) {
+    const order = getFileStatusOrder(files, sections, stagedFiles);
+    const placed = new Set(order);
+    const unplaced = files.flatMap((_, index) => (placed.has(index) ? [] : [index]));
+    return [...order, ...unplaced].map((index) => files[index]);
 }
 
 function isEditSuggestion(annotation) {
@@ -2134,7 +2418,7 @@ function isEditSuggestion(annotation) {
 }
 
 function hasAnnotationNote(annotation) {
-    return Boolean(annotation.text?.trim()) || isEditSuggestion(annotation);
+    return Boolean(annotation.text?.trim() || annotation.guideProse) || isEditSuggestion(annotation);
 }
 
 function hasAnnotationInput(annotation) {
@@ -2142,7 +2426,14 @@ function hasAnnotationInput(annotation) {
 }
 
 function withoutAnnotationNote(annotation) {
-    const { text: _text, suggestedCode: _suggestedCode, originalCode: _originalCode, ...anchor } = annotation;
+    const {
+        text: _text,
+        suggestedCode: _suggestedCode,
+        originalCode: _originalCode,
+        guideProse: _guideProse,
+        guideIdentity: _guideIdentity,
+        ...anchor
+    } = annotation;
     return anchor;
 }
 
@@ -2178,6 +2469,7 @@ function CodeReviewOptionsMenu({
     annotationsOpen,
     fileTreeOpen,
     onOpenSettings,
+    onExit,
     onToggleAnnotations,
     onToggleFileTree,
 }) {
@@ -2209,6 +2501,16 @@ function CodeReviewOptionsMenu({
                         icon={<SettingsIcon />}
                         label="Settings"
                     />
+                    {onExit && (
+                        <RunWieldMenuItem
+                            onClick={() => {
+                                closeMenu();
+                                void onExit();
+                            }}
+                            icon={null}
+                            label="End review"
+                        />
+                    )}
                 </>
             )}
         </RunWieldMenu>
@@ -2217,7 +2519,6 @@ function CodeReviewOptionsMenu({
 
 function CodeToggleIcon({ name }) {
     const paths = {
-        changes: "M7 7h10M7 12h6M7 17h10",
         "side-by-side": "M4 5h7v14H4z M13 5h7v14h-7z",
         unified: "M5 5h14v14H5z M8 9h8M8 13h8M8 17h5",
     };

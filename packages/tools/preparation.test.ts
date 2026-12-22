@@ -76,11 +76,6 @@ test("edit preparation preserves malformed legacy input for normal schema valida
 });
 
 test("planning input preparation leaves authoritative Plan validation to the caller", () => {
-    const plan = toolRegistry.get("plan_written");
-    equal(plan.normalizeName(" DOCS/PLANS/ change.MD "), "change");
-    deepStrictEqual(plan.executionPolicyOverrides({ executionAgent: "frontend-engineer" }), {
-        executionAgent: "frontend-engineer",
-    });
     deepStrictEqual(
         toolRegistry.get("record_plan_deviation").prepare({
             supersededRequirement: " original ",

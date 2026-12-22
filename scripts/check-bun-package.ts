@@ -215,22 +215,24 @@ export async function checkBunPackage(
                     clearTimeout(timeout);
                 }
             };
-            const planId = randomUUID();
             const planFile = join(original, "relocation.md");
-            const summary = `Saved Plan ${planId} survives the checkout move.`;
-            await writeFile(
-                planFile,
-                `---\nplanId: ${planId}\nstatus: draft\nsummary: ${summary}\n---\n# Relocation check\n`,
-            );
-            await run(["plans", "import", "relocation.md"], original);
+            const markdown = `# Relocation check\n\nSaved Plan ${randomUUID()} survives the checkout move.\n`;
+            await writeFile(planFile, markdown);
+            const imported = await run(["plans", "import", "relocation.md"], original);
+            const planId = /Imported Plan relocation \(([^)]+)\)/.exec(imported)?.[1];
+            ok(planId, imported);
             await unlink(planFile);
-            const projectIdArgs = ["config", "--local", "--get", "runwield.projectid"];
-            const projectId = await git(original, projectIdArgs);
-            ok(projectId, "Import must bind the checkout to a project");
+            const readProjectId = async (cwd: string) => {
+                const marker = JSON.parse(await readFile(join(cwd, ".wld", "project.json"), "utf8"));
+                ok(typeof marker.id === "string" && marker.id, "The checkout marker must contain a Project ID");
+                return marker.id;
+            };
+            const projectId = await readProjectId(original);
             const checkSavedPlan = async (cwd: string) => {
-                ok((await run(["plans"], cwd)).includes(summary), "The packaged CLI must list the saved Plan");
-                match(await run(["plans", "history", planId], cwd), /No milestones recorded/);
-                equal(await git(cwd, projectIdArgs), projectId, "Moving the checkout must preserve its project ID");
+                const listing = await run(["plans"], cwd);
+                ok(listing.includes(`relocation (${planId})`), listing);
+                equal(await run(["plans", "read", planId, "--stdout"], cwd), markdown);
+                equal(await readProjectId(cwd), projectId, "Moving the checkout must preserve its Project ID");
             };
             await checkSavedPlan(original);
             await rename(original, moved);

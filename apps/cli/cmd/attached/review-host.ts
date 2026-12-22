@@ -1,5 +1,6 @@
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
+import { captureWorktreeReview } from "@runwield/projects";
 import type { ReviewSurface } from "@runwield/browser-review/review-launcher";
 import type { ReviewConversation, ReviewConversationEvent } from "@runwield/session-runtime/interactions";
 import type { ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
@@ -258,8 +259,8 @@ async function ensureReviewHostedInScope(
             url: surface.url,
             round: basis.review.round,
             guidance: basis.sequenceDocuments
-                ? `The browser Sequence review is open. Poll status for the decision. Approve for Later saves the group. Approve & Run authorizes only the first eligible child; call start_execution for plan_ready. After publication, report Core's next-child guidance and wait for separate authorization. To review a saved group again, use ${host.sequenceReviewEntrypoint} with its parent Plan ID.`
-                : `The browser review is open. Poll status for the durable outcome. Follow Planner instructions after feedback or cancellation; on plan_ready call start_execution immediately and dispatch the host worker. On plan_saved, report Ready For Work, saved for later, and stop. When the user invokes ${host.implementEntrypoint}, start_execution accepts either plan_ready or plan_saved.`,
+                ? `The browser Sequence review is open. Poll status for the decision. Approve for Later saves the group. Approve & Run authorizes only the first eligible child; call start_execution for plan_ready. On plan_saved, report the saved approval and any blocker in nextAction.guidance. After publication, report Core's next-child guidance and wait for separate authorization. To review a saved group again, use ${host.sequenceReviewEntrypoint} with its parent Plan ID.`
+                : `The browser review is open. Poll status for the durable outcome. Follow Planner instructions after feedback or cancellation; on plan_ready call start_execution immediately and dispatch the host worker. On plan_saved, report the saved approval and any blocker in nextAction.guidance, then stop. When the user invokes ${host.implementEntrypoint}, start_execution accepts either plan_ready or plan_saved.`,
         };
         hosted.set(workflow.workflowId, {
             ...existing,
@@ -307,12 +308,19 @@ async function ensureCodeReviewHosted(
         const meta = action.request.interaction._meta;
         const conversation = await conversationFor(projectRoot, workflow, "code", browser, hostId);
         const { startCodeReviewSurface } = await import("@runwield/browser-review/review-launcher");
+        const cwd = meta?.executionCwd ?? workflow.execution?.executionCwd ?? projectRoot;
+        const targetBranch = meta?.targetBranch;
         const surface = await startCodeReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             rawPatch: String(meta?.diffText || ""),
             gitRef: String(meta?.targetBranch || ""),
-            agentCwd: meta?.executionCwd ?? workflow.execution?.executionCwd ?? projectRoot,
-            targetBranch: String(meta?.targetBranch || ""),
+            agentCwd: cwd,
+            sourceTrees: meta?.sourceTrees,
+            ...(meta?.sourceTrees &&
+                targetBranch && {
+                    readCodeReviewSnapshot: () =>
+                        captureWorktreeReview(cwd, targetBranch, meta.targetBaseRef, meta.initialTargetCommit),
+                }),
             planName: workflow.plan?.planName,
             planTitle: meta?.planTitle ?? meta?.planName ?? workflow.plan?.planName ?? "",
             planContent: String(meta?.planContent || ""),

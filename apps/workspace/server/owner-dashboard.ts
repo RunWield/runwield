@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { liveSession } from "@runwield/session-runtime/live/host";
 import type { OwnerProjects, RegisteredProject } from "@runwield/owner-coordination";
 /** @module ui/workspace/server/owner-dashboard */
@@ -157,18 +158,22 @@ const CATEGORY_LABELS: Record<DashboardCategory, string> = {
     "recently-finished": "Recently Finished",
 };
 
-const READY = new Set(["ready_for_work", "ready_for_decomposition"]);
-const UNFINISHED_EXECUTION = new Set([
-    "in_progress",
-    "implemented",
+const READY = new Set<string>([PlanStatuses.READY_FOR_WORK, PlanStatuses.READY_FOR_DECOMPOSITION]);
+const UNFINISHED_EXECUTION = new Set<string>([
+    PlanStatuses.IN_PROGRESS,
+    PlanStatuses.IMPLEMENTED,
     "validated_ci",
-    "reviewed",
-    "failed",
+    PlanStatuses.REVIEWED,
+    PlanStatuses.FAILED,
     "ci_failed",
     "review_failed",
     "blocked",
 ]);
-const FINISHED = new Set(["verified", "user_verified", "closed_without_verification"]);
+const FINISHED = new Set<string>([
+    PlanStatuses.VERIFIED,
+    PlanStatuses.USER_VERIFIED,
+    PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
+]);
 const TERMINAL = new Set([...FINISHED, "archived"]);
 const STATUS_PRIORITY: Record<DashboardCategory, number> = {
     "needs-you": 0,
@@ -227,7 +232,7 @@ function planUpdatedAt(plan: OwnerPlan): string {
 
 function isDashboardEligible(plan: OwnerPlan): boolean {
     if (!safeText(plan.planId).trim() || plan.readAvailability?.kind === "pending") return false;
-    if (planStatus(plan) === "on_hold") return false;
+    if (planStatus(plan) === PlanStatuses.ON_HOLD) return false;
     if (plan.attrs?.type === "sequence") return false;
     return true;
 }
@@ -235,9 +240,9 @@ function isDashboardEligible(plan: OwnerPlan): boolean {
 function completionTime(plan: OwnerPlan): string {
     const attrs = plan.attrs || {};
     const status = planStatus(plan);
-    if (status === "user_verified") return safeText(attrs.userVerifiedAt);
-    if (status === "closed_without_verification") return safeText(attrs.closedWithoutVerificationAt);
-    if (status === "verified") return safeText(attrs.verifiedAt);
+    if (status === PlanStatuses.USER_VERIFIED) return safeText(attrs.userVerifiedAt);
+    if (status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION) return safeText(attrs.closedWithoutVerificationAt);
+    if (status === PlanStatuses.VERIFIED) return safeText(attrs.verifiedAt);
     return "";
 }
 
@@ -380,7 +385,7 @@ function sidebarPlan(
         status: plan.status || plan.attrs?.status || "unknown",
         statusLabel: plan.statusLabel || plan.status || plan.attrs?.status || "unknown",
         href: planHref(project.projectId, plan.planId),
-        muted: status === "on_hold",
+        muted: status === PlanStatuses.ON_HOLD,
         sessions,
         hasMoreSessions: sessions.length > 2,
     };
@@ -749,8 +754,8 @@ async function projectPayload(
     );
     await allLive;
     plansForSidebar.sort((left, right) => {
-        const leftHold = planStatus(left) === "on_hold" ? 1 : 0;
-        const rightHold = planStatus(right) === "on_hold" ? 1 : 0;
+        const leftHold = planStatus(left) === PlanStatuses.ON_HOLD ? 1 : 0;
+        const rightHold = planStatus(right) === PlanStatuses.ON_HOLD ? 1 : 0;
         if (leftHold !== rightHold) return leftHold - rightHold;
         const leftCategory = classifyPlan(left, activeEvidenceByPlan.get(left.planId) || {}) || "recently-finished";
         const rightCategory = classifyPlan(right, activeEvidenceByPlan.get(right.planId) || {}) || "recently-finished";
@@ -896,8 +901,8 @@ export async function loadOwnerSidebar(
                     }
                 }
                 plansForSidebar.sort((left, right) => {
-                    const leftHold = planStatus(left) === "on_hold" ? 1 : 0;
-                    const rightHold = planStatus(right) === "on_hold" ? 1 : 0;
+                    const leftHold = planStatus(left) === PlanStatuses.ON_HOLD ? 1 : 0;
+                    const rightHold = planStatus(right) === PlanStatuses.ON_HOLD ? 1 : 0;
                     const rank = (plan: OwnerPlan) =>
                         STATUS_PRIORITY[
                             classifyPlan(plan, {

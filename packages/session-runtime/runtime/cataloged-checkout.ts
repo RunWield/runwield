@@ -27,7 +27,7 @@ export interface CatalogedSessionCheckout {
 }
 
 function isExecutionSegment(segment: SessionTranscriptSegment): boolean {
-    return segment.kind === "execution" || segment.kind === "semantic_repair";
+    return segment.kind === "execution" || segment.kind === "semantic_repair" || segment.kind === "validation_repair";
 }
 
 function belongsToManifest(manifest: FileSessionManifest, segment: SessionTranscriptSegment): boolean {
@@ -64,7 +64,7 @@ async function recoverReleasedWorkflow(
             marker.kind === segment.kind &&
             marker.session.runwieldSessionId === manifest.runwieldSessionId &&
             worktree.kind === "attempt" &&
-            worktree.id === recordedExecutionAttemptId(workflow) &&
+            worktree.id === workflow.worktreeId &&
             (!workflow.worktreeBranch || worktree.branch === workflow.worktreeBranch) &&
             workflow.executionCwd &&
             (await isSameFilesystemPath(workflow.executionCwd, segment.transcriptCwd)) &&
@@ -72,7 +72,7 @@ async function recoverReleasedWorkflow(
                 (entry) =>
                     entry.planId === marker.plan.planId &&
                     entry.planName === workflow.planName &&
-                    (!entry.reviewAttemptId || entry.reviewAttemptId === worktree.id),
+                    (!entry.reviewAttemptId || entry.reviewAttemptId === recordedExecutionAttemptId(workflow)),
             )
         )
             return { ...workflow, triageMeta: { ...workflow.triageMeta, planId: marker.plan.planId } };
@@ -101,7 +101,7 @@ async function recoverReleasedWorkflow(
         !workflow?.executionCwd ||
         !(await isSameFilesystemPath(workflow.executionCwd, segment.transcriptCwd)) ||
         !attemptId ||
-        attemptId !== workflow.worktreeId ||
+        !workflow.worktreeId ||
         (workflow.triageMeta?.planId && workflow.triageMeta.planId !== planId) ||
         associations.some(
             (entry) =>
@@ -120,16 +120,16 @@ function recoverReleasedPlanId(
     committed: CommittedExecution | undefined,
 ): string | undefined {
     const saved = committed?.snapshot?.workflow ?? committed?.retiredWorkflow;
-    const attemptId = workflow.worktreeId;
+    const attemptId = recordedExecutionAttemptId(workflow);
     if (
         !committed ||
         !attemptId ||
-        recordedExecutionAttemptId(workflow) !== attemptId ||
+        !workflow.worktreeId ||
         workflow.executionMode === "non_git_in_place" ||
         workflow.nonGitInPlace ||
         workflow.inPlaceAttemptId ||
         !saved ||
-        saved.worktreeId !== attemptId ||
+        saved.worktreeId !== workflow.worktreeId ||
         recordedExecutionAttemptId(saved) !== attemptId ||
         saved.executionCwd !== workflow.executionCwd ||
         saved.planName !== workflow.planName ||

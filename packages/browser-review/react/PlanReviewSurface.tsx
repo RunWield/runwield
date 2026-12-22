@@ -45,6 +45,7 @@ import { getPlanReviewPreferences } from "./plan-review-preferences.ts";
 import { PlanReviewSettings } from "./PlanReviewSettings.tsx";
 import {
     buildPlanReviewExecutionPolicyPayload,
+    readPlanReviewDelivery,
     readPlanReviewExecutionPolicy,
     updatePlanReviewExecutionPolicy,
 } from "./plan-review-policy.ts";
@@ -88,19 +89,20 @@ function usePlanDocumentLinks(payload) {
                           };
                 return `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(body))}`;
             }
-            const contextPath = payload.planName
-                ? `docs/plans/${payload.planName}.md`
-                : payload.planPath || "docs/plans/plan.md";
-            const normalizedContextPath = contextPath.replaceAll("\\", "/");
-            const projectPath = normalizedContextPath.includes("/docs/plans/")
-                ? `docs/plans/${normalizedContextPath.split("/docs/plans/").pop()}`
-                : normalizedContextPath;
-            const base = payload.planId
-                ? "."
-                : projectPath.startsWith("docs/plans/")
-                  ? projectPath.slice(0, projectPath.lastIndexOf("/"))
-                  : "docs/plans";
-            const params = new URLSearchParams({ path: requestedPath, base });
+            const contextPath = (payload.planPath || "").replaceAll("\\", "/");
+            const planDirectory = "docs/plans";
+            const projectPath = contextPath.includes(`/${planDirectory}/`)
+                ? `${planDirectory}/${contextPath.split(`/${planDirectory}/`).pop()}`
+                : contextPath;
+            const hasCheckoutPath = projectPath.startsWith(`${planDirectory}/`);
+            const params = new URLSearchParams({ path: requestedPath });
+            if (hasCheckoutPath) {
+                params.set("base", projectPath.slice(0, projectPath.lastIndexOf("/")));
+            } else if (!payload.planId || filePath.startsWith("../")) {
+                params.set("base", planDirectory);
+                // Parent-relative links in saved Plans can refer to either of the old Plan directory depths.
+                if (payload.planId) params.append("base", `${planDirectory}/children`);
+            }
             if (payload.planId && (payload.documentRevision || payload.sequenceDocumentRevision))
                 params.set("planId", payload.planId);
             if (payload.sequenceDocumentRevision) params.set("planRevision", payload.sequenceDocumentRevision);
@@ -116,7 +118,6 @@ function usePlanDocumentLinks(payload) {
             payload.projectId,
             payload.token,
             payload.planPath,
-            payload.planName,
             payload.planId,
             payload.documentRevision,
             payload.sequenceDocumentRevision,
@@ -449,6 +450,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     );
     const selectedVersionLabel = "the previous Plan";
     const trustedPolicy = readPlanReviewExecutionPolicy(initialPayload, parsed.frontmatter);
+    const [activeDelivery, setActiveDelivery] = useState(() => readPlanReviewDelivery(initialPayload));
+    const delivery = reviewGroup ? readPlanReviewDelivery(initialPayload) : activeDelivery;
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const { classification, executionAgent, collaborationRecommendation } = executionPolicy;
     const showExecutionPolicyControls = !reviewGroup && executionPolicy.canSelectExecutionPolicy;
@@ -506,6 +509,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 applyPlannerRevision({
                     ...revision,
                     revisedPlan: snapshot.plan,
+                    frontmatter: snapshot.frontmatter,
                     previousPlan: snapshot.previousPlan,
                     changed: snapshot.changed,
                 });
@@ -888,6 +892,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 applyPlannerRevision({
                     priorPlan: options.priorPlan,
                     revisedPlan: conversation.plan,
+                    frontmatter: conversation.frontmatter,
                     previousPlan: conversation.previousPlan,
                     changed: conversation.changed,
                     interactionId: `conversation-${conversation.revision}`,
@@ -953,6 +958,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     changed: interaction.request.planReview.changed,
                     interactionId: interaction.interactionId,
                     documentRevision: review?.documentRevision,
+                    frontmatter: review.frontmatter,
                     reply: options.agentMessageId
                         ? reply ||
                           (revisedPlan === options.priorPlan
@@ -973,6 +979,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (options.reply) upsertPlannerReply(options.agentMessageId, options.reply);
         setActiveInteractionId(options.interactionId);
         if (options.documentRevision) setActiveDocumentRevision(options.documentRevision);
+        if ("frontmatter" in options) setActiveDelivery(readPlanReviewDelivery(options));
         if (options.reviewRevision !== undefined) updateReviewRevision(options.reviewRevision);
         if (initialPayload.interactionAnswerBaseUrl) {
             setActiveInteractionAnswerUrl(
@@ -1340,6 +1347,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         reviewGroup?.busy
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
                                     sequenceCount={reviewGroup?.count}
                                     runFirstChildOnly={attachedSequence}
                                     onApprove={submitApprove}
@@ -1379,6 +1388,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     reviewGroup?.busy
                                 }
                                 primaryApprovalAction={primaryApprovalAction}
+                                delivery={delivery}
+                                epic={classification === "PROJECT" && !reviewGroup}
                                 sequenceCount={reviewGroup?.count}
                                 runFirstChildOnly={attachedSequence}
                                 onApprove={submitApprove}
@@ -1906,7 +1917,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 setPendingApproval(null);
                                 sendPlannerMessage({
                                     fixedMessage:
-                                        "Please update the Plan to reflect our review conversation. Revise the Plan and call plan_written.",
+                                        "Please update the Plan to reflect our review conversation. Read the Plan with read_plan, revise with write_plan, and submit with mode: review.",
                                 });
                             }}
                             onApprove={() => {
@@ -2139,6 +2150,8 @@ function PlanReviewHeaderActions({
     setExecutionPolicy,
     disabled,
     primaryApprovalAction,
+    delivery,
+    epic,
     onApprove,
     isLoading,
     sequenceCount,
@@ -2188,6 +2201,7 @@ function PlanReviewHeaderActions({
                 ) : (
                     executionControls
                 ))}
+            {delivery && <PlanDeliveryNote delivery={delivery} epic={epic} />}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
                 runFirstChildOnly={runFirstChildOnly}
@@ -2197,6 +2211,18 @@ function PlanReviewHeaderActions({
                 isLoading={isLoading}
             />
         </div>
+    );
+}
+
+function PlanDeliveryNote({ delivery, epic }) {
+    const merge =
+        delivery.merge === "user"
+            ? `You’ll merge the finished ${epic ? "Epic" : "Plan"} branch yourself`
+            : "RunWield will merge the finished work into this branch";
+    return (
+        <p className="rw-plan-review-delivery" title={`Target: ${delivery.target} · ${merge}`}>
+            <span>Target:</span> <code>{delivery.target}</code> <span aria-hidden="true">·</span> <span>{merge}</span>
+        </p>
     );
 }
 

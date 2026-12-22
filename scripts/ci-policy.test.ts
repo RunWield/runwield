@@ -325,6 +325,7 @@ test("platform checks are release-only, use the selected commit, and cannot sile
             source_sha: "${{ needs.metadata.outputs.source_sha }}",
             build_version: "${{ needs.metadata.outputs.build_version }}",
             astro_key: "${{ needs.metadata.outputs.astro_key }}",
+            ...(platform === "unix" ? { macos_runner: "${{ inputs.macos_runner || 'self-hosted' }}" } : {}),
         });
         for (const [_name, job] of Object.entries(workflow.jobs)) {
             assertEquals(job.if, undefined);
@@ -342,21 +343,18 @@ test("platform checks are release-only, use the selected commit, and cannot sile
 test("release matrix qualifies Unix assets and keeps Windows diagnostics paused", async () => {
     const unix = await readGate("release-unix");
     const source = unix.jobs.source;
-    assertEquals(source.strategy?.matrix, {
-        include: [
-            { runner: "macos-latest", shard: 1, workers: "4", job_minutes: 75 },
-            { runner: "macos-latest", shard: 2, workers: "4", job_minutes: 75 },
-        ],
-    });
-    assertEquals(source["runs-on"], "${{ matrix.runner }}");
-    assertEquals(source["timeout-minutes"], "${{ matrix.job_minutes }}");
-    assertEquals(source.env?.WLD_TEST_CONCURRENCY, "${{ matrix.workers }}");
+    const expectedRunsOn =
+        '${{ inputs.macos_runner == \'github-hosted\' && fromJSON(\'["macos-latest"]\') || fromJSON(\'["self-hosted", "macOS", "ARM64", "runwield-release"]\') }}';
+    assertEquals(source.strategy, undefined);
+    assertEquals(source["runs-on"], expectedRunsOn);
+    assertEquals(source["timeout-minutes"], 75);
+    assertEquals(source.env?.WLD_TEST_CONCURRENCY, "${{ inputs.macos_runner == 'github-hosted' && '4' || '8' }}");
     assertEquals(source.env?.WLD_TEST_FILE_TIMEOUT_MS, "900000");
     assertEquals(
-        source.steps?.filter((step) => step.env?.WLD_TEST_SHARD).map((step) => step.env?.WLD_TEST_SHARD),
-        ["${{ matrix.shard }}/2"],
+        source.steps?.some((step) => step.env?.WLD_TEST_SHARD !== undefined),
+        false,
     );
-    assertEquals(unix.jobs.package["runs-on"], "macos-latest");
+    assertEquals(unix.jobs.package["runs-on"], expectedRunsOn);
     const unixText = await fsReadFile(".github/workflows/release-unix.yml", "utf8");
     const windowsText = await fsReadFile(".github/workflows/release-windows.yml", "utf8");
     for (const text of [unixText, windowsText]) {

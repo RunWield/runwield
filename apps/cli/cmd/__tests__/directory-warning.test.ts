@@ -12,7 +12,7 @@ import { getCliCommandDefinitions, requiresProjectDirectoryConsent } from "../re
 const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
-for (const command of ["init", "initialize", "plans", "wr", "guided-review", "review"]) {
+for (const command of ["init", "initialize", "import", "plans", "wr", "guided-review", "review"]) {
     test(`noninteractive ${command} refuses home before project work`, async () => {
         const home = await mkdtemp(join(tmpdir(), "directory-warning-"));
         try {
@@ -130,7 +130,7 @@ test("Plan import leaves disconnected Git worktrees intact and can be retried", 
 });
 
 test("registry policy covers every CLI command and aliases", () => {
-    const guarded = ["router", "onboard", "load-plan", "review", "resume", "plans", "wr", "sleep", "init"];
+    const guarded = ["router", "onboard", "load-plan", "review", "resume", "import", "plans", "wr", "sleep", "init"];
     for (const command of getCliCommandDefinitions()) {
         for (const name of [command.name, ...(command.aliases || [])]) {
             assertEquals(requiresProjectDirectoryConsent(name, []), guarded.includes(command.name), name);

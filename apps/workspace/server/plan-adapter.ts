@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
 import type { OwnerProjects } from "@runwield/owner-coordination";
 import {
+    PlanStatuses,
+    canTransition,
     initialState,
     isComplete,
     transition,
-    type PlanEvent,
     type PlanState,
     type PlanStatus,
 } from "@runwield/plan-lifecycle";
 import {
     openPlanStore,
     PlanInUse,
+    planBodyHash,
     planRevision,
     type Entry,
     type Plan,
@@ -34,38 +36,38 @@ interface StatusMetadata {
 }
 
 export const STATUS_META: Record<string, StatusMetadata> = {
-    draft: {
-        status: "draft",
+    [PlanStatuses.DRAFT]: {
+        status: PlanStatuses.DRAFT,
         label: "Draft",
         description: "Plans still being shaped.",
     },
-    approved: {
-        status: "approved",
+    [PlanStatuses.APPROVED]: {
+        status: PlanStatuses.APPROVED,
         label: "Approved",
         description: "Approved work not yet queued for execution.",
     },
-    ready_for_decomposition: {
-        status: "ready_for_decomposition",
+    [PlanStatuses.READY_FOR_DECOMPOSITION]: {
+        status: PlanStatuses.READY_FOR_DECOMPOSITION,
         label: "Ready for Decomposition",
         description: "Epics ready for child Planned Change slicing.",
     },
-    ready_for_work: {
-        status: "ready_for_work",
+    [PlanStatuses.READY_FOR_WORK]: {
+        status: PlanStatuses.READY_FOR_WORK,
         label: "Ready for Work",
         description: "Executable work ready for an agent.",
     },
-    in_progress: {
-        status: "in_progress",
+    [PlanStatuses.IN_PROGRESS]: {
+        status: PlanStatuses.IN_PROGRESS,
         label: "In Progress",
         description: "Work currently underway or reserved.",
     },
-    failed: {
-        status: "failed",
+    [PlanStatuses.FAILED]: {
+        status: PlanStatuses.FAILED,
         label: "Failed",
         description: "Work that needs recovery attention.",
     },
-    implemented: {
-        status: "implemented",
+    [PlanStatuses.IMPLEMENTED]: {
+        status: PlanStatuses.IMPLEMENTED,
         label: "Implemented",
         description: "Implemented work awaiting validation or closure.",
     },
@@ -74,8 +76,8 @@ export const STATUS_META: Record<string, StatusMetadata> = {
         label: "Implemented",
         description: "Tests and CI passed; AI review is next.",
     },
-    reviewed: {
-        status: "reviewed",
+    [PlanStatuses.REVIEWED]: {
+        status: PlanStatuses.REVIEWED,
         label: "Reviewed",
         description: "AI review passed; code review or delivery is next.",
     },
@@ -84,23 +86,23 @@ export const STATUS_META: Record<string, StatusMetadata> = {
         label: "Verified",
         description: "Legacy name for verified delivery.",
     },
-    verified: {
-        status: "verified",
+    [PlanStatuses.VERIFIED]: {
+        status: PlanStatuses.VERIFIED,
         label: "Verified",
         description: "Reviewed work delivered to its target branch, or verified in place for a non-Git project.",
     },
-    user_verified: {
-        status: "user_verified",
+    [PlanStatuses.USER_VERIFIED]: {
+        status: PlanStatuses.USER_VERIFIED,
         label: "User Verified",
         description: "Work verified by the user without RunWield Workflow Validation proof.",
     },
-    closed_without_verification: {
-        status: "closed_without_verification",
+    [PlanStatuses.CLOSED_WITHOUT_VERIFICATION]: {
+        status: PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
         label: "Closed without Verification",
         description: "Work manually accepted or ended without Workflow Validation.",
     },
-    on_hold: {
-        status: "on_hold",
+    [PlanStatuses.ON_HOLD]: {
+        status: PlanStatuses.ON_HOLD,
         label: "On Hold",
         description: "Paused work that should stay out of active planning.",
     },
@@ -145,18 +147,22 @@ function sha256Hex(value: string): string {
 }
 
 const ACTIVE_STATUSES: string[] = [
-    "draft",
-    "approved",
-    "ready_for_decomposition",
-    "ready_for_work",
-    "in_progress",
-    "failed",
-    "implemented",
+    PlanStatuses.DRAFT,
+    PlanStatuses.APPROVED,
+    PlanStatuses.READY_FOR_DECOMPOSITION,
+    PlanStatuses.READY_FOR_WORK,
+    PlanStatuses.IN_PROGRESS,
+    PlanStatuses.FAILED,
+    PlanStatuses.IMPLEMENTED,
     "validated_ci",
-    "reviewed",
+    PlanStatuses.REVIEWED,
 ];
-const CLOSED_STATUSES: string[] = ["verified", "user_verified", "closed_without_verification"];
-const ON_HOLD_STATUSES: string[] = ["on_hold"];
+const CLOSED_STATUSES: string[] = [
+    PlanStatuses.VERIFIED,
+    PlanStatuses.USER_VERIFIED,
+    PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
+];
+const ON_HOLD_STATUSES: string[] = [PlanStatuses.ON_HOLD];
 const PLAN_STATUSES = [...ACTIVE_STATUSES, ...CLOSED_STATUSES, ...ON_HOLD_STATUSES];
 
 export const BOARD_SCREENS = {
@@ -269,17 +275,8 @@ function statusOption(status: string) {
     return { status, label: meta.label, description: meta.description };
 }
 
-function canTransition(state: PlanState, event: PlanEvent) {
-    try {
-        transition(state, event);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
 function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: PlanState) {
-    const status = attrs.status && isKnownStatus(attrs.status) ? attrs.status : "draft";
+    const status = attrs.status && isKnownStatus(attrs.status) ? attrs.status : PlanStatuses.DRAFT;
     const heldFromStatus = attrs.heldFromStatus;
     const state: PlanState = savedState ?? {
         ...initialState(),
@@ -290,7 +287,7 @@ function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: Pla
         (target): target is PlanStatus =>
             isKnownStatus(target) &&
             target !== status &&
-            target !== "draft" &&
+            target !== PlanStatuses.DRAFT &&
             canTransition(state, { type: "manual_move", status: target }),
     );
     return {
@@ -299,9 +296,12 @@ function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: Pla
         manualTargetOptions: allowedManualTargetStatuses.map(statusOption),
         canCloseWithoutVerification: !CLOSED_STATUSES.includes(status),
         canUserVerify: canTransition(state, { type: "user_verify", at: "", note: "User verified." }),
-        canPutOnHold: status !== "on_hold" && canTransition(state, { type: "set_status", status: "on_hold" }),
-        canResumeFromHold: status === "on_hold" && state.heldFromStatus !== null,
-        canResetToDraft: status === "on_hold" && canTransition(state, { type: "set_status", status: "draft" }),
+        canPutOnHold:
+            status !== PlanStatuses.ON_HOLD &&
+            canTransition(state, { type: "set_status", status: PlanStatuses.ON_HOLD }),
+        canResumeFromHold: status === PlanStatuses.ON_HOLD && state.heldFromStatus !== null,
+        canResetToDraft:
+            status === PlanStatuses.ON_HOLD && canTransition(state, { type: "set_status", status: PlanStatuses.DRAFT }),
         blockedReasons: {
             move_status: "Plan Lifecycle does not allow that status change.",
             user_verify: "This Plan cannot be marked User Verified in its current status.",
@@ -311,7 +311,7 @@ function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: Pla
             reset_to_draft: "Only on-hold Plans can be reset to draft here.",
         },
         terminalMessage: CLOSED_STATUSES.includes(status) ? "This Plan is closed." : "",
-        holdMessage: status === "on_hold" ? "On-hold Plans can be resumed or reset to draft." : "",
+        holdMessage: status === PlanStatuses.ON_HOLD ? "On-hold Plans can be resumed or reset to draft." : "",
         dnd: {
             cardId: `plan-${attrs.planId || ""}`,
             allowedTargetStatuses: allowedManualTargetStatuses,
@@ -367,7 +367,7 @@ type WorkspacePlanDetail = ReturnType<typeof serializePlanDetail>;
 
 export function serializePlanSummary(resource: PlanSummaryResource) {
     const attrs = { ...resource.attrs, planId: resource.planId };
-    const status = attrs.status || "draft";
+    const status = attrs.status || PlanStatuses.DRAFT;
     const isEpic = attrs.classification === "PROJECT";
     const isChild = Boolean(attrs.parentPlanId || attrs.parentPlan);
     return {
@@ -446,8 +446,8 @@ function groupPlanHierarchy<T extends BoardPlan>(plans: T[]) {
 }
 
 export function countChildPlanProgress(children: readonly Pick<BoardPlan, "status">[]) {
-    const verified = children.filter((plan) => plan.status === "verified").length;
-    const userVerified = children.filter((plan) => plan.status === "user_verified").length;
+    const verified = children.filter((plan) => plan.status === PlanStatuses.VERIFIED).length;
+    const userVerified = children.filter((plan) => plan.status === PlanStatuses.USER_VERIFIED).length;
     const active = children.filter((plan) => ACTIVE_STATUSES.some((status) => status === plan.status)).length;
     const byStatus: Record<string, number> = {};
     for (const child of children) byStatus[child.status] = (byStatus[child.status] || 0) + 1;
@@ -456,7 +456,7 @@ export function countChildPlanProgress(children: readonly Pick<BoardPlan, "statu
         verified,
         userVerified,
         active,
-        failed: byStatus.failed || 0,
+        failed: byStatus[PlanStatuses.FAILED] || 0,
         remaining: children.length - verified - userVerified,
         byStatus,
     };
@@ -503,12 +503,15 @@ type EnrichedChild = Pick<BoardPlan, "status" | "blockedByDependencies" | "missi
 
 function childHealth<T extends EnrichedChild>(children: T[]) {
     return {
-        failed: children.filter((child) => child.status === "failed"),
-        held: children.filter((child) => child.status === "on_hold"),
+        failed: children.filter((child) => child.status === PlanStatuses.FAILED),
+        held: children.filter((child) => child.status === PlanStatuses.ON_HOLD),
         blocked: children.filter((child) => child.blockedByDependencies),
         missingDependencies: children.filter((child) => (child.missingDependencyCount ?? 0) > 0),
         implemented: children.filter(
-            (child) => child.status === "implemented" || child.status === "validated_ci" || child.status === "reviewed",
+            (child) =>
+                child.status === PlanStatuses.IMPLEMENTED ||
+                child.status === "validated_ci" ||
+                child.status === PlanStatuses.REVIEWED,
         ),
     };
 }
@@ -631,12 +634,14 @@ export function openRegisteredWorkspaceProject(projectId: string, registry: Pick
 }
 
 function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
-    const { state, initialSettings: settings } = plan;
+    const { state, settings } = plan;
     const completion = state.completion;
     const publication = state.publication;
     const planStatus =
-        state.status === "implemented" && state.validation.status === "passed" ? "validated_ci" : state.status;
-    const bodyHash = sha256Hex(plan.body);
+        state.status === PlanStatuses.IMPLEMENTED && state.validation.status === "passed"
+            ? "validated_ci"
+            : state.status;
+    const bodyHash = planBodyHash(plan.body);
     const revision = planRevision(plan);
     return {
         planId: plan.id,
@@ -692,11 +697,11 @@ function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
                       ? { mode: "in_place" }
                       : undefined,
             validationPhase:
-                state.status === "implemented"
+                state.status === PlanStatuses.IMPLEMENTED
                     ? state.validation.status === "passed"
                         ? "semantic"
                         : "mechanical"
-                    : state.status === "reviewed"
+                    : state.status === PlanStatuses.REVIEWED
                       ? "delivery"
                       : undefined,
         },
@@ -835,12 +840,12 @@ export async function saveWorkspacePlanBody(
         if (current.type !== "change" && !allowProjectPlan)
             throw new Error("Project Plan bodies cannot be edited here.");
         if (
-            (expectedBodyHash !== undefined && sha256Hex(current.body) !== expectedBodyHash) ||
+            (expectedBodyHash !== undefined && planBodyHash(current.body) !== expectedBodyHash) ||
             planRevision(current) !== expectedRevision
         ) {
-            throw new StaleWorkspacePlanBodyError(sha256Hex(current.body));
+            throw new StaleWorkspacePlanBodyError(planBodyHash(current.body));
         }
-        await store.plans.write({ id: current.id, body, expectedBody: current.body }, writer);
+        await store.plans.write({ id: current.id, body, expectedHash: planBodyHash(current.body) }, writer);
     } finally {
         await store.plans.unlock(writer);
     }
@@ -905,7 +910,7 @@ function workspaceLifecycleEvent(state: PlanState, request: WorkspaceLifecycleRe
             }
             event = {
                 type: "set_status",
-                status: "closed_without_verification",
+                status: PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
                 reason: request.closedWithoutVerificationReason.trim(),
                 at,
             };
@@ -914,21 +919,22 @@ function workspaceLifecycleEvent(state: PlanState, request: WorkspaceLifecycleRe
         case PLAN_LIFECYCLE_ACTIONS.PUT_ON_HOLD:
             event = {
                 type: "set_status",
-                status: "on_hold",
+                status: PlanStatuses.ON_HOLD,
                 reason: typeof request.holdReason === "string" ? request.holdReason.trim() : undefined,
                 at,
             };
             message = "Plan put on hold.";
             break;
         case PLAN_LIFECYCLE_ACTIONS.RESUME_FROM_HOLD:
-            if (state.status !== "on_hold" || !state.heldFromStatus)
+            if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus)
                 throw new Error("The Plan has no saved status to resume.");
             event = { type: "set_status", status: state.heldFromStatus };
             message = `Plan resumed to ${statusOption(state.heldFromStatus).label}.`;
             break;
         case PLAN_LIFECYCLE_ACTIONS.RESET_TO_DRAFT:
-            if (state.status !== "on_hold") throw new Error("Only on-hold Plans can be reset to draft here.");
-            event = { type: "set_status", status: "draft" };
+            if (state.status !== PlanStatuses.ON_HOLD)
+                throw new Error("Only on-hold Plans can be reset to draft here.");
+            event = { type: "set_status", status: PlanStatuses.DRAFT };
             message = "Plan reset to draft.";
             break;
         default:
@@ -944,7 +950,7 @@ export function applyWorkspaceLifecycleActionInMemory(
     const { attrs } = plan;
     const state: PlanState = {
         ...initialState(),
-        status: attrs.status && isKnownStatus(attrs.status) ? attrs.status : "draft",
+        status: attrs.status && isKnownStatus(attrs.status) ? attrs.status : PlanStatuses.DRAFT,
         heldFromStatus: attrs.heldFromStatus && isKnownStatus(attrs.heldFromStatus) ? attrs.heldFromStatus : null,
     };
     const { event, message } = workspaceLifecycleEvent(state, payload);

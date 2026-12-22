@@ -1035,6 +1035,7 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
 }
 
 .rw-code-diff-stage {
+    position: relative;
     min-width: 0;
     min-height: 0;
     flex: 1;
@@ -1120,7 +1121,7 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     user-select: none;
 }
 
-.rw-code-file-tabs {
+.rw-code-file-header {
     display: flex;
     box-sizing: border-box;
     height: var(--rw-review-toolbar-h, 4rem);
@@ -1133,10 +1134,15 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     background: color-mix(in oklab, var(--plannotator-surface) 92%, transparent);
 }
 
-.rw-code-file-tabs > .rw-review-sidebar-tabs {
+.rw-code-file-title {
+    display: inline-flex;
     min-width: 0;
-    flex: 1;
-    height: 100%;
+    align-items: center;
+    gap: 0.3rem;
+    margin: 0;
+    color: var(--rw-text-strong);
+    font-size: var(--rw-tab-font-size, 0.8rem);
+    font-weight: 600;
 }
 
 .rw-code-file-sidebar-close {
@@ -1154,13 +1160,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     width: 100% !important;
     height: 100%;
     border-right: 0;
-}
-
-/* Changes / Files is the RunWield-level switch. Plannotator's internal
-   Git status / Tree header describes a broader app state that this focused
-   review surface does not expose, so keep only the file list below it. */
-.rw-code-file-panel > aside > div:first-child {
-    display: none;
 }
 
 .rw-plannotator-code-layout > aside:last-child {
@@ -1262,6 +1261,10 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     justify-content: center;
     box-sizing: border-box;
     padding: 1rem 0;
+}
+
+.rw-plan-review .rw-plan-document-canvas article[data-print-region="article"] {
+    padding-inline: 2rem;
 }
 
 .rw-plan-diff-canvas {
@@ -1641,6 +1644,21 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     white-space: nowrap;
 }
 
+/* Keep the target and merge policy readable beside approval, even for long branch names. */
+.rw-plan-review-delivery {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 32rem;
+    margin: 0;
+    color: var(--rw-text-muted);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+.rw-plan-review-delivery code {
+    color: var(--rw-text);
+    font-family: var(--font-mono);
+}
+
 .rw-sequence-review {
     height: 100dvh;
     overflow: hidden;
@@ -1673,8 +1691,12 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     white-space: nowrap;
 }
 @media (max-width: 759px) {
+    .rw-sequence-review .rw-plan-review .rw-plannotator-toolbar {
+        flex-wrap: wrap;
+    }
     .rw-plannotator-actions.rw-sequence-review-actions {
         display: grid;
+        flex-basis: 100%;
         grid-template-columns: minmax(0, 1fr) auto;
         width: 100%;
         min-width: 0;
@@ -1687,6 +1709,7 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         grid-row: 1;
         grid-column: 2;
     }
+    .rw-sequence-review-actions .rw-plan-review-delivery,
     .rw-sequence-review-actions .rw-plan-review-execution-policy {
         grid-row: 2;
         grid-column: 1 / -1;
@@ -1978,6 +2001,11 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     min-height: 0;
 }
 
+.rw-review-comment-pictures {
+    padding: var(--rw-space-control-y) var(--rw-space-panel);
+    border-top: 1px solid var(--rw-border);
+}
+
 /* Keep review view state mounted while switching between guide and diff. */
 .rw-code-review-retained-view {
     min-width: 0;
@@ -2009,4 +2037,46 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
 }
 .rw-plan-documents .plan-body-editor {
     width: 100%;
+}
+
+.rw-code-review-retained-view[data-guide-away="true"] {
+    visibility: hidden;
+}
+
+.rw-review-definition {
+    position: absolute;
+    inset: 0;
+    background: var(--card);
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.rw-review-definition header,
+.rw-review-definition-choices {
+    padding: var(--rw-space-panel);
+    background: var(--card);
+}
+
+.rw-review-definition header {
+    display: flex;
+    align-items: center;
+    gap: var(--rw-space-panel);
+    border-bottom: 1px solid var(--rw-border);
+}
+
+.rw-review-definition pre {
+    overflow: auto;
+    padding: var(--rw-space-panel);
+    font-family: var(--rw-font-mono);
+}
+
+.rw-review-definition-choices {
+    position: absolute;
+    z-index: 10;
+    inset: auto 0 0;
+    max-height: 50%;
+    overflow: auto;
+    border-top: 1px solid var(--rw-border);
 }

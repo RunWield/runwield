@@ -1,4 +1,4 @@
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -21,6 +21,7 @@ test("opening and restoring a round pin the current Plan document without changi
         const saved = await plans.get(submitted.plan!.planId);
         const actual = await plans.write({
             id: saved.id,
+            expectedHash: planBodyHash((await plans.get(saved.id)).body),
             body: saved.body.replace("Add a toggle.", "Add a theme selector."),
         });
         const restored = await openAttachedReviewRound(projectRoot, submitted.workflowId);
@@ -89,7 +90,11 @@ test("Core draft edits refresh the pending review body without changing status r
         assert(first.kind === "opened");
         const { plans } = openPlanStore(await projects.open(projectRoot));
         const plan = await plans.get(workflow.plan!.planId);
-        await plans.write({ id: plan.id, body: `${plan.body}\n\nVerify keyboard access.` });
+        await plans.write({
+            id: plan.id,
+            expectedHash: planBodyHash((await plans.get(plan.id)).body),
+            body: `${plan.body}\n\nVerify keyboard access.`,
+        });
         const before = await readRecordBytes(projectRoot, workflow.workflowId);
         const status = await runOperation("status", projectRoot, { workflowId: workflow.workflowId });
         assert(status.ok);

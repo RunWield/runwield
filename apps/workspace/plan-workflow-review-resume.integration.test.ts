@@ -72,7 +72,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                     const saved = await plans.write({
                         name: "saved-plan",
                         body: "# Saved Plan\n\nImplement the requested change.\n",
-                        initialSettings: {
+                        settings: {
                             workKind: "FEATURE",
                             executionAgent: "engineer",
                             collaborationRecommendation: "autonomous",

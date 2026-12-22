@@ -69,7 +69,7 @@ test("Plan review keeps the planning reply after final feedback and grouped Sequ
     try {
         const { plans } = openPlanStore(await projects.open(cwd));
         const parent = await plans.write({ name: "plan", body: "# Review Plan", type: "sequence" });
-        await plans.write({ name: "child", body: "# Child", parentId: parent.id, initialSettings: { order: 1 } });
+        await plans.write({ name: "child", body: "# Child", parentId: parent.id, settings: { order: 1 } });
         const answers: Array<import("@runwield/session-runtime/interactions").RuntimeInteractionResponse> = [
             { outcome: "selected", _meta: { approved: false, feedback: "Revise the Epic." } },
             {

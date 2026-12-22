@@ -2,8 +2,8 @@
 const componentPath = "/third_party/plannotator/packages/review-editor/components/AllFilesCodeView.tsx";
 const replacements = [
     [
-        "  expandedGeneratedFiles: Set<string> | undefined,\n): ItemIdentity",
-        "  expandedGeneratedFiles: Set<string> | undefined,\n  rememberedCollapse: Map<string, boolean>,\n): ItemIdentity",
+        "  expandedGeneratedFiles: Set<string> | undefined,\n  contextNotes",
+        "  expandedGeneratedFiles: Set<string> | undefined,\n  rememberedCollapse: Map<string, boolean>,\n  contextNotes",
     ],
     [
         "const seedFileCollapsed = seedCollapsed\n      || (generatedFiles?.has(file.path) === true && expandedGeneratedFiles?.has(file.path) !== true);",
@@ -14,8 +14,8 @@ const replacements = [
         "  const rememberedCollapse = useRef(new Map<string, boolean>());\n  const identity = useMemo<ItemIdentity>(",
     ],
     [
-        "      expandedGeneratedRef.current,\n    ),",
-        "      expandedGeneratedRef.current,\n      rememberedCollapse.current,\n    ),",
+        "      expandedGeneratedRef.current,\n      contextNotesRef.current,",
+        "      expandedGeneratedRef.current,\n      rememberedCollapse.current,\n      contextNotesRef.current,",
     ],
     [
         "useEffect(() => setAllCollapsed(seedCollapsed === true), [identity.items, seedCollapsed]);",
@@ -25,6 +25,7 @@ const replacements = [
         "    onFileCollapsedChange?.(filePath, collapsed);",
         "    rememberedCollapse.current.set(filePath, collapsed);\n    onFileCollapsedChange?.(filePath, collapsed);",
     ],
+    ["<CodeViewMinimap\n          key={fileSetKey}", "<CodeViewMinimap\n          key={`minimap:${fileSetKey}`}"],
 ] as const;
 
 /** Preserve file collapse choices across repaired patches in both review views. */

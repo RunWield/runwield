@@ -218,7 +218,7 @@ export function completeEvidence(): AcceptanceEvidence {
             workflow.state = "awaiting_review";
             workflow.review = { round: 1, actionId: "plan-round-1", status: "pending" };
             savePlan("draft");
-            operation("plan_written");
+            operation("write_plan");
         }
         if (phase === "plan-chat") {
             workflow.review = {
@@ -232,12 +232,12 @@ export function completeEvidence(): AcceptanceEvidence {
         }
         if (phase === "plan-change") {
             workflow.review = { round: 2, actionId: "plan-round-2", status: "pending" };
-            operation("plan_written");
+            operation("write_plan");
             http(phase, "change", "deny");
         }
         if (phase === "plan-feedback") {
             workflow.review = { round: 3, actionId: "plan-round-3", status: "pending" };
-            operation("plan_written");
+            operation("write_plan");
             http(phase, "feedback", "deny");
             http(phase, "liveness", "conversation");
         }

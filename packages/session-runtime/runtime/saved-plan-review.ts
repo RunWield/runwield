@@ -134,10 +134,11 @@ function bindPlanWorkflow(runtime: SessionRuntime, session: HostedSession) {
         },
         reviewPlan: (request: Parameters<typeof requestSessionPlanReview>[3]) =>
             requestSessionPlanReview(runtime, id, cwd, request),
-        activateForPlan: async (planName: string) => {
+        activateForPlan: async (title: string) => {
             if (activated) return;
             activated = true;
-            await runtime.renameSession(id, planName);
+            const result = await runtime.renameSession(id, title);
+            if (!result.ok) throw new Error(`Could not name the Session: ${result.error}`);
         },
     };
 }

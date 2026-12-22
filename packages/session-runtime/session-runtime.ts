@@ -35,7 +35,7 @@ export async function rearmPlanReviewConversation(
     session: import("./host.ts").HostedSession,
     planName: string,
     planningAgentName: string,
-): Promise<import("@runwield/workflow/events").PlanWrittenEventPayload> {
+): Promise<import("@runwield/workflow/events").PlanReviewEventPayload> {
     if (session.planReviewConversations.canceled) return { outcome: "canceled", planName };
     try {
         const runtime = planReviewRuntimeOwners.get(session);

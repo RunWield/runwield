@@ -76,6 +76,7 @@ const RUNWIELD_CUSTOM_SETTING_KEYS = [
     "activeModelPreset",
     "modelPresets",
     "visionFallback",
+    "maxModelRequests",
     "imageGeneration",
     "compactOnResumeThresholdPercent",
     "verification_command",
@@ -651,6 +652,26 @@ export async function setCustomSetting(
     // overwrite our custom key during its next flush() operation.
     await getSettingsManager(projectRoot).reload();
     refreshNativeSettings();
+}
+
+/** Save a planning-time choice only if the Project has no verification command. */
+export async function saveProjectVerificationCommandIfMissing(projectRoot: string, command: string): Promise<boolean> {
+    if (getExactProjectCustomSetting("verification_command", projectRoot) !== undefined) return false;
+    let saved = false;
+    getSettingsStorage(projectRoot).withLock(
+        "project",
+        (content) => {
+            const settings = content === undefined ? {} : parseJsonc(content);
+            if (!settings || typeof settings !== "object" || Array.isArray(settings))
+                throw new SyntaxError("Settings must be a JSONC object.");
+            saved = !Object.hasOwn(settings, "verification_command");
+            if (saved) return JSON.stringify({ ...settings, verification_command: command }, null, 2);
+        },
+        { strict: true },
+    );
+    if (saved && projectSettingsManagers.has(projectRoot)) await getSettingsManager(projectRoot).reload();
+    refreshNativeSettings();
+    return saved;
 }
 
 function patchSettingsSection(settings: CustomSettingsValues, key: string, fields: JsonRecord): void {

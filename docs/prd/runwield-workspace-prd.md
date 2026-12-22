@@ -754,7 +754,7 @@ shows the shared dots loader and "Thinking...", which pauses for owner input and
 shows no busy indicator. The composer's accessible name identifies a saved draft.
 
 **Requirement: Session context in a sidebar.** The Session sidebar shows the active Agent, provider and model, and
-Thinking at the top, following the active Session state. When `plan_written` attaches a new Plan, the sidebar follows it
+Thinking at the top, following the active Session state. When a draft save or review submission attaches a new Plan, the sidebar follows it
 at once and selects the Workflow tab once; progress keeps updating through execution and review. Workflow content uses
 the Workflow tab as its heading and the sidebar as its scroll area, with an active stripe on the current step. At 900px
 and narrower, the sidebar starts hidden and the owner can open it; the desktop preference returns when the window
@@ -809,7 +809,7 @@ universal process-memory limit; memory use of live observation remains a targete
 - Given an active model turn or an unanswered browser question, stopping the Workspace server cancels the wait and
   settles accepted work before it closes the coordination store.
 - Given a phone, the composer stays visible above the keyboard and the draft and history position survive closing it.
-- Given a Session switched from Ideator to Planner, the sidebar follows the new Plan as `plan_written` attaches it,
+- Given a Session switched from Ideator to Planner, the sidebar follows the new Plan when the Session links to it,
   without a reload, on local and attached browsers.
 - Given a finished workflow tool, its full report stays readable and its block shows the final status.
 - Given two running agents for one Session, Archive removes the saved row without stopping either agent. Unarchive
@@ -943,8 +943,9 @@ feedback, approves for later, or approves and runs the current Plan:
   Workflow Validation.
 - **Approve for Later** makes the Plan Ready For Work and waits for a later decision.
 
-Only Approve & Run authorizes execution for the current Session. Refreshing a live Plan review loads the current
-saved text. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
+Only Approve & Run authorizes execution for the current Session. The toolbar shows the intended Git target and who
+merges beside the approval controls, including the selected child's policy in a Sequence. Non-Git work has no target
+line. Refreshing a live Plan review loads the current saved text and delivery policy. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
 original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
 the TUI or an ACP client opened the review. Concurrent standalone reviews keep each tab's authorized Project and Plan
 for page loads, reloads, and decisions. If the displayed revision has changed, the tab must refresh before its
@@ -954,9 +955,11 @@ supplies an approval value must use a boolean. Malformed values leave the Plan a
 and review chat may omit approval.
 
 **Requirement: Full-window review.** Plan and Code Review replace the Workspace shell with the full-window review
-layout: their own toolbar, Contents or Files on the left, and Annotations or chat on the right. Left sidebars use square
-underline tabs (Contents and Versions; Files and Changes). The right sidebar header holds its Annotations and chat tabs
-and the collapse control in one row. After a successful decision in Workspace (approval for later, approval to run or
+layout: their own toolbar, Contents or Files on the left, and Annotations or chat on the right. Plan Review uses
+Contents and Versions tabs. Code Review uses one Files panel. Its List options menu can group files by kind or by Git
+status, or show the ungrouped tree. Git status grouping appears only when the status belongs to the displayed comparison.
+Arrow keys move through the focused Files tree. Marking a folder Viewed or Not viewed updates its descendant files. The right
+sidebar header holds its Annotations and chat tabs and the collapse control in one row. After a successful decision in Workspace (approval for later, approval to run or
 decompose, or no-chat Code Review feedback), the owner returns to the originating Session in the same tab. Plan review
 and Code Review chat stay on the review page. A failed decision keeps the review open. Standalone reviews keep their
 close-tab or auto-close behavior after a final decision.
@@ -982,10 +985,23 @@ saved Plan changed, the owner can refresh the review and reopen its companions. 
 standalone Plan Review. Project-root source references remain project-root references, and linked-file reads stay
 inside the reviewed Project.
 
-**Requirement: Contained working-file reads.** Code Review validates the OS-resolved path of the opened file before
-reading response bytes from that same file object. A concurrent directory replacement cannot redirect the read outside
-the Project. If the host cannot verify the opened object's containment, it refuses the read. Reads do not modify files
-or change access controls.
+**Requirement: Read the displayed comparison.** In standalone and validation-time Code Review, reads use the captured
+old and new Git objects for the displayed revision. An unrelated checkout cannot supply the bytes. Patch-only reviews
+retain text diffs and feedback. An earlier tab cannot read a later revision. The ordinary diff offers a clickable minimap
+with change and line-comment marks; Auto hides the map when it is not useful, and Always and Off override Auto on desktop.
+
+**Requirement: Read and discuss changes in Guided Review.** The guide uses one vertical scroller. J and K step between
+chapters while the guide has keyboard control. Code links reveal files and line ranges. Viewing all current files in a
+chapter checks Reviewed; unchecking a chapter does not clear its files' Viewed marks. Reviewers can comment on selected
+overview or chapter text or add a global comment. The same annotation carries the quote, chapter, and attached pictures.
+Cmd/Ctrl-click a token to look up definitions on the selected diff side. Back returns to the guide with its reading and
+comment state intact. The guide does not reattach old quotes to new prose.
+
+**Requirement: Compare images and semantic changes locally.** The ordinary diff offers side-by-side, swipe, onion skin,
+and Highlight differences for supported images, and Image/Source for SVG. Git LFS previews use verified local objects
+without downloading them. Supported source files can show semantic changes such as a moved and edited function, computed
+by a local worker. Each file can return to the ordinary diff. Missing bytes, unsupported files, and analysis failures keep
+the applicable text or binary fallback and review actions available.
 
 **Requirement: Chat in the review.** Plan review and validation-time Code Review select chat by default and use the
 shared Review Queue. All available context types are included automatically: Plan annotations, file annotations,
@@ -1082,9 +1098,9 @@ completion](runwield-core-prd.md#workflow-completion-and-automatic-recovery).
 **Requirement: Delivery evidence in the Session.** After confirmed delivery, the Session shows a compact evidence card
 that separates mechanical checks, AI review, Code Review, the owner's verification, publication confirmation, and Work
 Record creation. The TUI summary uses the same facts. Review policy is labeled as policy; the card shows only reviews
-and verification that occurred. The checked candidate and the delivered commit are shown separately. Check receipts
-open in the shared reader, and unavailable history is labeled as unavailable. Run and repair counts describe recorded
-receipts. A failed Work Record keeps the delivery confirmation and offers **Retry Work Record**, with an explanation
+and verification that occurred. The checked candidate and the delivered commit are shown separately. The Delivery
+Report opens in the shared reader. The mechanical checks row names the saved log paths. Run and repair counts
+include only recorded runs and repairs. Use `wld plans report <plan>` to read the same report without the Session. A failed Work Record keeps the delivery confirmation and offers **Retry Work Record**, with an explanation
 that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
 every action stays available.
 
@@ -1142,13 +1158,18 @@ Workspace preserves the draft and shows the current review.
   repeating the same answer returns the original acknowledgement, even if the Plan has since advanced.
 - Given the reviewed revision or any answer content differs, or the saved operation lacks evidence of the exact committed
   answer, Workspace asks the user to reopen review and leaves the Plans as saved.
+- Given a Code Review with committed, staged, unstaged, and untracked files, grouping by Git status shows all four
+  groups. Selecting a file opens its diff. The grouping stays selected when the reviewer reloads the page.
 - Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
   the current diff. An earlier tab cannot approve the changed diff.
 - Given a nested child Plan with a relative link to a saved document, the link opens the document in standalone
   and Workspace review without changing the pending review.
-- Given an inside-Project working file, Code Review returns its content. A static outside-Project symlink is rejected.
-- Given concurrent directory changes during a working-file read, Code Review returns only contained content or refuses
-  the read; outside files stay unchanged.
+- Given a rename, the preview uses the old path on the old side and the new path on the new side. A symlink or an
+  earlier revision cannot supply source bytes.
+- Given a guide file and an off-diff definition, the definition opens at its line. Back restores the guide position.
+  Selecting a quote and adding a picture produces one annotation in the guide and the Annotations panel.
+- Given a supported move and edit, the built reader draws the change. If the grammar fails to load, the ordinary diff
+  still accepts comments.
 - Given a Plan changed since the review opened, approval shows the changed content first.
 - Given the same approval click delivered twice, the action runs once; Approve for Later starts no execution.
 - Given a live review receives a nonboolean approval value, the request fails without changing the Plan or consuming the

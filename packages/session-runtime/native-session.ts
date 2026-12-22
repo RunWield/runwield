@@ -156,7 +156,7 @@ export interface RunIsolatedAgentSessionOptions {
     /** The user-facing request/instruction to send to the agent */
     userRequest: string;
     images?: SessionImageInput[];
-    /** Optional triage metadata threaded into auto-wired plan_written. */
+    /** Optional triage metadata threaded into auto-wired write_plan. */
     triageMeta?: TriageMeta;
     /** Select a definition from RunWield's canonical hidden-subagent registry. */
     subAgentDefinition?: RootAgentRebuildOptions["subAgentDefinition"];
@@ -449,24 +449,20 @@ export async function buildAgentSession({
         !finalCustomTools.some((tool) => tool.name === "write_plan")
     ) {
         const { createWritePlanTool } = await import("./native-tools/write-plan.ts");
-        finalCustomTools.push(createWritePlanTool(sessionCwd, targetHostedSession, triageMeta));
+        finalCustomTools.push(createWritePlanTool(sessionCwd, targetHostedSession, triageMeta, agentName));
     }
 
+    if (tools.includes("read_plan") && !finalCustomTools.some((tool) => tool.name === "read_plan")) {
+        const { createReadPlanTool } = await import("./native-tools/read-plan.ts");
+        finalCustomTools.push(createReadPlanTool(sessionCwd));
+    }
     if (
-        tools.includes("plan_written") &&
-        targetHostedSession &&
-        !finalCustomTools.find((t) => t.name === "plan_written")
+        tools.includes("init_save_verification_command") &&
+        !finalCustomTools.some((tool) => tool.name === "init_save_verification_command")
     ) {
-        const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
-        finalCustomTools.push(
-            createPlanWrittenTool({
-                triageMeta,
-                agentName,
-                hostedSession: targetHostedSession || undefined,
-            }),
-        );
+        const { createSaveProjectCommandsTool } = await import("./native-tools/init-verification-command.ts");
+        finalCustomTools.push(createSaveProjectCommandsTool(sessionCwd, { planning: true }));
     }
-
     if (
         tools.includes("record_plan_deviation") &&
         targetHostedSession &&
@@ -675,6 +671,7 @@ export async function buildAgentSession({
     const extensionFactories = createNativePiExtensions({
         sessionManager: effectiveSessionManager,
         agentName,
+        cwd: sessionCwd,
         hostedSession: targetHostedSession,
         mcpExtension: mcpRootBinding?.extensionFactory,
         snipEnabled: allowedCommands === undefined && (await hasSnipBinary()),
@@ -841,7 +838,7 @@ export async function buildAgentSession({
 /**
  * Compose the eligible RunWield lifecycle Tool Definitions for a Claude CLI
  * execution session: the intersection of the Agent Definition's declared tools
- * with plan_written / task_completed / review_complete, instantiated with the
+ * with write_plan / task_completed / review_complete, instantiated with the
  * same factories Pi uses. Returned in `finalCustomTools` so existing root
  * configuration checks remain valid while Pi wiring stays unchanged.
  */
@@ -882,11 +879,15 @@ export async function composeClaudeCliBridgedTools({
 
     if (declared.has("write_plan") && hostedSession && !hasTool("write_plan")) {
         const { createWritePlanTool } = await import("./native-tools/write-plan.ts");
-        finalCustomTools.push(createWritePlanTool(cwd, hostedSession, triageMeta));
+        finalCustomTools.push(createWritePlanTool(cwd, hostedSession, triageMeta, agentName));
     }
-    if (declared.has("plan_written") && hostedSession && !hasTool("plan_written")) {
-        const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
-        finalCustomTools.push(createPlanWrittenTool({ triageMeta, agentName, hostedSession }));
+    if (declared.has("read_plan") && !hasTool("read_plan")) {
+        const { createReadPlanTool } = await import("./native-tools/read-plan.ts");
+        finalCustomTools.push(createReadPlanTool(cwd));
+    }
+    if (declared.has("init_save_verification_command") && !hasTool("init_save_verification_command")) {
+        const { createSaveProjectCommandsTool } = await import("./native-tools/init-verification-command.ts");
+        finalCustomTools.push(createSaveProjectCommandsTool(cwd, { planning: true }));
     }
     if (declared.has("record_plan_deviation") && hostedSession && !hasTool("record_plan_deviation")) {
         const { createPlanDeviationTool } = await import("./native-tools/plan-deviation.ts");

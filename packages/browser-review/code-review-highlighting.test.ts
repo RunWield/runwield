@@ -8,7 +8,7 @@ import {
     hasResolvedLanguages,
     replaceCustomExtensions,
     setCustomExtension,
-} from "@pierre/diffs";
+} from "@pierre/diffs-semantic";
 
 import { codeReviewLanguagesFor, prepareCodeReviewHighlighting } from "./react/code-review-highlighting.ts";
 

@@ -1,4 +1,4 @@
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { capturePlanReview, reviewRequest } from "@runwield/session-runtime/plan-review";
 
@@ -162,12 +162,12 @@ test("owner Workspace requires CSRF for Project mutation and resolves Project Pl
     const ownerPlan = await plans.write({
         name: "owner-plan",
         body: "# Owner Plan\n\n## Context\n\nVisible owner plan",
-        initialSettings: { summary: "Visible owner plan", complexity: "LOW" },
+        settings: { summary: "Visible owner plan", complexity: "LOW" },
     });
     const held = await plans.write({
         name: "held-plan",
         body: "# Held Plan\n\n## Context\n\nVisible held plan",
-        initialSettings: { summary: "Visible held plan", complexity: "LOW" },
+        settings: { summary: "Visible held plan", complexity: "LOW" },
     });
     const writer = await plans.lock(held.id, "fixture");
     try {
@@ -757,7 +757,7 @@ test("owner Workspace asks Runtime to reopen a stale live Plan review", async ()
             prompt: "Review Plan",
             _meta: reviewRequest(snapshot, "planner", projectRoot),
         });
-        await plans.write({ id: plan.id, body: "# Owner Plan changed", expectedBody: plan.body });
+        await plans.write({ id: plan.id, body: "# Owner Plan changed", expectedHash: planBodyHash(plan.body) });
 
         const stale = await service.answerInteraction({
             deviceId: "device-owned",

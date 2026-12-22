@@ -12,6 +12,7 @@ export type {
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
+import { type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta {
@@ -27,6 +28,8 @@ export interface TriageMeta {
     tickets?: Array<{ url: string }>;
     targetBranch?: string;
     deliveryBranch?: string;
+    /** Resolved target and merge behavior shown with Plan review. */
+    delivery?: PlanDelivery;
     executionAgent?: "engineer" | "frontend-engineer";
     collaborationRecommendation?: "autonomous" | "pair";
     executionMode?: "worktree" | "non_git_in_place";
@@ -68,6 +71,7 @@ export interface ValidationWorkflowState {
     worktreeBranch?: string;
     worktreeBaseBranch?: string;
     worktreeBaseRef?: string;
+    initialTargetCommit?: string;
     worktreeBaseCommit?: string;
     nonGitInPlace?: boolean;
     validationContinuation?: boolean;
@@ -228,9 +232,9 @@ export function validationPhaseForStatus(
     status: string | undefined,
     passedPhase?: ValidationCheckpointPhase,
 ): ValidationCheckpointPhase | null {
-    if (status === "implemented") return passedPhase === "semantic" ? "semantic" : "mechanical";
+    if (status === PlanStatuses.IMPLEMENTED) return passedPhase === "semantic" ? "semantic" : "mechanical";
     if (status === "validated_ci") return "semantic";
-    if (status === "reviewed") return "delivery";
+    if (status === PlanStatuses.REVIEWED) return "delivery";
     return null;
 }
 
@@ -254,7 +258,7 @@ export function validationCheckpointCanResume(
     const currentPhase = validationPhaseForStatus(currentStatus, currentPassedPhase);
     const expectedPhase = validationPhaseForStatus(
         checkpoint.expectedStatus,
-        checkpoint.expectedStatus === "implemented" ? checkpoint.nextPhase : undefined,
+        checkpoint.expectedStatus === PlanStatuses.IMPLEMENTED ? checkpoint.nextPhase : undefined,
     );
     if (!currentPhase || expectedPhase !== checkpoint.nextPhase) return false;
     const rememberedIndex = VALIDATION_PHASE_ORDER.indexOf(checkpoint.nextPhase);
@@ -281,13 +285,13 @@ export {
 } from "./review-ledger.ts";
 export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 
-export function initialPlanSettings(input: TriageMeta): Plan["initialSettings"] {
-    const settings: Plan["initialSettings"] = {};
+export function planSettingsFromTriage(input: TriageMeta): Plan["settings"] {
+    const settings: Plan["settings"] = {};
     for (const [key, value] of Object.entries(input)) {
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") settings[key] = value;
     }
-    if (input.affectedPaths?.length) settings.affectedPaths = input.affectedPaths.join("\n");
-    if (input.tickets?.length) settings.tickets = input.tickets.map(({ url }) => url).join("\n");
+    if (input.affectedPaths?.length) settings.affectedPaths = input.affectedPaths;
+    if (input.tickets?.length) settings.tickets = input.tickets;
     return settings;
 }
 
@@ -296,6 +300,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         classification,
         executionAgent,
         collaborationRecommendation,
+        complexity,
         summary,
         targetBranch,
         deliveryBranch,
@@ -303,7 +308,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         order,
         tickets,
         workKind,
-    } = plan.initialSettings;
+    } = plan.settings;
     let checkpoint;
     try {
         checkpoint = readValidationCheckpoint(plan);
@@ -312,8 +317,10 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
     }
     const kind =
         typeof workKind === "string" ? toolRegistry.get("triage_report").normalizeWorkKind(workKind) : undefined;
+    // Review resolves delivery from current saved facts each time; never carry an earlier answer forward.
+    const { delivery: _delivery, ...earlier } = fallback ?? {};
     return {
-        ...fallback,
+        ...earlier,
         planId: plan.id,
         status: plan.state.status,
         revision: approvalHash(plan.body),
@@ -327,26 +334,30 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         validationPhase: checkpoint?.nextPhase,
         validationCiAttempts: checkpoint?.repairs,
         validationSemanticRounds: checkpoint?.rounds,
-        ...(typeof order === "number" && { order }),
-        ...(typeof tickets === "string" && {
-            tickets: tickets
-                .split("\n")
-                .filter(Boolean)
-                .map((url) => ({ url })),
-        }),
-        ...(kind && { workKind: kind }),
-        ...(executionAgent === "engineer" || executionAgent === "frontend-engineer" ? { executionAgent } : {}),
-        ...(collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
-            ? { collaborationRecommendation }
-            : {}),
-        ...(typeof summary === "string" && { summary }),
-        ...(typeof targetBranch === "string" && { targetBranch }),
-        ...(typeof deliveryBranch === "string" && { deliveryBranch }),
+        order: typeof order === "number" ? order : undefined,
+        tickets:
+            typeof tickets === "string"
+                ? tickets
+                      .split("\n")
+                      .filter(Boolean)
+                      .map((url) => ({ url }))
+                : tickets,
+        workKind: kind,
+        complexity: complexity === "LOW" || complexity === "MEDIUM" || complexity === "HIGH" ? complexity : undefined,
+        executionAgent:
+            executionAgent === "engineer" || executionAgent === "frontend-engineer" ? executionAgent : undefined,
+        collaborationRecommendation:
+            collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
+                ? collaborationRecommendation
+                : undefined,
+        summary: typeof summary === "string" ? summary : undefined,
+        targetBranch: typeof targetBranch === "string" ? targetBranch : undefined,
+        deliveryBranch: typeof deliveryBranch === "string" ? deliveryBranch : undefined,
         ...(plan.state.execution?.mode === "worktree" && {
             targetBranch: plan.state.execution.baseBranch,
             deliveryBranch:
                 plan.state.execution.landingBranch ?? (typeof deliveryBranch === "string" ? deliveryBranch : undefined),
         }),
-        ...(typeof affectedPaths === "string" && { affectedPaths: affectedPaths.split("\n") }),
+        affectedPaths: typeof affectedPaths === "string" ? affectedPaths.split("\n") : affectedPaths,
     };
 }

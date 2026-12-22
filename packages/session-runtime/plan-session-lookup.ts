@@ -20,6 +20,7 @@ export interface PlanAssociatedSession {
 export function reasonForCandidate(currentSegmentKind: string, latestPurpose: string): string | null {
     if (currentSegmentKind === "execution") return "execution_segment";
     if (currentSegmentKind === "semantic_repair") return "semantic_repair_segment";
+    if (currentSegmentKind === "validation_repair") return "validation_repair_segment";
     if (currentSegmentKind !== "planning") return "non_planning_segment";
     if (latestPurpose !== "planning" && latestPurpose !== "review") return "non_planning_purpose";
     return null;

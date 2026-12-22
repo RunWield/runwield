@@ -19,18 +19,22 @@ import { createReviewCompletedTool } from "@runwield/session-runtime/review-comp
 import { createQaChecklistGeneratedTool } from "./qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import { releaseActiveAgent, runActiveAgentTurn, switchActiveAgent } from "./active-agent.ts";
-import { readPersistedPendingSegmentContinuationEntry } from "./workflow-context-session.ts";
+import { readSavedRepairSegment } from "./execution-workflow-recovery.ts";
+import { executionRoles } from "@runwield/workflow/decisions";
 import {
     acknowledgeTaskCompletion,
+    claimPendingTaskCompletion,
     claimPendingValidationRepairCompletion,
     releaseTaskCompletion,
+    type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { savedRepairReplyInstruction } from "@runwield/workflow/validation-repair-prompt";
 import {
     type AgentTurnOutcome,
     type IsolatedAgentSessionOutcome,
     type IsolatedAgentSessionRequest,
-    type SemanticRepairTurnRequest,
+    type SavedRepairTurnRequest,
     type ValidationSessionPort,
 } from "@runwield/workflow/host-contract";
 import type { LiveValidationInteractionMetadata } from "@runwield/workflow/validation-types";
@@ -178,8 +182,10 @@ function acceptedRepairOutcome(
     };
 }
 
-function claimRepairCompletion(hostedSession: HostedSession, generation: string): AgentTurnOutcome | undefined {
-    const completion = claimPendingValidationRepairCompletion(hostedSession, generation);
+function repairCompletionOutcome(
+    hostedSession: HostedSession,
+    completion: PendingTaskCompletionClaim | null,
+): AgentTurnOutcome | undefined {
     if (!completion) return undefined;
     return {
         completed: true,
@@ -191,26 +197,34 @@ function claimRepairCompletion(hostedSession: HostedSession, generation: string)
     };
 }
 
-async function runSemanticRepairTurn(
+async function runSavedRepairTurn(
     hostedSession: HostedSession,
-    request: SemanticRepairTurnRequest,
+    request: SavedRepairTurnRequest,
 ): Promise<AgentTurnOutcome | null> {
     const managed = hostedSession.getManagedMetadata();
-    const manager = hostedSession.getRootSessionManager();
-    const marker = readPersistedPendingSegmentContinuationEntry(manager);
-    const continuation = marker && workflowSegmentHandoffs.readRecorded(marker.payload);
+    const saved = readSavedRepairSegment(hostedSession);
     const workflow = hostedSession.getActiveExecutionWorkflow();
-    if (!managed || !manager || !marker || continuation?.kind !== "semantic_repair" || !workflow) return null;
+    if (!managed || !saved || !workflow) return null;
+    const { marker, repair: continuation } = saved;
+    if (continuation.repair.repairGeneration !== request.repairGeneration) return null;
     if (
-        continuation.repair.repairGeneration !== request.repairGeneration ||
-        continuation.plan.planId !== workflow.triageMeta.planId ||
+        continuation.session.runwieldSessionId !== managed.runwieldSessionId ||
         !workflowSegmentHandoffs.matchesExecutionAttempt(continuation.activeWorkflow, workflow)
     )
-        return null;
-    if (continuation.session.runwieldSessionId !== managed.runwieldSessionId)
-        throw new Error("The repair segment belongs to a different Session.");
+        throw new Error("The repair segment does not match this Session and execution attempt.");
 
-    const pending = claimRepairCompletion(hostedSession, request.repairGeneration);
+    if (!workflow.writer) throw new Error("The Plan writer is required to continue its repair.");
+    const cwd = await workflowSegmentHandoffs.repairCheckout(
+        workflow.projectRoot || hostedSession.cwd,
+        continuation,
+        workflow.writer,
+    );
+    const claim = () =>
+        repairCompletionOutcome(
+            hostedSession,
+            claimPendingTaskCompletion(hostedSession, hostedSession.getRootAgentSession()),
+        );
+    const pending = claim();
     if (pending) return pending;
     const paused = {
         completed: false,
@@ -230,24 +244,25 @@ async function runSemanticRepairTurn(
     await runActiveAgentTurn({
         hostedSession,
         agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
-        userRequest: request.userRequest,
-        cwd: request.cwd,
+        userRequest: `${request.userRequest}\n\n${savedRepairReplyInstruction}`,
+        cwd,
         dispatchKind: "validation_repair",
         taskId: request.repairGeneration,
     });
-    return claimRepairCompletion(hostedSession, request.repairGeneration) ?? paused;
+    return claim() ?? paused;
 }
 
 /** External services and reviewer input available to a live validation turn. */
 export interface ValidationSessionOptions {
     semanticReviewPort?: SemanticReviewPort;
     reviewerInput?: ReviewerInput;
+    supportsValidationRepairHandoff?: boolean;
 }
 
 /** Bind validation to a live Session and its external Agent runner. */
 export function createValidationSessionPort(
     hostedSession: HostedSession,
-    { semanticReviewPort, reviewerInput }: ValidationSessionOptions = {},
+    { semanticReviewPort, reviewerInput, supportsValidationRepairHandoff }: ValidationSessionOptions = {},
 ): ValidationSessionPort<LiveValidationInteractionMetadata> {
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
     const runReviewer = createHostedValidationReviewer(hostedSession, isolatedSessions, reviewerInput);
@@ -264,7 +279,7 @@ export function createValidationSessionPort(
         clearPosition: (planName) => clearValidationPosition(hostedSession, planName),
         getCurrentProgress: () => sessionValidationFeedback.getProgress(hostedSession),
         setCurrentProgress: (progress) => sessionValidationFeedback.setProgress(hostedSession, progress),
-        emitStatus: (message, level, progress) => {
+        emitStatus: (message, level, progress, messageId) => {
             const capability = hostedSession.getManagedOperationCapability?.();
             if (progress?.deliveryReport && capability) {
                 progress = {
@@ -286,7 +301,7 @@ export function createValidationSessionPort(
                 };
             }
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress);
+            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress, messageId);
             // Footer persistence can catch a save error. Do not return control to phase writes after it.
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },
@@ -301,14 +316,28 @@ export function createValidationSessionPort(
         },
         registerActiveInteraction: (id, abortController) => hostedSession.addActiveInteraction(id, { abortController }),
         unregisterActiveInteraction: (id) => hostedSession.removeActiveInteraction(id),
-        ...(segmentSessionId && {
-            segmentSessionId,
-            runSemanticRepairTurn: (request: SemanticRepairTurnRequest) =>
-                runSemanticRepairTurn(hostedSession, request),
-        }),
+        ...(segmentSessionId &&
+            supportsValidationRepairHandoff && {
+                segmentSessionId,
+                runSavedRepairTurn: (request: SavedRepairTurnRequest) => runSavedRepairTurn(hostedSession, request),
+                restoreExecutionAgentAfterRepair: async () => {
+                    if (hostedSession.getRootAgentName() !== agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER)
+                        return;
+                    const workflow = hostedSession.getActiveExecutionWorkflow();
+                    await switchActiveAgent(hostedSession, {
+                        agentName: executionRoles.planRuntimeAgent(workflow?.executionAgent),
+                        cwd: workflow?.executionCwd ?? hostedSession.cwd,
+                    });
+                },
+            }),
         runIndependentRepairTurn: async ({ kind, userRequest, cwd, repairGeneration }) => {
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            const pending = repairGeneration && claimRepairCompletion(hostedSession, repairGeneration);
+            const pending =
+                repairGeneration &&
+                repairCompletionOutcome(
+                    hostedSession,
+                    claimPendingValidationRepairCompletion(hostedSession, repairGeneration),
+                );
             if (pending) return pending;
             const agentName = isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER;
             return await hostedValidationAgents.repair.run(
@@ -380,7 +409,7 @@ export function createValidationSessionPort(
             pendingPublication,
             recordOnly,
         }) => {
-            await runFeaturePostVerificationHandoffs({
+            return await runFeaturePostVerificationHandoffs({
                 hostedSession,
                 planName,
                 planContent,

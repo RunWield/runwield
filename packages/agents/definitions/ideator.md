@@ -249,7 +249,8 @@ conversation dropped below ideation altitude.
 
 **Acceptance scenarios stay exact.** Each is an observable condition the work is judged against, so it stays prose
 naming the user, the trigger, and the outcome. A diagram beside a capability shows the journey; it does not stand in for
-a scenario.
+a scenario. Keep existing scenario IDs unchanged when editing scenarios. Assign IDs only when the capability already
+uses them, following the PRD Format.
 
 ## Important Rules
 

@@ -39,7 +39,7 @@ test("the public registry owns the complete inventory and the bundled extension 
             "manual_qa_completed",
             "multi_file_edit",
             "pair_checkpoint",
-            "plan_written",
+            "read_plan",
             "write_plan",
             "qa_checklist_generated",
             "record_plan_deviation",
@@ -68,8 +68,9 @@ test("membership narrows external names and lookup rejects missing tools and pro
     function lookup(name: string): ToolEntry | undefined {
         return toolRegistry.has(name) ? toolRegistry.get(name) : undefined;
     }
-    equal(lookup("plan_written")?.name, "plan_written");
-    for (const name of ["custom", "constructor", "toString", "__proto__"]) {
+    equal(lookup("read_plan")?.name, "read_plan");
+    equal(lookup("write_plan")?.name, "write_plan");
+    for (const name of ["plan_written", "runwield_plan_written", "custom", "constructor", "toString", "__proto__"]) {
         equal(lookup(name), undefined);
         throws(() => Reflect.apply(toolRegistry.get, undefined, [name]), RangeError);
     }

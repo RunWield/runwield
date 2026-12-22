@@ -2,7 +2,7 @@ export type HostDeliveryMode = "publication" | "in_place";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import type { WorkRecord } from "@runwield/plan-store";
-import type { projectGit } from "@runwield/projects";
+import type { projectGit, ReviewTrees } from "@runwield/projects";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
@@ -20,6 +20,7 @@ import type {
     ValidationRecoveryResult,
 } from "./validation-checkpoint.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
+import type { WorkRecordResult } from "./work-record-recording.ts";
 
 import type { ExecutionSetupInteraction } from "./execution-setup.ts";
 import type {
@@ -85,7 +86,7 @@ export type ValidationTrigger =
 
 /** The result of a Workflow validation run, including any work the host can continue. */
 export type WorkflowValidationResult = {
-    kind: "verified" | "paused" | "failed" | "semantic_repair_handoff" | "host_request";
+    kind: "verified" | "paused" | "failed" | "validation_repair_handoff" | "host_request";
     hostRequest?: ValidationHostRequest;
     workRecord?: WorkRecord;
     planName: string;
@@ -93,7 +94,7 @@ export type WorkflowValidationResult = {
     classification?: string;
     reason?: string;
     epicContinuation?: EpicContinuation;
-    semanticRepairHandoff?: SemanticRepairHandoff;
+    validationRepairHandoff?: ValidationRepairHandoff;
     recovery?: ValidationRecoveryResult;
     retainTaskCompletionClaim?: true;
     /** Set only after a completed check, accepted tool call, or explicit user decision. */
@@ -148,6 +149,7 @@ export interface VerifiedHostValidationResult {
     planName: string;
     completionMode?: HostDeliveryMode;
     workRecord?: WorkRecord;
+    warning?: string;
 }
 
 /** Reports the next host request or the outcome of this validation turn. */
@@ -190,7 +192,6 @@ export interface ValidationPhaseInput<
     session: ValidationSessionPort<Metadata>;
     git: typeof projectGit;
     localCI: ValidationLocalCIPort;
-    supportsSemanticRepairHandoff?: boolean;
     hostTurn?: ValidationHostTurn;
     executionContext?: ValidationWorkflowState;
     /** Durable phase claimed by the validation supervisor. */
@@ -249,17 +250,13 @@ export type ReviewFeedbackRepairPacket = {
     activeWorkflow?: Partial<ValidationWorkflowState>;
 };
 
-/** A semantic repair ready to run in the execution Session. */
-export type SemanticRepairHandoff = {
-    semanticRound: number;
+/** A repair that needs a saved successor in its interactive Session. */
+export type ValidationRepairHandoff = {
     repairGeneration: string;
-    reviewLedger: ReviewLedger;
-    repairBaselineTree?: string;
-    lastRepairReport?: string;
-    diffText: string;
-    findingsSection: string;
-    activeWorkflow: Partial<ValidationWorkflowState>;
-};
+    cwd: string;
+} & (
+    { kind: "semantic_repair"; diffText: string } | { kind: "validation_repair"; step: "repair" | "publication_repair" }
+);
 
 /**
  * Outcome of a completion-gated active Agent repair turn.
@@ -290,7 +287,7 @@ export type IndependentRepairTurnRequest = {
 };
 
 /** Run or recover an accepted repair turn in the current Session segment. */
-export interface SemanticRepairTurnRequest {
+export interface SavedRepairTurnRequest {
     userRequest: string;
     cwd: string;
     repairGeneration: string;
@@ -425,8 +422,10 @@ export interface ValidationInteractionRequestMetadata {
     planTitle?: string;
     executionCwd?: string;
     diffText?: string;
+    sourceTrees?: ReviewTrees;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
 }
 
 type ValidationInteractionOption = { label: string; value: string; description?: string };
@@ -486,7 +485,7 @@ export type PostVerificationHandoffParams = {
 
 /** Local CI result shape the engine consumes. */
 export type ValidationLocalCIResult =
-    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean }
+    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean; logPath?: string }
     | { kind: "canceled"; output: string }
     | { kind: "operational_failure"; failure: ValidationOperationalFailure; output: string };
 
@@ -553,7 +552,12 @@ export type ValidationSessionPort<
     /** Progress panel + status lines. */
     getCurrentProgress(): ValidationProgressRecord | undefined;
     setCurrentProgress(progress: ValidationProgressRecord): void;
-    emitStatus(message: string, level: ValidationStatusLevel, progress?: ValidationProgressRecord): void;
+    emitStatus(
+        message: string,
+        level: ValidationStatusLevel,
+        progress?: ValidationProgressRecord,
+        messageId?: string,
+    ): void;
     emitAssistantMessage(
         agentName: string,
         text: string,
@@ -572,8 +576,9 @@ export type ValidationSessionPort<
     runIndependentRepairTurn(request: IndependentRepairTurnRequest): Promise<AgentTurnOutcome>;
     /** Stable identity for a Session that can roll to a persisted repair segment. */
     readonly segmentSessionId?: string;
-    /** Return null until the Session has opened the matching semantic repair segment. */
-    runSemanticRepairTurn?(request: SemanticRepairTurnRequest): Promise<AgentTurnOutcome | null>;
+    /** Return null until the Session has opened the matching repair segment. */
+    runSavedRepairTurn?(request: SavedRepairTurnRequest): Promise<AgentTurnOutcome | null>;
+    restoreExecutionAgentAfterRepair?(): Promise<void>;
     /** Continue the most recent focused repair session with its existing context. */
     continueLastRepairTurn(userRequest: string): Promise<AgentTurnOutcome | null>;
     /** Isolated Agent sessions: Semantic Reviewer and Reviewer-Feedback Engineer. */
@@ -585,5 +590,5 @@ export type ValidationSessionPort<
     /** Terminal publication handoff back to the primary checkout. */
     handoffVerifiedPublication(projectRoot: string): Promise<void>;
     /** Carry out handoffs once verification reaches the delivery stage. */
-    runPostVerificationHandoffs(params: PostVerificationHandoffParams): Promise<void>;
+    runPostVerificationHandoffs(params: PostVerificationHandoffParams): Promise<WorkRecordResult | void>;
 };

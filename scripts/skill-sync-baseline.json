@@ -2,13 +2,13 @@
     "skills": [
         {
             "source": "packages/agents/definitions/ideator.md",
-            "sourceHash": "aecc83ec6f15f7c4cf112b62660d48ab2e457a7b524024f28fd68b254c966408",
+            "sourceHash": "97de012448d673e341d2c98caa7b1852dc76fc63233e411bc5ce9b5f932e9675",
             "skill": "skills/ideator/SKILL.md",
-            "skillHash": "05794619634231949af42dcf111ec48bcd5961969dea4348545ec8e926b49722",
+            "skillHash": "7a6afc8de2a0eeb9bd227c3167f06089f0690946c27bf4efccc63013090b2b67",
             "supportFiles": [
                 {
                     "path": "skills/ideator/PRD-FORMAT.md",
-                    "hash": "f72f9268103f03641efd47b2777b1c1dafd601049cade2bc214a0b0de5707f0a"
+                    "hash": "4b9764e9bd5cdda5b849397cfac9ba208b2e2fd8f5e07bc65919a3b26a2fe74c"
                 }
             ]
         },
@@ -39,7 +39,7 @@
         },
         {
             "skill": "skills/write-tests/SKILL.md",
-            "skillHash": "89b06bf6c8c1edc92166b5543bc6483b697f0d25f28a971796a6d0ee59e21722",
+            "skillHash": "29bae91ab20fbc95ec7ba15977de0b47d4802d30945a15b858c67f3a09a8fc5a",
             "supportFiles": []
         }
     ]

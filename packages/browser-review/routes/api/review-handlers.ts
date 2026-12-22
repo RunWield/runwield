@@ -69,7 +69,7 @@ export interface ReviewPayload {
     documentRevision?: string;
     reviewRevision?: number;
     classification?: string;
-    frontmatter?: Pick<TriageMeta, "classification">;
+    frontmatter?: Pick<TriageMeta, "classification" | "delivery">;
     sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
 }
 

@@ -359,7 +359,9 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
                       ? "Plan Engineer"
                       : segmentKind === "semantic_repair"
                         ? "Semantic Repair"
-                        : "Session");
+                        : segmentKind === "validation_repair"
+                          ? "Validation Repair"
+                          : "Session");
             appendSystemEvent({
                 kind: "system-event",
                 key: `segment:${segmentKey}`,
@@ -539,13 +541,14 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
             type === "recovery_event"
         ) {
             if (event.validationProgress?.deliveryReport) {
-                ensure(`delivery:${id}`, {
+                const item = ensure(`delivery:${id}`, {
                     kind: "delivery-report",
-                    key: event.eventId || `delivery:${id}`,
-                    report: event.validationProgress.deliveryReport,
+                    key: `delivery:${id}`,
                     timestamp,
                     source,
                 });
+                item.report = event.validationProgress.deliveryReport;
+                item.timestamp = timestamp;
                 return;
             }
             if (event.header === "Triage") {
@@ -613,10 +616,21 @@ export function mergeSessionTimelineItems(committed: TimelineItem[], transient: 
     const saved = flatten(committed);
     const live = flatten(transient);
     const savedCalls = new Map(saved.flatMap((item, index) => (item.toolCallId ? [[item.toolCallId, index]] : [])));
+    const savedReports = new Map(
+        saved.flatMap((item, index) => (item.kind === "delivery-report" ? [[item.key, index]] : [])),
+    );
     const savedEnd = Math.max(0, ...saved.map((item) => Date.parse(item.timestamp!) || 0));
     const matched = new Set<number>();
     const remaining = live.filter((item) => {
-        if (item.kind === "delivery-report" && saved.some((candidate) => candidate.key === item.key)) return false;
+        if (item.kind === "delivery-report") {
+            const index = savedReports.get(item.key);
+            if (index === undefined) return true;
+            const previous = saved[index];
+            if (Date.parse(item.timestamp!) > Date.parse(previous.timestamp!)) {
+                saved[index] = { ...item, orderTimestamp: previous.orderTimestamp };
+            }
+            return false;
+        }
         if (item.toolCallId && savedCalls.has(item.toolCallId)) {
             const index = savedCalls.get(item.toolCallId)!;
             const previous = saved[index];

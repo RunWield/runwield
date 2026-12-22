@@ -1,5 +1,7 @@
 import { join } from "node:path";
-import { rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
@@ -29,6 +31,25 @@ interface ConversationStatus {
 async function status(url: URL): Promise<ConversationStatus> {
     const response = await fetch(new URL(`/api/review/conversation${url.search}`, url));
     return await response.json();
+}
+async function pagePayload(url: URL) {
+    const page = await fetch(url);
+    const html = await page.text();
+    assertEquals(page.status, 200);
+    const payload = html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1];
+    if (!payload) throw new Error("Code Review page omitted its payload.");
+    return JSON.parse(payload) as {
+        standalonePageId?: string;
+        reviewStatus?: { stagedFiles: string[]; unstagedFiles: string[]; untrackedFiles: string[] };
+    };
+}
+async function assertReviewFileContent(url: URL, reviewRevision: number, path: string, content: string) {
+    const request = new URL(`/api/file-content${url.search}`, url);
+    request.searchParams.set("path", path);
+    request.searchParams.set("revision", String(reviewRevision));
+    const response = await fetch(request);
+    assertEquals(response.status, 200, response.ok ? undefined : await response.text());
+    assertEquals((await response.json()).newContent, content);
 }
 async function decide(url: URL, endpoint: string, body: Record<string, string | boolean | number>) {
     const { reviewRevision } = await status(url);
@@ -78,10 +99,7 @@ test("Engineer uses one real saved Session and refreshes its edited worktree dif
                                 ["base.txt", "selected head\n"],
                                 ["topic-only.txt", "topic only\n"],
                             ]) {
-                                const response = await fetch(
-                                    new URL(`/api/file-content${url.search}&path=${file}`, url),
-                                );
-                                assertEquals((await response.json()).newContent, contents);
+                                await assertReviewFileContent(url, before.reviewRevision, file, contents);
                             }
                             await decide(url, "deny", { conversationTurn: true, feedback: "Change the file" });
                             for (let i = 0; i < 300; i++) {
@@ -89,10 +107,14 @@ test("Engineer uses one real saved Session and refreshes its edited worktree dif
                                 if (next.revision > before.revision) {
                                     try {
                                         assertStringIncludes(next.rawPatch, "+Engineer change");
-                                        const response = await fetch(
-                                            new URL(`/api/file-content${url.search}&path=engineer.txt`, url),
+                                        const reloaded = await pagePayload(url);
+                                        assertEquals(reloaded.reviewStatus?.untrackedFiles, ["engineer.txt"]);
+                                        await assertReviewFileContent(
+                                            url,
+                                            next.reviewRevision,
+                                            "engineer.txt",
+                                            "Engineer change\n",
                                         );
-                                        assertEquals((await response.json()).newContent, "Engineer change\n");
                                         assertStringIncludes(
                                             next.events.map((event) => event.delta).join(""),
                                             "I changed the file.",
@@ -303,6 +325,160 @@ test("Post comments submits once, shows completion, and ends without Engineer wo
         await rm(cwd, { recursive: true });
     }
 });
+test("ending a standalone PR review removes the private picture directory", async () => {
+    const cwd = await fixture.checkout();
+    const directories = async () =>
+        (await readdir(tmpdir())).filter((entry) => entry.startsWith("runwield-review-images-"));
+    const before = await directories();
+    let browserRun = Promise.resolve();
+    try {
+        const forge = await makeForgeFixture(cwd);
+        const target = await resolveReviewTargetWithForge(
+            cwd,
+            "https://github.com/org/repo/pull/1",
+            forge.runtime,
+            () => forge.runtime,
+        );
+        await runStandaloneReview(target, {
+            print: () => {},
+            browser: {
+                open(link) {
+                    const url = new URL(link);
+                    browserRun = (async () => {
+                        try {
+                            const body = new FormData();
+                            body.set("file", new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "note.png"));
+                            const response = await fetch(new URL(`/api/upload${url.search}`, url), {
+                                method: "POST",
+                                body,
+                            });
+                            assertEquals(response.status, 200);
+                            const created = (await directories()).filter((directory) => !before.includes(directory));
+                            assertEquals(created.length, 1);
+                            const { path } = (await response.json()) as { path: string };
+                            assertEquals(await Bun.file(join(tmpdir(), created[0], path)).exists(), true);
+                        } finally {
+                            await decide(url, "exit", {});
+                        }
+                    })();
+                    void browserRun.catch(() => {});
+                    return Promise.resolve(true);
+                },
+            },
+        });
+        await browserRun;
+        assertEquals(await directories(), before);
+    } finally {
+        await rm(cwd, { recursive: true });
+    }
+});
+
+test(
+    "a standalone page can reload, then closing the replacement page ends the CLI review",
+    { timeout: 8000 },
+    async () => {
+        const cwd = await fixture.checkout();
+        let browserRun = Promise.resolve();
+        try {
+            const target = await resolveReviewTarget(cwd, "topic");
+            let completed = false;
+            await runStandaloneReview(target, {
+                print: () => {},
+                browser: {
+                    open(link) {
+                        const url = new URL(link);
+                        const close = async (pageId: string) => {
+                            const endpoint = new URL(`/api/review/exit${url.search}`, url);
+                            endpoint.searchParams.set("page", pageId);
+                            assertEquals((await fetch(endpoint, { method: "POST" })).status, 200);
+                        };
+                        browserRun = (async () => {
+                            const first = (await pagePayload(url)).standalonePageId;
+                            if (!first) throw new Error("Standalone review did not identify its page.");
+                            await close(first);
+                            const reloaded = (await pagePayload(url)).standalonePageId;
+                            if (!reloaded || reloaded === first)
+                                throw new Error("Reload did not identify the replacement page.");
+                            await close(first); // A late exit beacon must not end the replacement page.
+                            await new Promise((resolve) => setTimeout(resolve, 2300));
+                            assertEquals(completed, false);
+                            await close(reloaded);
+                        })();
+                        void browserRun.catch(() => decide(url, "exit", {}).catch(() => {}));
+                        return Promise.resolve(true);
+                    },
+                },
+            });
+            completed = true;
+            await browserRun;
+        } finally {
+            await rm(cwd, { recursive: true });
+        }
+    },
+);
+
+test("closing a failed standalone reload ends the CLI review", { timeout: 8000 }, async () => {
+    const cwd = await fixture.checkout();
+    let browserRun = Promise.resolve();
+    let completed = false;
+    try {
+        await writeFile(join(cwd, "base.txt"), "uncommitted edit\n");
+        const target = await resolveReviewTarget(cwd, undefined);
+        await runStandaloneReview(target, {
+            print: () => {},
+            browser: {
+                open(link) {
+                    const url = new URL(link);
+                    browserRun = (async () => {
+                        const first = (await pagePayload(url)).standalonePageId;
+                        if (!first) throw new Error("Standalone review did not identify its page.");
+                        const exit = new URL(`/api/review/exit${url.search}`, url);
+                        exit.searchParams.set("page", first);
+                        assertEquals((await fetch(exit, { method: "POST" })).status, 200);
+
+                        const index = join(cwd, ".git", "index");
+                        await rename(index, `${index}.saved`);
+                        await mkdir(index);
+                        let failedPage: string;
+                        try {
+                            const response = await fetch(url);
+                            assertEquals(response.status, 500);
+                            failedPage = await response.text();
+                        } finally {
+                            await rmdir(index);
+                            await rename(`${index}.saved`, index);
+                        }
+                        assertStringIncludes(failedPage, "The current diff is unavailable");
+                        await new Promise((resolve) => setTimeout(resolve, 2300));
+                        assertEquals(completed, false);
+
+                        const script = failedPage.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+                        if (!script) throw new Error("Failed reload did not provide an exit handler.");
+                        const listeners = new Map<string, () => void>();
+                        const beacons: Promise<Response>[] = [];
+                        runInNewContext(script, {
+                            addEventListener: listeners.set.bind(listeners),
+                            navigator: {
+                                sendBeacon: (path: string) =>
+                                    beacons.push(fetch(new URL(path, url), { method: "POST" })),
+                            },
+                        });
+                        listeners.get("pagehide")?.();
+                        assertEquals(beacons.length, 1);
+                        assertEquals((await beacons[0]).status, 200);
+                    })();
+                    void browserRun.catch(() => decide(url, "exit", {}).catch(() => {}));
+                    return Promise.resolve(true);
+                },
+            },
+        });
+        completed = true;
+        await browserRun;
+    } finally {
+        await rm(cwd, { recursive: true });
+    }
+});
+
 test("a changed PR head refuses submission, refreshes the diff, and stays open for cancellation", async () => {
     const cwd = await fixture.checkout();
     let browserRun = Promise.resolve();
@@ -322,10 +498,7 @@ test("a changed PR head refuses submission, refreshes the diff, and stays open f
                     browserRun = (async () => {
                         const url = new URL(link);
                         const before = await status(url);
-                        const selectedContent = await fetch(
-                            new URL(`/api/file-content${url.search}&path=base.txt`, url),
-                        );
-                        assertEquals((await selectedContent.json()).newContent, "selected head\n");
+                        await assertReviewFileContent(url, before.reviewRevision, "base.txt", "selected head\n");
                         await git(cwd, ["switch", "topic"]);
                         await writeFile(`${cwd}/moved.txt`, "remote head change\n");
                         await git(cwd, ["add", "."]);
@@ -340,10 +513,12 @@ test("a changed PR head refuses submission, refreshes the diff, and stays open f
                             if (next.revision > before.revision) {
                                 try {
                                     assertStringIncludes(next.rawPatch, "+remote head change");
-                                    const selectedContent = await fetch(
-                                        new URL(`/api/file-content${url.search}&path=moved.txt`, url),
+                                    await assertReviewFileContent(
+                                        url,
+                                        next.reviewRevision,
+                                        "moved.txt",
+                                        "remote head change\n",
                                     );
-                                    assertEquals((await selectedContent.json()).newContent, "remote head change\n");
                                 } finally {
                                     await decide(url, "exit", {});
                                 }

@@ -1,4 +1,5 @@
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import { openRegistry, projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -19,7 +20,7 @@ import {
     activateInput,
     pendingTriage,
     triageReportInput,
-    planWrittenInput,
+    writePlanInput,
     runOperation,
     spawnAttachedCli,
     submitReview,
@@ -41,7 +42,7 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
                     name: String(name),
                     body: `# ${name}\n\nOriginal child text.\n`,
                     parentId: parent.id,
-                    initialSettings: { order },
+                    settings: { order },
                 }),
             ),
         );
@@ -98,6 +99,7 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
             const changed = children[0];
             await plans.write({
                 id: changed.id,
+                expectedHash: planBodyHash((await plans.get(changed.id)).body),
                 body: changed.body.replace("Original child text.", "Revised outside the page."),
             });
             const stale = await post("decision", { ...submission(initial), approvalAction: "later" });
@@ -135,12 +137,12 @@ test("Codex browser review and restored chat identify the coordinating host", as
                 payload: { actionId: nextAction.actionId },
             });
             assert(started.ok);
-            const submitted = await runOperation("plan_written", root, {
+            const submitted = await runOperation("write_plan", root, {
                 operationId: "write-plan",
                 workflowId,
                 expectedRevision: started.workflow.revision,
                 evidence,
-                payload: { actionId: nextAction.actionId, planName: "dark-mode-toggle", contextMarkdown: "# Toggle" },
+                payload: { actionId: nextAction.actionId, name: "dark-mode-toggle", mode: "review", body: "# Toggle" },
             });
             assert(submitted.ok);
             for (let round = 0; round < 2; round++) {
@@ -211,14 +213,19 @@ test("the production decision route acknowledges only a committed Attached outco
                 payload: { actionId: planning.actionId },
             });
             assert(started.ok);
-            await plans.write({ id: oldPlan.id, body: oldPlan.body.replace("Add a toggle.", "Add a selector.") });
+            await plans.write({
+                id: oldPlan.id,
+                expectedHash: planBodyHash((await plans.get(oldPlan.id)).body),
+                body: oldPlan.body.replace("Add a toggle.", "Add a selector."),
+            });
             const next = await runOperation(
-                "plan_written",
+                "write_plan",
                 root,
-                planWrittenInput({
+                writePlanInput({
                     ...planning,
                     expectedRevision: started.workflow.revision,
                     operationId: "second-review",
+                    mode: "review",
                 }),
             );
             assert(next.ok);
@@ -315,7 +322,11 @@ test("the production stale-review response preserves the pending durable round",
             assert(plan);
             const url = new URL(hosted.url);
             const oldView = await readReviewPagePayload(url);
-            await plans.write({ id: plan.id, body: plan.body.replace("Add a toggle.", "Delete the toggle.") });
+            await plans.write({
+                id: plan.id,
+                expectedHash: planBodyHash((await plans.get(plan.id)).body),
+                body: plan.body.replace("Add a toggle.", "Delete the toggle."),
+            });
             const newView = await readReviewPagePayload(url);
             assertStringIncludes(newView.plan, "Delete the toggle.");
             assert(newView.documentRevision !== oldView.documentRevision);
@@ -523,4 +534,98 @@ for (const pollCompletesFirst of [false, true]) {
             }
         },
     );
+}
+
+test("Connect rejects an edit to an executing child without closing the Sequence review", async () => {
+    await withProject(async (root) => {
+        const { plans } = openPlanStore(await projects.open(root));
+        const parent = await plans.write({ name: "sequence", body: "Overview", type: "sequence" });
+        const child = await plans.write({ name: "child", body: "Approved scope", parentId: parent.id });
+        await plans.approve(child.id, approvalHash(child.body));
+        const writer = await plans.lock(child.id, "Execution");
+        await plans.start(writer);
+        await plans.unlock(writer);
+        const running = await plans.getById(child.id);
+        const opened = await runOperation("open_sequence_review", root, {
+            operationId: "review-active-child",
+            evidence: EVIDENCE,
+            payload: { planId: parent.id },
+        });
+        assert(opened.ok);
+        const { workflowId } = opened.workflow;
+        const round = await openAttachedReviewRound(root, workflowId);
+        assert(round.kind === "opened");
+
+        await assertRejects(
+            () =>
+                applyAttachedReviewDecision(root, workflowId, round.basis, {
+                    approved: false,
+                    feedback: "Revise the overview",
+                    documents: [
+                        { planId: parent.id, plan: "Edited overview" },
+                        { planId: child.id, plan: "Unapproved replacement" },
+                    ],
+                }),
+            Error,
+            "Use a Plan Deviation or pair checkpoint",
+        );
+        assertEquals(await plans.getById(parent.id), parent);
+        assertEquals(await plans.getById(child.id), running);
+        const corrected = await applyAttachedReviewDecision(root, workflowId, round.basis, {
+            approved: false,
+            feedback: "Revise the overview only",
+            documents: [{ planId: parent.id, plan: "Edited overview" }],
+        });
+        assertEquals(corrected.kind, "feedback");
+        assertEquals((await plans.getById(parent.id)).body, "Edited overview");
+        assertEquals(await plans.getById(child.id), running);
+    });
+});
+
+for (const kind of ["change", "sequence"] as const) {
+    test(`Connect saves blocked Approve & Run for a ${kind} without dispatching`, async () => {
+        await withProject(async (root) => {
+            const { plans } = openPlanStore(await projects.open(root));
+            const dependency = await plans.write({ name: "prerequisite", body: "Not complete" });
+            let workflow;
+            let candidate;
+            if (kind === "sequence") {
+                const parent = await plans.write({ name: "group", body: "Overview", type: "sequence" });
+                candidate = await plans.write({
+                    name: "first-child",
+                    body: "Child scope",
+                    parentId: parent.id,
+                    dependencies: [dependency.id],
+                });
+                const opened = await runOperation("open_sequence_review", root, {
+                    operationId: "open-blocked-sequence",
+                    evidence: EVIDENCE,
+                    payload: { planId: parent.id },
+                });
+                assert(opened.ok);
+                workflow = opened.workflow;
+            } else {
+                workflow = await submitReview(root);
+                candidate = await plans.write({ id: workflow.plan!.planId, dependencies: [dependency.id] });
+            }
+            const round = await openAttachedReviewRound(root, workflow.workflowId);
+            assert(round.kind === "opened");
+            const outcome = await applyAttachedReviewDecision(root, workflow.workflowId, round.basis, {
+                approved: true,
+                approvalAction: "run",
+            });
+            assert(outcome.kind === "approved");
+            assertEquals(outcome.approvalAction, "save");
+            assertStringIncludes(outcome.executionBlocker ?? "", candidate.name);
+            assertStringIncludes(outcome.executionBlocker ?? "", dependency.name);
+            const status = await runOperation("status", root, { workflowId: workflow.workflowId });
+            assert(status.ok && status.workflow.nextAction.kind === "plan_saved");
+            assertStringIncludes(status.workflow.nextAction.guidance, dependency.name);
+            assertEquals(status.workflow.review?.outcome, outcome);
+            const saved = await plans.getById(candidate.id);
+            assertEquals(saved.state.approvedHash, approvalHash(saved.body));
+            assertEquals(saved.state.status, "ready_for_work");
+            assertEquals(status.workflow.execution, null);
+        });
+    });
 }

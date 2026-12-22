@@ -36,6 +36,7 @@ interface RepairProviderFailure {
     outcome: "operational_failure";
 }
 
+// Isolated calls can resume in this process. Interactive Plan repair uses its saved transcript and Plan checkpoint.
 const pendingRepairManagers = new WeakMap<HostedSession, Map<string, SessionManager>>();
 const lastRepairSessions = new WeakMap<HostedSession, RepairSession>();
 
@@ -64,7 +65,7 @@ async function run<Result extends AgentTurnOutcome | RepairProviderFailure>(
         },
     });
     if ("completed" in result) {
-        if (kind !== "publication") {
+        if (kind === "validation") {
             lastRepairSessions.set(hostedSession, {
                 manager: sessionManager,
                 cwd,

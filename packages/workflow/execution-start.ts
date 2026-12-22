@@ -1,15 +1,17 @@
 import { openPlanStore, planRevision, type PlanWriter } from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
-import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { captureForegroundProcess, isMissingExecutableError } from "@runwield/resources/process";
-import { executionGit, isGitCheckout } from "./execution-git.ts";
+import { executionGit } from "./execution-git.ts";
 import { executionRoles } from "./execution-roles.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { workflowExecutionSetup } from "./execution-setup.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
-import { ensurePlanBranch, repositoryDefaultBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
+import { ensurePlanBranch, repositoryDefaultBranch } from "./plan-branch.ts";
+import { readTargetTip, refreshPlanningCheckout } from "./checkout-refresh.ts";
+import { planTakeoverPrompt, takeoverConfirmed } from "./plan-takeover.ts";
+import { resolveExecutionDelivery } from "./plan-target.ts";
 
 export interface ExecutionStartOptions {
     cwd?: string;
@@ -39,6 +41,12 @@ async function confirm(host: ExecutionPreparationHost | undefined, prompt: strin
     });
     host?.assertLive();
     return response?.outcome === "selected" && response.value === "proceed";
+}
+
+async function confirmTakeover(host: ExecutionPreparationHost | undefined, planName: string, owner: string) {
+    const response = await host?.requestInteraction({ type: "select", ...planTakeoverPrompt(planName, owner) });
+    host?.assertLive();
+    return response?.outcome === "selected" && takeoverConfirmed(response.value);
 }
 
 async function reviewedPlan(plans: Plans, writer: PlanWriter, host?: ExecutionPreparationHost) {
@@ -126,9 +134,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     return undefined;
                 },
             ))) ??
-        (await plans.lock(selected.id, "execution", (owner) =>
-            confirm(host, `Plan ${selected.name} is in use by ${owner}. Take over its writer?`, "Take over Plan"),
-        ));
+        (await plans.lock(selected.id, "execution", (owner) => confirmTakeover(host, selected.name, owner)));
     let started = false;
     try {
         const current = await plans.get(writer.id);
@@ -144,61 +150,76 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
         if (recorded?.mode === "worktree") {
             location = await executionLocation(project, plan);
             if (location.executionMode !== "worktree") throw new Error("The Plan has no worktree execution.");
-        } else if (recorded?.mode === "non_git_in_place" || !(await isGitCheckout(project.root))) {
-            await confirmInPlace(project, host);
-            location = { executionCwd: project.root, executionMode: "non_git_in_place" as const, nonGitInPlace: true };
         } else {
-            const settingsBranch = getExactProjectCustomSetting("targetBranch", project.root);
-            const planBranch = plan.initialSettings.targetBranch;
-            const parent = plan.parentId && (await plans.get(plan.parentId));
-            const parentCheckout =
-                parent && parent.type === "epic" ? await projectGit.worktree(project, parent.id) : undefined;
-            const baseBranch =
-                (typeof planBranch === "string" && planBranch.trim()) ||
-                parentCheckout?.branch ||
-                (typeof settingsBranch === "string" && settingsBranch.trim()) ||
-                (parent
-                    ? await executionGit(project.root, "symbolic-ref", "--short", "HEAD")
-                    : await repositoryDefaultBranch(project.root));
-            await plans.checkStart(writer, revision);
-            const triage = planTriage(plan);
-            const landingBranch = shouldAdoptPlanBranch(project.root, { ...triage, targetBranch: baseBranch })
-                ? (
-                      await ensurePlanBranch({
-                          projectRoot: project.root,
-                          planId: plan.id,
-                          planName: plan.name,
-                          sourceBranch: baseBranch,
-                      })
-                  ).branch
-                : triage.deliveryBranch?.trim() || baseBranch;
-            const existingWorktree = await projectGit.worktree(project, plan.id);
-            host?.emitStatus(
-                `${existingWorktree ? "Reusing" : "Creating"} the execution worktree from ${baseBranch}...`,
-                "info",
-            );
-            const worktree = await projectGit.prepareWorktree(project, plan.id, baseBranch);
-            if (worktree.branch !== `wld/${plan.id}`)
-                throw new Error(`The saved worktree is on ${worktree.branch}. Restore wld/${plan.id} to continue.`);
-            await workflowExecutionSetup.prepare(worktree.path, {
-                projectRoot: project.root,
-                interaction: host?.setupInteraction,
-            });
-            const baseCommit = await executionGit(worktree.path, "rev-parse", "HEAD^{commit}");
-            const baselineTree = await executionGit(worktree.path, "rev-parse", "HEAD^{tree}");
-            if (!existingWorktree) await indexWorktree(worktree.path, host);
-            await workflowExecutionSetup.complete(worktree.path);
-            location = {
-                executionCwd: worktree.path,
-                executionMode: "worktree" as const,
-                worktreeId: worktree.id,
-                worktreeBranch: worktree.branch,
-                worktreeBaseBranch: baseBranch,
-                worktreeBaseRef: `refs/heads/${baseBranch}`,
-                worktreeBaseCommit: baseCommit,
-                landingBranch,
-                baselineTree,
-            };
+            const delivery = await resolveExecutionDelivery(project, plan);
+            if (delivery.kind === "in_place") {
+                await confirmInPlace(project, host);
+                location = {
+                    executionCwd: project.root,
+                    executionMode: "non_git_in_place" as const,
+                    nonGitInPlace: true,
+                };
+            } else {
+                const baseBranch = delivery.target;
+                if (delivery.legacyDefault) await repositoryDefaultBranch(project.root, baseBranch);
+                await plans.checkStart(writer, revision);
+                const landingBranch =
+                    delivery.landingBranch ??
+                    (
+                        await ensurePlanBranch({
+                            projectRoot: project.root,
+                            planId: plan.id,
+                            planName: plan.name,
+                            sourceBranch: baseBranch,
+                        })
+                    ).branch;
+                const existingWorktree = await projectGit.worktree(project, plan.id);
+                const planningCheckout = await projectGit.planningCheckoutFor(project, plan.id);
+                host?.emitStatus(
+                    planningCheckout
+                        ? `Updating the planning checkout from ${baseBranch}...`
+                        : `${existingWorktree ? "Reusing" : "Creating"} the execution worktree from ${baseBranch}...`,
+                    "info",
+                );
+                // Check pending Project setup against the same target commit that execution will use.
+                const targetSnapshot = await readTargetTip(
+                    project,
+                    baseBranch,
+                    `refs/runwield/refresh-target/${plan.id}`,
+                );
+                const worktree = await projectGit.prepareWorktree(project, plan.id, baseBranch, targetSnapshot.commit);
+                if (worktree.branch !== worktree.ownedBranch)
+                    throw new Error(
+                        `The saved worktree is on ${worktree.branch}. Restore ${worktree.ownedBranch} to continue.`,
+                    );
+                const initialTargetCommit = await refreshPlanningCheckout(
+                    project,
+                    { ...worktree, checkout: planningCheckout },
+                    baseBranch,
+                    targetSnapshot,
+                );
+                await workflowExecutionSetup.prepare(worktree.path, {
+                    projectRoot: project.root,
+                    interaction: host?.setupInteraction,
+                    targetCommit: targetSnapshot.commit,
+                });
+                const baseCommit = await executionGit(worktree.path, "rev-parse", "HEAD^{commit}");
+                const baselineTree = await executionGit(worktree.path, "rev-parse", "HEAD^{tree}");
+                if (!existingWorktree || planningCheckout) await indexWorktree(worktree.path, host);
+                await workflowExecutionSetup.complete(worktree.path);
+                location = {
+                    executionCwd: worktree.path,
+                    executionMode: "worktree" as const,
+                    worktreeId: worktree.id,
+                    worktreeBranch: worktree.branch,
+                    worktreeBaseBranch: baseBranch,
+                    worktreeBaseRef: `refs/heads/${baseBranch}`,
+                    initialTargetCommit,
+                    worktreeBaseCommit: baseCommit,
+                    landingBranch,
+                    baselineTree,
+                };
+            }
         }
         host?.assertLive();
         const active = await plans.start(
@@ -210,6 +231,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                       baselineTree: location.baselineTree,
                       baseCommit: location.worktreeBaseCommit,
                       baseBranch: location.worktreeBaseBranch,
+                      targetCommit: location.initialTargetCommit,
                       landingBranch: location.landingBranch,
                   }
                 : { mode: "non_git_in_place" },

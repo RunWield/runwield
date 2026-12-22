@@ -26,15 +26,15 @@ const recordKinds = ["records", "plan-association", "plan-review"] as const;
 
 test("remote record receipts support identical retries and refuse conflicting, out-of-order and settled identities", async () => {
     await withRemoteWorkflowFixture(async (f) => {
-        await writeFixturePlan(f.remoteProject, {
+        const { id: planId } = await writeFixturePlan(f.remoteProject, {
             name: "record-retries",
             body: "# Record retries\n",
-            initialSettings: { classification: "QUICK_FIX" },
+            settings: { classification: "QUICK_FIX" },
         });
         let turns = 0;
         f.setModelResponseFactory(() =>
             ++turns === 1
-                ? fauxAssistantMessage(fauxToolCall("plan_written", { planName: "record-retries" }))
+                ? fauxAssistantMessage(fauxToolCall("write_plan", { id: planId, mode: "review" }))
                 : fauxAssistantMessage(fauxText("Saved.")),
         );
         const tested = new Set<string>();
@@ -64,7 +64,7 @@ test("remote record receipts support identical retries and refuse conflicting, o
         };
         const client = await f.start();
         await client.read();
-        await client.send({ kind: "plan-written" });
+        await client.send({ kind: "write-plan" });
         const result = await client.read();
         assertEquals(result.ok, true, result.error);
         assertEquals([...tested].sort(), [...recordKinds].sort());
@@ -86,12 +86,12 @@ for (const kind of recordKinds) {
             const { id: planId } = await writeFixturePlan(f.remoteProject, {
                 name: "record-fault",
                 body: "# Record fault\n",
-                initialSettings: { classification: "QUICK_FIX" },
+                settings: { classification: "QUICK_FIX" },
             });
             let turns = 0;
             f.setModelResponseFactory(() =>
                 ++turns === 1
-                    ? fauxAssistantMessage(fauxToolCall("plan_written", { planName: "record-fault" }))
+                    ? fauxAssistantMessage(fauxToolCall("write_plan", { id: planId, mode: "review" }))
                     : fauxAssistantMessage(fauxText("Do not replay.")),
             );
             let failed: RemoteSessionRequest | null = null;
@@ -110,7 +110,7 @@ for (const kind of recordKinds) {
                 assertEquals((await client.read()).ok, true);
             }
             f.policy.handle = faultPolicy;
-            await client.send({ kind: "plan-written" });
+            await client.send({ kind: "write-plan" });
             const result = await client.read();
             assertEquals(result.ok, false);
             assert(failed);
@@ -192,7 +192,7 @@ for (const contextSave of [1, 2]) {
             await writeFixturePlan(f.remoteProject, {
                 name: "context-fault",
                 body: "# Context fault\n",
-                initialSettings: { classification: "QUICK_FIX" },
+                settings: { classification: "QUICK_FIX" },
             });
             const { plans } = deliveryStore(f);
             const settingsPath = join(f.remoteProject, ".wld/settings.json");
@@ -203,14 +203,7 @@ for (const contextSave of [1, 2]) {
             let turns = 0;
             f.setModelResponseFactory(() =>
                 ++turns === 1
-                    ? fauxAssistantMessage(
-                          fauxToolCall("plan_written", {
-                              planName: "context-fault",
-                              executionAgent: "frontend-engineer",
-                              collaborationRecommendation: "autonomous",
-                              verificationCommand: { command: "echo must-not-save", intent: "user_selected" },
-                          }),
-                      )
+                    ? fauxAssistantMessage(fauxToolCall("write_plan", { id: beforePlan.id, mode: "review" }))
                     : fauxAssistantMessage(fauxText("Must not continue.")),
             );
             let contexts = 0;
@@ -229,7 +222,7 @@ for (const contextSave of [1, 2]) {
             };
             const client = await f.start();
             await client.read();
-            await client.send({ kind: "plan-written" });
+            await client.send({ kind: "write-plan" });
             const result = await client.read();
             assertEquals(failed, true, JSON.stringify({ result, contexts, saves: f.saves }));
             assertEquals(result.ok, false);
