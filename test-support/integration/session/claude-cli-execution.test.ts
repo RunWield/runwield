@@ -756,7 +756,7 @@ test("Claude CLI Planner can read, save and review; a reader-only role cannot wr
             },
         });
         try {
-            await runIsolatedAgentSession({
+            const messages = await runIsolatedAgentSession({
                 hostedSession: hosted,
                 agentName: primaryAgentIds.PLANNER,
                 userRequest: "Review a revision",
@@ -772,13 +772,19 @@ test("Claude CLI Planner can read, save and review; a reader-only role cannot wr
             for (const name of ["read_plan", "write_plan", "init_save_verification_command"])
                 assertEquals(tools.includes(name), true);
             for (const name of ["plan_written", "runwield_plan_written"]) assertEquals(tools.includes(name), false);
-            const results = first.find((entry) => entry.mcp?.calls).mcp.calls;
+            // Accepting review stops Claude before the fixture can log the full batch.
+            const results = messages.filter((message) => message.role === "toolResult");
             assertEquals(
-                results.map((result: { isError: boolean }) => result.isError),
-                [false, false, false],
+                results.map((result) => [result.toolName, result.isError]),
+                [
+                    ["read_plan", false],
+                    ["write_plan", false],
+                    ["write_plan", false],
+                ],
             );
-            assertStringIncludes(results[0].text, "Original");
-            assertStringIncludes(results[1].text, "Saved bridge");
+            assertStringIncludes(JSON.stringify(results[0].content), "Original");
+            assertStringIncludes(JSON.stringify(results[1].content), "Saved bridge");
+            assertStringIncludes(JSON.stringify(results[2].content), "approved and saved");
             assertEquals(reviews, 1);
             const version = await plans.getById(plan.id);
             assertEquals(version.body, "Revised");
