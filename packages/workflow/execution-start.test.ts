@@ -541,7 +541,7 @@ describe("execution with the Plan Store", () => {
         const host = executionHost(cwd, async (request) => {
             prompts.push(request.prompt);
             if (prompts.length === 1) await writeFile(bodyPath, "# Second changed requirement");
-            return request.prompt.startsWith("The Plan") ? proceed : cancel;
+            return request.prompt.startsWith("The Plan") ? { outcome: "selected", value: "accept" } : cancel;
         });
         await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host, writer })).rejects.toThrow(
             "requires your confirmation",

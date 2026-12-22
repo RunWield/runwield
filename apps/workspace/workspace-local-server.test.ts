@@ -228,7 +228,16 @@ test("Workspace API and detail route return readable editable Plan body metadata
         assertStringIncludes(html, 'href="https://runwield.dev"');
         assertStringIncludes(html, ">RunWield</a>");
         assertStringIncludes(html, ">Put on hold</button>");
-        assertStringIncludes(html, ">Mark as User Verified</button>");
+        assertEquals(html.includes(">Mark as User Verified</button>"), false);
+        await plans.approve(detail.id, approvalHash(detail.body));
+        const approvedHtml = renderToStaticMarkup(
+            React.createElement(PlanDetail, {
+                plan: await loadWorkspaceDetail(cwd, detail.id),
+                url: `http://localhost/plans/${detail.id}?token=secret`,
+                staticRender: true,
+            }),
+        );
+        assertStringIncludes(approvedHtml, ">Mark as User Verified</button>");
         assertStringIncludes(html, 'class="danger-action lifecycle-action"');
         assertStringIncludes(html, ">Close without verification</button>");
         assertStringIncludes(html, 'class="detail-title-row"');

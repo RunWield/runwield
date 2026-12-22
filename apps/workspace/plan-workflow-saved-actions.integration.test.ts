@@ -129,7 +129,7 @@ for (const choice of ["later", "feedback"] as const) {
                     const settled = await waitForOperationSettlement(service, opened.operationId);
                     assertEquals(settled.status, "completed", JSON.stringify(settled));
                     assertEquals(turns.length, choice === "later" ? 0 : 1);
-                    if (choice === "feedback") assertStringIncludes(turns[0], "You are the Architect");
+                    if (choice === "feedback") assertStringIncludes(turns[0], "You are the Planner");
                     assertEquals((await plans.get(child.id)).state.executionId, undefined);
                     assertEquals((await plans.get(child.id)).state.status, "approved");
                 } finally {

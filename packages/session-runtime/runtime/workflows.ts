@@ -13,6 +13,7 @@ import { readSavedRepairSegment } from "../execution-workflow-recovery.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { executionRoles } from "@runwield/workflow/decisions";
+import { planningAgentFor } from "@runwield/workflow/routing";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest, buildReReviewRevisionRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
@@ -341,7 +342,7 @@ export class RuntimeWorkflows {
         const { submitPlanForReview } = await import("../plan-review-submission.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await savedPlans(session.cwd).get(planId);
-        const agentName = plan.type === "change" ? primaryAgentIds.PLANNER : primaryAgentIds.ARCHITECT;
+        const agentName = planningAgentFor(plan.type);
         const reviewed = await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "workflow_operation",

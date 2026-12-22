@@ -10,6 +10,7 @@ import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
 import { ensurePlanBranch, repositoryDefaultBranch } from "./plan-branch.ts";
 import { readTargetTip, refreshPlanningCheckout } from "./checkout-refresh.ts";
+import { changedPlanAccepted, changedPlanPrompt, confirmChangedPlan } from "./plan-changed-text.ts";
 import { planTakeoverPrompt, takeoverConfirmed } from "./plan-takeover.ts";
 import { resolveExecutionDelivery } from "./plan-target.ts";
 
@@ -50,35 +51,19 @@ async function confirmTakeover(host: ExecutionPreparationHost | undefined, planN
 }
 
 async function reviewedPlan(plans: Plans, writer: PlanWriter, host?: ExecutionPreparationHost) {
-    let review = await plans.review(writer.id);
-    while (review.changed && host) {
-        const accepted = await confirm(
-            host,
-            `The Plan ${review.plan.name} changed after approval. Review the current Plan before deciding.\n\n${review.plan.body}`,
-            "Accept the changed Plan and continue",
-        );
-        const current = await plans.review(writer.id);
-        if (current.hash !== review.hash) {
-            review = current;
-            continue;
-        }
-        try {
-            const plan = await plans.decideDeviation(
-                writer.id,
-                review.hash,
-                accepted ? "Accepted by the user before execution." : null,
-                writer,
-            );
-            if (accepted) return plan;
-            break;
-        } catch (error) {
-            const latest = await plans.review(writer.id);
-            if (latest.hash === review.hash) throw error;
-            review = latest;
-        }
-    }
-    if (review.changed && host) throw new Error("Execution paused for the changed Plan.");
-    return review.plan;
+    if (!host) return (await plans.review(writer.id)).plan;
+    const plan = await confirmChangedPlan(plans, writer, async (current) => {
+        const { prompt, options } = changedPlanPrompt(current.name);
+        const response = await host.requestInteraction({
+            type: "select",
+            prompt: `${prompt}\n\n${current.body}`,
+            options,
+        });
+        host.assertLive();
+        return response.outcome === "selected" && changedPlanAccepted(response.value);
+    });
+    if (!plan) throw new Error("Execution paused for the changed Plan.");
+    return plan;
 }
 
 async function confirmInPlace(project: Project, host?: ExecutionPreparationHost) {

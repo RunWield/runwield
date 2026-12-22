@@ -287,8 +287,8 @@ test("editing an unrelated top-level draft does not claim the current planning c
     }
 });
 
-test("Architect deletes an obsolete draft and submits only the two surviving Sequence children in order", async (t) => {
-    const { project, plans, session, requests, run } = await fixture(t, "architect");
+test("Planner deletes an obsolete draft and submits only the two surviving Sequence children in order", async (t) => {
+    const { project, plans, session, requests, run } = await fixture(t);
     const parentId = (await run({ name: "sequence", body: "Parent requirements", type: "sequence" })).details?.id;
     assert(parentId);
     const second = await plans.write({ name: "A", body: "Second", parentId, settings: { order: 3 } });

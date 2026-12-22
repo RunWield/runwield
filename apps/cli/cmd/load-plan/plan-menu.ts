@@ -1,3 +1,4 @@
+import { agentRegistry } from "@runwield/agents";
 import { canTransition, isClosed, PlanStatuses, resetReturnsToDraft } from "@runwield/plan-lifecycle";
 import {
     canResetPlanExecution,
@@ -21,7 +22,9 @@ import {
     type PlanActionEvidence,
     type PlanActionRequest,
 } from "@runwield/workflow/plan-actions";
+import { changedPlanAccepted, changedPlanPrompt, confirmChangedPlan } from "@runwield/workflow/plan-changed-text";
 import { planTakeoverPrompt, takeoverConfirmed } from "@runwield/workflow/plan-takeover";
+import { planningAgentFor } from "@runwield/workflow/routing";
 import type { SelectOption, UiAPI } from "../../../tui/api.ts";
 import { compareChildren, comparePlans, planPicker } from "./plan-picker.ts";
 
@@ -79,30 +82,13 @@ async function confirmCurrentBody(plans: Plans, plan: Plan, ui: PlanMenuUi): Pro
         throw new Error("Plan changed. Open the current Plan before continuing.");
     }
     if (!initial.changed) return initial.plan;
-    return withWriter(plans, plan, ui, async (writer) => {
-        let review = await plans.review(plan.id);
-        while (review.changed) {
-            ui.appendSystemMessage(review.plan.body, false, review.plan.name);
-            const accepted = await ui.promptSelect("The Plan changed after approval. Accept the current text?", [
-                { value: "cancel", label: "Leave the Plan paused" },
-                { value: "accept", label: "Accept changed Plan" },
-            ]);
-            try {
-                const result = await plans.decideDeviation(
-                    plan.id,
-                    review.hash,
-                    accepted === "accept" ? "Accepted by the user in load-plan." : null,
-                    writer,
-                );
-                return accepted === "accept" ? result : undefined;
-            } catch (error) {
-                const latest = await plans.review(plan.id);
-                if (latest.hash === review.hash) throw error;
-                review = latest;
-            }
-        }
-        return review.plan;
-    });
+    return withWriter(plans, plan, ui, (writer) =>
+        confirmChangedPlan(plans, writer, async (current) => {
+            ui.appendSystemMessage(current.body, false, current.name);
+            const { prompt, options } = changedPlanPrompt(current.name);
+            return changedPlanAccepted(await ui.promptSelect(prompt, options));
+        }),
+    );
 }
 
 async function actionEvidence(project: Project, plan: Plan) {
@@ -183,16 +169,33 @@ function nextStepOptions(plan: Plan, children: PlanSummary[], canFollowUp: boole
         : openChild;
 }
 
+const STOP_OR_FINISH = "stop_or_finish";
+
+/** Ways to stop or finish an open Plan. */
+function finishOptions(plan: Plan): SelectOption[] {
+    const { status, executionId } = plan.state;
+    if (plan.archived || isClosed(status)) return [];
+    const finish: SelectOption[] = [];
+    if (status !== PlanStatuses.ON_HOLD) finish.push({ value: "hold", label: "Put Plan on hold" });
+    // Drafts have no approved work to verify. Failed and held Plans must resume first.
+    if (!new Set<string>([PlanStatuses.DRAFT, PlanStatuses.ON_HOLD, PlanStatuses.FAILED]).has(status))
+        finish.push({ value: "verify", label: "Mark as User Verified" });
+    if (status !== PlanStatuses.DRAFT || executionId)
+        finish.push({ value: "close", label: "Close without verification" });
+    else if (!plan.parentId) finish.push({ value: "archive", label: "Archive Plan" });
+    return finish;
+}
+
 /** List the next step first, then ways to inspect the Plan, undo work, and finally stop or finish it. */
 function menuOptions(plan: Plan, children: PlanSummary[], canFollowUp: boolean, textChanged: boolean): SelectOption[] {
-    const { status, execution, executionId, executionResetPending } = plan.state;
+    const { status, execution, executionResetPending } = plan.state;
     const next = nextStepOptions(plan, children, canFollowUp);
     if (plan.archived) return next;
-    const archive = plan.parentId ? [] : [{ value: "archive", label: "Archive Plan" }];
-    if (isClosed(status)) return [...next, ...archive];
+    if (isClosed(status)) return plan.parentId ? next : [...next, { value: "archive", label: "Archive Plan" }];
 
-    const inspect: SelectOption[] = [{ value: "review", label: "Review Plan" }];
-    if (textChanged) inspect.push({ value: "confirm", label: "Review and confirm changed Plan text" });
+    const inspect: SelectOption[] = [
+        { value: "review", label: textChanged ? "Review Plan and its changed text" : "Review Plan" },
+    ];
     if (execution?.mode === "worktree") inspect.push({ value: "inspect", label: "Inspect execution worktree" });
 
     const undo: SelectOption[] = [];
@@ -207,14 +210,13 @@ function menuOptions(plan: Plan, children: PlanSummary[], canFollowUp: boolean, 
         else undo.push(reset);
     }
 
-    const finish: SelectOption[] = [];
-    if (status !== PlanStatuses.ON_HOLD) {
-        finish.push({ value: "hold", label: "Put Plan on hold" });
-        if (status !== PlanStatuses.FAILED) finish.push({ value: "verify", label: "Mark as User Verified" });
-    }
-    if (status === PlanStatuses.DRAFT && !executionId) finish.push(...archive);
-    else finish.push({ value: "close", label: "Close without verification" });
-    return [...next, ...inspect, ...undo, ...finish];
+    const finish = finishOptions(plan);
+    return [
+        ...next,
+        ...inspect,
+        ...undo,
+        ...(finish.length > 1 ? [{ value: STOP_OR_FINISH, label: "Stop or finish this Plan" }] : finish),
+    ];
 }
 
 /** The lifecycle action that makes this Plan a draft without discarding files, if one is available. */
@@ -248,61 +250,32 @@ async function pickEpicChild(ui: PlanMenuUi, label: string, children: PlanSummar
     return selected === shortcut.value ? next.id : selected;
 }
 
-export async function runSavedPlanMenu(
+async function showWorktreeChanges(project: Project, plan: Plan, ui: PlanMenuUi) {
+    const worktree = await projectGit.worktree(project, plan.id);
+    const execution = plan.state.execution;
+    if (!worktree || execution?.mode !== "worktree") throw new Error("The saved execution worktree is unavailable.");
+    const diff = await getWorktreeReviewDiff(
+        worktree.path,
+        execution.baseBranch,
+        `refs/heads/${execution.baseBranch}`,
+        execution.targetCommit,
+    );
+    ui.appendSystemMessage(
+        `Worktree ${worktree.path}\nBranch ${worktree.branch}\n\n${diff || "No implementation changes."}`,
+        false,
+        plan.name,
+    );
+}
+
+/** Run one menu choice. Reports when the user cancels its question, so the menu can open again. */
+async function runMenuAction(
     project: Project,
-    ref: string | undefined,
+    plan: Plan,
+    action: string | null,
     ui: PlanMenuUi,
     workflows: PlanWorkflows,
-) {
+): Promise<"canceled" | void> {
     const { plans } = openPlanStore(project);
-    let entries: PlanSummary[] | undefined;
-    if (!ref) {
-        entries = await plans.summaries();
-        const topLevel = entries.filter((entry) => !entry.parentId);
-        if (!topLevel.length) {
-            ui.appendSystemMessage("There are no saved Plans in this Project.", false, "RunWield");
-            return;
-        }
-        ref = (await pickPlan(ui, "Load Plan", topLevel.sort(comparePlans))) ?? undefined;
-        if (!ref) return;
-    }
-    let plan = await plans.get(ref, { refreshTitle: true });
-    entries ??= plan.type === "change" ? [] : await plans.summaries();
-    let action: string | null;
-    while (true) {
-        const children = entries.filter((entry) => entry.parentId === plan.id);
-        const { state } = plan;
-        const status = state.status.replaceAll("_", " ");
-        const details = [
-            `${plan.name} · ${status}${plan.archived ? " · archived" : ""}`,
-            state.progress,
-            state.holdReason,
-        ];
-        if (state.executionId || state.validation.status !== "pending" || state.publication.status !== "pending") {
-            details.push(
-                `Validation ${state.validation.status} · publication ${state.publication.status.replaceAll("_", " ")}`,
-            );
-            if (state.publication.status === "published") {
-                details.push(`Published ${state.publication.commit} to ${state.publication.landingBranch}.`);
-            }
-        }
-        ui.appendSystemMessage(details.filter(Boolean).join("\n"), false, "RunWield");
-        const textChanged =
-            !plan.archived &&
-            state.status !== PlanStatuses.DRAFT &&
-            !isClosed(state.status) &&
-            (await plans.review(plan.id)).changed;
-        const choices = menuOptions(plan, children, Boolean(workflows.followUp), textChanged);
-        if (!choices.length) return;
-        action = await ui.promptSelect(`Work on ${plan.name}`, choices);
-        if (!choices.some(({ value }) => value === action)) return;
-        if (action !== "children") break;
-        const pickChild = plan.type === "epic" && !plan.archived ? pickEpicChild : pickPlan;
-        const child = await pickChild(ui, "Open child Plan", children.sort(compareChildren));
-        if (!child) return;
-        plan = await plans.get(child, { refreshTitle: true });
-    }
-
     const finishDraft = async (ready: Plan, outcome: LifecycleAction) => {
         const writer = workflows.getDraftWriter?.(ready.id);
         if (!writer) return runLifecycleAction(project, ready, ui, outcome);
@@ -325,7 +298,7 @@ export async function runSavedPlanMenu(
             const { status, execution } = plan.state;
             const worktree = execution?.mode === "worktree";
             const started = status === PlanStatuses.IN_PROGRESS || status === PlanStatuses.IMPLEMENTED;
-            const agent = plan.type === "change" ? "Planner" : "Architect";
+            const agent = agentRegistry.displayName(planningAgentFor(plan.type), project.root);
             const files = worktree
                 ? ` ${agent} continues in the Plan's worktree. Its commits and uncommitted changes stay.`
                 : started
@@ -338,7 +311,7 @@ export async function runSavedPlanMenu(
                     { value: "confirm", label: "Return to planning" },
                 ],
             );
-            if (confirmed !== "confirm") return;
+            if (confirmed !== "confirm") return "canceled";
             // The review checks the worktree before it changes the Plan.
             if (worktree) return workflows.review(plan, "replan");
             if (await runLifecycleAction(project, plan, ui, { action }))
@@ -352,24 +325,6 @@ export async function runSavedPlanMenu(
             ui.appendSystemMessage(`Archived ${plan.name}.`, false, "RunWield");
             return;
         }
-        case "inspect": {
-            const worktree = await projectGit.worktree(project, plan.id);
-            const execution = plan.state.execution;
-            if (!worktree || execution?.mode !== "worktree")
-                throw new Error("The saved execution worktree is unavailable.");
-            const diff = await getWorktreeReviewDiff(
-                worktree.path,
-                execution.baseBranch,
-                `refs/heads/${execution.baseBranch}`,
-                execution.targetCommit,
-            );
-            ui.appendSystemMessage(
-                `Worktree ${worktree.path}\nBranch ${worktree.branch}\n\n${diff || "No implementation changes."}`,
-                false,
-                plan.name,
-            );
-            return;
-        }
         case "reset_worktree": {
             const { cwd, revision } = await preparePlanWorktreeReset(project, plan);
             const outcome = resetReturnsToDraft(plan.state) ? " and return the Plan to draft, clearing approval" : "";
@@ -380,18 +335,15 @@ export async function runSavedPlanMenu(
                     { value: "confirm", label: "Reset execution worktree" },
                 ],
             );
-            if (confirmed === "confirm")
-                await runLifecycleAction(project, plan, ui, {
-                    action: "reset_worktree",
-                    confirmedWorktreeRevision: revision,
-                });
+            if (confirmed !== "confirm") return "canceled";
+            await runLifecycleAction(project, plan, ui, {
+                action: "reset_worktree",
+                confirmedWorktreeRevision: revision,
+            });
             return;
         }
         case "review":
             return workflows.review(plan, "review");
-        case "confirm":
-            await confirmCurrentBody(plans, plan, ui);
-            return;
         case "execute": {
             const ready = await confirmCurrentBody(plans, plan, ui);
             if (ready) await workflows.execute(ready, await actionEvidence(project, ready));
@@ -431,17 +383,20 @@ export async function runSavedPlanMenu(
         }
         case "hold": {
             const reason = await ui.promptText("Why are you putting this Plan on hold?", { allowEmpty: true });
-            if (reason !== null) await finishDraft(plan, { action: "put_on_hold", holdReason: reason });
+            if (reason === null) return "canceled";
+            await finishDraft(plan, { action: "put_on_hold", holdReason: reason });
             return;
         }
         case "resume": {
             const check = await checkPlanResume(project, plan.id);
             if (!check.ok) throw new Error(check.failures.join("\n"));
-            const resume = await ui.promptSelect(check.warnings.join("\n") || "Resume work on this Plan?", [
-                { value: "cancel", label: "Keep on hold" },
-                { value: "resume", label: "Resume Plan" },
-            ]);
-            if (resume !== "resume") return;
+            if (check.warnings.length) {
+                const resume = await ui.promptSelect(check.warnings.join("\n"), [
+                    { value: "cancel", label: "Keep on hold" },
+                    { value: "resume", label: "Resume Plan" },
+                ]);
+                if (resume !== "resume") return "canceled";
+            }
             const ready = await confirmCurrentBody(plans, plan, ui);
             if (ready) {
                 const resumed = await runLifecycleAction(project, ready, ui, {
@@ -456,7 +411,8 @@ export async function runSavedPlanMenu(
             const ready = await confirmCurrentBody(plans, plan, ui);
             if (!ready) return;
             const note = await ui.promptText("What did you verify?", { allowEmpty: false });
-            if (note?.trim()) await finishDraft(ready, { action: "user_verify", userVerificationNote: note });
+            if (!note?.trim()) return "canceled";
+            await finishDraft(ready, { action: "user_verify", userVerificationNote: note });
             return;
         }
         case "close": {
@@ -467,11 +423,85 @@ export async function runSavedPlanMenu(
                     : prompt,
                 { allowEmpty: false },
             );
-            if (reason?.trim())
-                await finishDraft(plan, {
-                    action: "close_without_verification",
-                    closedWithoutVerificationReason: reason,
-                });
+            if (!reason?.trim()) return "canceled";
+            await finishDraft(plan, {
+                action: "close_without_verification",
+                closedWithoutVerificationReason: reason,
+            });
         }
+    }
+}
+
+export async function runSavedPlanMenu(
+    project: Project,
+    ref: string | undefined,
+    ui: PlanMenuUi,
+    workflows: PlanWorkflows,
+) {
+    const { plans } = openPlanStore(project);
+    let entries: PlanSummary[] | undefined;
+    if (!ref) {
+        entries = await plans.summaries();
+        const topLevel = entries.filter((entry) => !entry.parentId);
+        if (!topLevel.length) {
+            ui.appendSystemMessage("There are no saved Plans in this Project.", false, "RunWield");
+            return;
+        }
+        ref = (await pickPlan(ui, "Load Plan", topLevel.sort(comparePlans))) ?? undefined;
+        if (!ref) return;
+    }
+    let plan = await plans.get(ref, { refreshTitle: true });
+    entries ??= plan.type === "change" ? [] : await plans.summaries();
+    let action: string | null;
+    let described: string | undefined;
+    while (true) {
+        const children = entries.filter((entry) => entry.parentId === plan.id);
+        const { state } = plan;
+        const status = state.status.replaceAll("_", " ");
+        const details = [
+            `${plan.name} · ${status}${plan.archived ? " · archived" : ""}`,
+            state.progress,
+            state.holdReason,
+        ];
+        if (state.executionId || state.validation.status !== "pending" || state.publication.status !== "pending") {
+            details.push(
+                `Validation ${state.validation.status} · publication ${state.publication.status.replaceAll("_", " ")}`,
+            );
+            if (state.publication.status === "published") {
+                details.push(`Published ${state.publication.commit} to ${state.publication.landingBranch}.`);
+            }
+        }
+        const description = details.filter(Boolean).join("\n");
+        // Coming back to the same menu does not repeat its description.
+        if (description !== described) ui.appendSystemMessage(description, false, "RunWield");
+        described = description;
+        const textChanged =
+            !plan.archived &&
+            state.status !== PlanStatuses.DRAFT &&
+            !isClosed(state.status) &&
+            (await plans.review(plan.id)).changed;
+        const choices = menuOptions(plan, children, Boolean(workflows.followUp), textChanged);
+        if (!choices.length) return;
+        action = await ui.promptSelect(`Work on ${plan.name}`, choices);
+        if (!choices.some(({ value }) => value === action)) return;
+        if (action === STOP_OR_FINISH) {
+            const finish = finishOptions(plan);
+            action = await ui.promptSelect(`Stop or finish ${plan.name}`, finish);
+            if (!finish.some(({ value }) => value === action)) continue;
+        }
+        if (action === "inspect") {
+            await showWorktreeChanges(project, plan, ui);
+            plan = await plans.get(plan.id, { refreshTitle: true });
+            continue;
+        }
+        if (action !== "children") {
+            if ((await runMenuAction(project, plan, action, ui, workflows)) !== "canceled") return;
+            plan = await plans.get(plan.id, { refreshTitle: true });
+            continue;
+        }
+        const pickChild = plan.type === "epic" && !plan.archived ? pickEpicChild : pickPlan;
+        const child = await pickChild(ui, "Open child Plan", children.sort(compareChildren));
+        if (!child) continue;
+        plan = await plans.get(child, { refreshTitle: true });
     }
 }

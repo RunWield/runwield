@@ -409,7 +409,7 @@ and does not offer takeover, cascade, or discard. It reports which Plans moved o
 **Scope and maturity:** Current baseline.
 
 **Requirement: Review a saved Plan in one conversation.** Users can open and annotate a draft, approved, or ready
-Plan. They discuss Plans with Planner and Epics with Architect. Asking a question leaves the text and status
+Plan. They discuss Plans and Sequences with Planner and Epics with Architect. Asking a question leaves the text and status
 unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
 Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
@@ -418,7 +418,7 @@ writer or changing the Session. They use `write_plan` to save a draft quietly. O
 opens review. It saves supplied changes first, or reviews the existing Plan as saved. Cleanup does not open review or
 start execution.
 
-**Acceptance:** A Sequence has three drafts. Architect deletes the obsolete leaf by ID, then submits group review.
+**Acceptance:** A Sequence has three drafts. Planner deletes the obsolete leaf by ID, then submits group review.
 The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
 appear in the active list or the archive.
 
@@ -446,8 +446,8 @@ changed or taken over. A stale answer cannot approve part of the group or start 
 **Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
 keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
 
-**Requirement: Return work to planning.** Users can send a ready Plan back to Planner or a ready Epic outside
-a Sequence back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
+**Requirement: Return work to planning.** Users can send a ready Plan or a held Sequence back to Planner, or a ready
+Epic back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
 execution, implemented Planned Changes that are not yet published, and started Planned Changes with no recorded
 worktree. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
 their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect.
@@ -475,8 +475,8 @@ During review, users can compare an Agent’s latest revision with the immediate
 Approval ends that comparison. RunWield keeps the current Plan without a restorable version history.
 For a change made in an external editor, users review the current text without a comparison.
 
-If approved work changes materially, RunWield pauses for confirmation. Accepting records a Plan
-Deviation and makes the revised requirement the basis for future work. Declining stops work and
+If approved work changes materially, RunWield pauses for confirmation. `/load-plan` and execution ask the same question.
+Accepting records a Plan Deviation and makes the revised requirement the basis for future work. Declining stops work and
 preserves the current text, prior decision and unfinished work for recovery. Restarting cannot
 silently accept the change.
 
@@ -570,8 +570,11 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
 - Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
   Project as it was.
 - The Plan menu lists the next useful step first, so Enter continues the Plan. Ways to review and inspect it come
-  next, then **Return to planning** and resetting the worktree. Hold, User Verified, Close, and Archive come last. An
+  next, then **Return to planning** and resetting the worktree. **Stop or finish this Plan** comes last and holds Hold,
+  User Verified, Close, and Archive. A lone choice appears directly in the menu. Drafts do not offer User Verified. An
   unfinished worktree reset comes first because the user must confirm it before work can continue.
+- Inspecting a worktree, or canceling the child picker, the stop choices, or a question the menu asks, returns to the
+  Plan's menu with nothing changed. Resuming a held Plan asks first only when RunWield has a warning to show.
 - An Epic in progress lists its children before integration review until every child is complete or closed.
 - When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
   previous Project, even if the names match.

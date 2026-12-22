@@ -295,7 +295,10 @@ function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: Pla
         allowedManualTargetStatuses,
         manualTargetOptions: allowedManualTargetStatuses.map(statusOption),
         canCloseWithoutVerification: !CLOSED_STATUSES.includes(status),
-        canUserVerify: canTransition(state, { type: "user_verify", at: "", note: "User verified." }),
+        // A draft has no approved work to verify.
+        canUserVerify:
+            status !== PlanStatuses.DRAFT &&
+            canTransition(state, { type: "user_verify", at: "", note: "User verified." }),
         canPutOnHold:
             status !== PlanStatuses.ON_HOLD &&
             canTransition(state, { type: "set_status", status: PlanStatuses.ON_HOLD }),
