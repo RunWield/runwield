@@ -8,7 +8,8 @@ export class WorktreeReviewComparisonError extends Error {}
 export class WorktreeReviewTargetError extends WorktreeReviewComparisonError {}
 
 async function git(cwd: string, args: string[], env?: Record<string, string>) {
-    const result = await captureForegroundProcess("git", { cwd, args, env });
+    // Captured object IDs must retain the same content when replacement refs change.
+    const result = await captureForegroundProcess("git", { cwd, args: ["--no-replace-objects", ...args], env });
     const decoder = new TextDecoder();
     if (!result.success) throw new WorktreeReviewComparisonError(decoder.decode(result.stderr).trim());
     return decoder.decode(result.stdout);
@@ -31,7 +32,10 @@ async function reviewBase(cwd: string, target: string, explicitRef?: string) {
 }
 
 async function commonBase(cwd: string, base: string, head: string) {
-    const result = await captureForegroundProcess("git", { cwd, args: ["merge-base", base, head] });
+    const result = await captureForegroundProcess("git", {
+        cwd,
+        args: ["--no-replace-objects", "merge-base", base, head],
+    });
     if (result.code === 1)
         throw new WorktreeReviewTargetError("The review target and checkout have no common ancestor.");
     if (!result.success) throw new WorktreeReviewComparisonError(new TextDecoder().decode(result.stderr).trim());

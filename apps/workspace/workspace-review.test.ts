@@ -1493,6 +1493,112 @@ test("standalone Code Review file content returns merge-base before text and req
     }
 });
 
+test("partial-file reads require the exact displayed snapshot", async () => {
+    const cwd = await standaloneFileFixture.checkout();
+    try {
+        const sourceTrees = await captureWorktreeReview(cwd, "main");
+        const handler = createReviewWorkspaceApp({
+            cwd,
+            sourceTrees,
+            token: "edit-source",
+            reviewType: "code",
+            reviewPayload: { rawPatch: sourceTrees.diff },
+        }).handler();
+        const read = (query: string) =>
+            handler(new Request(`http://localhost/api/file-content?token=edit-source&path=review.ts&${query}`));
+        const response = await read("snapshot=0");
+        assertEquals(response.status, 200);
+        assertEquals((await response.json()).newContent, "execution text\n");
+        assertEquals((await read("snapshot=1")).status, 409);
+        assertEquals((await read("revision=0&snapshot=1")).status, 409);
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
+test("definition lookup skips large blobs and opens the selected side independently", async () => {
+    const cwd = await standaloneFileFixture.checkout();
+    try {
+        await fsWriteFile(`${cwd}/definition.ts`, "\0binary");
+        await fsWriteFile(`${cwd}/generated.ts`, "export function deliver() {}\n" + " ".repeat(33 * 1024 * 1024));
+        const sourceTrees = await captureWorktreeReview(cwd, "main");
+        const handler = createReviewWorkspaceApp({
+            cwd,
+            sourceTrees,
+            token: "definition-source",
+            reviewType: "code",
+            reviewPayload: { rawPatch: sourceTrees.diff },
+        }).handler();
+        const read = (query: string) =>
+            handler(
+                new Request(
+                    `http://localhost/api/file-content?token=definition-source&path=definition.ts&revision=0&${query}`,
+                ),
+            );
+        const target = await read("side=old");
+        assertEquals(target.status, 200);
+        assertEquals((await target.json()).oldContent, "\nexport function deliver() {}\n");
+        assertEquals((await read("side=new")).status, 415);
+        const lookup = await read("side=new&definition=deliver");
+        assertEquals(lookup.status, 200);
+        assertEquals((await lookup.json()).definitions, []);
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
+test("definition lookup refuses excess output without making the diff unreadable", async () => {
+    const cwd = await standaloneFileFixture.checkout();
+    try {
+        await fsWriteFile(`${cwd}/common.ts`, "export function commonSymbol() {}\n".repeat(130_000));
+        const sourceTrees = await captureWorktreeReview(cwd, "main");
+        const handler = createReviewWorkspaceApp({
+            cwd,
+            sourceTrees,
+            token: "limited-lookup",
+            reviewType: "code",
+            reviewPayload: { rawPatch: sourceTrees.diff },
+        }).handler();
+        const read = (suffix: string) =>
+            handler(
+                new Request(
+                    `http://localhost/api/file-content?token=limited-lookup&path=review.ts&revision=0${suffix}`,
+                ),
+            );
+        assertEquals((await read("&definition=commonSymbol&side=new")).status, 503);
+        const file = await read("");
+        assertEquals(file.status, 200);
+        assertEquals((await file.json()).newContent, "execution text\n");
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
+test("the patch and full text agree when the repository has a replacement blob", async () => {
+    const cwd = await standaloneFileFixture.checkout();
+    try {
+        const original = await git(cwd, ["rev-parse", "main:review.ts"]);
+        const replacement = await git(cwd, ["rev-parse", "main:definition.ts"]);
+        await git(cwd, ["replace", original, replacement]);
+        const sourceTrees = await captureWorktreeReview(cwd, "main");
+        const handler = createReviewWorkspaceApp({
+            cwd,
+            sourceTrees,
+            token: "replace-source",
+            reviewType: "code",
+            reviewPayload: { rawPatch: sourceTrees.diff },
+        }).handler();
+        const read = await handler(
+            new Request("http://localhost/api/file-content?token=replace-source&path=review.ts&revision=0"),
+        );
+        assertEquals(read.status, 200);
+        const { oldContent } = (await read.json()) as ReviewFileComparisonResponse;
+        assertStringIncludes(sourceTrees.diff, `-${oldContent}`);
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
+});
+
 test("token review resolves an unchanged definition and verifies snapshot images and local LFS bytes", async () => {
     const cwd = await standaloneFileFixture.checkout();
     try {

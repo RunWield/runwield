@@ -1,4 +1,5 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
+import { parseDiffToFiles } from "@plannotator/core/diff-files";
 import { checkAuth, fetchPR, getUser, submitPRReview } from "@plannotator/shared/pr-provider.ts";
 import type {
     CommandOptions,
@@ -12,7 +13,7 @@ import type { PRReviewTarget } from "./review-target.ts";
 import { git } from "./git.ts";
 import { ghScopedRuntime } from "@plannotator/shared/pr-github-account.ts";
 import { apiArgs, encodeProject } from "@plannotator/shared/pr-gitlab.ts";
-import type { OwnedReviewImage, ReviewImageUploads } from "../routes/api/review-image-handlers.ts";
+import { type OwnedReviewImage, ReviewImageUploads } from "../routes/api/review-image-handlers.ts";
 import { githubImageUploader, uploadGitlabImage } from "./forge-image-upload.ts";
 
 export function createPRRuntime(cwd: string): PRRuntime {
@@ -57,6 +58,13 @@ function runtimeForReviewHost(target: PRReviewTarget): PRRuntime {
     };
 }
 
+function suggestionMarkdown(code: string) {
+    let length = 3;
+    for (const run of code.matchAll(/`+/g)) length = Math.max(length, run[0].length + 1);
+    const fence = "`".repeat(length);
+    return `${fence}suggestion\n${code ? `${code}\n` : ""}${fence}`;
+}
+
 export function mapReviewAnnotations(feedback: string, annotations: CodeReviewAnnotation[]) {
     const fileComments: PRReviewFileComment[] = [];
     const fileLevelComments: PRReviewFileLevelComment[] = [];
@@ -73,6 +81,9 @@ export function mapReviewAnnotations(feedback: string, annotations: CodeReviewAn
                       .join("\n")
                 : "",
             annotation.text || annotation.comment || "",
+            typeof annotation.suggestedCode === "string" && (annotation.suggestedCode || annotation.originalCode)
+                ? suggestionMarkdown(annotation.suggestedCode)
+                : "",
         ]
             .filter(Boolean)
             .join("\n\n");
@@ -99,26 +110,60 @@ interface PostReviewOptions {
     annotations: CodeReviewAnnotation[];
     signal?: AbortSignal;
     globalAttachments?: { path: string; name: string }[];
-    publication?: ForgeReviewPublication;
 }
-export async function postForgeReview(target: PRReviewTarget, options: PostReviewOptions) {
-    options.signal?.throwIfAborted();
-    target = { ...target, runtime: runtimeForReviewHost(target) };
-    const blocked = await checkPostingHead(target);
-    if (blocked) return blocked;
-    options.signal?.throwIfAborted();
-    if (
-        options.publication ||
-        options.globalAttachments !== undefined ||
-        options.annotations.some((note) => note.images !== undefined)
-    ) {
-        return await publishReview(target, options);
+
+interface PublicationState {
+    uploads: ReviewImageUploads;
+    urls: Map<string, string>;
+    sent: Set<string>;
+    sentAnnotationIds: Set<string>;
+    uncertain: boolean;
+    approved: boolean;
+    feedbackPosted: boolean;
+    head?: string;
+}
+
+/** Pictures and confirmed Forge mutations belong to one active review surface. */
+export class ForgeReviewPublication {
+    readonly #ledger: PublicationState = {
+        uploads: new ReviewImageUploads(),
+        urls: new Map(),
+        sent: new Set(),
+        sentAnnotationIds: new Set(),
+        uncertain: false,
+        approved: false,
+        feedbackPosted: false,
+    };
+
+    get status() {
+        const { head, uncertain, sentAnnotationIds } = this.#ledger;
+        return { head, uncertain, postedAnnotationIds: [...sentAnnotationIds] };
     }
-    return await submitReview(target, options);
+
+    upload(request: Request) {
+        return this.#ledger.uploads.upload(request);
+    }
+
+    image(handle: string) {
+        return this.#ledger.uploads.get(handle);
+    }
+
+    close() {
+        return this.#ledger.uploads.close();
+    }
+
+    async submit(target: PRReviewTarget, options: PostReviewOptions) {
+        options.signal?.throwIfAborted();
+        target = { ...target, runtime: runtimeForReviewHost(target) };
+        const comparison = await checkPostingHead(target);
+        if (comparison.status === "refused") return comparison;
+        options.signal?.throwIfAborted();
+        return await publishReview(target, options, this.#ledger, comparison.rawPatch);
+    }
 }
 
 async function checkPostingHead(target: PRReviewTarget) {
-    const { metadata } = await fetchPR(target.runtime, target.ref);
+    const { metadata, rawPatch } = await fetchPR(target.runtime, target.ref);
     if (metadata.headSha !== target.metadata.headSha) {
         return {
             status: "refused" as const,
@@ -131,50 +176,16 @@ async function checkPostingHead(target: PRReviewTarget) {
             (await git(target.worktree.path, ["rev-parse", "HEAD"])) !== metadata.headSha)
     )
         return { status: "refused" as const, message: "Push the Engineer changes before posting to the PR." };
+    return { status: "current" as const, rawPatch };
 }
 
-async function submitReview(target: PRReviewTarget, options: PostReviewOptions) {
-    const mapped = mapReviewAnnotations(options.feedback, options.annotations);
-    options.signal?.throwIfAborted();
-    const result = await submitPRReview(
-        target.runtime,
-        target.ref,
-        target.metadata.headSha,
-        options.action,
-        mapped.body,
-        mapped.fileComments,
-        mapped.fileLevelComments,
-    );
-    if (result.status === "partial") {
-        return {
-            ...result,
-            message: `Review partially posted. ${result.failedFileComments
-                .map((failure) => `${failure.comment.path}: ${failure.comment.body}: ${failure.error}`)
-                .join("\n")} ${result.approvalError || ""}`,
-        };
-    }
-    return { status: "posted" as const, message: options.action === "approve" ? "PR approved." : "Comments posted." };
-}
-
-/** Confirmed mutations and owned pictures for one active PR/MR review. */
-export class ForgeReviewPublication {
-    readonly urls = new Map<string, string>();
-    readonly sent = new Set<string>();
-    readonly sentAnnotationIds = new Set<string>();
-    uncertain = false;
-    approved = false;
-    feedbackPosted = false;
-    head?: string;
-    constructor(readonly uploads: ReviewImageUploads) {}
-}
-
-function readPictures(value: CodeReviewAnnotation["images"], publication?: ForgeReviewPublication) {
+function readPictures(value: CodeReviewAnnotation["images"], publication: PublicationState) {
     const pictures = new Map<string, OwnedReviewImage>();
     if (value === undefined) return pictures;
     if (!Array.isArray(value)) throw new Error("Remove the invalid picture reference before posting.");
     for (const item of value) {
         const handle = item && typeof item === "object" && !Array.isArray(item) ? item.path : undefined;
-        const image = typeof handle === "string" ? publication?.uploads.get(handle) : undefined;
+        const image = typeof handle === "string" ? publication.uploads.get(handle) : undefined;
         if (!image || typeof handle !== "string") {
             throw new Error(
                 "A picture does not belong to this review or is no longer available. Remove it or attach it again.",
@@ -209,10 +220,15 @@ function posted(action: PostReviewOptions["action"]) {
 const UNCERTAIN_MESSAGE =
     "The forge did not confirm whether the review was posted. Check the PR or MR in the forge before posting again. Nothing was retried automatically.";
 
-async function publishReview(target: PRReviewTarget, options: PostReviewOptions) {
-    const { publication, signal } = options;
-    if (publication?.uncertain) return { status: "partial" as const, message: UNCERTAIN_MESSAGE };
-    if (publication?.head && publication.head !== target.metadata.headSha) {
+async function publishReview(
+    target: PRReviewTarget,
+    options: PostReviewOptions,
+    publication: PublicationState,
+    rawPatch: string,
+) {
+    const { signal } = options;
+    if (publication.uncertain) return { status: "partial" as const, message: UNCERTAIN_MESSAGE };
+    if (publication.head && publication.head !== target.metadata.headSha) {
         // The annotations confirmed on the old head must never be replayed automatically.
         return {
             status: "partial" as const,
@@ -224,20 +240,24 @@ async function publishReview(target: PRReviewTarget, options: PostReviewOptions)
             note,
             key: typeof note.id === "string" ? `id:${note.id}` : `note:${index}:${JSON.stringify(note)}`,
         }))
-        .filter(({ key }) => !publication?.sent.has(key));
+        .filter(({ key }) => !publication.sent.has(key));
     const pictures = notes.map(({ note }) => readPictures(note.images, publication));
-    const generalPictures = publication?.feedbackPosted
+    const generalPictures = publication.feedbackPosted
         ? new Map<string, OwnedReviewImage>()
         : readPictures(options.globalAttachments, publication);
     const outstanding = new Map([...generalPictures, ...pictures.flatMap((items) => [...items])]);
-    if (!publication) return await submitReview(target, options);
     await checkAuth(target.runtime, target.ref);
     signal?.throwIfAborted();
     if (outstanding.size > 0) {
         const ref = target.ref;
         if (ref.platform === "github" && options.action === "approve") {
             const user = await getUser(target.runtime, ref);
-            if (user && user.toLowerCase() === target.metadata.author.toLowerCase()) {
+            if (!user || !target.metadata.author.trim()) {
+                throw new Error(
+                    "Could not verify who is approving this GitHub pull request. Check gh auth status and try again.",
+                );
+            }
+            if (user.toLowerCase() === target.metadata.author.toLowerCase()) {
                 throw new Error("GitHub does not let you approve your own pull request. Use Post comments instead.");
             }
         }
@@ -257,22 +277,31 @@ async function publishReview(target: PRReviewTarget, options: PostReviewOptions)
             publication.urls.set(id, url);
         }
         // Uploads can take time. Check the head and local checkout again before submitting.
-        const blocked = await checkPostingHead(target);
-        if (blocked) return blocked;
+        const comparison = await checkPostingHead(target);
+        if (comparison.status === "refused") return comparison;
+        rawPatch = comparison.rawPatch;
     }
     signal?.throwIfAborted();
-    const rendered = notes.map(({ note, key }, index) => ({
-        key,
-        id: typeof note.id === "string" ? note.id : undefined,
-        ...mapReviewAnnotations("", [
-            { ...note, text: withPictures(note.text || note.comment || "", pictures[index], publication.urls) },
-        ]),
-    }));
+    const rendered = notes
+        .map(({ note, key }, index) => ({
+            key,
+            id: typeof note.id === "string" ? note.id : undefined,
+            ...mapReviewAnnotations("", [
+                { ...note, text: withPictures(note.text || note.comment || "", pictures[index], publication.urls) },
+            ]),
+        }))
+        .filter(({ body, fileComments, fileLevelComments }) =>
+            [body, ...fileComments.map((item) => item.body), ...fileLevelComments.map((item) => item.body)].some(
+                (text) => text.trim(),
+            ),
+        );
     const feedback = publication.feedbackPosted
         ? ""
         : withPictures(options.feedback, generalPictures, publication.urls);
+    if (options.action === "comment" && !feedback.trim() && rendered.length === 0)
+        return { status: "empty" as const, message: "Add a comment or picture before posting." };
     if (target.ref.platform === "gitlab")
-        return await postGitlabReview(target, options, publication, feedback, rendered);
+        return await postGitlabReview(target, options, publication, feedback, rendered, rawPatch);
     const mapped = {
         body: [feedback, ...rendered.map((note) => note.body)].filter(Boolean).join("\n\n"),
         fileComments: rendered.flatMap((note) => note.fileComments),
@@ -305,7 +334,7 @@ async function runMutation(runtime: PRRuntime, cmd: string, args: string[], inpu
 async function postGithubReview(
     target: PRReviewTarget,
     options: PostReviewOptions,
-    publication: ForgeReviewPublication,
+    publication: PublicationState,
     mapped: MappedReview,
     hasPictures: boolean,
 ) {
@@ -402,15 +431,17 @@ function parsePendingReview(stdout: string) {
 async function postGitlabReview(
     target: PRReviewTarget,
     options: PostReviewOptions,
-    publication: ForgeReviewPublication,
+    publication: PublicationState,
     feedback: string,
     notes: ForgeReviewNote[],
+    rawPatch: string,
 ) {
     if (target.ref.platform !== "gitlab") throw new Error("Expected a GitLab review.");
     const ref = target.ref;
     const head = target.metadata.headSha;
     const endpoint = `projects/${encodeProject(ref.projectPath)}/merge_requests/${ref.iid}`;
     const json = ["--method", "POST", "--input", "-", "-H", "Content-Type:application/json"];
+    const files = new Map(parseDiffToFiles(rawPatch).map((file) => [file.path, file]));
     const failures: string[] = [];
     const reads = new Map<string, Promise<CommandResult>>();
     const runtime: PRRuntime = {
@@ -467,6 +498,8 @@ async function postGitlabReview(
         const file = note.fileLevelComments[0];
         try {
             if (file) {
+                const diffFile = files.get(file.path);
+                if (!diffFile) throw new Error("The file is not in the current GitLab diff.");
                 const metadata = await runtime.runCommand("glab", apiArgs(ref.host, endpoint));
                 const refs = (
                     JSON.parse(metadata.stdout) as {
@@ -486,8 +519,8 @@ async function postGitlabReview(
                             base_sha: refs.base_sha,
                             start_sha: refs.start_sha,
                             head_sha: head,
-                            new_path: file.path,
-                            old_path: file.path,
+                            new_path: diffFile.path,
+                            old_path: diffFile.oldPath ?? diffFile.path,
                         },
                     }),
                 );
@@ -496,10 +529,9 @@ async function postGitlabReview(
                 await submit("comment", "", note.fileComments);
             } else continue;
             record(note);
-        } catch {
-            failures.push(
-                `GitLab did not post a comment on ${file?.path || note.fileComments[0]?.path || "the diff"}.`,
-            );
+        } catch (error) {
+            const comment = file ?? note.fileComments[0];
+            failures.push(`GitLab did not post a comment on ${comment.path}: ${comment.body} (${String(error)}).`);
         }
     }
     if (
@@ -522,5 +554,5 @@ async function postGitlabReview(
             status: "partial" as const,
             message: `${publication.head ? "Review partially posted. " : "Review not posted. "}${failures.join(" ")} Retry or remove the unsent comments.${publication.approved ? " GitLab already recorded the approval." : ""}`,
         };
-    return publication.approved ? { status: "posted" as const, message: "MR approved." } : posted("comment");
+    return options.action === "approve" ? { status: "posted" as const, message: "MR approved." } : posted("comment");
 }

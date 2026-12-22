@@ -167,14 +167,22 @@ export async function reviewSnapshotFileApi(request: Request, source?: Displayed
     const error = (message: string, status: number) => Response.json({ error: message }, { status, headers });
     if (!source) return error("Source is unavailable for this review.", 404);
     const stale = () => error("The review changed. Reload Code Review to read its source.", 409);
-    if (searchParams.get("revision") !== source.revision || !source.isCurrent()) return stale();
+    const revision = searchParams.get("revision");
+    const snapshot = searchParams.get("snapshot"); // Plannotator's full-file edit request calls the revision a snapshot.
+    if (
+        (revision ?? snapshot) !== source.revision ||
+        (snapshot !== null && snapshot !== source.revision) ||
+        !source.isCurrent()
+    )
+        return stale();
     const path = searchParams.get("path");
     const oldPath = searchParams.get("oldPath") ?? path;
     if (!path || !oldPath) return error("File path required.", 400);
     if (!isReviewTreePath(path) || !isReviewTreePath(oldPath)) return error("File path is outside this review.", 403);
+    const side = searchParams.get("side");
+    if (side !== null && side !== "old" && side !== "new") return error("Invalid review side.", 400);
     const symbol = searchParams.get("definition");
     if (symbol !== null) {
-        const side = searchParams.get("side");
         if (!/^[\p{L}_$][\p{L}\p{N}_$]{0,127}$/u.test(symbol) || (side !== "old" && side !== "new"))
             return error("Invalid definition lookup.", 400);
         try {
@@ -196,13 +204,13 @@ export async function reviewSnapshotFileApi(request: Request, source?: Displayed
         readReviewBlob(source.cwd, tree, path, MAX_PACKAGE_FILE_BYTES, request.signal);
     try {
         const [oldBlob, newBlob] = await Promise.all([
-            read(source.trees.ancestor, oldPath),
-            read(source.trees.tree, path),
+            side === "new" ? null : read(source.trees.ancestor, oldPath),
+            side === "old" ? null : read(source.trees.tree, path),
         ]);
         if (!source.isCurrent()) return stale();
-        if (oldBlob.kind === "too-large" || newBlob.kind === "too-large")
+        if (oldBlob?.kind === "too-large" || newBlob?.kind === "too-large")
             return error("File is too large to read.", 413);
-        const text = (blob: typeof newBlob) => (blob.kind === "blob" ? new TextDecoder().decode(blob.bytes) : null);
+        const text = (blob: typeof newBlob) => (blob?.kind === "blob" ? new TextDecoder().decode(blob.bytes) : null);
         const oldContent = text(oldBlob);
         const newContent = text(newBlob);
         if (oldContent?.includes("\0") || newContent?.includes("\0")) return error("File is not text.", 415);
@@ -225,15 +233,35 @@ async function findReviewDefinitions(
     language: string | undefined,
     signal: AbortSignal,
 ) {
-    const result = await captureForegroundProcess("git", {
+    const options = {
         cwd,
+        env: { GIT_NO_LAZY_FETCH: "1" },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+        maxOutputBytes: 4 * 1024 * 1024,
+    };
+    const listing = await captureForegroundProcess("git", {
+        ...options,
+        args: ["--no-replace-objects", "ls-tree", "-r", "--full-tree", "-l", "-z", tree],
+    });
+    if (!listing.success) throw new Error("Unable to list the captured review tree.");
+    const excluded = [];
+    for (const entry of new TextDecoder("utf-8", { fatal: true }).decode(listing.stdout).split("\0")) {
+        const blob = /^100(?:644|755) blob [a-f0-9]+ +(\d+)\t/.exec(entry);
+        if (blob && Number(blob[1]) > MAX_PACKAGE_FILE_BYTES)
+            excluded.push(`:(top,literal,exclude)${entry.slice(blob[0].length)}`);
+    }
+    if (new TextEncoder().encode(excluded.join("\0")).byteLength > 64 * 1024)
+        throw new Error("Too many large files to search the captured review tree.");
+    const result = await captureForegroundProcess("git", {
+        ...options,
         args: [
             "--no-replace-objects",
-            "-c",
-            "grep.fullName=true",
             "grep",
+            "--full-name",
             "--no-color",
             "--no-textconv",
+            "--no-recurse-submodules",
+            "--threads=1",
             "-n",
             "-I",
             "-z",
@@ -241,9 +269,9 @@ async function findReviewDefinitions(
             "-e",
             symbol,
             tree,
+            "--",
+            ...excluded,
         ],
-        env: { GIT_NO_LAZY_FETCH: "1" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
     });
     if (result.code === 1) return [];
     if (!result.success) throw new Error("Git could not search the captured review tree.");

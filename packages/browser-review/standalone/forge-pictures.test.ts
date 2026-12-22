@@ -4,8 +4,7 @@ import type { CommandResult, PRRuntime } from "@plannotator/shared/pr-types.ts";
 import { getCwd } from "@runwield/resources/home";
 import type { CodeReviewAnnotation } from "@runwield/session-runtime/interactions";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../test-support/assertions.ts";
-import { ReviewImageUploads, reviewImageUploadApi } from "../routes/api/review-image-handlers.ts";
-import { ForgeReviewPublication, postForgeReview } from "./forge-review.ts";
+import { createReviewWorkspaceApp } from "../server/review-server.ts";
 import type { PRReviewTarget } from "./review-target.ts";
 
 const base = "a".repeat(40);
@@ -19,11 +18,19 @@ function http(status: number, body = "{}"): CommandResult {
 }
 
 function fixture(platform: "github" | "gitlab", githubHost = "github.com") {
-    const uploads = new ReviewImageUploads();
-    const publication = new ForgeReviewPublication(uploads);
+    const review = createReviewWorkspaceApp({
+        cwd: getCwd(),
+        token: "pictures",
+        reviewType: "code",
+        reviewPayload: { standaloneReview: { mode: "pr" } },
+    });
+    const publication = review.forgeReview;
+    if (!publication) throw new Error("Expected a PR review.");
     const state = {
         head: reviewedHead,
         permission: "WRITE",
+        reviewerLookupFailed: false,
+        patch,
         uploadFailure: 0,
         lineFailure: 0,
         unknownSubmission: false,
@@ -109,10 +116,10 @@ function fixture(platform: "github" | "gitlab", githubHost = "github.com") {
                             data: { repository: { databaseId: 42, viewerPermission: state.permission } },
                         }),
                     );
-                if (endpoint === "user") return ok("reviewer");
+                if (endpoint === "user") return state.reviewerLookupFailed ? http(503) : ok("reviewer");
                 return ok();
             }
-            if (endpoint.endsWith("raw_diffs")) return ok(patch);
+            if (endpoint.endsWith("raw_diffs")) return ok(state.patch);
             return ok(
                 JSON.stringify({
                     title: "Review",
@@ -151,16 +158,15 @@ function fixture(platform: "github" | "gitlab", githubHost = "github.com") {
         captureComparison: () =>
             Promise.resolve({ diff: patch, head: reviewedHead, ancestor: base, tree: reviewedHead }),
     };
-    return { target, publication, uploads, state, uploaded, mutations };
+    return { target, publication, review, state, uploaded, mutations };
 }
 
-async function upload(uploads: ReviewImageUploads, name: string, sample: number) {
+async function upload(review: ReturnType<typeof createReviewWorkspaceApp>, name: string, sample: number) {
     const bytes = [137, 80, 78, 71, 13, 10, 26, 10, sample];
     const form = new FormData();
     form.set("file", new File([new Uint8Array(bytes)], name, { type: "image/png" }));
-    const response = await reviewImageUploadApi(
-        new Request("http://localhost/api/upload", { method: "POST", body: form }),
-        uploads,
+    const response = await review.handler()(
+        new Request("http://localhost/api/upload?token=pictures", { method: "POST", body: form }),
     );
     assertEquals(response.status, 200);
     const data = (await response.json()) as { path: string };
@@ -169,15 +175,14 @@ async function upload(uploads: ReviewImageUploads, name: string, sample: number)
 
 for (const provider of ["github", "gitlab"] as const) {
     test(`${provider} publishes distinct general, line and file pictures with the selected review action`, async () => {
-        const { target, publication, uploads, uploaded, mutations } = fixture(provider);
+        const { target, publication, review, uploaded, mutations } = fixture(provider);
         try {
-            const prose = await upload(uploads, "prose.png", 1);
-            const line = await upload(uploads, "line.png", 2);
-            const file = await upload(uploads, "file.png", 3);
+            const prose = await upload(review, "prose.png", 1);
+            const line = await upload(review, "line.png", 2);
+            const file = await upload(review, "file.png", 3);
             const action = provider === "github" ? "approve" : "comment";
-            const result = await postForgeReview(target, {
+            const result = await publication.submit(target, {
                 action,
-                publication,
                 feedback: "",
                 annotations: [
                     {
@@ -226,31 +231,31 @@ for (const provider of ["github", "gitlab"] as const) {
             }
             assertEquals(mutations.length, 3);
         } finally {
-            await uploads.close();
+            await review.cleanup();
         }
     });
 }
 
 test("a refused upload holds approval; retry reuses success and permits picture removal", async () => {
-    const { target, publication, uploads, uploaded, state, mutations } = fixture("github");
+    const { target, publication, review, uploaded, state, mutations } = fixture("github");
     try {
-        const first = await upload(uploads, "kept.png", 1);
-        const second = await upload(uploads, "removed.png", 2);
+        const first = await upload(review, "kept.png", 1);
+        const second = await upload(review, "removed.png", 2);
         const run = target.runtime.runCommand;
         target.runtime.runCommand = async (cmd, args, options) => {
             if (args[1]?.startsWith("https://uploads.")) state.uploadFailure = uploaded.length ? 404 : 0;
             return await run(cmd, args, options);
         };
         const note: CodeReviewAnnotation = { text: "Note", images: [{ path: first.path }, { path: second.path }] };
-        const request = { action: "approve" as const, publication, feedback: "", annotations: [note] };
-        await assertRejects(() => postForgeReview(target, request), Error, "signed-in credential");
+        const request = { action: "approve" as const, feedback: "", annotations: [note] };
+        await assertRejects(() => publication.submit(target, request), Error, "signed-in credential");
         assertEquals(
             uploaded.map(({ name }) => name),
             ["kept.png"],
         );
         assertEquals(mutations, []);
         note.images = [{ path: first.path }];
-        assertEquals((await postForgeReview(target, request)).status, "posted");
+        assertEquals((await publication.submit(target, request)).status, "posted");
         assertEquals(
             uploaded.map(({ name }) => name),
             ["kept.png"],
@@ -258,21 +263,20 @@ test("a refused upload holds approval; retry reuses success and permits picture 
         assertEquals(JSON.parse(mutations[0].input).event, "APPROVE");
         assertStringIncludes(JSON.parse(mutations[0].input).body, uploaded[0].url);
     } finally {
-        await uploads.close();
+        await review.cleanup();
     }
 });
 
 test("a different review's handle and an absolute path cannot publish a picture", async () => {
-    const { target, publication, uploads, uploaded, mutations } = fixture("github");
-    const foreign = new ReviewImageUploads();
+    const { target, publication, review, uploaded, mutations } = fixture("github");
+    const foreign = fixture("github");
     try {
-        const { path } = await upload(foreign, "private.png", 42);
-        for (const candidate of [path, foreign.get(path)?.filePath || ""]) {
+        const { path } = await upload(foreign.review, "private.png", 42);
+        for (const candidate of [path, foreign.publication.image(path)?.filePath || ""]) {
             await assertRejects(
                 () =>
-                    postForgeReview(target, {
+                    publication.submit(target, {
                         action: "approve",
-                        publication,
                         feedback: "",
                         annotations: [{ images: [{ path: candidate }] }],
                     }),
@@ -283,31 +287,30 @@ test("a different review's handle and an absolute path cannot publish a picture"
         assertEquals(uploaded, []);
         assertEquals(mutations, []);
     } finally {
-        await foreign.close();
-        await uploads.close();
+        await foreign.review.cleanup();
+        await review.cleanup();
     }
 });
 
 test("a stale PR does not upload, and a push during an upload does not submit", async () => {
-    const { target, publication, uploads, uploaded, state, mutations } = fixture("github");
+    const { target, publication, review, uploaded, state, mutations } = fixture("github");
     try {
-        const { path } = await upload(uploads, "picture.png", 1);
+        const { path } = await upload(review, "picture.png", 1);
         const request = {
             action: "approve" as const,
-            publication,
             feedback: "",
             annotations: [{ images: [{ path }] }],
         };
         state.head = base;
-        assertEquals((await postForgeReview(target, request)).status, "refused");
+        assertEquals((await publication.submit(target, request)).status, "refused");
         assertEquals(uploaded, []);
         state.head = reviewedHead;
         state.moveHeadOnUpload = true;
-        assertEquals((await postForgeReview(target, request)).status, "refused");
+        assertEquals((await publication.submit(target, request)).status, "refused");
         assertEquals(uploaded.length, 1);
         assertEquals(mutations, []);
     } finally {
-        await uploads.close();
+        await review.cleanup();
     }
 });
 
@@ -316,15 +319,14 @@ test("unsupported GitHub hosts and read-only accounts cannot publish pictures", 
         ["github.example.com", "Enterprise Server"],
         ["github.com", "write access"],
     ]) {
-        const { target, publication, uploads, uploaded, state, mutations } = fixture("github", host);
+        const { target, publication, review, uploaded, state, mutations } = fixture("github", host);
         try {
             state.permission = "READ";
-            const { path } = await upload(uploads, "picture.png", 1);
+            const { path } = await upload(review, "picture.png", 1);
             await assertRejects(
                 () =>
-                    postForgeReview(target, {
+                    publication.submit(target, {
                         action: "comment",
-                        publication,
                         feedback: "",
                         annotations: [{ images: [{ path }] }],
                     }),
@@ -334,60 +336,129 @@ test("unsupported GitHub hosts and read-only accounts cannot publish pictures", 
             assertEquals(uploaded, []);
             assertEquals(mutations, []);
         } finally {
-            await uploads.close();
+            await review.cleanup();
         }
     }
 });
 
-test("GitLab retry posts only the unsent line comment when the note, file and approval landed", async () => {
-    const { target, publication, uploads, uploaded, mutations, state } = fixture("gitlab");
+test("an unavailable GitHub reviewer identity prevents picture upload and approval", async () => {
+    const { target, publication, review, uploaded, state, mutations } = fixture("github");
     try {
-        const { path } = await upload(uploads, "picture.png", 1);
+        state.reviewerLookupFailed = true;
+        const { path } = await upload(review, "picture.png", 1);
+        await assertRejects(
+            () =>
+                publication.submit(target, {
+                    action: "approve",
+                    feedback: "",
+                    globalAttachments: [{ path, name: "picture.png" }],
+                    annotations: [],
+                }),
+            Error,
+            "verify",
+        );
+        assertEquals(uploaded, []);
+        assertEquals(mutations, []);
+    } finally {
+        await review.cleanup();
+    }
+});
+
+test("a GitLab picture on a renamed file uses both paths of the reviewed diff", async () => {
+    const { target, publication, review, mutations, state, uploaded } = fixture("gitlab");
+    try {
+        state.patch = "diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n";
+        const { path } = await upload(review, "picture.png", 1);
+        const result = await publication.submit(target, {
+            action: "comment",
+            feedback: "",
+            annotations: [{ scope: "file", filePath: "new.ts", images: [{ path }] }],
+        });
+        assertEquals(result.status, "posted");
+        assertEquals(
+            mutations.map(({ endpoint }) => endpoint),
+            ["projects/org%2Frepo/merge_requests/1/discussions"],
+        );
+        const discussion = JSON.parse(mutations[0].input);
+        assertEquals(discussion.position, {
+            position_type: "file",
+            base_sha: base,
+            start_sha: base,
+            head_sha: reviewedHead,
+            old_path: "old.ts",
+            new_path: "new.ts",
+        });
+        assertStringIncludes(discussion.body, uploaded[0].url);
+    } finally {
+        await review.cleanup();
+    }
+});
+
+test("GitLab retry posts only the unsent line comment when the note, file and approval landed", async () => {
+    const { target, publication, review, uploaded, mutations, state } = fixture("gitlab");
+    try {
+        const { path } = await upload(review, "picture.png", 1);
         const annotations = [
             { id: "general", text: "General note", images: [{ path }] },
             { id: "line", file: "a.ts", line: 1, text: "Line note", images: [{ path }] },
             { id: "file", file: "a.ts", scope: "file", text: "File note", images: [{ path }] },
         ];
-        const request = { action: "approve" as const, publication, feedback: "", annotations };
+        const request = { action: "approve" as const, feedback: "", annotations };
         state.lineFailure = 422;
-        const result = await postForgeReview(target, request);
+        const result = await publication.submit(target, request);
         assertEquals(result.status, "partial");
         assertStringIncludes(result.message, "already recorded the approval");
-        assertEquals([...publication.sentAnnotationIds], ["general", "file"]);
+        assertEquals(publication.status.postedAnnotationIds, ["general", "file"]);
         assertEquals(JSON.parse(mutations.find(({ endpoint }) => endpoint.endsWith("/approve"))?.input || "{}"), {
             sha: reviewedHead,
         });
         const previous = mutations.length;
         state.lineFailure = 0;
         annotations[0].text = "Edited general text must not repost the delivered comment";
-        assertEquals((await postForgeReview(target, request)).status, "posted");
+        assertEquals((await publication.submit(target, request)).status, "posted");
         assertEquals(uploaded.length, 1);
         assertEquals(mutations.slice(previous).length, 1);
         assertStringIncludes(mutations[previous].input, uploaded[0].url);
         assertStringIncludes(mutations[previous].input, "Line note");
     } finally {
-        await uploads.close();
+        await review.cleanup();
     }
 });
 
 test("GitHub does not repeat a submission when the first response could have been lost", async () => {
-    const { target, publication, uploads, mutations, state } = fixture("github");
+    const { target, publication, review, mutations, state } = fixture("github");
     try {
-        const { path } = await upload(uploads, "picture.png", 1);
+        const { path } = await upload(review, "picture.png", 1);
         const request = {
             action: "approve" as const,
-            publication,
             feedback: "",
             annotations: [{ images: [{ path }] }],
         };
         state.unknownSubmission = true;
-        const result = await postForgeReview(target, request);
+        const result = await publication.submit(target, request);
         assertEquals(result.status, "partial");
         assertStringIncludes(result.message, "did not confirm");
         state.unknownSubmission = false;
-        assertEquals((await postForgeReview(target, request)).status, "partial");
+        assertEquals((await publication.submit(target, request)).status, "partial");
         assertEquals(mutations.length, 1);
     } finally {
-        await uploads.close();
+        await review.cleanup();
+    }
+});
+
+test("GitLab reports an empty comment without mutations and still allows approval", async () => {
+    const { target, publication, review, mutations } = fixture("gitlab");
+    try {
+        const empty = { feedback: " ", annotations: [{ scope: "general", text: " " }] };
+        assertEquals((await publication.submit(target, { action: "comment", ...empty })).status, "empty");
+        assertEquals(mutations, []);
+        const result = await publication.submit(target, { action: "approve", ...empty });
+        assertEquals(result, { status: "posted", message: "MR approved." });
+        assertEquals(
+            mutations.map(({ endpoint }) => endpoint.endsWith("/approve")),
+            [true],
+        );
+    } finally {
+        await review.cleanup();
     }
 });

@@ -6,7 +6,7 @@ import type { CodeReviewOptions } from "@runwield/browser-review/react/review-ty
 
 import { getAstroOwnerWorkspaceSessionContinuation } from "../../../../../../server/astro-owner-data.ts";
 
-type LiveCodeReviewReference = Pick<CodeReviewOptions, "rawPatch" | "sourceReadable" | "documentRevision" | "planTitle" | "planName">;
+type LiveCodeReviewReference = Pick<CodeReviewOptions, "rawPatch" | "sourceReadable" | "documentRevision" | "planTitle" | "planName"> & { guideAvailable?: boolean };
 
 const projectId = Astro.params.projectId ?? "";
 const runwieldSessionId = Astro.params.runwieldSessionId ?? "";
@@ -36,6 +36,7 @@ const payload = codeReview
         ...codeReview,
         token: `workspace:${operationId}:${interactionId}`,
         mode: "workspace",
+        operationId,
         csrfToken: Astro.cookies.get("rw_owner_csrf")?.value || "",
         projectId,
         runwieldSessionId,

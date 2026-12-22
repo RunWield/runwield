@@ -3,16 +3,14 @@ import { agentRegistry } from "@runwield/agents";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
 import { formatCodeReviewAnnotations, runCodeReview } from "../code-review.ts";
-import { type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../review-launcher.ts";
+import { activeForgeReview, type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../review-launcher.ts";
 import type { BrowserPort } from "@runwield/resources/browser";
 import { buildGuidedReviewPolicy, recommendGuidedReview } from "@runwield/workflow/review";
 import { ensureReviewWorktree, settleReviewWorktree } from "./review-worktree.ts";
-import { ForgeReviewPublication, postForgeReview } from "./forge-review.ts";
 import { refreshPRTarget, type ReviewTarget } from "./review-target.ts";
 import { type ApprovalPublicationState, approveAndCommit } from "./review-commit.ts";
 import { checkAuth } from "@plannotator/shared/pr-provider.ts";
 import { git } from "./git.ts";
-import { ReviewImageUploads } from "../routes/api/review-image-handlers.ts";
 interface StandaloneReviewOptions {
     browser: BrowserPort;
     print(text: string): void;
@@ -39,8 +37,6 @@ export async function runStandaloneReview(
     const signals: NodeJS.Signals[] = [];
     let resultMessage = "";
     const approvalState: ApprovalPublicationState = {};
-    const imageUploads = target.mode === "pr" ? new ReviewImageUploads() : undefined;
-    const publication = imageUploads && new ForgeReviewPublication(imageUploads);
     try {
         for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
             try {
@@ -54,13 +50,16 @@ export async function runStandaloneReview(
             const cwd = target.worktree?.path || target.projectRoot;
             const snapshot = await target.captureComparison(cwd);
             const diffText = snapshot.diff;
+            const publication = activeForgeReview(conversation.id)?.status;
             const payload: StandaloneReviewPayload = {
                 mode: target.mode,
                 baseLabel: target.baseLabel,
                 headRef: target.worktree || target.mode === "uncommitted" ? undefined : target.gitRef,
                 reviewContext: target.reviewContext,
                 resultMessage,
-                ...(publication?.sentAnnotationIds.size && { postedAnnotationIds: [...publication.sentAnnotationIds] }),
+                ...(publication?.postedAnnotationIds.length && {
+                    postedAnnotationIds: publication.postedAnnotationIds,
+                }),
             };
             if (target.mode === "pr") {
                 const clean =
@@ -114,7 +113,6 @@ export async function runStandaloneReview(
                 executionCwd: cwd,
                 browser,
                 standaloneReview: payload,
-                imageUploads,
                 reviewConversation: conversation,
                 agentLabel: conversation.agentLabel,
                 signal: controller.signal,
@@ -130,12 +128,13 @@ export async function runStandaloneReview(
                         target.mode === "pr" &&
                         ["post_comments", "approve_pr"].includes(String(decision.reviewAction))
                     ) {
-                        const result = await postForgeReview(target, {
+                        const forgeReview = activeForgeReview(conversation.id);
+                        if (!forgeReview) throw new Error("The PR review ended before posting.");
+                        const result = await forgeReview.submit(target, {
                             action: decision.reviewAction === "approve_pr" ? "approve" : "comment",
                             feedback: decision.feedback,
                             annotations: decision.annotations,
                             globalAttachments: decision.globalAttachments,
-                            publication,
                             signal: controller.signal,
                         });
                         resultMessage = result.message;

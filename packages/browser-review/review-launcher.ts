@@ -22,7 +22,6 @@ import type {
 import { attachPlanReviewSurface } from "@runwield/session-runtime/plan-review";
 import type { BrowserPort } from "@runwield/resources/browser";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
-import type { ReviewImageUploads } from "./routes/api/review-image-handlers.ts";
 import type { ReviewDecisionSink } from "./routes/api/review-handlers.ts";
 
 export interface ReviewSurface<TDecision = ReviewDecisionValue> {
@@ -32,7 +31,10 @@ export interface ReviewSurface<TDecision = ReviewDecisionValue> {
     stop(): void | Promise<void>;
 }
 
+type ForgeReview = ReturnType<typeof startReviewWorkspaceServer>["forgeReview"];
+
 interface ReviewSurfaceServer<TDecision> {
+    forgeReview?: ForgeReview;
     url: string;
     waitForDecision(): Promise<TDecision>;
     stop(): void | Promise<void>;
@@ -143,7 +145,6 @@ export interface StandaloneReviewPayload {
 }
 
 interface CodeReviewSurfaceOptions {
-    imageUploads?: ReviewImageUploads;
     standaloneReview?: StandaloneReviewPayload;
     agentTurnOwner?: "core" | "host";
     surfaceId?: string;
@@ -196,6 +197,10 @@ const activeCodeReviewConversations = new Map<
     string,
     { server: ReviewSurfaceServer<ReviewDecisionValue>; pageUrl: string }
 >();
+export function activeForgeReview(conversationId: string) {
+    return activeCodeReviewConversations.get(conversationId)?.server.forgeReview;
+}
+
 let processExitCleanupInstalled = false;
 let processExitCleanupSignalHandlers: Array<{
     signal: "SIGINT" | "SIGTERM";
@@ -489,7 +494,6 @@ export async function startArtifactReadSurface<TDecision = ReviewDecisionValue>(
 
 export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
     standaloneReview,
-    imageUploads,
     rawPatch,
     sourceTrees,
     readCodeReviewSnapshot,
@@ -509,7 +513,7 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
     onDecision,
     onReviewOpen,
     agentTurnOwner,
-}: CodeReviewSurfaceOptions): Promise<ReviewSurface<TDecision>> {
+}: CodeReviewSurfaceOptions) {
     if (!agentCwd) throw new Error("startCodeReviewSurface: agentCwd is required");
     const reviewStatus =
         sourceTrees && readCodeReviewSnapshot ? await readReviewWorktreeStatus(agentCwd, sourceTrees.tree) : undefined;
@@ -552,6 +556,7 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         return {
             url: existing.pageUrl,
             opened: false,
+            forgeReview: existing.server.forgeReview,
             waitForDecision: () => existing.server.waitForDecision() as Promise<TDecision>,
             stop: async () => {
                 activeCodeReviewConversations.delete(conversationId);
@@ -564,7 +569,6 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         token,
         reviewPayload,
         reviewType: "code",
-        imageUploads,
         sourceTrees,
         readCodeReviewSnapshot,
         reviewConversation,

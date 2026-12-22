@@ -1,45 +1,42 @@
 import { test } from "node:test";
 import { assertEquals } from "../../../test-support/assertions.ts";
-import { ReviewImageUploads } from "../routes/api/review-image-handlers.ts";
-import { createReviewWorkspaceApp } from "./review-server.ts";
+import { startReviewWorkspaceServer } from "./review-server.ts";
 import { getCwd } from "@runwield/resources/home";
 
 test("a PR review token can preview only its own uploaded pictures", async () => {
-    const uploads = new ReviewImageUploads();
-    const otherUploads = new ReviewImageUploads();
-    const review = (token: string, imageUploads: ReviewImageUploads) =>
-        createReviewWorkspaceApp({
+    const review = (token: string) =>
+        startReviewWorkspaceServer({
             token,
-            imageUploads,
             cwd: getCwd(),
             reviewType: "code",
             reviewPayload: { standaloneReview: { mode: "pr" } },
-        }).handler();
-    const firstReview = review("first", uploads);
-    const otherReview = review("second", otherUploads);
+        });
+    const firstReview = review("first");
+    const otherReview = review("second");
     const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
     const form = new FormData();
     form.set("file", new File([bytes], "picture.png"));
     try {
-        const response = await firstReview(
-            new Request("http://localhost/api/upload?token=first", { method: "POST", body: form }),
-        );
+        const response = await fetch(`${firstReview.url}/api/upload?token=first`, { method: "POST", body: form });
         assertEquals(response.status, 200);
         const { path } = (await response.json()) as { path: string };
-        const url = new URL("http://localhost/api/image");
+        const url = new URL(`${firstReview.url}/api/image`);
         url.searchParams.set("path", path);
         url.searchParams.set("token", "first");
-        const own = await firstReview(new Request(url));
+        const own = await fetch(url);
         assertEquals(own.status, 200);
         assertEquals(new Uint8Array(await own.arrayBuffer()), bytes);
-        assertEquals((await otherReview(new Request(url))).status, 401);
+        const image = firstReview.forgeReview?.image(path);
+        if (!image) throw new Error("Review did not store the uploaded picture.");
+        assertEquals(await Bun.file(image.filePath).exists(), true);
         url.searchParams.set("token", "second");
-        assertEquals((await otherReview(new Request(url))).status, 404);
-        url.searchParams.set("token", "first");
-        await uploads.close();
-        assertEquals((await firstReview(new Request(url))).status, 404);
+        const foreign = new URL(url.pathname + url.search, otherReview.url);
+        assertEquals((await fetch(foreign)).status, 404);
+        await firstReview.stop();
+        assertEquals(await Bun.file(image.filePath).exists(), false);
+        assertEquals((await fetch(foreign)).status, 404);
     } finally {
-        await uploads.close();
-        await otherUploads.close();
+        await firstReview.stop();
+        await otherReview.stop();
     }
 });

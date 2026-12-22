@@ -42,6 +42,8 @@ interface CodeReviewRefreshContext {
     status?: CodeReviewStatus;
     requestedRefresh?: number;
     publishedRefresh?: number;
+    guideAgent?: ReviewAgentState;
+    planContent?: string;
 }
 import { openPlanStore } from "@runwield/plan-store";
 import {
@@ -50,6 +52,13 @@ import {
     type CodeReviewStatus,
     type ReviewTrees,
 } from "@runwield/projects";
+import {
+    cleanupReviewAgentState,
+    createReviewAgentState,
+    getGuideRunner,
+    reviewAgentApi,
+    type ReviewAgentState,
+} from "@runwield/browser-review/routes/api/review-agent-handlers";
 import type { DisplayedReviewSource } from "@runwield/browser-review/routes/api/review-file-handlers";
 import { capturePlanReview } from "@runwield/session-runtime/plan-review";
 import { loadReviewFeedbackImages } from "@runwield/browser-review/routes/api/review-image-handlers";
@@ -211,6 +220,8 @@ function safeCodeReviewReference(request: RuntimeInteractionRequest) {
                 ? stableHash([rawPatch, meta.sourceTrees.ancestor, meta.sourceTrees.tree])
                 : stableHash(rawPatch),
         sourceReadable: Boolean(meta.sourceTrees && meta.executionCwd && meta.targetBranch),
+        guidedReview: meta.guidedReview,
+        guideAvailable: Boolean(meta.sourceTrees && meta.executionCwd && meta.targetBranch && rawPatch),
         conversationEvents,
         gitRef: `RunWield workflow diff: ${planName}`,
         planName,
@@ -660,7 +671,9 @@ export class WorkspaceSessionContinuationService {
             for (const attached of this.attachedOperations.values()) attached.close();
             this.attachedOperations.clear();
             this.knownTargets.clear();
+            const reviews = [...this.codeReviewRefreshContexts.values()];
             this.codeReviewRefreshContexts.clear();
+            await Promise.all(reviews.map(({ guideAgent }) => guideAgent && cleanupReviewAgentState(guideAgent)));
         })();
         return this.closing;
     }
@@ -678,6 +691,16 @@ export class WorkspaceSessionContinuationService {
         if (this.closed) return;
         const previous = this.operations.get(operationId);
         if (previous?.status !== "running" && previous) return;
+        const priorInteraction = previous?.liveInteraction?.interactionId;
+        if (
+            priorInteraction &&
+            (record.status !== "running" || priorInteraction !== record.liveInteraction?.interactionId)
+        ) {
+            const key = `${operationId}:${priorInteraction}`;
+            const guideAgent = this.codeReviewRefreshContexts.get(key)?.guideAgent;
+            this.codeReviewRefreshContexts.delete(key);
+            if (guideAgent) void this.runBackgroundOperation(() => cleanupReviewAgentState(guideAgent));
+        }
         if (record.status === "running") {
             this.operations.set(operationId, {
                 ...record,
@@ -1271,6 +1294,7 @@ export class WorkspaceSessionContinuationService {
                 this.codeReviewRefreshContexts.set(`${operationId}:${interactionId}`, {
                     cwd: executionCwd,
                     targetBranch,
+                    planContent: meta.planContent,
                     ...(typeof meta.targetBaseRef === "string" ? { targetBaseRef: meta.targetBaseRef } : {}),
                     ...(meta.sourceTrees && {
                         display: {
@@ -1926,7 +1950,6 @@ export class WorkspaceSessionContinuationService {
     private clearLiveInteraction(operationId: string, interactionId: string) {
         const active = this.operations.get(operationId);
         if (active?.liveInteraction?.interactionId !== interactionId) return;
-        this.codeReviewRefreshContexts.delete(`${operationId}:${interactionId}`);
         this.setOperation(operationId, {
             ...active,
             liveInteraction: undefined,
@@ -2052,6 +2075,41 @@ export class WorkspaceSessionContinuationService {
         };
     }
 
+    async handleCodeReviewWidgetAsset(request: Request, url: URL) {
+        // A sandboxed frame cannot send Workspace cookies. An unguessable widget ID grants
+        // access only to registered subresources of that live widget, never its document.
+        const match = /^\/api\/review\/widgets\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9._-]+)$/.exec(url.pathname);
+        if (!match || match[2] === "index.html") return null;
+        for (const { guideAgent } of this.codeReviewRefreshContexts.values()) {
+            if (guideAgent?.widgets.widgets.get(match[1])?.assets.has(match[2]))
+                return await reviewAgentApi(request, url, guideAgent);
+        }
+        return null;
+    }
+
+    async handleLiveCodeReviewGuide(request: Request, options: LiveCodeReviewOptions) {
+        const live = await this.liveCodeReviewRequest(options);
+        const refresh = this.codeReviewRefreshContexts.get(`${options.operationId}:${options.interactionId}`);
+        const display = refresh?.display;
+        if (!live || !refresh || !display) return null;
+        const url = new URL(request.url);
+        const token = `workspace:${options.operationId}:${options.interactionId}`;
+        const reviewPayload = {
+            rawPatch: display.rawPatch,
+            documentRevision: display.revision,
+            gitRef: live.codeReview.gitRef,
+            planContent: refresh.planContent,
+        };
+        const agent = (refresh.guideAgent ??= createReviewAgentState({
+            cwd: refresh.cwd,
+            token,
+            reviewPayload,
+            runGuideCommand: getGuideRunner(),
+        }));
+        agent.reviewPayload = reviewPayload;
+        return await reviewAgentApi(request, url, agent);
+    }
+
     async getLiveCodeReview(options: LiveCodeReviewOptions) {
         const key = `${options.operationId}:${options.interactionId}`;
         const request = await this.liveCodeReviewRequest(options);
@@ -2073,8 +2131,14 @@ export class WorkspaceSessionContinuationService {
                 return null;
             if (sequence > (refresh.publishedRefresh ?? 0)) {
                 const revision = stableHash([snapshot.diff, snapshot.ancestor, snapshot.tree]);
-                if (refresh.display?.revision !== revision)
+                if (refresh.display?.revision !== revision) {
                     refresh.display = { trees: snapshot, revision, rawPatch: snapshot.diff };
+                    if (refresh.guideAgent)
+                        Object.assign(refresh.guideAgent.reviewPayload, {
+                            documentRevision: revision,
+                            rawPatch: snapshot.diff,
+                        });
+                }
                 refresh.status = status;
                 refresh.publishedRefresh = sequence;
             }
@@ -2094,6 +2158,7 @@ export class WorkspaceSessionContinuationService {
                     rawPatch,
                     documentRevision,
                     sourceReadable: Boolean(refresh?.display),
+                    guideAvailable: Boolean(refresh?.display && rawPatch),
                     reviewStatus,
                 },
             },

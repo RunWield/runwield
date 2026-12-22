@@ -37,38 +37,62 @@ export class ReviewImageUploads {
     #directory?: Promise<string>;
     #images = new Map<string, OwnedReviewImage>();
     #closed = false;
+    #writes = new Set<Promise<string>>();
 
     get(handle: string): OwnedReviewImage | undefined {
         return this.#images.get(handle);
     }
 
-    async store(bytes: Uint8Array, extension: string, name: string) {
+    upload(request: Request) {
+        return receiveReviewImage(request, (bytes, extension, name) => this.#store(bytes, extension, name));
+    }
+
+    async #store(bytes: Uint8Array, extension: string, name: string) {
         if (this.#closed) throw new Error("Review has ended.");
-        const directory = await (this.#directory ??= mkdtemp(join(tmpdir(), "runwield-review-images-")));
-        const handle = `${crypto.randomUUID()}${extension}`;
-        const filePath = join(directory, handle);
-        await writeFile(filePath, bytes, { mode: 0o600 });
-        this.#images.set(handle, { filePath, name, mimeType: IMAGE_CONTENT_TYPES.get(extension)! });
-        return handle;
+        const write = (async () => {
+            const directory = await (this.#directory ??= mkdtemp(join(tmpdir(), "runwield-review-images-")));
+            const handle = `${crypto.randomUUID()}${extension}`;
+            const filePath = join(directory, handle);
+            await writeFile(filePath, bytes, { mode: 0o600 });
+            this.#images.set(handle, { filePath, name, mimeType: IMAGE_CONTENT_TYPES.get(extension)! });
+            return handle;
+        })();
+        this.#writes.add(write);
+        try {
+            return await write;
+        } finally {
+            this.#writes.delete(write);
+        }
     }
 
     async close() {
         this.#closed = true;
+        await Promise.allSettled(this.#writes);
         this.#images.clear();
         const directory = await this.#directory?.catch(() => undefined);
         if (directory) await rm(directory, { recursive: true, force: true });
     }
 }
 
-export async function reviewImageUploadApi(request: Request, uploads?: ReviewImageUploads): Promise<Response> {
+export function reviewImageUploadApi(request: Request) {
+    return receiveReviewImage(request, async (bytes, extension) => {
+        await mkdir(REVIEW_UPLOAD_DIR, { recursive: true });
+        const path = join(REVIEW_UPLOAD_DIR, `${crypto.randomUUID()}${extension}`);
+        await writeFile(path, bytes);
+        return path;
+    });
+}
+
+async function receiveReviewImage(
+    request: Request,
+    store: (bytes: Uint8Array, extension: string, name: string) => Promise<string>,
+): Promise<Response> {
     try {
         const formData = await request.formData();
         const file = formData.get("file");
         if (!(file instanceof File)) return new Response("No image provided.", { status: 400 });
         if (file.size > MAX_REVIEW_IMAGE_BYTES) {
-            return new Response("Image exceeds the 20 MB upload limit.", {
-                status: 413,
-            });
+            return new Response("Image exceeds the 20 MB upload limit.", { status: 413 });
         }
 
         const extension = normalizedImageExtension(file.name);
@@ -77,28 +101,11 @@ export async function reviewImageUploadApi(request: Request, uploads?: ReviewIma
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (!hasValidImageMagic(bytes, extension)) return new Response("Invalid image content.", { status: 400 });
 
-        let path: string;
-        if (uploads) path = await uploads.store(bytes, extension, file.name);
-        else {
-            await mkdir(REVIEW_UPLOAD_DIR, { recursive: true });
-            path = join(REVIEW_UPLOAD_DIR, `${crypto.randomUUID()}${extension}`);
-            await writeFile(path, bytes);
-        }
-        return Response.json(
-            { path, originalName: file.name },
-            {
-                headers: { "cache-control": "no-store" },
-            },
-        );
+        const path = await store(bytes, extension, file.name);
+        return Response.json({ path, originalName: file.name }, { headers: { "cache-control": "no-store" } });
     } catch (error) {
         const message = error instanceof Error ? error.message : "Image upload failed.";
-        return Response.json(
-            { error: message },
-            {
-                status: 500,
-                headers: { "cache-control": "no-store" },
-            },
-        );
+        return Response.json({ error: message }, { status: 500, headers: { "cache-control": "no-store" } });
     }
 }
 

@@ -14,7 +14,6 @@ import type {
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
 import type { ReviewSnapshot, ReviewTrees } from "@runwield/projects";
-import type { ReviewImageUploads } from "./routes/api/review-image-handlers.ts";
 import type { BrowserPort } from "@runwield/resources/browser";
 
 const MAX_CODE_REVIEW_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -54,7 +53,6 @@ interface CodeReviewSurfaceReady {
 }
 
 interface RunCodeReviewOptions {
-    imageUploads?: ReviewImageUploads;
     standaloneReview?: StandaloneReviewPayload;
     gitRef?: string;
     planName: string;
@@ -177,7 +175,6 @@ export function formatCodeReviewAnnotations(annotations: CodeReviewAnnotation[])
  */
 export async function runCodeReview({
     standaloneReview,
-    imageUploads,
     gitRef,
     planName,
     planTitle,
@@ -196,7 +193,6 @@ export async function runCodeReview({
 }: RunCodeReviewOptions): Promise<CodeReviewDecision> {
     const server = await startCodeReviewSurface<ReviewData>({
         standaloneReview,
-        imageUploads,
         rawPatch: diffText,
         sourceTrees,
         readCodeReviewSnapshot,
@@ -236,9 +232,10 @@ export async function runCodeReview({
             return decision;
         if (!decision.images?.length) return decision;
         const attachments = decision.images.filter((image): image is ReviewImageAttachment => "path" in image);
-        const ownedAttachments = imageUploads
+        const { forgeReview } = server;
+        const ownedAttachments = forgeReview
             ? attachments.flatMap(({ path }) => {
-                  const image = imageUploads.get(path);
+                  const image = forgeReview.image(path);
                   return image ? [{ path: image.filePath, name: image.name }] : [];
               })
             : attachments;

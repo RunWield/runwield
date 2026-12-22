@@ -57,7 +57,7 @@ import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { importNotice } from "../cli/cmd/import/notice.ts";
 import { renderBootBanner } from "./boot-banner.ts";
 import { getSelectedDefaultModelAvailability } from "@runwield/pi-ai/model-readiness";
-import { maybeShowModelWelcome } from "./model-welcome.ts";
+import { maybeShowModelWelcome, type ModelWelcomeResult } from "./model-welcome.ts";
 import { createChatFooterController } from "./chat-footer.ts";
 import { createChatView } from "./chat-view.ts";
 import { type ChatInputController, createChatInputController } from "./chat-input-controller.ts";
@@ -485,7 +485,7 @@ export async function startInteractiveSession(
             ? getSelectedDefaultModelAvailability(runtimeSnapshot().cwd)
             : null;
         if (options.startupNotice) uiAPI.appendSystemMessage(options.startupNotice);
-        const modelWelcomeResult = options.skipModelWelcome
+        const modelWelcomeResult: ModelWelcomeResult = options.skipModelWelcome
             ? { shown: false, suppressBootBanner: false, noModel: false, setupCompleted: false }
             : explicitOnboardingStartup
               ? {
@@ -506,6 +506,7 @@ export async function startInteractiveSession(
                     projectRoot: runtimeSnapshot().cwd,
                     deferRootActivation: shouldDeferManagedActivation,
                 });
+        if (modelWelcomeResult.exitRequested) return uiAPI;
         if (!modelWelcomeResult.noModel && shouldDeferManagedActivation && !explicitOnboardingStartup) {
             sessionRuntime.markPromptReadyAgent(sessionId, {
                 agentName: initialAgentInternalName,

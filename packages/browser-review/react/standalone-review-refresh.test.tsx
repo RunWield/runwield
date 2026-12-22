@@ -225,7 +225,8 @@ async function verifyRefresh(engineerTurn) {
             assertEquals(container.textContent.includes("old anchored note"), !engineerTurn);
             await act(() => button("Guided Review ready").click());
             assertStringIncludes(container.textContent, "Earlier revision");
-            await act(() => button("Post comments").click());
+            if (engineerTurn) assertEquals(button("Post comments").disabled, true);
+            await act(() => button(engineerTurn ? "Approve" : "Post comments").click());
             assertEquals(
                 submitted[1].annotations.map((annotation) => annotation.text),
                 engineerTurn ? [] : ["old anchored note"],
@@ -665,7 +666,7 @@ test("AI review drops a result after the active diff changes", async () => {
         async ({ container, button }) => {
             await act(() => button("Run AI Review").click());
             await waitForUi(() => state.polls > 0);
-            await act(() => button("Post comments").click());
+            await act(() => button("Approve").click());
             await act(() => release());
             await waitForUi(() => Boolean(button("Run AI Review")));
             assertStringIncludes(container.textContent, "AI review results are for an older diff");

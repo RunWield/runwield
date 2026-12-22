@@ -39,7 +39,7 @@ export function useReviewDefinition(source: ReviewSource | undefined, guideOpen:
     }, [source, guideOpen]);
 
     async function readTarget(location: CodeNavLocation, side: CodeNavRequest["side"], signal: AbortSignal) {
-        const result = await source?.({ path: location.filePath }, signal);
+        const result = await source?.({ path: location.filePath, side }, signal);
         signal.throwIfAborted();
         const contents = side === "old" ? result?.oldContent : result?.newContent;
         if (typeof contents !== "string") throw new Error("The definition file is unavailable.");

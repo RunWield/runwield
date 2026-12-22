@@ -205,6 +205,11 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
                     options.publicOrigin.startsWith("https:") ? "; Secure" : ""
                 }; HttpOnly`;
             const path = ctx.url.pathname;
+            const reviewWidget = ctx.req.method === "GET" && path.startsWith("/api/review/widgets/");
+            if (reviewWidget) {
+                const asset = await sessionContinuation.handleCodeReviewWidgetAsset(ctx.req, ctx.url);
+                if (asset) return withOwnerSecurityHeaders(asset, "guide-widget");
+            }
             if (isOwnerUpgradeRequest(ctx.req)) {
                 ctx.state.ownerDevice = authorizeOwnerUpgradeRequest(ctx.req, ctx.state);
                 return withOwnerSecurityHeaders(await ctx.next());
@@ -246,6 +251,7 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
             let response = await ctx.next();
             if (
                 ctx.state.ownerDevice &&
+                !reviewWidget &&
                 ctx.req.method === "GET" &&
                 response.headers.get("content-type")?.includes("text/html")
             ) {
@@ -258,13 +264,17 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
             const codeReviewPage = /^\/projects\/[^/]+\/sessions\/[^/]+\/review\/code$/.test(path);
             response = withOwnerSecurityHeaders(
                 response,
-                semanticWorker ? "semantic-worker" : codeReviewPage ? "code-review" : undefined,
+                semanticWorker
+                    ? "semantic-worker"
+                    : codeReviewPage
+                      ? "code-review"
+                      : reviewWidget
+                        ? "guide-widget"
+                        : undefined,
             );
             if (reviewImagePolicy) response.headers.set("content-security-policy", reviewImagePolicy);
             // File-content requests need the live review context, but never send it to another origin.
-            if (codeReviewPage) {
-                response.headers.set("referrer-policy", "same-origin");
-            }
+            if (codeReviewPage) response.headers.set("referrer-policy", "same-origin");
             return response;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -329,6 +339,11 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
     app.get("/api/owner/projects/:projectId/plans/:planId", ownerProjectPlanDetailApi);
     app.get("/api/owner/projects/:projectId/files/content", ownerProjectFileContentApi);
     app.get("/api/file-content", ownerInSituReviewFileContent);
+    app.get("/api/agents/capabilities", ownerCodeReviewGuide);
+    app.get("/api/agents/jobs", ownerCodeReviewGuide);
+    app.post("/api/agents/jobs", ownerCodeReviewGuide);
+    app.get("/api/guide/:jobId", ownerCodeReviewGuide);
+    app.get("/api/review/widgets/:widgetId/:asset", ownerCodeReviewGuide);
     app.get("/api/review-image", ownerInSituReviewFileContent);
     app.get("/api/review-image-sizes", ownerInSituReviewFileContent);
     app.get("/api/open-in/apps", () => reviewOpenInAppsApi());
@@ -569,6 +584,12 @@ function ownerCodeReviewContext(request: Request) {
     } catch {
         return null;
     }
+}
+
+async function ownerCodeReviewGuide(ctx: Pick<OwnerRouteContext<OwnerSessionState, never>, "req" | "state">) {
+    const context = ownerCodeReviewContext(ctx.req);
+    if (!context) return jsonNotFound();
+    return (await ctx.state.sessionContinuation.handleLiveCodeReviewGuide(ctx.req, context)) ?? jsonNotFound();
 }
 
 async function ownerInSituReviewFileContent(ctx: Pick<OwnerRouteContext<OwnerSessionState, never>, "req" | "state">) {

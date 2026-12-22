@@ -24,6 +24,7 @@ import { StandaloneCodeReviewActions } from "./StandaloneCodeReviewActions.tsx";
 import { ReviewCompletion } from "./ReviewCompletion.tsx";
 import { AttachmentsButton } from "@plannotator/ui/components/AttachmentsButton.tsx";
 import { CommentPopover } from "@plannotator/ui/components/CommentPopover.tsx";
+import { CommentUploadContext } from "@plannotator/ui/utils/upload.ts";
 import { configStore, setReviewPanelView, useConfigValue } from "@plannotator/ui/config/index.ts";
 import { AllFilesCodeView } from "../../../third_party/plannotator/packages/review-editor/components/AllFilesCodeView.tsx";
 import {
@@ -89,6 +90,19 @@ function writeLocalPreference(key, value) {
     }
 }
 
+function readReviewDraft(key, revision, postedIds) {
+    if (!key) return [];
+    try {
+        const saved = JSON.parse(globalThis.sessionStorage.getItem(key));
+        if (saved?.revision !== String(revision) || !Array.isArray(saved.annotations)) return [];
+        const posted = new Set(postedIds);
+        return saved.annotations.filter((annotation) => !posted.has(annotation.id));
+    } catch {
+        // Browser storage can be unavailable or contain an unreadable draft.
+        return [];
+    }
+}
+
 function readStoredDiffStyle() {
     const value = readLocalPreference(DIFF_STYLE_STORAGE_KEY);
     return value === "split" || value === "unified" ? value : null;
@@ -113,13 +127,21 @@ function clampFilePanelWidth(width) {
     return Math.min(FILE_PANEL_MAX_WIDTH, Math.max(FILE_PANEL_MIN_WIDTH, width));
 }
 
+function reviewAgentUrl(path, token) {
+    return `${path}?token=${encodeURIComponent(token)}`;
+}
+
+async function readGuide(jobId, token, options) {
+    const response = await fetch(reviewAgentUrl(`/api/guide/${encodeURIComponent(jobId)}`, token), options);
+    if (!response.ok) throw new Error((await response.text()) || `Guide load failed: ${response.status}`);
+    return await response.json();
+}
+
 async function waitForGuideJob(jobId, token, setGuideJob) {
     const started = Date.now();
     while (Date.now() - started < 120000) {
         await new Promise((resolve) => globalThis.setTimeout(resolve, 750));
-        const response = await fetch(`/api/agents/jobs?token=${encodeURIComponent(token)}`, {
-            headers: { "x-runwield-review-token": token },
-        });
+        const response = await fetch(reviewAgentUrl("/api/agents/jobs", token));
         if (!response.ok) throw new Error((await response.text()) || `Guide job status failed: ${response.status}`);
         const data = await response.json();
         const job = (data.jobs || []).find((candidate) => candidate.id === jobId);
@@ -162,7 +184,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [codeReviewHeading]);
     const highlightingReady = useCodeReviewHighlighting(files);
     const [activeFileIndex, setActiveFileIndex] = useState(0);
-    const [annotations, setAnnotations] = useState([]);
+    const draftScope = initialPayload.operationStatusUrl || initialPayload.token;
+    const draftKey = draftScope && initialPayload.mode !== "dev" ? `runwield-review-draft:${draftScope}` : null;
+    const [annotations, setAnnotations] = useState(() =>
+        readReviewDraft(draftKey, sourceRevision, initialPayload.standaloneReview?.postedAnnotationIds),
+    );
     const editSuggestions = useConfigValue("editSuggestions") === true;
     const addSuggestionsForFile = useCallback((filePath, hunks) => {
         const additions = editHunksToAnnotations(filePath, hunks);
@@ -205,6 +231,21 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [queuedConversation]);
     const [submitting, setSubmitting] = useState(null);
     const [submitted, setSubmitted] = useState(null);
+    const [draftError, setDraftError] = useState("");
+    useEffect(() => {
+        if (!draftKey) return;
+        try {
+            if (submitted || annotations.length === 0) globalThis.sessionStorage?.removeItem(draftKey);
+            else
+                globalThis.sessionStorage.setItem(
+                    draftKey,
+                    JSON.stringify({ revision: String(sourceRevision), annotations }),
+                );
+            setDraftError("");
+        } catch {
+            if (!submitted && annotations.length > 0) setDraftError("Unable to save review drafts in this browser.");
+        }
+    }, [annotations, draftKey, sourceRevision, submitted]);
     const [error, setError] = useState("");
     const { fields: reviewRevisionFields, update: updateReviewRevision } = useReviewRevision(
         initialPayload,
@@ -217,11 +258,22 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [guideOpen, setGuideOpen] = useState(false);
     const definition = useReviewDefinition(reviewSource, guideOpen);
     const [guideJob, setGuideJob] = useState(initialPayload.devGuideJob || null);
-    const [guideCapabilities, setGuideCapabilities] = useState(
-        initialPayload.devGuideCapabilities ||
-            (initialPayload.mode === "workspace" ? { available: false, providers: [] } : null),
+    const [guideCapabilities, setGuideCapabilities] = useState(initialPayload.devGuideCapabilities || null);
+    const [displayedGuide, setDisplayedGuide] = useState(() =>
+        initialPayload.guidedReviewFixture
+            ? {
+                  guide: initialPayload.guidedReviewFixture,
+                  job: initialPayload.devGuideJob,
+                  revision: String(sourceRevision),
+              }
+            : null,
     );
-    const [guide, setGuide] = useState(initialPayload.guidedReviewFixture || null);
+    const guide = displayedGuide?.guide;
+    const guideIdentity = displayedGuide
+        ? `${displayedGuide.revision}:${displayedGuide.job?.id ?? "guide"}`
+        : undefined;
+    const currentSourceRevision = useRef(String(sourceRevision));
+    currentSourceRevision.current = String(sourceRevision);
     const [guideGenerating, setGuideGenerating] = useState(false);
     const [guideError, setGuideError] = useState("");
     const [aiReviewJob, setAiReviewJob] = useState(null);
@@ -307,16 +359,14 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     );
     const [standaloneReview, setStandaloneReview] = useState(initialPayload.standaloneReview);
     const [reviewDestination, setReviewDestination] = useState("forge");
+    const { standalonePageId, token } = initialPayload;
     useEffect(() => {
-        if (!initialPayload.standaloneReview || !initialPayload.token) return;
-        const exit = () =>
-            navigator.sendBeacon(
-                `/api/review/exit?token=${encodeURIComponent(initialPayload.token)}`,
-                new Blob(["{}"], { type: "application/json" }),
-            );
+        if (!standalonePageId || !token) return;
+        const query = new URLSearchParams({ token, page: standalonePageId });
+        const exit = () => navigator.sendBeacon(`/api/review/exit?${query}`);
         globalThis.addEventListener("pagehide", exit);
         return () => globalThis.removeEventListener("pagehide", exit);
-    }, [initialPayload.standaloneReview, initialPayload.token]);
+    }, [standalonePageId, token]);
     const [standaloneResult, setStandaloneResult] = useState("");
     const agentLabel = initialPayload.agentLabel || "Reviewer Feedback Engineer";
     const attachedContextLabel =
@@ -327,7 +377,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         {
             type: "annotations",
             label: "annotations",
-            count: annotations.filter((item) => !isEditSuggestion(item) && item.text?.trim()).length,
+            count: annotations.filter((item) => !isEditSuggestion(item) && hasAnnotationNote(item)).length,
         },
         {
             type: "attachments",
@@ -343,6 +393,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         reasons: [],
     };
     const guideReady = Boolean(guide);
+    const workspaceGuideAvailable = initialPayload.mode === "workspace" && initialPayload.guideAvailable === true;
+    const guideToken =
+        workspaceGuideAvailable && initialPayload.operationId
+            ? `workspace:${initialPayload.operationId}:${activeInteractionId}`
+            : initialPayload.token;
     const guideCapabilitiesKnown = initialPayload.mode === "dev" || guideCapabilities !== null;
     const guideProviderAvailable =
         initialPayload.mode === "dev" ? guideCapabilities?.available !== false : Boolean(guideCapabilities?.available);
@@ -358,75 +413,92 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [activeFileIndex, files.length]);
 
     useEffect(() => {
-        let canceled = false;
-        if (!initialPayload.token || initialPayload.mode === "dev" || initialPayload.mode === "workspace") {
-            return undefined;
+        if (!initialPayload.token || initialPayload.mode === "dev") return;
+        if (initialPayload.mode === "workspace" && !workspaceGuideAvailable) {
+            setGuideCapabilities({ available: false, providers: [] });
+            return;
         }
-        fetch(`/api/agents/capabilities?token=${encodeURIComponent(initialPayload.token)}`, {
-            headers: { "x-runwield-review-token": initialPayload.token },
-        })
-            .then((response) => (response.ok ? response.json() : null))
-            .then((capabilities) => {
-                if (!canceled) setGuideCapabilities(capabilities);
-            })
-            .catch(() => {
-                if (!canceled) setGuideCapabilities({ available: false, providers: [] });
-            });
-        return () => {
-            canceled = true;
-        };
-    }, [initialPayload.mode, initialPayload.token]);
+        const controller = new AbortController();
+        async function discoverGuide() {
+            let capabilities;
+            try {
+                const options = { signal: controller.signal };
+                const response = await fetch(reviewAgentUrl("/api/agents/capabilities", guideToken), options);
+                if (!response.ok) throw new Error("Review capabilities are unavailable.");
+                capabilities = await response.json();
+                if (capabilities.available && !initialPayload.guidedReviewFixture) {
+                    const jobsResponse = await fetch(reviewAgentUrl("/api/agents/jobs", guideToken), options);
+                    if (!jobsResponse.ok) throw new Error("Unable to restore the Guided Review.");
+                    const { jobs } = await jobsResponse.json();
+                    const job = jobs?.findLast((entry) => entry.provider === "guide" && entry.status === "done");
+                    if (job) {
+                        const restored = await readGuide(job.id, guideToken, options);
+                        controller.signal.throwIfAborted();
+                        const revision = job.revision ?? currentSourceRevision.current;
+                        setGuideJob(job);
+                        setDisplayedGuide({
+                            guide: { ...restored, moved: revision !== currentSourceRevision.current },
+                            job,
+                            revision,
+                        });
+                    }
+                }
+            } catch (err) {
+                if (!controller.signal.aborted) setGuideError(err.message);
+            }
+            if (!controller.signal.aborted) setGuideCapabilities(capabilities || { available: false, providers: [] });
+        }
+        void discoverGuide();
+        return () => controller.abort();
+    }, [initialPayload, workspaceGuideAvailable]);
 
     const generateGuide = useCallback(async () => {
-        if (guideGenerating) return;
+        if (guideGenerating) return false;
         setGuideError("");
         setGuideGenerating(true);
+        const revision = String(sourceRevision);
         try {
             if (initialPayload.mode === "dev") {
                 await new Promise((resolve) => globalThis.setTimeout(resolve, 300));
                 if (initialPayload.devGuideFailure) throw new Error(initialPayload.devGuideFailure);
                 if (!initialPayload.guidedReviewFixture) throw new Error("No dev Guided Review fixture is configured.");
-                setGuide(initialPayload.guidedReviewFixture);
-                setGuideJob(
-                    initialPayload.devGuideJobDone || {
-                        id: "dev-guide",
-                        provider: "guide",
-                        status: "done",
-                        label: "Guided Review Explainer",
-                    },
-                );
-                return;
+                const job = initialPayload.devGuideJobDone || {
+                    id: "dev-guide",
+                    provider: "guide",
+                    status: "done",
+                    label: "Guided Review Explainer",
+                };
+                setDisplayedGuide({ guide: initialPayload.guidedReviewFixture, job, revision });
+                setGuideJob(job);
+                return true;
             }
-            const response = await fetch(`/api/agents/jobs?token=${encodeURIComponent(initialPayload.token)}`, {
-                method: "POST",
-                headers: {
-                    "content-type": "application/json",
-                    "x-runwield-review-token": initialPayload.token,
-                },
-                body: JSON.stringify({ provider: "guide", label: "Guided Review Explainer" }),
-            });
+            const headers = { "content-type": "application/json" };
+            if (initialPayload.csrfToken) headers["x-runwield-csrf"] = initialPayload.csrfToken;
+            const url = `${reviewAgentUrl("/api/agents/jobs", guideToken)}&revision=${encodeURIComponent(revision)}`;
+            const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ provider: "guide" }) });
             if (!response.ok) throw new Error((await response.text()) || `Guide launch failed: ${response.status}`);
-            const data = await response.json();
-            const job = data.job;
+            const { job } = await response.json();
             setGuideJob(job);
-            const readyJob = await waitForGuideJob(job.id, initialPayload.token, setGuideJob);
+            const readyJob = await waitForGuideJob(job.id, guideToken, setGuideJob);
             if (readyJob.status !== "done") throw new Error(readyJob.error || `Guide generation ${readyJob.status}`);
-            const guideResponse = await fetch(
-                `/api/guide/${encodeURIComponent(job.id)}?token=${encodeURIComponent(initialPayload.token)}`,
-                {
-                    headers: { "x-runwield-review-token": initialPayload.token },
-                },
-            );
-            if (!guideResponse.ok) {
-                throw new Error((await guideResponse.text()) || `Guide load failed: ${guideResponse.status}`);
-            }
-            setGuide(await guideResponse.json());
+            const generated = await readGuide(job.id, guideToken);
+            setDisplayedGuide({
+                guide: { ...generated, moved: revision !== currentSourceRevision.current },
+                job: readyJob,
+                revision,
+            });
+            return true;
         } catch (err) {
             setGuideError(err instanceof Error ? err.message : String(err));
+            return false;
         } finally {
             setGuideGenerating(false);
         }
-    }, [guideGenerating, initialPayload]);
+    }, [guideGenerating, guideToken, initialPayload, sourceRevision]);
+
+    function markGuideMoved() {
+        setDisplayedGuide((current) => current && { ...current, guide: { ...current.guide, moved: true } });
+    }
 
     const aiReviewAvailable =
         Boolean(initialPayload.standaloneReview) &&
@@ -889,7 +961,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                         setFileNavigationTarget(null);
                         setViewedFiles(new Set());
                         setConversationContextAttached(false);
-                        setGuide((current) => (current ? { ...current, moved: true } : current));
+                        markGuideMoved();
                         setStandaloneResult(
                             `${
                                 next.standaloneReview?.resultMessage || "Review changed."
@@ -1197,7 +1269,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             initialPayload.standaloneReview
         ) {
             // Keep the guide's organization, but label prose from a changed patch as stale.
-            setGuide((current) => (current ? { ...current, moved: true } : current));
+            markGuideMoved();
             setViewedFiles(new Set());
             setFileNavigationTarget(null);
         }
@@ -1243,6 +1315,19 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             annotationsOpen={annotationsOpen}
             fileTreeOpen={fileTreeOpen}
             onOpenSettings={() => setSettingsOpen(true)}
+            onExit={
+                standaloneReview
+                    ? async () => {
+                          try {
+                              await submit("exit", {});
+                              setStandaloneResult("Review ended.");
+                              setSubmitted("standalone");
+                          } catch {
+                              // submit() shows HTTP errors in the review.
+                          }
+                      }
+                    : undefined
+            }
             onToggleAnnotations={() => animateSidebarUpdate(() => setAnnotationsOpen((open) => !open))}
             onToggleFileTree={() =>
                 animateSidebarUpdate(() => {
@@ -1252,6 +1337,27 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             }
         />
     );
+
+    const workspaceImageUpload = useMemo(() => {
+        if (!initialPayload.csrfToken) return null;
+        return {
+            async upload(file, { signal } = {}) {
+                const body = new FormData();
+                body.append("file", file);
+                const response = await fetch("/api/upload", {
+                    method: "POST",
+                    headers: { "x-runwield-csrf": initialPayload.csrfToken },
+                    body,
+                    signal,
+                });
+                if (!response.ok) {
+                    const message = (await response.text()).trim();
+                    throw new Error(message || "Unable to attach the picture.");
+                }
+                return await response.json();
+            },
+        };
+    }, [initialPayload.csrfToken]);
 
     const reviewActions = (
         <div className="rw-plannotator-actions">
@@ -1289,7 +1395,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         </div>
     );
 
-    return (
+    const surface = (
         <ThemeProvider
             defaultTheme="dark"
             defaultColorTheme="runwield"
@@ -1323,9 +1429,9 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                             <ReviewContextBar context={initialPayload.reviewContext} artifactLabel="Code review" />
                         </>
                     )}
-                    {error && (
+                    {(error || draftError) && (
                         <p className="rw-review-error" role="alert">
-                            {error}
+                            {error || draftError}
                         </p>
                     )}
                     <div
@@ -1417,12 +1523,12 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 guideJob={guideJob}
                                 guideCapabilities={guideCapabilities}
                                 guidePolicy={guidePolicy}
-                                onToggleGuide={() => {
+                                onToggleGuide={async () => {
+                                    if (!guideReady && !(await generateGuide())) return;
                                     animateSidebarUpdate(() => {
                                         if (!guideOpen) setFileTreeOpen(false);
-                                        if (guideReady) setGuideOpen(!guideOpen);
+                                        setGuideOpen(!guideOpen);
                                     });
-                                    if (!guideReady) generateGuide();
                                 }}
                                 globalCommentButtonRef={globalCommentButtonRef}
                                 onToggleGlobalComment={() => {
@@ -1445,12 +1551,16 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                     >
                                         <GuidedReviewExplainer
                                             guide={guide}
-                                            job={guideJob}
-                                            onRegenerate={generateGuide}
+                                            job={displayedGuide.job}
+                                            key={guideIdentity}
+                                            guideIdentity={guideIdentity}
+                                            onRegenerate={
+                                                guideProviderAvailable && !guideGenerating ? generateGuide : undefined
+                                            }
                                             isVisible={guideOpen}
                                             isActive={guideOpen && !definition.target}
                                             files={files}
-                                            token={initialPayload.token}
+                                            token={guideToken}
                                             revision={sourceRevision}
                                             semanticProps={semanticProps}
                                             onCodeNavRequest={definition.request}
@@ -1771,6 +1881,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             </TooltipProvider>
         </ThemeProvider>
     );
+    return <CommentUploadContext.Provider value={workspaceImageUpload}>{surface}</CommentUploadContext.Provider>;
 
     async function submit(endpoint, body) {
         setError("");
@@ -1974,6 +2085,7 @@ function GuidedReviewExplainer({
     revision,
     setFilesViewed,
     onRegenerate,
+    guideIdentity,
     isVisible,
     isActive,
     onAddGlobalComment,
@@ -2070,7 +2182,6 @@ function GuidedReviewExplainer({
             marks: chapters.sections.map((_, i) => (i === index ? !reviewed[i] : Boolean(reviewed[i]))),
         });
     }
-    const guideIdentity = `${revision}:${job?.id ?? "guide"}`;
     const generalAnnotations = useMemo(
         () => diffProps.annotations.filter((annotation) => annotation.scope === "general"),
         [diffProps.annotations],
@@ -2167,7 +2278,7 @@ function GuidedReviewExplainer({
                                 <span>
                                     {" "}
                                     · Earlier revision{" "}
-                                    <button type="button" onClick={onRegenerate}>
+                                    <button type="button" disabled={!onRegenerate} onClick={onRegenerate}>
                                         Regenerate
                                     </button>
                                 </span>
@@ -2307,7 +2418,7 @@ function isEditSuggestion(annotation) {
 }
 
 function hasAnnotationNote(annotation) {
-    return Boolean(annotation.text?.trim()) || isEditSuggestion(annotation);
+    return Boolean(annotation.text?.trim() || annotation.guideProse) || isEditSuggestion(annotation);
 }
 
 function hasAnnotationInput(annotation) {
@@ -2315,7 +2426,14 @@ function hasAnnotationInput(annotation) {
 }
 
 function withoutAnnotationNote(annotation) {
-    const { text: _text, suggestedCode: _suggestedCode, originalCode: _originalCode, ...anchor } = annotation;
+    const {
+        text: _text,
+        suggestedCode: _suggestedCode,
+        originalCode: _originalCode,
+        guideProse: _guideProse,
+        guideIdentity: _guideIdentity,
+        ...anchor
+    } = annotation;
     return anchor;
 }
 
@@ -2351,6 +2469,7 @@ function CodeReviewOptionsMenu({
     annotationsOpen,
     fileTreeOpen,
     onOpenSettings,
+    onExit,
     onToggleAnnotations,
     onToggleFileTree,
 }) {
@@ -2382,6 +2501,16 @@ function CodeReviewOptionsMenu({
                         icon={<SettingsIcon />}
                         label="Settings"
                     />
+                    {onExit && (
+                        <RunWieldMenuItem
+                            onClick={() => {
+                                closeMenu();
+                                void onExit();
+                            }}
+                            icon={null}
+                            label="End review"
+                        />
+                    )}
                 </>
             )}
         </RunWieldMenu>
