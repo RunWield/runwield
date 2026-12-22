@@ -203,6 +203,24 @@ async function gitValidationFixture(t: TestContext) {
     return { root, git, project, plans, plan, workspace, args };
 }
 
+test("validation tells the user to restore a missing local target and resumes the saved CI repair", async (t) => {
+    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
+    const repair = request(await runValidationAttempt(args), "repair");
+    const head = git(workspace.path, "rev-parse", "HEAD");
+    git(root, "update-ref", "refs/remotes/origin/main", "refs/heads/main");
+    git(root, "branch", "-m", "main", "primary");
+
+    const paused = await runValidationAttempt(args);
+    assert.equal(paused.kind, "paused");
+    assert.match(paused.reason ?? "", /Review target is unavailable: refs\/heads\/main\. Restore the recorded target/);
+    assert.equal((await plans.get(plan.id)).state.status, "implemented");
+    assert.equal(git(workspace.path, "rev-parse", "HEAD"), head);
+
+    git(root, "branch", "main", "refs/remotes/origin/main");
+    assert.deepEqual(request(await runValidationAttempt(args), "repair").identity, repair.identity);
+});
+
 test("confirmed delivery records failed and passing CI, the repair, and both review outcomes", async (t) => {
     const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);
     await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });

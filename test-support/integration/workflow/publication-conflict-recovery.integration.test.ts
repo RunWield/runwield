@@ -74,7 +74,7 @@ test("publication retries only the accepted merge commit after a push rejection"
     assert.equal((await store.plans.get(planId)).state.status, "verified");
 });
 
-test("a changed source or landing ref leaves a staged publication repair available without publishing", async (t) => {
+test("a changed source leaves a staged publication repair available without publishing", async (t) => {
     const { repair, root, cwd, processTurn, target, store, planId } = await beforeConflict(t);
     const resolved = "export const value = 3; // resolved\n";
     await writeFile(join(repair.cwd, "implementation.ts"), resolved);
@@ -86,15 +86,59 @@ test("a changed source or landing ref leaves a staged publication repair availab
     assert.equal(await git(root, ["rev-parse", "main"]), target);
     assert.equal(await readFile(join(repair.cwd, "implementation.ts"), "utf8"), resolved);
 
-    await git(cwd, ["restore", "implementation.ts"]);
-    await git(root, ["commit", "--allow-empty", "-m", "Move the landing branch"]);
-    const newerTarget = await git(root, ["rev-parse", "main"]);
-    const staleLanding = await processTurn(complete(repair));
-    assert.equal(staleLanding.kind, "paused");
-    assert.match(staleLanding.reason, /landing branch changed/);
-    assert.equal(await git(root, ["rev-parse", "main"]), newerTarget);
-    assert.equal(await readFile(join(repair.cwd, "implementation.ts"), "utf8"), resolved);
     assert.equal((await store.plans.get(planId)).state.publication.status, "failed");
+});
+
+test("publication carries staged conflict resolutions forward when the remote landing branch advances", async (t) => {
+    const { repair, root, cwd, processTurn, bare, landing, source, store, planId } = await beforeConflict(t, true);
+    assert.ok(bare);
+    const resolved = "export const value = 3; // resolved\n";
+    await writeFile(join(repair.cwd, "implementation.ts"), resolved);
+    await git(repair.cwd, ["add", "implementation.ts"]);
+    await writeFile(join(landing, "upstream.txt"), "new upstream content\n");
+    await git(landing, ["add", "upstream.txt"]);
+    await git(landing, ["commit", "-m", "Advance the landing branch"]);
+    const newerTarget = await git(landing, ["rev-parse", "HEAD"]);
+    await git(landing, ["push", "origin", "main"]);
+
+    hostRequest(await processTurn(complete(repair)), "recorder");
+    const commit = await git(root, ["--git-dir", bare, "rev-parse", "main"]);
+    await git(root, ["merge-base", "--is-ancestor", newerTarget, commit]);
+    await git(root, ["merge-base", "--is-ancestor", source, commit]);
+    assert.equal(await git(root, ["--git-dir", bare, "show", "main:implementation.ts"]), resolved.trim());
+    assert.equal(await git(root, ["--git-dir", bare, "show", "main:upstream.txt"]), "new upstream content");
+    assert.equal(await readFile(join(root, "implementation.ts"), "utf8"), "unsaved primary edits\n");
+    assert.equal(await git(cwd, ["rev-parse", "HEAD"]), source);
+    assert.equal((await store.plans.get(planId)).state.publication.status, "published");
+});
+
+test("overlapping landing changes reopen the publication repair with the previous resolution intact", async (t) => {
+    const { repair, root, processTurn, source, store, planId } = await beforeConflict(t);
+    const resolved = "export const value = 3; // first resolution";
+    const stageFile = join(repair.cwd, "implementation.ts");
+    await writeFile(stageFile, `${resolved}\n`);
+    await git(repair.cwd, ["add", "implementation.ts"]);
+    await writeFile(join(root, "implementation.ts"), "export const value = 4; // newer landing\n");
+    await git(root, ["commit", "-am", "Advance the landing branch with an overlapping edit"]);
+    const newerTarget = await git(root, ["rev-parse", "HEAD"]);
+
+    const next = hostRequest(await processTurn(complete(repair)), "repair");
+    assert.equal(next.cwd, repair.cwd);
+    assert.notEqual(next.repairGeneration, repair.repairGeneration);
+    assert.equal(await git(root, ["rev-parse", "main"]), newerTarget);
+    assert.equal(await git(next.cwd, ["show", ":2:implementation.ts"]), resolved);
+    assert.equal(await git(next.cwd, ["rev-parse", "MERGE_HEAD"]), newerTarget);
+    assert.deepEqual(hostRequest(await processTurn(), "repair"), next);
+
+    const final = "export const value = 5; // both resolutions";
+    await writeFile(stageFile, `${final}\n`);
+    await git(next.cwd, ["add", "implementation.ts"]);
+    hostRequest(await processTurn(complete(next)), "recorder");
+    const commit = await git(root, ["rev-parse", "main"]);
+    await git(root, ["merge-base", "--is-ancestor", newerTarget, commit]);
+    await git(root, ["merge-base", "--is-ancestor", source, commit]);
+    assert.equal(await git(root, ["show", "main:implementation.ts"]), final);
+    assert.equal((await store.plans.get(planId)).state.publication.status, "published");
 });
 
 test("a live Session publishes a merge committed by its independent publication repair Agent", async () => {

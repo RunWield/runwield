@@ -163,7 +163,12 @@ export interface ReviewSnapshot extends ReviewTrees {
 }
 
 export async function captureReviewCandidate(cwd: string, comparison: ReviewComparison): Promise<ReviewSnapshot> {
-    const current = await revision(cwd, `${comparison.baseRef}^{commit}`);
+    const current = await revision(cwd, `${comparison.baseRef}^{commit}`).catch((cause) => {
+        throw new WorktreeReviewTargetError(
+            `Review target is unavailable: ${comparison.baseRef}. Restore the recorded target, then retry.`,
+            { cause },
+        );
+    });
     const base = await refreshedTarget(cwd, current, comparison.initialTargetCommit);
     const ref = comparison.head.kind === "worktree" ? "HEAD" : comparison.head.ref;
     const head = await revision(cwd, `${ref}^{commit}`).catch((cause) => {

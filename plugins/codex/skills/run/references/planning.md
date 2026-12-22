@@ -38,6 +38,12 @@ on create, and any `settings` changes. For a replacement body, pass `planRevisio
 Omit `mode` to save a draft. Use `mode: "review"` to submit with or without edits.
 For a rejected submission that still has a pending action, correct the problem and retry with a new operation ID.
 
+For cleanup during planning, the coordinating conversation calls `write_plan` with the current envelope and
+`payload.actionId`, the target Plan's stable `payload.id`, and `mode: "delete"` for an obsolete draft or
+`mode: "archive"` for a non-draft. Use `mode: "verify_and_archive"` only after the user explicitly confirms they
+verified the work and supplies `payload.userVerificationNote`. Relay a worker's question to the user if either is
+missing. Send no edits. Report the affected IDs from `cleanup` and continue planning with the returned action.
+
 For `review`, show `review.url`. Core hosts and opens a new review page. When the user asks to reopen an existing
 review, open the returned URL using Codex's browser-opening capability, or the operating system's URL opener, and show
 the link. Wait with bounded MCP `status` calls as described in the skill. When `chatPending` is true, handle

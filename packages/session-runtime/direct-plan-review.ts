@@ -1,4 +1,4 @@
-import { openPlanStore, PlanInUse, type Plan, type PlanWriter } from "@runwield/plan-store";
+import { openPlanStore, PlanInUse, planTitle, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -34,7 +34,7 @@ interface DirectReviewSession {
     getDraftWriter?(projectId: string, planId: string): PlanWriter | undefined;
     leaveDraft?(): Promise<void>;
     switchAgent(agentName: string): Promise<void>;
-    activateForPlan?(planName: string): Promise<void>;
+    activateForPlan?(title: string): Promise<void>;
     executeApprovedPlan?(options: RuntimeExecutePlanOptions): ReturnType<SessionRuntime["executeApprovedPlan"]>;
     executePlan(options: RuntimeExecutePlanOptions): ReturnType<SessionRuntime["executePlan"]>;
     runPlanningAgent(options: RuntimePlanningOptions): ReturnType<SessionRuntime["runPlanningAgent"]>;
@@ -124,6 +124,7 @@ export async function reviewLoadedPlanDirectly({
                     const draft = await plans.checkWriter(writer);
                     if (draft.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
+                    await session.activateForPlan?.(planTitle(draft.body, draft.name));
                     return await session.runPlanningAgent({
                         agentName,
                         planName: draft.name,
@@ -156,7 +157,7 @@ export async function reviewLoadedPlanDirectly({
                 const decision = await withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
                     const current = await plans.checkWriter(writer);
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
-                    await session.activateForPlan?.(current.name);
+                    await session.activateForPlan?.(planTitle(current.body, current.name));
                     if (activatePlanningAgent) await session.switchAgent(agentName);
                     while (true) {
                         let snapshot = await capturePlanReview(plans, plan.id, project);
