@@ -285,19 +285,14 @@ test("an unstarted draft offers Archive Plan after the planning actions and keep
         const { plans } = openPlanStore(project);
         const plan = await plans.write({ name: "change", body: "Draft" });
         const writer = await plans.lock(plan.id, "current Session");
-        const flow = scenario(["archive"]);
+        const flow = scenario(["stop_or_finish", "archive"]);
         await runSavedPlanMenu(project, plan.id, flow.ui, {
             ...flow.workflows,
             getDraftWriter: () => writer,
             leaveDraft: () => plans.unlock(writer),
         });
-        expect(flow.menus[0]).toEqual([
-            "Resume planning",
-            "Review Plan",
-            "Put Plan on hold",
-            "Mark as User Verified",
-            "Archive Plan",
-        ]);
+        expect(flow.menus[0]).toEqual(["Resume planning", "Review Plan", "Stop or finish this Plan"]);
+        expect(flow.menus[1]).toEqual(["Put Plan on hold", "Archive Plan"]);
         expect(await plans.list()).toEqual([]);
         expect(await plans.get(plan.id)).toMatchObject({ archived: true, body: plan.body, state: { status: "draft" } });
     });
@@ -344,9 +339,7 @@ for (const status of ["in_progress", "implemented"]) {
                 "Inspect execution worktree",
                 ...(implemented ? ["Return to planning"] : []),
                 "Reset worktree and return Plan to draft",
-                "Put Plan on hold",
-                "Mark as User Verified",
-                "Close without verification",
+                "Stop or finish this Plan",
             ]);
             expect(cancel.prompts[1]).toContain(path);
             expect(cancel.prompts[1]).toContain("draft");
@@ -388,17 +381,16 @@ test("an in-progress Plan closes without verification and keeps unpublished work
         const unpublished = join(worktree.path, "unpublished.txt");
         await writeFile(unpublished, "Unpublished changes");
 
-        const flow = scenario(["close"], "Work is no longer needed");
+        const flow = scenario(["stop_or_finish", "close"], "Work is no longer needed");
         await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
         expect(flow.menus[0]).toEqual([
             "Resume execution",
             "Review Plan",
             "Inspect execution worktree",
             "Reset worktree and return Plan to draft",
-            "Put Plan on hold",
-            "Mark as User Verified",
-            "Close without verification",
+            "Stop or finish this Plan",
         ]);
+        expect(flow.menus[1]).toEqual(["Put Plan on hold", "Mark as User Verified", "Close without verification"]);
         expect(flow.prompts.at(-1)).toContain("keep the execution worktree and any unpublished changes");
         expect(await plans.get(plan.id)).toMatchObject({
             archived: false,
@@ -422,7 +414,7 @@ test("continuing a changed Plan asks about the current text and saves its approv
         expect((await plans.get(plan.id)).state.approvedHash).toBe(approvalHash(plan.body));
         expect((await plans.get(plan.id)).state.status).toBe("on_hold");
 
-        const accepted = scenario(["resume", "resume", "accept"]);
+        const accepted = scenario(["resume", "accept"]);
         await runSavedPlanMenu(project, plan.id, accepted.ui, accepted.workflows);
         const current = await plans.get(plan.id);
         expect(current.state.status).toBe("approved");
@@ -440,10 +432,10 @@ test("hold and resume use the saved lifecycle and recheck the Plan writer", asyn
         const { plans } = openPlanStore(project);
         const plan = await plans.write({ name: "change", body: "Draft" });
         const writer = await plans.lock(plan.id, "another client");
-        const declined = scenario(["hold", "cancel"], "Waiting on a decision");
+        const declined = scenario(["stop_or_finish", "hold", "cancel"], "Waiting on a decision");
         await runSavedPlanMenu(project, plan.id, declined.ui, declined.workflows);
         expect(await plans.checkWriter(writer)).toEqual(plan);
-        const held = scenario(["hold", "confirm"], "Waiting on a decision");
+        const held = scenario(["stop_or_finish", "hold", "confirm"], "Waiting on a decision");
         await runSavedPlanMenu(project, plan.id, held.ui, held.workflows);
         expect(held.menus.at(-1)).toEqual(["Cancel", "Take over Plan"]);
         expect((await plans.get(plan.id)).state).toMatchObject({
@@ -451,9 +443,12 @@ test("hold and resume use the saved lifecycle and recheck the Plan writer", asyn
             holdReason: "Waiting on a decision",
         });
         await expect(plans.checkWriter(writer)).rejects.toThrow("Plan lock lost");
-        const resumed = scenario(["resume", "resume"]);
+        const resumed = scenario(["resume"]);
         await runSavedPlanMenu(project, plan.id, resumed.ui, resumed.workflows);
         expect((await plans.get(plan.id)).state.status).toBe("draft");
+        // Resuming goes straight back to the menu, where Enter continues the Plan.
+        expect(resumed.prompts).toEqual(["Work on change", "Work on change"]);
+        expect(resumed.menus[1][0]).toBe("Resume planning");
     });
 });
 
@@ -473,14 +468,7 @@ for (const status of ["ready_for_work", "on_hold"] as const) {
             expect(declined.menus[0]).toEqual(
                 status === "on_hold"
                     ? ["Resume Plan", "Review Plan", "Return to planning", "Close without verification"]
-                    : [
-                          "Execute Plan",
-                          "Review Plan",
-                          "Return to planning",
-                          "Put Plan on hold",
-                          "Mark as User Verified",
-                          "Close without verification",
-                      ],
+                    : ["Execute Plan", "Review Plan", "Return to planning", "Stop or finish this Plan"],
             );
             expect((await plans.get(plan.id)).state).toMatchObject({ status, approvedHash: approvalHash(plan.body) });
             expect(declined.reviewed).toEqual([]);
@@ -499,7 +487,7 @@ for (const status of ["ready_for_work", "on_hold"] as const) {
 for (const [type, status, agent] of [
     ["epic", "ready_for_decomposition", "Architect"],
     ["epic", "ready_for_work", "Architect"],
-    ["sequence", "on_hold", "Architect"],
+    ["sequence", "on_hold", "Planner"],
 ] as const) {
     test(`Return to planning opens a ${type} that is ${status} with ${agent}`, async () => {
         await withProject(async (project) => {
@@ -651,6 +639,63 @@ test("a started Epic does not offer a route back to draft", async () => {
     });
 });
 
+test("resuming asks first when the worktree changed while the Plan was on hold", async () => {
+    await withProject(async (project) => {
+        const git = (...args: string[]) =>
+            execFileSync("git", ["-C", project.root, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+        git("init", "-b", "main");
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "Base");
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "change", body: "Approved Plan" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const started = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(started.writer!);
+        const held = scenario(["stop_or_finish", "hold"], "Waiting");
+        await runSavedPlanMenu(project, plan.id, held.ui, held.workflows);
+        await writeFile(join(started.executionCwd!, "edited.txt"), "Edited while on hold");
+
+        const declined = scenario(["resume", "cancel"]);
+        await runSavedPlanMenu(project, plan.id, declined.ui, declined.workflows);
+        expect(declined.prompts[1]).toContain("may have changed while the Plan was on hold");
+        expect((await plans.get(plan.id)).state.status).toBe("on_hold");
+        const accepted = scenario(["resume", "resume"]);
+        await runSavedPlanMenu(project, plan.id, accepted.ui, accepted.workflows);
+        expect((await plans.get(plan.id)).state.status).toBe("in_progress");
+    });
+});
+
+test("changed Plan text is marked on the one review option", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "change", body: "Support both platforms." });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        await writeFile(join(project.path, "plans", plan.name, "body.md"), "Support only Linux.");
+        const flow = scenario(["review"]);
+        await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+        expect(flow.menus[0]).toEqual(["Execute Plan", "Review Plan and its changed text", "Stop or finish this Plan"]);
+        expect(flow.intents).toEqual(["review"]);
+    });
+});
+
+test("canceling the child picker or the stop choices returns to the Plan's menu", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "Epic" });
+        await plans.write({ name: "part", parentId: epic.id, body: "Child" });
+        const flow = scenario(["children", "", "stop_or_finish", "", "review"]);
+        await runSavedPlanMenu(project, epic.id, flow.ui, flow.workflows);
+        expect(flow.prompts).toEqual([
+            "Work on feature",
+            "Open child Plan",
+            "Work on feature",
+            "Stop or finish feature",
+            "Work on feature",
+        ]);
+        expect(flow.reviewed).toEqual([epic.id]);
+        expect(flow.messages.filter((message) => message.startsWith("feature ·"))).toHaveLength(1);
+    });
+});
+
 test("an external edit during confirmation requires a fresh decision before execution", async () => {
     await withProject(async (project) => {
         const { plans } = openPlanStore(project);
@@ -748,8 +793,9 @@ test("inspect excludes commits already incorporated from the refreshed target", 
         });
         await plans.unlock(writer);
         await writeFile(join(path, "implementation.txt"), "Only this belongs in the diff\n");
-        const flow = scenario(["inspect"]);
+        const flow = scenario(["inspect", ""]);
         await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+        expect(flow.prompts).toEqual(["Work on change", "Work on change"]);
         expect(flow.messages.at(-1)).toContain("implementation.txt");
         expect(flow.messages.at(-1)).not.toContain("incoming.txt");
     });
@@ -783,8 +829,9 @@ test("inspect excludes local-ahead target commits from a started execution", asy
         expect(git("rev-parse", "origin/main")).toBe(upstream);
         expect(started.worktreeBaseCommit).toBe(git("rev-parse", "main"));
         await writeFile(join(started.executionCwd!, "implementation.txt"), "Only this belongs in the diff\n");
-        const flow = scenario(["inspect"]);
+        const flow = scenario(["inspect", ""]);
         await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+        expect(flow.prompts).toEqual(["Work on change", "Work on change"]);
         expect(flow.messages.at(-1)).toContain("implementation.txt");
         expect(flow.messages.at(-1)).not.toContain("local-target.txt");
     });

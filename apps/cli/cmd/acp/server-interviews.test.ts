@@ -645,6 +645,8 @@ test("ACP no-form load-plan rejects invalid replies and continues through sequen
             const loaded = await chatPrompt(handle, sessionId, "2");
             assertStringIncludes(joinedAgentText(loaded.messages), "Work on beta");
             assertStringIncludes(joinedAgentText(loaded.messages), "Review Plan");
+            const stopping = await chatPrompt(handle, sessionId, "Stop or finish this Plan");
+            assertStringIncludes(joinedAgentText(stopping.messages), "Stop or finish beta");
             const archived = await chatPrompt(handle, sessionId, "Archive Plan");
             assertStringIncludes(joinedAgentText(archived.messages), "Archived beta.");
 
