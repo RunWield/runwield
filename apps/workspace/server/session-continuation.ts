@@ -776,7 +776,7 @@ export class WorkspaceSessionContinuationService {
                 return;
             }
             if (event.type === "user_message" && event.origin === "background_task_result") {
-                currentOperationId = `background:${executionId}:${event.taskId}`;
+                currentOperationId = `background:${executionId}:${event.receiptId ?? event.taskId}`;
                 this.setOperation(currentOperationId, {
                     status: "running",
                     projectId: this.operations.get(operationId)?.projectId || "",

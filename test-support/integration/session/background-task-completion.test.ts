@@ -13,6 +13,7 @@ import {
 } from "@runwield/session-runtime/services";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
 import { AgentSession } from "@earendil-works/pi-coding-agent";
+import { createBackgroundTaskTool } from "@runwield/session-runtime/host/native-tools/background-task";
 import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
@@ -541,10 +542,10 @@ test("completion after generated turn acceptance prevents final model dispatch",
                 assert(preparationHeld, "Generated turn did not reach prompt preparation");
                 // TURN_START also marks managed acquisition. Wait for the accepted
                 // generated turn before completing work, while preparation blocks dispatch.
-                for (let attempt = 0; attempt < 300 && !session.generatedTaskTurnId; attempt++) {
+                for (let attempt = 0; attempt < 300 && !session.generatedTaskTurn; attempt++) {
                     await new Promise((resolve) => setTimeout(resolve, 10));
                 }
-                assert(session.generatedTaskTurnId, "Generated turn was not accepted");
+                assert(session.generatedTaskTurn, "Generated turn was not accepted");
                 // Observe the real wait instead of assuming prompt preparation finishes within a fixed delay.
                 await Promise.race([
                     preparationWaitEntered,
@@ -590,7 +591,10 @@ test("automatic validation repair can start fresh background work after completi
                             cwd: projectRoot,
                         });
                         await session.backgroundTasks.wait(task.task_id);
-                        assertEquals(session.backgroundTasks.canDeliver(task.task_id), true);
+                        assertEquals(
+                            session.backgroundTasks.pendingDeliveries().map((result) => result.task_id),
+                            [task.task_id],
+                        );
                         return [];
                     },
                 },
@@ -601,7 +605,7 @@ test("automatic validation repair can start fresh background work after completi
                 userRequest: "Repair.",
                 cwd: projectRoot,
             });
-            assertEquals(session.backgroundTasks.pendingCompletions().length, 1);
+            assertEquals(session.backgroundTasks.pendingDeliveries().length, 1);
         } finally {
             await session.dispose();
         }
@@ -727,3 +731,175 @@ function activeSteeringMessages(
 ): readonly string[] {
     return session instanceof AgentSession ? session.getSteeringMessages() : [];
 }
+
+test("cancelling queued timer steering preserves user images and follow-ups", async (t) => {
+    await withRuntimeCommandFixture(
+        "background-queued-timer-cancel-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            const host = new SessionHost();
+            const runtime = new SessionRuntime({
+                sessionHost: host,
+                sessionStore: openFileSessionStore(),
+                ownsSessionStore: true,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
+            t.mock.timers.enable({ apis: ["setInterval"] });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                await runtime.switchAgent(sessionId, { agentName: "engineer" });
+                const session = host.requireSession(sessionId);
+                let finalPrompt = "";
+                const images = [{ base64: PNG, mimeType: "image/png" }];
+                setModelResponseFactories([
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("background_task", { action: "timer", seconds: 1, repeat: true }),
+                        ),
+                    async () => {
+                        const [timer] = session.backgroundTasks.runningTasks();
+                        assert(timer?.kind === "timer");
+                        t.mock.timers.tick(1000);
+                        const queued = () =>
+                            activeSteeringMessages(session.getRootAgentSession()).some((text) =>
+                                text.includes("Wake receipt:"),
+                            );
+                        for (let attempt = 0; attempt < 300 && !queued(); attempt++) await Bun.sleep(10);
+                        assert(queued(), "The wake must reach the busy steering queue before cancellation");
+                        assertEquals((await runtime.steerSession(sessionId, "Check this image.", images)).queued, true);
+                        assertEquals(
+                            runtime.queueNextTurnMessage(sessionId, "Keep this follow-up.", images).queued,
+                            true,
+                        );
+                        return fauxAssistantMessage(
+                            fauxToolCall("background_task", { action: "cancel", task_id: timer.task_id }),
+                        );
+                    },
+                    ({ messages }) => {
+                        finalPrompt = JSON.stringify(messages);
+                        return fauxAssistantMessage(fauxText("User steering received."));
+                    },
+                ]);
+                assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Start a timer." })).ok, true);
+                assertStringIncludes(finalPrompt, "Check this image.");
+                assertStringIncludes(finalPrompt, "image/png");
+                assert(!finalPrompt.includes("Wake receipt:"));
+                const followUp = runtime.takeNextTurnMessage(sessionId);
+                assertEquals(followUp.message?.text, "Keep this follow-up.");
+                assertEquals(followUp.message?.images[0]?.base64, PNG);
+                assertEquals(runtime.getSessionBackgroundTaskState(sessionId), { active: 0, pending: 0 });
+            } finally {
+                await runtime.closeAllSessions();
+                t.mock.timers.reset();
+            }
+        },
+    );
+});
+
+test("cancelling an acquired timer wake prevents model dispatch and preserves transition steering", async (t) => {
+    await withRuntimeCommandFixture(
+        "background-acquired-timer-cancel-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            const host = new SessionHost();
+            const runtime = new SessionRuntime({
+                sessionHost: host,
+                sessionStore: openFileSessionStore(),
+                ownsSessionStore: true,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
+            t.mock.timers.enable({ apis: ["setInterval"] });
+            let release = () => {};
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                await runtime.switchAgent(sessionId, { agentName: "engineer" });
+                const session = host.requireSession(sessionId);
+                const preparing = Promise.withResolvers<void>();
+                const settled = Promise.withResolvers<void>();
+                let generated = false;
+                let parentEnded = false;
+                let calls = 0;
+                setModelResponseFactories([
+                    () => {
+                        calls++;
+                        return fauxAssistantMessage(
+                            fauxToolCall("background_task", { action: "timer", seconds: 1, repeat: true }),
+                        );
+                    },
+                    () => {
+                        calls++;
+                        return fauxAssistantMessage(fauxText("Timer set."));
+                    },
+                    () => {
+                        calls++;
+                        return fauxAssistantMessage(fauxText("A cancelled wake must never trigger this call."));
+                    },
+                ]);
+                const wait = session.waitForAgentSteeringPreparations.bind(session);
+                session.waitForAgentSteeringPreparations = () => {
+                    if (session.generatedTaskTurn) preparing.resolve();
+                    return wait();
+                };
+                runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (!parentEnded) return;
+                    if (
+                        event.type === RuntimeEventTypes.USER_MESSAGE &&
+                        event.origin === "background_task_result" &&
+                        !generated
+                    ) {
+                        generated = true;
+                        session.beginAgentSteeringPreparation("hold-generated-timer");
+                        release = () => session.completeAgentSteeringPreparation("hold-generated-timer");
+                    }
+                    if (generated && event.type === RuntimeEventTypes.BUSY_CHANGED && !event.busy) settled.resolve();
+                });
+                assertEquals(
+                    (await runtime.promptUserTurn(sessionId, { initialRequest: "Start waking periodically." })).ok,
+                    true,
+                );
+                parentEnded = true;
+                t.mock.timers.tick(1000);
+                await Promise.race([
+                    preparing.promise,
+                    Bun.sleep(3000).then(() => {
+                        throw new Error("No generated prompt reached preparation");
+                    }),
+                ]);
+                const receipt = session.generatedTaskTurn;
+                assert(receipt);
+                session.beginAgentTransition();
+                const images = [{ base64: PNG, mimeType: "image/png" }];
+                assertEquals((await runtime.steerSession(sessionId, "Do not lose this input.", images)).queued, true);
+                const tool = createBackgroundTaskTool({
+                    hostedSession: session,
+                    cwd: projectRoot,
+                    allowShellStart: true,
+                });
+                const cancelled = await tool.execute(
+                    "cancel",
+                    { action: "cancel", task_id: receipt.task_id },
+                    new AbortController().signal,
+                    () => {},
+                    {} as never,
+                );
+                assertEquals(cancelled.details?.state, "cancelled");
+                release();
+                await Promise.race([
+                    settled.promise,
+                    Bun.sleep(3000).then(() => {
+                        throw new Error("Cancelled generated prompt did not settle");
+                    }),
+                ]);
+                assertEquals(calls, 2);
+                assertEquals(runtime.getSessionBackgroundTaskState(sessionId), { active: 0, pending: 0 });
+                const [preserved] = runtime.getQueuedMessages(sessionId);
+                assertEquals(preserved?.text, "Do not lose this input.");
+                assertEquals(preserved?.images[0]?.base64, PNG);
+            } finally {
+                release();
+                await runtime.closeAllSessions();
+                t.mock.timers.reset();
+            }
+        },
+    );
+});

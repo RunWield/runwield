@@ -5,7 +5,7 @@ import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { RunawayLoopGuardStoppedError } from "../native-request-guards.ts";
 import { agentRegistry } from "@runwield/agents";
 import { agentTurnControl } from "../agent-turn-control.ts";
-import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
+import { formatBackgroundTaskDelivery } from "../background-tasks.ts";
 import { resolveNamedInvocation } from "../native-commands.ts";
 import { extractInvocationCommand } from "../native-commands/named-invocation.ts";
 import { hostedCommandDirectory } from "./cataloged-directory.ts";
@@ -116,6 +116,14 @@ export class RuntimeTurns {
             if (steering.queueIndex !== null && steering.queueIndex >= 0) {
                 await this.queues.removeBackgroundSteering(session, steering.target, steering.queueIndex);
             }
+            if (steering.queueIndex === null || steering.queueIndex >= 0) {
+                session.getRootSessionManager()?.appendCustomEntry?.("runwield.background_task_steering", {
+                    taskId: steering.receipt.task_id,
+                    receiptId: steering.receipt.receiptId,
+                    text: steering.text,
+                    withdrawn: true,
+                });
+            }
             this.steeringResults.delete(session.id);
         })();
         this.steeringCleanup.set(session.id, cleanup);
@@ -129,7 +137,7 @@ export class RuntimeTurns {
 
     /** Remove this task's queued steering if the Agent has not consumed it yet. */
     async withdrawBackgroundSteering(session: import("../host.ts").HostedSession, taskId: string): Promise<void> {
-        if (this.steeringResults.get(session.id)?.taskId !== taskId) return;
+        if (this.steeringResults.get(session.id)?.receipt.task_id !== taskId) return;
         await this.clearBackgroundSteering(session);
     }
 
@@ -138,21 +146,21 @@ export class RuntimeTurns {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return;
         registerBackgroundSteeringOwner(session, this);
-        session.backgroundTasks.setCompletionHandler((status) => {
-            this.events.emitSessionEvent(sessionId, {
-                type: RuntimeEventTypes.BACKGROUND_TASK_SETTLED,
-                taskId: status.task_id,
-                state: status.state,
-            });
+        session.backgroundTasks.setUpdateHandler((settled) => {
+            if (settled) {
+                this.events.emitSessionEvent(sessionId, {
+                    type: RuntimeEventTypes.BACKGROUND_TASK_SETTLED,
+                    taskId: settled.task_id,
+                    state: settled.state,
+                });
+            }
             this.scheduleBackgroundResultDrain(sessionId);
         });
     }
 
     private scheduleBackgroundResultDrain(sessionId: string): void {
         if (this.resultDrains.has(sessionId)) return;
-        const drain = this.drainBackgroundResults(sessionId).finally(() => {
-            if (this.resultDrains.get(sessionId) === drain) this.resultDrains.delete(sessionId);
-        });
+        const drain = Promise.resolve().then(() => this.drainBackgroundResults(sessionId));
         this.resultDrains.set(sessionId, drain);
     }
 
@@ -172,85 +180,100 @@ export class RuntimeTurns {
                       entry.message.content.some((block) => block.type === "text" && block.text === steering.text)),
         );
         if (recorded && steering.queueIndex !== null && steering.queueIndex < 0) {
-            session.backgroundTasks.acknowledge(steering.taskId);
+            session.backgroundTasks.acknowledge(steering.receipt);
             steering.unsubscribe();
             this.steeringResults.delete(session.id);
         }
     }
 
     private async drainBackgroundResults(sessionId: string): Promise<void> {
-        const session = this.services.sessionHost.getSession(sessionId);
-        if (!session) return;
-        const tasks = session.backgroundTasks;
-        while (!session.disposed && tasks.pendingCompletions().length > 0) {
-            const result = tasks.pendingCompletions()[0];
-            const id = result.task_id;
-            if (this.managedOperations.hasOperation(sessionId) || session.isTurnActive()) {
-                const root = getRuntimeRootAgentSession(session);
-                if (root?.isStreaming && !this.steeringResults.has(sessionId)) {
-                    const text = formatBackgroundTaskCompletion(result);
-                    const delivery = (async () => {
-                        const steeringTarget = root;
-                        const manager = session.getRootSessionManager();
-                        manager?.appendCustomEntry?.("runwield.background_task_steering", { taskId: id, text });
-                        if (!steeringTarget.getSteeringMessages) return null;
-                        const initialLength = steeringTarget.getSteeringMessages().length;
-                        const unsubscribe = steeringTarget.subscribe((event) => {
-                            if (event.type !== "queue_update") return;
-                            const steering = this.steeringResults.get(sessionId);
-                            if (!steering || !event.steering) return;
-                            if (steering.queueIndex === null && event.steering.length > steering.queueLength) {
-                                steering.queueIndex = event.steering.length - 1;
-                            } else if (steering.queueIndex !== null && event.steering.length < steering.queueLength) {
-                                steering.queueIndex -= steering.queueLength - event.steering.length;
-                            }
-                            steering.queueLength = event.steering.length;
-                            this.reconcileBackgroundResultConsumption(session);
-                        });
-                        this.steeringResults.set(sessionId, {
-                            taskId: id,
-                            text,
-                            target: steeringTarget,
-                            queueIndex: null,
-                            queueLength: initialLength,
-                            unsubscribe,
-                        });
-                        return await restoreSteering(steeringTarget, text);
-                    })().catch(() => null);
-                    this.steeringInFlight.set(sessionId, delivery);
-                    const target = await delivery;
-                    if (this.steeringInFlight.get(sessionId) === delivery) this.steeringInFlight.delete(sessionId);
-                    // Consumption may complete inside steer(), before it returns or emits a queue update.
-                    this.reconcileBackgroundResultConsumption(session);
-                    if (!target) {
-                        this.steeringResults.get(sessionId)?.unsubscribe();
-                        this.steeringResults.delete(sessionId);
-                    }
+        try {
+            const session = this.services.sessionHost.getSession(sessionId);
+            if (!session) return;
+            const tasks = session.backgroundTasks;
+            while (!session.disposed) {
+                const steering = this.steeringResults.get(sessionId);
+                if (steering && !tasks.isPending(steering.receipt)) await this.clearBackgroundSteering(session);
+                const result = tasks.pendingDeliveries()[0];
+                if (!result) return;
+                if (session.getActiveInteractions().size) {
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    continue;
                 }
-                await new Promise((resolve) => setTimeout(resolve, 100));
-                continue;
+                if (this.managedOperations.hasOperation(sessionId) || session.isTurnActive()) {
+                    const root = getRuntimeRootAgentSession(session);
+                    if (root?.isStreaming && !this.steeringResults.has(sessionId)) {
+                        const text = formatBackgroundTaskDelivery(result);
+                        const delivery = (async () => {
+                            const steeringTarget = root;
+                            if (!steeringTarget.getSteeringMessages) return null;
+                            const manager = session.getRootSessionManager();
+                            manager?.appendCustomEntry?.("runwield.background_task_steering", {
+                                taskId: result.task_id,
+                                receiptId: result.receiptId,
+                                text,
+                            });
+                            const initialLength = steeringTarget.getSteeringMessages().length;
+                            const unsubscribe = steeringTarget.subscribe((event) => {
+                                if (event.type !== "queue_update") return;
+                                const steering = this.steeringResults.get(sessionId);
+                                if (!steering || !event.steering) return;
+                                if (steering.queueIndex === null && event.steering.length > steering.queueLength) {
+                                    steering.queueIndex = event.steering.length - 1;
+                                } else if (
+                                    steering.queueIndex !== null &&
+                                    event.steering.length < steering.queueLength
+                                ) {
+                                    steering.queueIndex -= steering.queueLength - event.steering.length;
+                                }
+                                steering.queueLength = event.steering.length;
+                                this.reconcileBackgroundResultConsumption(session);
+                            });
+                            this.steeringResults.set(sessionId, {
+                                receipt: result,
+                                text,
+                                target: steeringTarget,
+                                queueIndex: null,
+                                queueLength: initialLength,
+                                unsubscribe,
+                            });
+                            return await restoreSteering(steeringTarget, text);
+                        })().catch(() => null);
+                        this.steeringInFlight.set(sessionId, delivery);
+                        const target = await delivery;
+                        if (this.steeringInFlight.get(sessionId) === delivery) this.steeringInFlight.delete(sessionId);
+                        // Consumption may complete inside steer(), before it returns or emits a queue update.
+                        this.reconcileBackgroundResultConsumption(session);
+                        if (!target) {
+                            this.steeringResults.get(sessionId)?.unsubscribe();
+                            this.steeringResults.delete(sessionId);
+                        }
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    continue;
+                }
+                this.reconcileBackgroundResultConsumption(session);
+                await this.clearBackgroundSteering(session);
+                if (!tasks.isPending(result)) continue;
+                const managed = session.getManagedMetadata();
+                if (!managed) return;
+                try {
+                    this.resultAcquisitions.add(sessionId);
+                    const outcome = await this.promptManagedSession(sessionId, {
+                        initialRequest: formatBackgroundTaskDelivery(result),
+                        initialImages: [],
+                        generatedTask: result,
+                    });
+                    if (!outcome.ok) await new Promise((resolve) => setTimeout(resolve, 300));
+                } catch {
+                    // Retry a failed delivery to this execution.
+                    await new Promise((resolve) => setTimeout(resolve, 300));
+                } finally {
+                    this.resultAcquisitions.delete(sessionId);
+                }
             }
-            this.reconcileBackgroundResultConsumption(session);
-            await this.clearBackgroundSteering(session);
-            if (!tasks.pendingCompletions().some((pending) => pending.task_id === id)) continue;
-            const managed = session.getManagedMetadata();
-            if (!managed) return;
-            try {
-                if (!tasks.pendingCompletions().some((pending) => pending.task_id === id)) continue;
-                this.resultAcquisitions.add(sessionId);
-                const outcome = await this.promptManagedSession(sessionId, {
-                    initialRequest: formatBackgroundTaskCompletion(result),
-                    initialImages: [],
-                    generatedTaskId: id,
-                    onGeneratedTurnAccepted: () => tasks.acknowledge(id),
-                });
-                if (!outcome.ok) await new Promise((resolve) => setTimeout(resolve, 300));
-            } catch {
-                // Retry a failed delivery to this execution.
-                await new Promise((resolve) => setTimeout(resolve, 300));
-            } finally {
-                this.resultAcquisitions.delete(sessionId);
-            }
+        } finally {
+            this.resultDrains.delete(sessionId);
         }
     }
 
@@ -687,7 +710,7 @@ export class RuntimeTurns {
         // Dismissing a review still offers Retry. Explicit Stop ends the whole operation.
         if (intent === "stop") session.signalOperationStop();
         const hasBackgroundWork =
-            session.backgroundTasks.activeCount > 0 || session.backgroundTasks.pendingCompletions().length > 0;
+            session.backgroundTasks.activeCount > 0 || session.backgroundTasks.pendingDeliveries().length > 0;
         void session.backgroundTasks.cancelAllAndSuppress();
         session.resetBackgroundCompletionWarning();
         this.steeringResults.get(session.id)?.unsubscribe();
@@ -808,22 +831,18 @@ export class RuntimeTurns {
         if (!capability || capability !== hostedSession.getManagedOperationCapability?.()) {
             return await this.promptManagedSession(sessionId, options);
         }
-        if (
-            options.generatedTaskId &&
-            !hostedSession.backgroundTasks.pendingCompletions().some((task) => task.task_id === options.generatedTaskId)
-        ) {
+        if (options.generatedTask && !hostedSession.backgroundTasks.isPending(options.generatedTask)) {
             return { ok: false, turns: 0, error: "background_result_cancelled" };
         }
         options.signal?.throwIfAborted();
         const turnId = options.turnId || crypto.randomUUID();
         const emitInitialEvents = options.emitInitialEvents !== false;
         await this.settings.alignActiveExecutionWorkflowOwner(hostedSession);
-        if (options.generatedTaskId && !hostedSession.backgroundTasks.isPending(options.generatedTaskId)) {
+        if (options.generatedTask && !hostedSession.backgroundTasks.isPending(options.generatedTask)) {
             return { ok: false, turns: 0, error: "background_result_cancelled" };
         }
         if (!hostedSession.beginTurn(turnId)) throw new SessionTurnInProgressError(hostedSession.id);
-        if (!options.generatedTaskId) hostedSession.backgroundTasks.resumeDelivery();
-        options.onGeneratedTurnAccepted?.();
+        if (!options.generatedTask) hostedSession.backgroundTasks.resumeDelivery();
         this.registerBackgroundDelivery(sessionId);
         let cleanupTurn = () => {};
         let settleTurn = () => {};
@@ -844,13 +863,13 @@ export class RuntimeTurns {
         try {
             const imagePreflight = await this.images.preflightSessionImages(sessionId, images);
             if (!imagePreflight.ok) throw new Error(imagePreflight.message);
-            if (!options.generatedTaskId) {
+            if (!options.generatedTask) {
                 hostedSession.localInputSurface = this.services.ownerProcessKind;
                 hostedSession.notificationSurface =
                     options.inputSurface || hostedSession.notificationSurface || this.services.ownerProcessKind;
             }
-            hostedSession.generatedTaskTurnId = options.generatedTaskId || null;
-            hostedSession.metricsHumanInputPending = !options.generatedTaskId && options.metricsUserInitiated === true;
+            hostedSession.generatedTaskTurn = options.generatedTask || null;
+            hostedSession.metricsHumanInputPending = !options.generatedTask && options.metricsUserInitiated === true;
             const cleanup = options.onTurnStarted?.({ turnId });
             if (typeof cleanup === "function") cleanupTurn = cleanup;
             images = await this.images.persistPendingPromptImages(hostedSession, images);
@@ -861,8 +880,12 @@ export class RuntimeTurns {
                 this.events.emitSessionEvent(hostedSession.id, {
                     type: RuntimeEventTypes.USER_MESSAGE,
                     turnId,
-                    ...(options.generatedTaskId
-                        ? { origin: "background_task_result", taskId: options.generatedTaskId }
+                    ...(options.generatedTask
+                        ? {
+                              origin: "background_task_result",
+                              taskId: options.generatedTask.task_id,
+                              receiptId: options.generatedTask.receiptId,
+                          }
                         : {}),
                     text: request,
                     images: images.map((image) => ({ ...image })),
@@ -916,7 +939,7 @@ export class RuntimeTurns {
                 throw new Error("Runtime session manager is unavailable.");
             }
             options.signal?.throwIfAborted();
-            if (options.generatedTaskId && !hostedSession.backgroundTasks.canDeliver(options.generatedTaskId)) {
+            if (options.generatedTask && !hostedSession.backgroundTasks.isPending(options.generatedTask)) {
                 result = { ok: false, turns, error: "background_result_cancelled" };
                 return result;
             }
@@ -935,6 +958,7 @@ export class RuntimeTurns {
                           runHandler,
                       )
                     : await runHandler();
+            if (options.generatedTask) hostedSession.backgroundTasks.acknowledge(options.generatedTask);
             turns++;
             validationResult = turnResult?.validationResult || null;
             ok = true;
@@ -942,7 +966,7 @@ export class RuntimeTurns {
             if (turnResult?.executionToStart) result._executionToStart = turnResult.executionToStart;
             return result;
         } catch (error) {
-            if (options.generatedTaskId && error instanceof Error && error.message === "background_result_cancelled") {
+            if (options.generatedTask && error instanceof Error && error.message === "background_result_cancelled") {
                 result = { ok: false, turns, error: "background_result_cancelled" };
                 return result;
             }
@@ -975,7 +999,7 @@ export class RuntimeTurns {
                 result: turnEndResult,
             });
             hostedSession.endTurn(turnId);
-            hostedSession.generatedTaskTurnId = null;
+            hostedSession.generatedTaskTurn = null;
             hostedSession.metricsHumanInputPending = false;
             if (busyStarted) this.events.endBusyOperation(hostedSession.id, turnId);
             try {

@@ -413,7 +413,7 @@ export class SessionRuntime implements SessionRuntimeContract {
     closeAllSessionsWhenIdle(...args: Parameters<RuntimeLifecycle["closeAllSessionsWhenIdle"]>) {
         return this.#lifecycle.closeAllSessionsWhenIdle(...args);
     }
-    /** Wait for owned work to finish naturally, then release all Session resources. */
+    /** Stop recurring timers, drain finite work, then release all Session resources. */
     closeAllSessionsAfterDrain(...args: Parameters<RuntimeLifecycle["closeAllSessionsAfterDrain"]>) {
         return this.#lifecycle.closeAllSessionsAfterDrain(...args);
     }

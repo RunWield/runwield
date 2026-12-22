@@ -136,7 +136,7 @@ export class RuntimeReads {
     >();
     getSessionBackgroundTaskState(sessionId: string) {
         const tasks = this.services.sessionHost.getSession(sessionId)?.backgroundTasks;
-        return tasks ? { active: tasks.activeCount, pending: tasks.pendingCompletions().length } : null;
+        return tasks ? { active: tasks.activeCount, pending: tasks.pendingDeliveries().length } : null;
     }
     listSessions() {
         return this.services.sessionHost

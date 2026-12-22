@@ -8,11 +8,16 @@ import type { DelegatedAgentSessionOptions } from "./delegated-agent.ts";
 import type { HostedSession } from "./hosted-session.ts";
 import type { BackgroundTaskState } from "./events.ts";
 
-export type BackgroundTaskKind = "shell" | "delegate";
-export interface BackgroundTaskStatus {
+type ProcessTaskKind = "shell" | "delegate";
+export type BackgroundTaskKind = ProcessTaskKind | "timer";
+
+interface BackgroundTaskStateSnapshot {
     task_id: string;
-    kind: BackgroundTaskKind;
     state: BackgroundTaskState;
+}
+
+export interface BackgroundProcessStatus extends BackgroundTaskStateSnapshot {
+    kind: ProcessTaskKind;
     log_path: string;
     err_log_path: string;
     byte_count: number;
@@ -21,6 +26,21 @@ export interface BackgroundTaskStatus {
     error?: string;
     output?: string;
 }
+
+export interface BackgroundTimerStatus extends BackgroundTaskStateSnapshot {
+    kind: "timer";
+    mode: "one_shot" | "recurring";
+    seconds: number;
+}
+
+export type BackgroundTaskStatus = BackgroundProcessStatus | BackgroundTimerStatus;
+
+export interface BackgroundTaskReceipt {
+    task_id: string;
+    receiptId: string;
+}
+
+export type BackgroundTaskDelivery = BackgroundTaskStatus & BackgroundTaskReceipt;
 
 export interface BackgroundShellOptions {
     command: string;
@@ -33,17 +53,26 @@ export type BackgroundDelegateOptions = Omit<
     "hostedSession" | "signal" | "background" | "taskId"
 >;
 
-interface TaskRecord {
-    status: BackgroundTaskStatus;
+interface TaskLifetime {
     controller: AbortController;
     finished: Promise<void>;
+    suppressDelivery?: boolean;
+}
+
+interface TimerTaskRecord extends TaskLifetime {
+    status: BackgroundTimerStatus;
+}
+
+interface ProcessTaskRecord extends TaskLifetime {
+    status: BackgroundProcessStatus;
     out: StreamCount;
     err: StreamCount;
     preview: { out: Uint8Array[]; err: Uint8Array[] };
     previewBytes: number;
     logFailure?: string;
-    suppressDelivery?: boolean;
 }
+
+type TaskRecord = ProcessTaskRecord | TimerTaskRecord;
 
 interface StreamCount {
     bytes: number;
@@ -55,7 +84,10 @@ export const MAX_ACTIVE_BACKGROUND_TASKS = 5;
 export const INLINE_BACKGROUND_OUTPUT_BYTES = 8192;
 
 /** Generated input treats task output as data, not as an instruction from the user. */
-export function formatBackgroundTaskCompletion(status: BackgroundTaskStatus): string {
+export function formatBackgroundTaskDelivery(status: BackgroundTaskDelivery): string {
+    if (status.kind === "timer") {
+        return `Background timer ${status.task_id} (${status.mode}, ${status.seconds}s) fired. Wake receipt: ${status.receiptId}.`;
+    }
     const outcome = [
         `Background task ${status.task_id} (${status.kind}) ${status.state}.`,
         ...(status.exit_code !== undefined ? [`Exit code: ${status.exit_code}.`] : []),
@@ -114,31 +146,29 @@ async function writeChunk(file: FileHandle, chunk: Uint8Array, onWritten: (part:
 /** Process-local Session owner. Results remain until this registry is discarded. */
 export class BackgroundTasks {
     private readonly records = new Map<string, TaskRecord>();
-    private readonly pending = new Set<string>();
-    private completionHandler: ((status: BackgroundTaskStatus) => void) | null = null;
+    private readonly pending = new Map<string, BackgroundTaskDelivery>();
+    private updateHandler: ((settled?: BackgroundTaskStatus) => void) | null = null;
     private suppressed = false;
+    private recurringTimersAllowed = true;
 
     constructor(private readonly session: HostedSession) {}
 
-    /** Notification is not an acknowledgement. The runtime must acknowledge after consumption. */
-    setCompletionHandler(handler: ((status: BackgroundTaskStatus) => void) | null): void {
-        this.completionHandler = handler;
-        if (handler) {
-            for (const id of this.pending) {
-                try {
-                    handler(this.status(id));
-                } catch {
-                    // Still pending; the runtime can retry without losing the result.
-                }
-            }
-        }
+    setUpdateHandler(handler: (settled?: BackgroundTaskStatus) => void): void {
+        this.updateHandler = handler;
+        if (this.pending.size) this.notify();
     }
 
-    pendingCompletions(): BackgroundTaskStatus[] {
-        return [...this.pending].map((id) => this.status(id));
+    pendingDeliveries(): BackgroundTaskDelivery[] {
+        return [...this.pending.values()];
     }
 
-    acknowledge(taskId: string): void {
+    acknowledge(receipt: BackgroundTaskReceipt): boolean {
+        if (!this.isPending(receipt)) return false;
+        this.pending.delete(receipt.task_id);
+        return true;
+    }
+
+    discardPending(taskId: string): void {
         this.pending.delete(taskId);
     }
 
@@ -152,22 +182,21 @@ export class BackgroundTasks {
             .map((record) => this.snapshot(record));
     }
 
-    isPending(taskId: string): boolean {
-        return this.pending.has(taskId);
+    isPending(receipt: BackgroundTaskReceipt): boolean {
+        return this.pending.get(receipt.task_id)?.receiptId === receipt.receiptId;
     }
 
-    canDeliver(taskId: string): boolean {
-        const record = this.records.get(taskId);
-        return Boolean(record && !this.suppressed && !record.suppressDelivery);
-    }
-
-    private reserve(kind: BackgroundTaskKind): TaskRecord {
+    private reserveId(): string {
         this.session.assertActive();
         if (this.suppressed) throw new Error("Background tasks are stopping for Task Completion or Session Stop.");
         if (this.activeCount >= MAX_ACTIVE_BACKGROUND_TASKS) {
             throw new Error(`Too many background tasks are running; maximum is ${MAX_ACTIVE_BACKGROUND_TASKS}.`);
         }
-        const taskId = crypto.randomUUID();
+        return crypto.randomUUID();
+    }
+
+    private reserveProcess(kind: ProcessTaskKind): ProcessTaskRecord {
+        const taskId = this.reserveId();
         const managed = this.session.getManagedMetadata();
         const projectId = managed?.projectId ?? "local";
         const directory = join(
@@ -176,7 +205,7 @@ export class BackgroundTasks {
             pathPart(managed?.runwieldSessionId ?? this.session.id),
         );
         const base = join(directory, taskId);
-        const record: TaskRecord = {
+        const record: ProcessTaskRecord = {
             status: {
                 task_id: taskId,
                 kind,
@@ -197,7 +226,10 @@ export class BackgroundTasks {
         return record;
     }
 
+    private snapshot(record: ProcessTaskRecord): BackgroundProcessStatus;
+    private snapshot(record: TaskRecord): BackgroundTaskStatus;
     private snapshot(record: TaskRecord): BackgroundTaskStatus {
+        if (!("out" in record)) return { ...record.status };
         const status = {
             ...record.status,
             byte_count: record.out.bytes + record.err.bytes,
@@ -224,7 +256,7 @@ export class BackgroundTasks {
         return this.snapshot(record);
     }
 
-    private recordWritten(record: TaskRecord, count: StreamCount, part: Uint8Array): void {
+    private recordWritten(record: ProcessTaskRecord, count: StreamCount, part: Uint8Array): void {
         countChunk(count, part);
         if (record.previewBytes <= INLINE_BACKGROUND_OUTPUT_BYTES) {
             const copy = part.slice(0, INLINE_BACKGROUND_OUTPUT_BYTES + 1 - record.previewBytes);
@@ -237,7 +269,7 @@ export class BackgroundTasks {
         stream: ReadableStream<Uint8Array>,
         file: FileHandle,
         count: StreamCount,
-        record: TaskRecord,
+        record: ProcessTaskRecord,
     ): Promise<void> {
         const reader = stream.getReader();
         try {
@@ -259,19 +291,76 @@ export class BackgroundTasks {
         }
     }
 
-    private finish(record: TaskRecord, state: BackgroundTaskState, exitCode?: number | null, error?: string): void {
+    private finish(
+        record: ProcessTaskRecord,
+        state: BackgroundTaskState,
+        exitCode?: number | null,
+        error?: string,
+    ): void {
         record.status.state = record.logFailure ? "failed" : state;
         if (exitCode !== undefined) record.status.exit_code = exitCode;
         if (record.logFailure || error) record.status.error = record.logFailure ?? error;
-        if (!this.suppressed && !record.suppressDelivery) this.pending.add(record.status.task_id);
-        try {
-            this.completionHandler?.(this.snapshot(record));
-        } catch {
-            /* pending result remains available */
+        const status = this.snapshot(record);
+        if (!this.suppressed && !record.suppressDelivery) this.queue(status);
+        this.notify(status);
+    }
+
+    private queue(status: BackgroundTaskStatus): void {
+        if (!this.pending.has(status.task_id)) {
+            this.pending.set(status.task_id, {
+                ...status,
+                receiptId: status.kind === "timer" ? crypto.randomUUID() : status.task_id,
+            });
         }
     }
 
-    startShell(options: BackgroundShellOptions): BackgroundTaskStatus {
+    private notify(settled?: BackgroundTaskStatus): void {
+        try {
+            this.updateHandler?.(settled);
+        } catch {
+            // A failed notification does not consume the pending delivery.
+        }
+    }
+
+    startTimer(seconds: number, repeat: boolean): BackgroundTimerStatus {
+        if (repeat && !this.recurringTimersAllowed)
+            throw new Error("Recurring timers are disabled while the host drains.");
+        const taskId = this.reserveId();
+        const { promise: finished, resolve } = Promise.withResolvers<void>();
+        const status: BackgroundTimerStatus = {
+            task_id: taskId,
+            kind: "timer",
+            mode: repeat ? "recurring" : "one_shot",
+            seconds,
+            state: "running",
+        };
+        const controller = new AbortController();
+        this.records.set(taskId, { status, controller, finished });
+        const fire = () => {
+            if (repeat && this.pending.has(taskId)) return;
+            if (!repeat) {
+                status.state = "completed";
+                resolve();
+            }
+            this.queue(status);
+            this.notify(repeat ? undefined : { ...status });
+        };
+        const handle = repeat ? setInterval(fire, seconds * 1000) : setTimeout(fire, seconds * 1000);
+        controller.signal.addEventListener(
+            "abort",
+            () => {
+                if (repeat) clearInterval(handle);
+                else clearTimeout(handle);
+                status.state = "cancelled";
+                resolve();
+                this.notify({ ...status });
+            },
+            { once: true },
+        );
+        return { ...status };
+    }
+
+    startShell(options: BackgroundShellOptions): BackgroundProcessStatus {
         if (!options.command?.trim()) throw new Error("A nonempty shell command is required.");
         if (
             options.timeoutMs !== undefined &&
@@ -279,12 +368,12 @@ export class BackgroundTasks {
         ) {
             throw new Error("Timeout must be a positive finite number.");
         }
-        const record = this.reserve("shell");
+        const record = this.reserveProcess("shell");
         record.finished = this.runShell(record, options);
         return this.snapshot(record);
     }
 
-    private async runShell(record: TaskRecord, options: BackgroundShellOptions): Promise<void> {
+    private async runShell(record: ProcessTaskRecord, options: BackgroundShellOptions): Promise<void> {
         let out: FileHandle | undefined;
         let err: FileHandle | undefined;
         let shell: ReturnType<typeof spawnForegroundShell> | undefined;
@@ -349,8 +438,8 @@ export class BackgroundTasks {
     }
 
     /** Execute the read-only child without registering it as a foreground sub-agent. */
-    startDelegate(options: BackgroundDelegateOptions): BackgroundTaskStatus {
-        const record = this.reserve("delegate");
+    startDelegate(options: BackgroundDelegateOptions): BackgroundProcessStatus {
+        const record = this.reserveProcess("delegate");
         let release: () => void;
         try {
             release = this.session.acquireDelegatedAgentLease("read");
@@ -430,6 +519,7 @@ export class BackgroundTasks {
     async cancel(taskId: string): Promise<BackgroundTaskStatus> {
         const record = this.records.get(taskId);
         if (!record) throw new Error(`Unknown background task: ${taskId}`);
+        if (record.status.kind === "timer") this.discardPending(taskId);
         if (record.status.state === "running") record.controller.abort();
         await record.finished;
         return this.snapshot(record);
@@ -440,6 +530,20 @@ export class BackgroundTasks {
         if (!record) throw new Error(`Unknown background task: ${taskId}`);
         await record.finished;
         return this.snapshot(record);
+    }
+
+    /** End recurring schedules at host input closure and report their IDs for queue cleanup. */
+    stopRecurringTimers(): string[] {
+        this.recurringTimersAllowed = false;
+        const stopped: string[] = [];
+        for (const record of this.records.values()) {
+            const { status } = record;
+            if (status.kind !== "timer" || status.mode !== "recurring" || status.state !== "running") continue;
+            this.discardPending(status.task_id);
+            record.controller.abort();
+            stopped.push(status.task_id);
+        }
+        return stopped;
     }
 
     /** Wait for tasks already started, without suppressing their results. */

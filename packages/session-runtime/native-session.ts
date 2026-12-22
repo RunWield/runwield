@@ -1300,12 +1300,16 @@ export async function runRootTurn({
     }
     const sessionManager = isExecutionSession(session) ? session.session.sessionManager : session.sessionManager;
     const backend = isExecutionSession(session) ? session.kind : "pi";
+    const generatedTask = targetHostedSession.generatedTaskTurn;
     let transitionSteering;
     if (backend === "pi") {
         transitionSteering = targetHostedSession.listAgentTransitionSteering();
     } else {
         await targetHostedSession.waitForAgentSteeringPreparations();
         signal?.throwIfAborted();
+        if (generatedTask && !targetHostedSession.backgroundTasks.isPending(generatedTask)) {
+            throw new Error("background_result_cancelled");
+        }
         transitionSteering = targetHostedSession.consumeAgentTransitionSteering();
     }
     const transitionPrompt = buildAgentTransitionPrompt(userRequest, images || [], transitionSteering);
@@ -1316,40 +1320,37 @@ export async function runRootTurn({
     try {
         dispatch = prepareRequestDispatch(sessionManager, {
             userRequest: effectiveUserRequest,
-            dispatchKind: targetHostedSession.generatedTaskTurnId ? "background_task_result" : dispatchKind,
+            dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
             resumePreviousRequest,
-            ...(!targetHostedSession.generatedTaskTurnId && taskId ? { taskId } : {}),
-            ...(targetHostedSession.generatedTaskTurnId ? { taskId: targetHostedSession.generatedTaskTurnId } : {}),
+            taskId: generatedTask?.task_id ?? taskId,
+            receiptId: generatedTask?.receiptId,
             backend,
         });
-        const userInitiated = targetHostedSession.metricsHumanInputPending && !targetHostedSession.generatedTaskTurnId;
+        const userInitiated = targetHostedSession.metricsHumanInputPending && !generatedTask;
         targetHostedSession.metricsHumanInputPending = false;
         const finalRequest = dispatch.userRequest;
         let messages;
         if (isExecutionSession(session) && session.kind === "claude-cli") {
+            if (generatedTask && !targetHostedSession.backgroundTasks.acknowledge(generatedTask)) {
+                throw new Error("background_result_cancelled");
+            }
             publishTransitionSteeringConsumption(targetHostedSession, transitionSteering);
             transitionSteeringConsumed = true;
             const transitionId = targetHostedSession.getAgentTransitionId?.();
             if (transitionId) targetHostedSession.completeAgentTransition(transitionId);
-            if (
-                targetHostedSession.generatedTaskTurnId &&
-                !targetHostedSession.backgroundTasks.canDeliver(targetHostedSession.generatedTaskTurnId)
-            ) {
-                throw new Error("background_result_cancelled");
-            }
             messages = await session.session.runTurn({
                 userRequest: finalRequest,
                 images: effectiveImages,
                 signal,
                 requestId: dispatch.requestId,
                 attemptId: dispatch.attemptId,
-                dispatchKind: targetHostedSession.generatedTaskTurnId ? "background_task_result" : dispatchKind,
+                dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
                 executionKind: "root",
                 userInitiated,
                 mode: "foreground",
                 sourceSurface:
                     targetHostedSession.localInputSurface || targetHostedSession.notificationSurface || "cli",
-                taskId: targetHostedSession.generatedTaskTurnId || undefined,
+                taskId: generatedTask?.task_id,
             });
         } else {
             if (!meta.nativeEvents) throw new Error("runRootTurn: native Pi Session is missing its event subscription");
@@ -1367,13 +1368,13 @@ export async function runRootTurn({
                 provider: meta.resolvedModel?.provider || piSession.model?.provider,
                 model: meta.resolvedModel?.id || piSession.model?.id,
                 backend: "pi",
-                dispatchKind: targetHostedSession.generatedTaskTurnId ? "background_task_result" : dispatchKind,
+                dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
                 executionKind: "root",
                 userInitiated,
                 mode: "foreground",
                 sourceSurface:
                     targetHostedSession.localInputSurface || targetHostedSession.notificationSurface || "cli",
-                taskId: targetHostedSession.generatedTaskTurnId || undefined,
+                taskId: generatedTask?.task_id,
             });
             const recording = await sessionExecutionRecording.pi.begin(
                 piSession,

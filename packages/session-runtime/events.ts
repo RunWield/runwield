@@ -204,6 +204,7 @@ export type RuntimeUserMessageEvent = RuntimeEventBase & {
     images: RuntimeMessageImage[];
     origin?: "background_task_result";
     taskId?: string;
+    receiptId?: string;
 };
 
 /** Append text to an assistant, workflow, or review-result message. */

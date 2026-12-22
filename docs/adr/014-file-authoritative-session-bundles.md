@@ -175,7 +175,8 @@ reload or compaction. A later accepted user turn can resolve the checkpoint. Sam
 continuation, quoted text, and stale attempts cannot.
 
 Pi saves completed tool calls and answers. Background Tasks and pending result delivery belong to the execution process.
-An ACP disconnect or browser tab closure does not stop them. Process exit does not recover or replay an unfinished task.
+Browser tab closure leaves tasks running. [ADR-021](021-detachable-acp-operations.md) defines which tasks drain at ACP
+input closure. Process exit does not recover or replay an unfinished task.
 
 The manifest keeps the most recently presented Plan review as a bookmark. Each approval uses its own Plan-owned
 submission reference and original segment's attachment provenance. A newer bookmark does not invalidate another

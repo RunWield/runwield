@@ -48,6 +48,7 @@ test("foreground and background delegated model turns inherit parent bash limits
                 if (background) {
                     assert(result.details?.task_id);
                     const settled = await session.backgroundTasks.wait(result.details.task_id);
+                    assert(settled.kind === "delegate");
                     assertEquals(settled.state, "completed", JSON.stringify(settled));
                     assertStringIncludes(await fsReadFile(settled.log_path, "utf8"), "inspection complete");
                 }

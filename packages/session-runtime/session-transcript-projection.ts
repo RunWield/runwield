@@ -88,6 +88,8 @@ interface ReplayTranscriptData extends BackendStatus, Omit<Partial<BackendFact>,
     phase?: string;
     dispatchKind?: string;
     taskId?: string;
+    receiptId?: string;
+    withdrawn?: boolean;
     text?: string;
     payload?: JsonRecord;
     agentName?: string;
@@ -305,8 +307,9 @@ export function createReplayEvents(
 
     const replayToolStartedAt = new Map<string, number>();
     let skipNextCompactNamedInvocation = "";
-    let pendingGeneratedTaskId = "";
-    const steeredTasks = new Map<string, string>();
+    type TaskAttribution = Pick<RuntimeUserMessageEvent, "taskId" | "receiptId">;
+    let pendingGeneratedTask: TaskAttribution | undefined;
+    const steeredTasks = new Map<string, TaskAttribution>();
     const finishReplayTool = (toolCallId: string, timestamp: string | undefined) => {
         const startedAt = replayToolStartedAt.get(toolCallId);
         replayToolStartedAt.delete(toolCallId);
@@ -316,20 +319,21 @@ export function createReplayEvents(
     for (const entry of entries) {
         if (!entry || typeof entry !== "object") continue;
         const value = entry as ReplayTranscriptEntry;
-        if (
-            value.type === "custom" &&
-            value.customType === REQUEST_ATTEMPT_CUSTOM_TYPE &&
-            value.data?.phase === "started"
-        ) {
-            pendingGeneratedTaskId =
-                value.data.dispatchKind === "background_task_result" && typeof value.data.taskId === "string"
-                    ? value.data.taskId
-                    : "";
+        if (value.type === "custom" && value.customType === REQUEST_ATTEMPT_CUSTOM_TYPE) {
+            const data = value.data;
+            pendingGeneratedTask =
+                data?.phase === "started" &&
+                data.dispatchKind === "background_task_result" &&
+                typeof data.taskId === "string"
+                    ? { taskId: data.taskId, receiptId: data.receiptId }
+                    : undefined;
             continue;
         }
         if (value.type === "custom" && value.customType === "runwield.background_task_steering") {
-            if (typeof value.data?.taskId === "string" && typeof value.data?.text === "string") {
-                steeredTasks.set(value.data.text, value.data.taskId);
+            const data = value.data;
+            if (typeof data?.taskId === "string" && typeof data.text === "string") {
+                if (data.withdrawn) steeredTasks.delete(data.text);
+                else steeredTasks.set(data.text, { taskId: data.taskId, receiptId: data.receiptId });
             }
             continue;
         }
@@ -450,18 +454,18 @@ export function createReplayEvents(
                 }
                 skipNextCompactNamedInvocation = "";
                 if (text || images.length) {
-                    const taskId = steeredTasks.get(text) || pendingGeneratedTaskId;
+                    const backgroundTask = steeredTasks.get(text) || pendingGeneratedTask;
                     events.push({
                         ...common,
                         type: RuntimeEventTypes.USER_MESSAGE,
                         eventId: makeEventId(value, RuntimeEventTypes.USER_MESSAGE, 0, segmentId),
                         messageId: `${entryMessageId(value, `${sessionId}:replay`, segmentId)}:0`,
-                        ...(taskId ? { origin: "background_task_result", taskId } : {}),
+                        ...(backgroundTask ? { origin: "background_task_result", ...backgroundTask } : {}),
                         text,
                         images,
                     });
                     steeredTasks.delete(text);
-                    pendingGeneratedTaskId = "";
+                    pendingGeneratedTask = undefined;
                 }
             }
             let blockIndex = 0;
