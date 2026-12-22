@@ -7,7 +7,7 @@ import {
     type PRRuntime,
 } from "@plannotator/shared/pr-types.ts";
 import { parseRemoteHost, parseRemoteUrl } from "@plannotator/shared/repo.ts";
-import { getReviewDiff } from "@runwield/projects";
+import { captureReviewCandidate, type ReviewSnapshot } from "@runwield/projects";
 import { createPRRuntime } from "./forge-review.ts";
 import { git } from "./git.ts";
 import type { ReviewWorktree } from "./review-worktree.ts";
@@ -18,7 +18,7 @@ interface ReviewTargetBase {
     baseRef: string;
     worktree?: ReviewWorktree;
     reviewContext?: string;
-    computeDiff(cwd?: string): Promise<string>;
+    captureComparison(cwd?: string): Promise<ReviewSnapshot>;
 }
 type ReviewPRRef = GithubPRRef | GitlabMRRef;
 export interface PRReviewTarget extends ReviewTargetBase {
@@ -96,8 +96,8 @@ export async function resolveReviewTargetWithForge(
             gitRef: "Working tree",
             baseLabel: "HEAD",
             baseRef: "HEAD",
-            computeDiff: async (cwd = projectRoot) =>
-                await getReviewDiff(cwd, { baseRef: "HEAD", head: { kind: "worktree" } }),
+            captureComparison: async (cwd = projectRoot) =>
+                await captureReviewCandidate(cwd, { baseRef: "HEAD", head: { kind: "worktree" } }),
         };
     }
     if (/^https?:\/\//.test(arg)) {
@@ -142,8 +142,8 @@ export async function resolveReviewTargetWithForge(
             baseRef: metadata.baseSha,
             baseLabel: metadata.baseBranch,
             gitRef: metadata.headSha,
-            computeDiff: async (cwd = target.worktree?.path || projectRoot) =>
-                await getReviewDiff(cwd, {
+            captureComparison: async (cwd = target.worktree?.path || projectRoot) =>
+                await captureReviewCandidate(cwd, {
                     baseRef: target.baseRef,
                     head: target.worktree ? { kind: "worktree" } : { kind: "ref", ref: target.metadata.headSha },
                 }),
@@ -170,8 +170,8 @@ export async function resolveReviewTargetWithForge(
         gitRef: `refs/heads/${arg}`,
         baseLabel: current,
         baseRef,
-        computeDiff: async (cwd = target.worktree?.path || projectRoot) =>
-            await getReviewDiff(cwd, {
+        captureComparison: async (cwd = target.worktree?.path || projectRoot) =>
+            await captureReviewCandidate(cwd, {
                 baseRef,
                 head: target.worktree ? { kind: "worktree" } : { kind: "ref", ref: `refs/heads/${arg}` },
             }),

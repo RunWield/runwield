@@ -25,7 +25,7 @@ test("uncommitted review includes staged, unstaged, and untracked files", async 
         await writeFile(`${cwd}/base.txt`, "unstaged\n");
         await writeFile(`${cwd}/new.txt`, "untracked\n");
         const target = await resolveReviewTarget(cwd);
-        const diff = await target.computeDiff();
+        const { diff } = await target.captureComparison();
         for (const text of ["+staged", "+unstaged", "+untracked"]) assertStringIncludes(diff, text);
         assertEquals(target.mode, "uncommitted");
     } finally {
@@ -37,7 +37,7 @@ test("branch review excludes later target commits and creates no worktree", asyn
     try {
         const before = await git(cwd, ["worktree", "list", "--porcelain"]);
         const target = await resolveReviewTarget(cwd, "topic");
-        const diff = await target.computeDiff();
+        const { diff } = await target.captureComparison();
         assertStringIncludes(diff, "+topic change");
         assertEquals(diff.includes("later.txt"), false);
         assertEquals(target.gitRef, "refs/heads/topic");
@@ -88,7 +88,7 @@ test("PR resolver fetches real head refs and computes a local merge-base diff wi
             () => runtime,
         );
         assertEquals(target.mode, "pr");
-        const diff = await target.computeDiff();
+        const { diff } = await target.captureComparison();
         assertStringIncludes(diff, "+topic change");
         assertEquals(diff.includes("later.txt"), false);
         assertStringIncludes(target.reviewContext || "", "Review body");

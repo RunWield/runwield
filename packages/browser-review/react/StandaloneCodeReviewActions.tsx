@@ -12,10 +12,16 @@ interface StandaloneCodeReviewActionsProps {
     onAction(action: StandaloneReviewAction): void;
     onEngineer(): void;
 }
-export function StandaloneCodeReviewActions(
-    { review, destination, busy, hasAnnotations, resultMessage, onDestination, onAction, onEngineer }:
-        StandaloneCodeReviewActionsProps,
-) {
+export function StandaloneCodeReviewActions({
+    review,
+    destination,
+    busy,
+    hasAnnotations,
+    resultMessage,
+    onDestination,
+    onAction,
+    onEngineer,
+}: StandaloneCodeReviewActionsProps) {
     if (!review) return null;
     const reason = review.forge?.unavailableReason || review.forge?.postDisabledReason;
     const postDisabled = busy || !review.forge?.available || !review.forge.postEnabled;
@@ -63,37 +69,37 @@ export function StandaloneCodeReviewActions(
                     </button>
                 </RunWieldSegmentedControl>
             )}
-            {review.mode === "pr" && destination === "forge"
-                ? (
-                    <>
-                        <RunWieldButton
-                            disabled={postDisabled}
-                            title={reason}
-                            onClick={() => onAction("post_comments")}
-                        >
-                            Post comments
-                        </RunWieldButton>
-                        <RunWieldButton
-                            variant="primary"
-                            disabled={postDisabled}
-                            title={reason}
-                            onClick={() => onAction("approve_pr")}
-                        >
-                            Approve
-                        </RunWieldButton>
-                    </>
-                )
-                : (
-                    <RunWieldButton disabled={busy || !hasAnnotations} onClick={onEngineer}>
-                        Send to Engineer
+            {review.mode === "pr" && destination === "forge" ? (
+                <>
+                    <RunWieldButton
+                        disabled={postDisabled || !hasAnnotations}
+                        title={reason || (!hasAnnotations ? "Add a comment or picture before posting." : undefined)}
+                        onClick={() => onAction("post_comments")}
+                    >
+                        Post comments
                     </RunWieldButton>
-                )}
+                    <RunWieldButton
+                        variant="primary"
+                        disabled={postDisabled}
+                        title={reason}
+                        onClick={() => onAction("approve_pr")}
+                    >
+                        Approve
+                    </RunWieldButton>
+                </>
+            ) : (
+                <RunWieldButton disabled={busy || !hasAnnotations} onClick={onEngineer}>
+                    Send to Engineer
+                </RunWieldButton>
+            )}
             {review.mode === "uncommitted" && (
                 <RunWieldButton
                     variant="primary"
                     disabled={busy || !review.commit?.enabled}
-                    title={review.commit?.disabledReason ||
-                        "The Operator writes a commit message, commits, and pushes these changes."}
+                    title={
+                        review.commit?.disabledReason ||
+                        "The Operator writes a commit message, commits, and pushes these changes."
+                    }
                     onClick={() => onAction("approve_commit")}
                 >
                     Approve &amp; Commit

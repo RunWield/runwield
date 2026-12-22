@@ -22,15 +22,12 @@ import {
     sessionExecutionRecording,
     type ExecutionMetricsRecorder,
 } from "@runwield/session-runtime/execution-recording";
-import {
-    buildAiReviewPrompt,
-    validateAiReviewResult,
-    type AiReviewValue,
-} from "../../standalone/ai-review.ts";
+import { buildAiReviewPrompt, validateAiReviewResult, type AiReviewValue } from "../../standalone/ai-review.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import {
     createReviewWidgetStore,
+    reviewWidgetApi,
     type ReviewWidgetGuide,
     type ReviewWidgetPayload,
     type ReviewWidgetStore,
@@ -75,6 +72,7 @@ interface GuideJobSummary {
 
 interface ReviewJobInfo {
     id: string;
+    revision?: string;
     source: string;
     provider: "guide" | "ai-review";
     label: string;
@@ -112,6 +110,8 @@ type ReviewAgentStandaloneTarget = Partial<
 >;
 
 export interface ReviewAgentPayload extends ReviewWidgetPayload {
+    documentRevision?: string;
+    reviewRevision?: number;
     agentTurnOwner?: string;
     rawPatch?: string;
     agentCwd?: JsonValue;
@@ -292,7 +292,14 @@ export async function reviewAgentApi(request: Request, url: URL, state: ReviewAg
                 { status: 503 },
             );
         }
-        const entry = createGuideJob(state, provider);
+        const revision = state.reviewPayload.documentRevision ?? String(state.reviewPayload.reviewRevision ?? 0);
+        const requested = url.searchParams.get("revision");
+        if (requested !== null && requested !== revision)
+            return Response.json(
+                { error: "The review changed. Open the current diff before generating a guide." },
+                { status: 409 },
+            );
+        const entry = createGuideJob(state, provider, revision);
         return Response.json({ job: entry.info }, { status: 202, headers: noStore().headers });
     }
 
@@ -350,16 +357,22 @@ export async function reviewAgentApi(request: Request, url: URL, state: ReviewAg
         return Response.json({ ok: true }, noStore());
     }
 
-    return null;
+    return reviewWidgetApi(request, url, state);
 }
 
-function createGuideJob(state: ReviewAgentState, provider: ReturnType<typeof detectGuideProvider> | null) {
+function createGuideJob(
+    state: ReviewAgentState,
+    provider: ReturnType<typeof detectGuideProvider> | null,
+    revision: string,
+) {
+    const payload = { ...state.reviewPayload };
     const id = crypto.randomUUID();
     const now = Date.now();
-    const changedFiles = parseDiffFiles(String(state.reviewPayload.rawPatch || "")).map((entry) => entry.path);
+    const changedFiles = parseDiffFiles(String(payload.rawPatch || "")).map((entry) => entry.path);
     const abortController = new AbortController();
     const info: ReviewJobInfo = {
         id,
+        revision,
         source: `guide-${id.slice(0, 8)}`,
         provider: "guide",
         label: "Guided Review Explainer",
@@ -367,10 +380,7 @@ function createGuideJob(state: ReviewAgentState, provider: ReturnType<typeof det
         startedAt: now,
         endedAt: null,
         command: provider ? [provider.provider, "guided-review"] : ["fixture"],
-        cwd:
-            typeof state.reviewPayload.agentCwd === "string" && state.reviewPayload.agentCwd.trim()
-                ? state.reviewPayload.agentCwd
-                : state.cwd,
+        cwd: typeof payload.agentCwd === "string" && payload.agentCwd.trim() ? payload.agentCwd : state.cwd,
         engine: provider?.provider || "fixture",
         model: provider?.model || "unknown",
         usageState: provider?.provider === "wld" ? "pending" : "unavailable",
@@ -388,7 +398,7 @@ function createGuideJob(state: ReviewAgentState, provider: ReturnType<typeof det
     };
     state.jobs.set(id, entry);
     broadcastJobs(state);
-    entry.done = runGuideJob(state, entry, changedFiles);
+    entry.done = runGuideJob(state, entry, changedFiles, payload);
     return entry;
 }
 
@@ -513,7 +523,12 @@ function finishGuideJobUsage(entry: ReviewGuideJobEntry) {
     }
 }
 
-async function runGuideJob(state: ReviewAgentState, entry: ReviewGuideJobEntry, changedFiles: string[]) {
+async function runGuideJob(
+    state: ReviewAgentState,
+    entry: ReviewGuideJobEntry,
+    changedFiles: string[],
+    payload: ReviewAgentPayload,
+) {
     // Capture the boundary for every engine, including internally measured wld jobs and fixtures.
     const boundaryRecorder = sessionExecutionRecording.create({
         projectRoot: state.cwd,
@@ -528,28 +543,22 @@ async function runGuideJob(state: ReviewAgentState, entry: ReviewGuideJobEntry, 
     });
     entry.metricsRecorder = boundaryRecorder;
     try {
-        if (entry.info.engine !== "wld" && !state.reviewPayload.guidedReviewFixture) {
+        if (entry.info.engine !== "wld" && !payload.guidedReviewFixture) {
             await boundaryRecorder.recordExecutionStart();
         }
         let raw;
         let meta: GuidedReviewMetadata = { provider: String(entry.info.engine), model: String(entry.info.model) };
-        if (state.reviewPayload.guidedReviewFixture) {
-            raw = JSON.stringify(state.reviewPayload.guidedReviewFixture);
+        if (payload.guidedReviewFixture) {
+            raw = JSON.stringify(payload.guidedReviewFixture);
             meta = { provider: "fixture", model: "dev-fixture" };
         } else {
             const prompt = buildGuidedReviewPrompt({
-                diffText: String(state.reviewPayload.rawPatch || ""),
-                gitRef:
-                    typeof state.reviewPayload.gitRef === "string"
-                        ? state.reviewPayload.gitRef
-                        : "RunWield code review diff",
+                diffText: String(payload.rawPatch || ""),
+                gitRef: typeof payload.gitRef === "string" ? payload.gitRef : "RunWield code review diff",
                 changedFiles,
-                reviewContext: readStandaloneReviewContext(state.reviewPayload.standaloneReview),
-                planContent: typeof state.reviewPayload.planContent === "string" ? state.reviewPayload.planContent : "",
-                planAttrs:
-                    state.reviewPayload.planAttrs && typeof state.reviewPayload.planAttrs === "object"
-                        ? state.reviewPayload.planAttrs
-                        : {},
+                reviewContext: readStandaloneReviewContext(payload.standaloneReview),
+                planContent: typeof payload.planContent === "string" ? payload.planContent : "",
+                planAttrs: payload.planAttrs && typeof payload.planAttrs === "object" ? payload.planAttrs : {},
             });
             const result = await state.runGuideCommand(prompt, entry.abortController.signal, String(entry.info.cwd), {
                 onUsage: (usage) => addGuideJobUsage(state, entry, usage),

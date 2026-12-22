@@ -548,6 +548,13 @@ export {
     WorktreeReviewComparisonError,
     WorktreeReviewTargetError,
     captureReviewCandidate,
+    captureWorktreeReview,
     captureWorktreeTree,
     diffTrees,
+    isReviewTreePath,
+    readReviewBlob,
+    readReviewWorktreeStatus,
+    type CodeReviewStatus,
+    type ReviewSnapshot,
+    type ReviewTrees,
 } from "./review-git.ts";

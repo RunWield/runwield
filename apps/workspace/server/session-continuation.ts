@@ -28,14 +28,39 @@ import type { BrowserNotificationPolicy } from "@runwield/session-runtime/notifi
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { ThinkingLevel } from "@runwield/session-runtime/host";
-export interface CodeReviewRefreshContext {
+interface CodeReviewDisplay {
+    revision: string;
+    trees: ReviewTrees;
+    rawPatch: string;
+}
+
+interface CodeReviewRefreshContext {
     cwd: string;
     targetBranch: string;
     targetBaseRef?: string;
     initialTargetCommit?: string;
+    display?: CodeReviewDisplay;
+    status?: CodeReviewStatus;
+    requestedRefresh?: number;
+    publishedRefresh?: number;
+    guideAgent?: ReviewAgentState;
+    planContent?: string;
 }
 import { openPlanStore } from "@runwield/plan-store";
-import { getWorktreeReviewDiff } from "@runwield/projects";
+import {
+    captureWorktreeReview,
+    readReviewWorktreeStatus,
+    type CodeReviewStatus,
+    type ReviewTrees,
+} from "@runwield/projects";
+import {
+    cleanupReviewAgentState,
+    createReviewAgentState,
+    getGuideRunner,
+    reviewAgentApi,
+    type ReviewAgentState,
+} from "@runwield/browser-review/routes/api/review-agent-handlers";
+import type { DisplayedReviewSource } from "@runwield/browser-review/routes/api/review-file-handlers";
 import { capturePlanReview } from "@runwield/session-runtime/plan-review";
 import { loadReviewFeedbackImages } from "@runwield/browser-review/routes/api/review-image-handlers";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
@@ -191,7 +216,13 @@ function safeCodeReviewReference(request: RuntimeInteractionRequest) {
             : [];
     return {
         rawPatch,
-        documentRevision: stableHash(rawPatch),
+        documentRevision:
+            meta.sourceTrees && meta.executionCwd && meta.targetBranch
+                ? stableHash([rawPatch, meta.sourceTrees.ancestor, meta.sourceTrees.tree])
+                : stableHash(rawPatch),
+        sourceReadable: Boolean(meta.sourceTrees && meta.executionCwd && meta.targetBranch),
+        guidedReview: meta.guidedReview,
+        guideAvailable: Boolean(meta.sourceTrees && meta.executionCwd && meta.targetBranch && rawPatch),
         conversationEvents,
         gitRef: `RunWield workflow diff: ${planName}`,
         planName,
@@ -641,7 +672,9 @@ export class WorkspaceSessionContinuationService {
             for (const attached of this.attachedOperations.values()) attached.close();
             this.attachedOperations.clear();
             this.knownTargets.clear();
+            const reviews = [...this.codeReviewRefreshContexts.values()];
             this.codeReviewRefreshContexts.clear();
+            await Promise.all(reviews.map(({ guideAgent }) => guideAgent && cleanupReviewAgentState(guideAgent)));
         })();
         return this.closing;
     }
@@ -659,6 +692,16 @@ export class WorkspaceSessionContinuationService {
         if (this.closed) return;
         const previous = this.operations.get(operationId);
         if (previous?.status !== "running" && previous) return;
+        const priorInteraction = previous?.liveInteraction?.interactionId;
+        if (
+            priorInteraction &&
+            (record.status !== "running" || priorInteraction !== record.liveInteraction?.interactionId)
+        ) {
+            const key = `${operationId}:${priorInteraction}`;
+            const guideAgent = this.codeReviewRefreshContexts.get(key)?.guideAgent;
+            this.codeReviewRefreshContexts.delete(key);
+            if (guideAgent) void this.runBackgroundOperation(() => cleanupReviewAgentState(guideAgent));
+        }
         if (record.status === "running") {
             this.operations.set(operationId, {
                 ...record,
@@ -1252,10 +1295,18 @@ export class WorkspaceSessionContinuationService {
                 this.codeReviewRefreshContexts.set(`${operationId}:${interactionId}`, {
                     cwd: executionCwd,
                     targetBranch,
+                    planContent: meta.planContent,
                     ...(typeof meta.targetBaseRef === "string" ? { targetBaseRef: meta.targetBaseRef } : {}),
                     ...(typeof meta.initialTargetCommit === "string"
                         ? { initialTargetCommit: meta.initialTargetCommit }
                         : {}),
+                    ...(meta.sourceTrees && {
+                        display: {
+                            trees: meta.sourceTrees,
+                            revision: codeReview.documentRevision,
+                            rawPatch: codeReview.rawPatch,
+                        },
+                    }),
                 });
             }
         }
@@ -1926,21 +1977,27 @@ export class WorkspaceSessionContinuationService {
                 response._meta?.exit !== true &&
                 response._meta?.canceled !== true
             ) {
-                let patch: string;
+                let revision: string;
                 try {
-                    patch = await this.readLiveCodeReviewPatch(
-                        options.operationId,
-                        options.interactionId,
-                        request.codeReview.rawPatch,
+                    const context = this.codeReviewRefreshContexts.get(
+                        `${options.operationId}:${options.interactionId}`,
                     );
+                    if (context) {
+                        const snapshot = await captureWorktreeReview(
+                            context.cwd,
+                            context.targetBranch,
+                            context.targetBaseRef,
+                            context.initialTargetCommit,
+                        );
+                        revision = stableHash([snapshot.diff, snapshot.ancestor, snapshot.tree]);
+                    } else revision = stableHash(request.codeReview.rawPatch);
                 } catch {
                     throw new Error("The current diff is unavailable. Reload Code Review and try again.");
                 }
-                if (response._meta?.documentRevision !== stableHash(patch))
+                if (response._meta?.documentRevision !== revision)
                     throw new Error("The diff changed. Reload Code Review and review the latest changes.");
             }
             await answer.resolve(response);
-            this.codeReviewRefreshContexts.delete(`${options.operationId}:${options.interactionId}`);
             this.clearLiveInteraction(options.operationId, options.interactionId);
             const result = { status: "accepted" };
             this.store.updateOperationReceipt(receiptId, { status: "completed", resultBody: result });
@@ -2006,38 +2063,116 @@ export class WorkspaceSessionContinuationService {
         return { ...request, codeReview: { ...codeReview, rawPatch: codeReview.rawPatch } };
     }
 
-    async getLiveCodeReviewCheckout(options: LiveCodeReviewOptions) {
-        if (!(await this.liveCodeReviewRequest(options))) return null;
-        const refresh = this.codeReviewRefreshContexts.get(`${options.operationId}:${options.interactionId}`);
-        return refresh ? { ...refresh } : null;
-    }
-
-    async getLiveCodeReview(options: LiveCodeReviewOptions) {
-        const request = await this.liveCodeReviewRequest(options);
-        if (!request) return null;
-        const codeReview = request.codeReview;
-        const rawPatch = await this.readLiveCodeReviewPatch(
-            options.operationId,
-            options.interactionId,
-            codeReview.rawPatch,
-        );
+    async getLiveCodeReviewSource(options: LiveCodeReviewOptions): Promise<DisplayedReviewSource | undefined> {
+        if (!(await this.liveCodeReviewRequest(options))) return;
+        const key = `${options.operationId}:${options.interactionId}`;
+        const refresh = this.codeReviewRefreshContexts.get(key);
+        const display = refresh?.display;
+        if (!refresh || !display) return;
         return {
-            operationId: options.operationId,
-            interactionId: options.interactionId,
-            request: { ...request, codeReview: { ...codeReview, rawPatch, documentRevision: stableHash(rawPatch) } },
+            cwd: refresh.cwd,
+            trees: display.trees,
+            patch: display.rawPatch,
+            revision: display.revision,
+            isCurrent: () =>
+                this.codeReviewRefreshContexts.get(key)?.display === display &&
+                this.operations.get(options.operationId)?.status === "running",
         };
     }
 
-    private async readLiveCodeReviewPatch(operationId: string, interactionId: string, displayedPatch: string) {
-        const refresh = this.codeReviewRefreshContexts.get(`${operationId}:${interactionId}`);
-        return refresh
-            ? await getWorktreeReviewDiff(
-                  refresh.cwd,
-                  refresh.targetBranch,
-                  refresh.targetBaseRef,
-                  refresh.initialTargetCommit,
-              )
-            : displayedPatch;
+    async handleCodeReviewWidgetAsset(request: Request, url: URL) {
+        // A sandboxed frame cannot send Workspace cookies. An unguessable widget ID grants
+        // access only to registered subresources of that live widget, never its document.
+        const match = /^\/api\/review\/widgets\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9._-]+)$/.exec(url.pathname);
+        if (!match || match[2] === "index.html") return null;
+        for (const { guideAgent } of this.codeReviewRefreshContexts.values()) {
+            if (guideAgent?.widgets.widgets.get(match[1])?.assets.has(match[2]))
+                return await reviewAgentApi(request, url, guideAgent);
+        }
+        return null;
+    }
+
+    async handleLiveCodeReviewGuide(request: Request, options: LiveCodeReviewOptions) {
+        const live = await this.liveCodeReviewRequest(options);
+        const refresh = this.codeReviewRefreshContexts.get(`${options.operationId}:${options.interactionId}`);
+        const display = refresh?.display;
+        if (!live || !refresh || !display) return null;
+        const url = new URL(request.url);
+        const token = `workspace:${options.operationId}:${options.interactionId}`;
+        const reviewPayload = {
+            rawPatch: display.rawPatch,
+            documentRevision: display.revision,
+            gitRef: live.codeReview.gitRef,
+            planContent: refresh.planContent,
+        };
+        const agent = (refresh.guideAgent ??= createReviewAgentState({
+            cwd: refresh.cwd,
+            token,
+            reviewPayload,
+            runGuideCommand: getGuideRunner(),
+        }));
+        agent.reviewPayload = reviewPayload;
+        return await reviewAgentApi(request, url, agent);
+    }
+
+    async getLiveCodeReview(options: LiveCodeReviewOptions) {
+        const key = `${options.operationId}:${options.interactionId}`;
+        const request = await this.liveCodeReviewRequest(options);
+        if (!request) return null;
+        const codeReview = request.codeReview;
+        const refresh = this.codeReviewRefreshContexts.get(key);
+        let rawPatch = codeReview.rawPatch;
+        let documentRevision = stableHash(rawPatch);
+        let reviewStatus: CodeReviewStatus | undefined;
+        if (refresh) {
+            const sequence = (refresh.requestedRefresh ?? 0) + 1;
+            refresh.requestedRefresh = sequence;
+            const snapshot = await captureWorktreeReview(
+                refresh.cwd,
+                refresh.targetBranch,
+                refresh.targetBaseRef,
+                refresh.initialTargetCommit,
+            );
+            const status = await readReviewWorktreeStatus(refresh.cwd, snapshot.tree);
+            if (
+                this.codeReviewRefreshContexts.get(key) !== refresh ||
+                this.operations.get(options.operationId)?.status !== "running"
+            )
+                return null;
+            if (sequence > (refresh.publishedRefresh ?? 0)) {
+                const revision = stableHash([snapshot.diff, snapshot.ancestor, snapshot.tree]);
+                if (refresh.display?.revision !== revision) {
+                    refresh.display = { trees: snapshot, revision, rawPatch: snapshot.diff };
+                    if (refresh.guideAgent)
+                        Object.assign(refresh.guideAgent.reviewPayload, {
+                            documentRevision: revision,
+                            rawPatch: snapshot.diff,
+                        });
+                }
+                refresh.status = status;
+                refresh.publishedRefresh = sequence;
+            }
+            if (refresh.display) {
+                rawPatch = refresh.display.rawPatch;
+                documentRevision = refresh.display.revision;
+                reviewStatus = refresh.status;
+            }
+        }
+        return {
+            operationId: options.operationId,
+            interactionId: options.interactionId,
+            request: {
+                ...request,
+                codeReview: {
+                    ...codeReview,
+                    rawPatch,
+                    documentRevision,
+                    sourceReadable: Boolean(refresh?.display),
+                    guideAvailable: Boolean(refresh?.display && rawPatch),
+                    reviewStatus,
+                },
+            },
+        };
     }
 
     /**

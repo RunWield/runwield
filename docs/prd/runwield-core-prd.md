@@ -1282,17 +1282,20 @@ pushes.
 
 **Requirement: Refresh the selected Git source.** Reload reads the latest local patch from the current checkout,
 selected branch, or existing review worktree, according to the review source. A PR or MR without a review worktree
-continues to show the fetched head until Forge refresh updates it. The review checks the displayed patch before
-accepting a decision and leaves the review open if the patch changed or became unavailable.
+continues to show the fetched head until Forge refresh updates it. RunWield checks the displayed patch and Git pair
+before accepting a decision. Source reads use that pair without creating a review worktree; see
+[Workspace review](./runwield-workspace-prd.md#browser-plan-review-and-workflow) for the shared reader and its fallbacks.
 
 **Requirement: Source-specific actions.**
 
 - **PR or MR review:** Post comments submits a neutral review; Approve submits annotations and approval. Global notes
-  become the review body; file and line comments keep their scope and side. A partial GitLab submission reports the
-  failed comments and leaves the submitted ones as they are. Posting is available while local edits
-  match the PR head. When the remote head moves, the review refreshes, clears old annotations, and marks Guided Review
-  prose stale. A clean review worktree fast-forwards to the new head; local work and rewritten history are kept with a
-  recovery reason.
+  become the review body; file and line comments keep their scope and side. RunWield uploads only pictures owned by
+  the review through GitHub repository attachments or GitLab project Markdown uploads. Posting requires credentials
+  that the Forge accepts for uploads. A failure leaves the draft open and never submits a text-only substitute.
+  An active retry reuses confirmed uploads and skips confirmed submissions. If the Forge could not confirm the result,
+  the reviewer checks the Forge before retrying. Posting is available while the reviewed comparison matches the PR
+  head. If the head moves, the review refreshes, keeps unsent drafts, and marks old line anchors and guide prose stale.
+  A clean review worktree fast-forwards; local work and rewritten history stay with a recovery reason.
 - **Branch review:** Engineer feedback.
 - **Uncommitted review:** Approve & Commit. Operator follows the bundled commit rules, commits, and pushes, setting
   `origin HEAD` as upstream when needed. RunWield confirms a clean tree, a new HEAD, and upstream equality. A failed
@@ -1323,8 +1326,10 @@ terminal prints the review link, progress, result, cleanup outcome, and Engineer
 - Given a PR in a matching remote, Post comments and Approve reach the Forge; a foreign repository is rejected.
   In a checkout or linked worktree, a repository mismatch prints a concise error and exits with code 1, without a
   stack trace or runtime-crash recovery advice.
-- Given a moved remote head, posting refreshes the review and marks Guided Review stale; local edits and commits stay
-  protected.
+- Given a moved remote head, posting keeps unsent drafts, marks old line anchors and Guided Review stale, and protects
+  local edits and commits.
+- Given an authorized upload, each picture appears in its own comment. Given an upload failure or a partial GitLab
+  post, the reviewer can remove or retry unsent work without repeating confirmed uploads or comments.
 - Given failed checkout setup, an unchanged unused worktree is removed and the next Engineer request retries; changes
   made during the failed setup stay protected.
 - Given a review worktree created after the page opened, later Guided Review jobs use that worktree.

@@ -9,6 +9,7 @@ import type {
     WorkflowValidationResult,
 } from "./host-contract.ts";
 import type { ValidationWorkflowState } from "./state.ts";
+import type { ReviewSnapshot } from "@runwield/projects";
 import type { PlanWriter } from "@runwield/plan-store";
 import type { TriageMeta } from "./state.ts";
 import type { GuidedReviewPolicy } from "./review.ts";
@@ -26,7 +27,7 @@ export interface LiveValidationInteractionMetadata extends ValidationInteraction
     planTitle?: string;
     planAttrs?: TriageMeta;
     executionCwd?: string;
-    readCodeReviewPatch?(): Promise<string>;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     reviewConversation?: CodeReviewConversation;
     guidedReview?: ValidationGuidedReview;
     agentLabel?: string;
