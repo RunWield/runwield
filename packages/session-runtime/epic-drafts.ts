@@ -1,7 +1,8 @@
 import { approvalHash, openPlanStore, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
-import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
+import { executionGit } from "@runwield/workflow/execution-git";
 import { projectGit, projects } from "@runwield/projects";
-import { planTriage } from "@runwield/workflow/state";
+import { refreshPlanningCheckout } from "@runwield/workflow/checkout-refresh";
+import { resolveExecutionDelivery } from "@runwield/workflow/plan-target";
 import { toolRegistry } from "@runwield/tools";
 import type { Static } from "typebox";
 
@@ -82,10 +83,14 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
         if (planRevision(current) !== identity.revision) throw new Error("The Epic changed. Reopen it.");
         const ordered = orderedDrafts(drafts, children);
         const project = await projects.open(cwd);
-        const base = (await isGitCheckout(project.root))
-            ? (planTriage(epic).targetBranch ?? (await executionGit(project.root, "symbolic-ref", "--short", "HEAD")))
-            : undefined;
+        const delivery = await resolveExecutionDelivery(project, current);
+        const base = delivery.kind === "git" ? delivery.target : undefined;
         const tree = base ? await projectGit.prepareWorktree(project, epic.id, base) : undefined;
+        if (tree && tree.branch !== tree.ownedBranch)
+            throw new Error(`The Epic worktree is on ${tree.branch}. Restore ${tree.ownedBranch} to continue.`);
+        // The Architect's planning checkout becomes the integration checkout. Bring it up to date first.
+        const planning = tree && (await projectGit.planningCheckoutFor(project, epic.id));
+        if (planning && tree && base) await refreshPlanningCheckout(project, { ...tree, checkout: planning }, base);
         const ids = new Map<string, string>();
         for (const child of children) {
             ids.set(child.name, child.id);

@@ -429,6 +429,12 @@ permitted Work Records for the current action. Search shows whether a record is 
 If a document changes during a read, the host asks for a fresh read. If the host refuses access and no permitted
 route remains, the worker stops the affected work.
 
+**Remove obsolete Plans during planning.** Connect uses the [Core cleanup rules](runwield-core-prd.md#listing-direct-deletion-archiving-and-pruning)
+for `delete`, `archive`, and `verify_and_archive`. The current prepared planning action authorizes the call. A stable
+ID selects the cleanup target in the same Project, even when the workflow is linked to a different Plan. A cleanup
+receipt lists the affected IDs. Retrying an accepted operation returns the same receipt. Cleanup preserves an active
+linked Plan. If cleanup removes the linked Plan, the workflow clears that selection and can save a new Plan.
+
 **Acceptance scenarios**
 
 - A Plan saved through one client opens in another with the same ID and current text, including when the
@@ -437,6 +443,9 @@ route remains, the worker stops the affected work.
   Rejected requests reveal no content and leave saved documents and workflow untouched. Recorder can find
   archived and superseded records. Roles limited to current records see only those records.
 - After reconnecting, the host opens the same Project and sees the latest saved edits.
+- With an active planning action linked to Plan A, Planner deletes an obsolete child B by ID. The host receives B's
+  ID and the next planning action still points to A. Planner archives A and retries the accepted operation. The host
+  receives the same receipt. Planner can save and submit a new Plan for review without reopening A.
 
 **Scope and maturity:** The Claude FEATURE Preview delivers Plan review, Feedback, approval, and readiness through
 Plannotator and Core. Review decisions are durable before browser acknowledgment. Claude retrieves Feedback and image
@@ -793,8 +802,8 @@ checks are not saved as documents, Memories, or Work Records and do not claim us
 Manual QA turns remain unchanged.
 
 Shared requirements: [Core Work records](runwield-core-prd.md#work-records) and
-[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements). Attached planning
-uses the same guidance within each user project’s own PRD structure.
+[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd).
+Attached planning uses the same guidance within each user project’s own PRD structure.
 
 **Acceptance scenarios:**
 

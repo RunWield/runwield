@@ -536,9 +536,9 @@ export const projects = {
     },
 };
 
-export { openRegistry, type Registration } from "./registry.ts";
+export { openRegistry, type PlanningCheckout, type Registration } from "./registry.ts";
 export { planWorkspace } from "./workspace.ts";
-export { projectGit, isSameFilesystemPath } from "./git.ts";
+export { projectGit, isSameFilesystemPath, type NewPlanningCheckout, type PlanningCheckoutTree } from "./git.ts";
 export {
     getWorktreeReviewDiff,
     readWorktreeReviewBaseFile,

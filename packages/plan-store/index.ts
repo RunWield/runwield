@@ -8,8 +8,9 @@ import {
     type PlanEvent,
     type PlanExecution,
     type PlanDependency,
+    type PlanDelivery,
 } from "@runwield/plan-lifecycle";
-import type { Project } from "@runwield/projects";
+import { openRegistry, projectGit, type Project } from "@runwield/projects";
 import type { Entry, DocumentKind, Plan, PlanType, PlanSettings, PlanWriter, StorageAdapter } from "./adapter.ts";
 import { records } from "./work-records.ts";
 import { availableName, resolve, withPlanLocks, planRevision, planBodyHash } from "./adapter.ts";
@@ -74,6 +75,7 @@ export interface ReviewDocumentDecision {
     writer: PlanWriter;
     expectedRevision: string;
     body?: string;
+    delivery?: PlanDelivery;
 }
 
 export interface PlanReviewDecision {
@@ -84,6 +86,7 @@ export interface PlanReviewDecision {
 
 export class PlanReviewConflict extends Error {}
 
+export type { PlanCleanup, PlanCleanupReceipt } from "./management.ts";
 export type { WriteWorkRecord, PendingProposal } from "./work-records.ts";
 export type { WorkRecordProposal } from "./adapter.ts";
 
@@ -166,13 +169,13 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return true;
     }
 
-    async function write(input: WritePlan, writer?: PlanWriter): Promise<Plan> {
+    async function write(input: WritePlan, writer?: PlanWriter, planningCwd?: string): Promise<Plan> {
         const { id, name, body, expectedHash, dependencies, settings } = input;
         if (body !== undefined && !body.trim()) throw new Error("Write a nonempty Markdown body.");
         if (id === undefined) {
             if (writer || expectedHash !== undefined) throw new Error("Specify the saved Plan ID.");
             if (!name?.trim() || body === undefined) throw new Error("Give a new Plan a name and Markdown body.");
-            return insert({ ...input, name, body });
+            return insert({ ...input, name, body }, undefined, false, planningCwd);
         }
         if (!hasPlanEdits(input)) throw new Error("No Plan changes supplied. Use read_plan to read a saved Plan.");
         const update = async (entries: Entry[] = []) => {
@@ -254,13 +257,25 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             throw new Error("A child change needs an Epic or Sequence parent.");
     }
 
-    function insert(input: NewPlan, sourceKey?: string, archived = false) {
+    function insert(input: NewPlan, sourceKey?: string, archived = false, planningCwd?: string) {
         return storage.runExclusive("catalog", async () => {
             if (sourceKey) {
                 for (const entry of await allPlans()) {
                     const saved = await readPlan(entry);
                     if (saved.sourceKey === sourceKey) return saved;
                 }
+            }
+            const checkout =
+                planningCwd && !input.parentId ? await projectGit.planningCheckoutAt(project, planningCwd) : undefined;
+            const requestedName = input.name?.trim();
+            const pending = checkout?.pendingPlanId;
+            const retryId = pending ?? (requestedName === checkout?.firstDraftName ? checkout?.planId : undefined);
+            if (retryId) {
+                if (checkout?.firstDraftName !== undefined && requestedName !== checkout.firstDraftName)
+                    throw new Error("Finish saving the first Plan in this checkout before creating another.");
+                const saved = (await allPlans()).find(({ id }) => id === retryId);
+                if (saved) return await readPlan(saved);
+                if (!pending) throw new Error("The first Plan in this checkout could not be found.");
             }
             const entries = await list("plan", archived);
             const type = input.type ?? "change";
@@ -271,7 +286,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 entries.filter((e) => e.parentId === parentId),
             );
             const plan: Plan = {
-                id: randomUUID(),
+                id: pending ?? randomUUID(),
                 kind: "plan",
                 name,
                 archived,
@@ -281,10 +296,12 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 parentId,
                 body: input.body,
                 dependencies: input.dependencies ?? [],
-                settings: mergeSettings({}, input.settings),
+                settings: mergeSettings(checkout ? { targetBranch: checkout.targetBranch } : {}, input.settings),
                 state: initialState(),
             };
             await checkDependencies(plan.id, plan.dependencies);
+            if (checkout && !checkout.planId)
+                await openRegistry(project).reserveCheckout(checkout.id, plan.id, requestedName ?? name, pending);
             await storage.save(plan);
             return plan;
         });
@@ -410,6 +427,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     } else if (approved) {
                         next = transitionPlan(next, { type: "approve", body, reviewedHash });
                     }
+                    const delivery = documents[index].delivery;
+                    if (approved && delivery) next = { ...next, state: { ...next.state, approvedDelivery: delivery } };
                     if (index === 0 && approved && next.type === "epic" && next.state.status === "approved")
                         next = transitionPlan(next, { type: "set_status", status: "ready_for_decomposition" });
                     return { plan, next, edited };

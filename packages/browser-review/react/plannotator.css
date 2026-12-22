@@ -1262,6 +1262,10 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     padding: 1rem 0;
 }
 
+.rw-plan-review .rw-plan-document-canvas article[data-print-region="article"] {
+    padding-inline: 2rem;
+}
+
 .rw-plan-diff-canvas {
     align-items: flex-start;
     padding-inline: 1rem;
@@ -1639,6 +1643,21 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     white-space: nowrap;
 }
 
+/* Keep the target and merge policy readable beside approval, even for long branch names. */
+.rw-plan-review-delivery {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 32rem;
+    margin: 0;
+    color: var(--rw-text-muted);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+.rw-plan-review-delivery code {
+    color: var(--rw-text);
+    font-family: var(--font-mono);
+}
+
 .rw-sequence-review {
     height: 100dvh;
     overflow: hidden;
@@ -1671,8 +1690,12 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     white-space: nowrap;
 }
 @media (max-width: 759px) {
+    .rw-sequence-review .rw-plan-review .rw-plannotator-toolbar {
+        flex-wrap: wrap;
+    }
     .rw-plannotator-actions.rw-sequence-review-actions {
         display: grid;
+        flex-basis: 100%;
         grid-template-columns: minmax(0, 1fr) auto;
         width: 100%;
         min-width: 0;
@@ -1685,6 +1708,7 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         grid-row: 1;
         grid-column: 2;
     }
+    .rw-sequence-review-actions .rw-plan-review-delivery,
     .rw-sequence-review-actions .rw-plan-review-execution-policy {
         grid-row: 2;
         grid-column: 1 / -1;

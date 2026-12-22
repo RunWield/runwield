@@ -12,6 +12,7 @@ export type {
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
+import type { PlanDelivery } from "@runwield/plan-lifecycle";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta {
@@ -27,6 +28,8 @@ export interface TriageMeta {
     tickets?: Array<{ url: string }>;
     targetBranch?: string;
     deliveryBranch?: string;
+    /** Resolved target and merge behavior shown with Plan review. */
+    delivery?: PlanDelivery;
     executionAgent?: "engineer" | "frontend-engineer";
     collaborationRecommendation?: "autonomous" | "pair";
     executionMode?: "worktree" | "non_git_in_place";
@@ -68,6 +71,7 @@ export interface ValidationWorkflowState {
     worktreeBranch?: string;
     worktreeBaseBranch?: string;
     worktreeBaseRef?: string;
+    initialTargetCommit?: string;
     worktreeBaseCommit?: string;
     nonGitInPlace?: boolean;
     validationContinuation?: boolean;
@@ -313,8 +317,10 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
     }
     const kind =
         typeof workKind === "string" ? toolRegistry.get("triage_report").normalizeWorkKind(workKind) : undefined;
+    // Review resolves delivery from current saved facts each time; never carry an earlier answer forward.
+    const { delivery: _delivery, ...earlier } = fallback ?? {};
     return {
-        ...fallback,
+        ...earlier,
         planId: plan.id,
         status: plan.state.status,
         revision: approvalHash(plan.body),

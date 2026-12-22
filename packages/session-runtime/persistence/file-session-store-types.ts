@@ -254,7 +254,7 @@ export interface SegmentAppendOptions {
     piSessionId: string;
     transcriptPath: string;
     transcriptCwd: string;
-    kind: "planning" | "execution" | "semantic_repair";
+    kind: "planning" | "execution" | "semantic_repair" | "validation_repair";
     lineageParentSegmentId?: string | null;
     lineageParentPiSessionId?: string | null;
     lineageGroupKey?: string | null;

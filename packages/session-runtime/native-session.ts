@@ -671,6 +671,7 @@ export async function buildAgentSession({
     const extensionFactories = createNativePiExtensions({
         sessionManager: effectiveSessionManager,
         agentName,
+        cwd: sessionCwd,
         hostedSession: targetHostedSession,
         mcpExtension: mcpRootBinding?.extensionFactory,
         snipEnabled: allowedCommands === undefined && (await hasSnipBinary()),

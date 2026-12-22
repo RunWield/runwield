@@ -299,7 +299,7 @@ their documents. Work Records summarize results and lessons. Git keeps the commi
 remains separate from these durable artifacts.
 
 Detailed owners:
-[Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements),
+[Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd),
 [Work records](runwield-core-prd.md#work-records), and
 [project context](runwield-core-prd.md#project-context-and-initialization). Workspace owns
 [durable knowledge search](runwield-workspace-prd.md#durable-knowledge-search).

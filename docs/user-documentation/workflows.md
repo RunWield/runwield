@@ -37,8 +37,10 @@ times. Quick fixes have no Plan, no AI review, and no separate worktree.
    blocks execution, RunWield saves the approval and names the blocker. Approve for Later saves the approval without
    starting work. You can choose who builds the Plan (Engineer, or Frontend Engineer for browser UI work) and whether
    to work in **Pair** mode.
-3. **Engineer builds it** in a separate Git worktree, so your checkout stays untouched. In Pair mode (terminal only),
-   Engineer stops at checkpoints so you can approve each step, ask for changes, switch to autonomous, or stop.
+3. **Engineer builds it** in the Plan’s worktree, so your checkout stays untouched. RunWield starts planning from
+   committed files on your starting branch and refreshes the Plan’s worktree from its saved target before execution.
+   In Pair mode (terminal only), Engineer stops at checkpoints so you can approve each step, ask for changes, switch
+   to autonomous, or stop.
 4. **RunWield validates it:**
     - Your verification command runs. Failures go to a fresh Engineer Session to fix, up to three rounds.
     - An AI reviewer compares the change with the Plan. Its findings are fixed and checked again, for a limited number of
@@ -46,7 +48,8 @@ times. Quick fixes have no Plan, no AI review, and no separate worktree.
     - If you turned on [`codereview`](settings.md#codereview), you review the code yourself before it's merged.
 5. **RunWield delivers it** to the recorded landing branch, confirms delivery, and marks the Plan verified. By default,
    standalone Plans land on `plan/<plan-name>`; you then merge that branch or open a PR to the intended target. To deliver
-   directly to the target, enable [Auto-merge into target branch](settings.md#plan-delivery). Until delivery is confirmed,
+   directly to the target, enable [Auto-merge into target branch](settings.md#plan-delivery). Review shows the target and
+   who merges before you approve. Until delivery is confirmed,
    the Plan stays reviewed and publication can be retried.
 
 In review chat, annotations, images, edits, and question answers queue automatically. X excludes a type from one send

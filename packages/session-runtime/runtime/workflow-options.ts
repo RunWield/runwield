@@ -8,7 +8,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { PlanWriter } from "@runwield/plan-store";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/workflow/state";
-import type { EpicContinuation, SemanticRepairHandoff, ValidationTrigger } from "@runwield/workflow/host-contract";
+import type { EpicContinuation, ValidationRepairHandoff, ValidationTrigger } from "@runwield/workflow/host-contract";
 import type { PlanDecompositionApproval } from "@runwield/workflow/events";
 import type { ActiveExecutionWorkflow, TriageMeta } from "@runwield/workflow/state";
 import type { ImageAttachment } from "../image-attachment.ts";
@@ -103,17 +103,7 @@ export interface DeferredPlanExecution {
     executionToStart: RuntimeExecutePlanOptions;
 }
 
-export interface SemanticRepairHandoffResult {
-    kind: "semantic_repair_handoff";
-    planName?: string;
-    projectRoot?: string;
-    semanticRepairHandoff: SemanticRepairHandoff;
-}
-export type SemanticRepairContinuation = Omit<
-    import("@runwield/workflow/segment-handoff").SemanticRepairSegmentContinuation,
-    "activeWorkflow"
-> & { activeWorkflow: import("@runwield/workflow/state").ActiveExecutionWorkflow };
-export interface RuntimeSemanticRepairOptions {
+export interface RuntimeValidationRepairOptions {
     suppressEpicContinuation?: boolean;
     planName: string;
     planContent?: string;
@@ -131,7 +121,7 @@ export interface RuntimeValidationResult {
     executionContext?: import("@runwield/workflow/state").ActiveExecutionWorkflow;
     executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
     epicContinuation?: EpicContinuation;
-    semanticRepairHandoff?: SemanticRepairHandoff;
+    validationRepairHandoff?: ValidationRepairHandoff;
 }
 
 /** Keep saved Plan identity and supported metadata when a historical report contains an old status. */

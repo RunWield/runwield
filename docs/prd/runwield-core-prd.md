@@ -80,7 +80,7 @@ behavior.
 - [Remote connection](#remote-connection)
 - [Work protection](#work-protection)
 - [Session continuity](#session-continuity)
-- [Capability-organized product requirements](#capability-organized-product-requirements)
+- [Capability-organized product requirements](#capability-organized-product-requirements-id-prefix-core-prd)
 - [Usage measurement and export](#usage-measurement-and-export)
   - [Recording and history](#recording-and-history)
   - [Usage reports](#usage-reports)
@@ -368,7 +368,9 @@ parent counts two completed children. B still shows that publication failed.
 
 Users can archive a Plan and its children together. Each child keeps its workflow status. Restoring
 the family brings back the same names, links, progress and delivery evidence. Archiving removes the
-family from the active list and preserves unfinished work.
+family from the active list and preserves unfinished work. Planner and Architect can also archive one child without
+moving its parent or siblings. Restoring that child makes it a standalone Plan with the same ID. A restore never
+overwrites an active Plan. Existing dependency links still resolve by ID; archiving unfinished work does not complete it.
 
 Users can preview and confirm permanent removal after the configured time in the archive.
 RunWield skips unpublished work, prerequisites needed by active Plans and entries that
@@ -383,6 +385,13 @@ work and dependencies. Associated Sessions and Work Records remain available aft
 By default it keeps both and removes B’s dependency on A. Choosing cascade deletes all three.
 Neither choice removes unrelated work or A’s prerequisites.
 
+**Requirement: Remove obsolete Plans during planning.** Planner and Architect use `write_plan` and the target's
+stable ID in the current Project. `delete` accepts only an active draft with no children, dependents, or unpublished
+work. `archive` moves an active non-draft without changing its status or evidence. `verify_and_archive` requires
+explicit User Verification and the user's nonblank note. It records completion on the selected Plan only and keeps
+existing validation and publication evidence. It cannot replace RunWield Verification. Cleanup respects Plan writers
+and does not offer takeover, cascade, or discard. It reports which Plans moved or were deleted.
+
 ### Plan review
 
 **Scope and maturity:** Current baseline.
@@ -394,7 +403,12 @@ Stopping an Agent’s reply leaves the review open. Canceling the review ends it
 
 **Requirement: Read, save, and review separately.** Agents use `read_plan` to inspect a saved Plan without claiming a
 writer or changing the Session. They use `write_plan` to save a draft quietly. Only `write_plan` with `mode: "review"`
-opens review. It saves supplied changes first, or reviews the existing Plan as saved.
+opens review. It saves supplied changes first, or reviews the existing Plan as saved. Cleanup does not open review or
+start execution.
+
+**Acceptance:** A Sequence has three drafts. Architect deletes the obsolete leaf by ID, then submits group review.
+The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
+appear in the active list or the archive.
 
 **Requirement: Choose what approval starts.** RunWield checks readiness and explains any blockers.
 
@@ -408,8 +422,13 @@ and does not dispatch.
 Review feedback still waiting at approval goes to the next Agent. See
 [Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
 
-**Requirement: Act only on the work shown.** If a Plan changes during review, RunWield preserves the
-user’s edits and asks for a fresh decision. For a Sequence, this includes a child being added, removed,
+**Requirement: Show delivery before approval.** Next to the approval controls, show the intended Git target and
+whether RunWield merges the finished work there or leaves a Plan Branch for the user to merge. Show the selected
+child’s policy in a Sequence. Non-Git work does not show a branch or a merge promise. Opening a review does not
+create a checkout or reserve a landing branch.
+
+**Requirement: Act only on the work shown.** If the Plan or its displayed delivery policy changes during review,
+RunWield preserves the user’s edits and asks for a fresh decision. For a Sequence, this includes a child being added, removed,
 changed or taken over. A stale answer cannot approve part of the group or start the selected child.
 
 **Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
@@ -456,6 +475,15 @@ asks about the latest text before continuing.
 **Requirement: One current version of each Plan.** The Project’s Plan Store keeps Plans outside the repository.
 Users see the same Plans, edits, and status in every Session and interface, regardless of branch or worktree.
 Agents can read a Plan without opening review.
+
+**Requirement: Plan from committed code.** Before the first Planner or Architect turn in a Git Project, RunWield
+opens a separate planning checkout at the committed tip of the branch where the user started. This includes starting
+in a linked worktree. Staged, unstaged, and untracked application changes in the starting checkout do not enter
+planning. The first draft save links the checkout to the saved Plan. Non-Git planning uses the current Project files.
+
+**Acceptance: Keep reading the same code after a branch switch.** A user starts planning on `feature/login` and switches
+their checkout to `main`. After RunWield restarts, Planner still reads the committed login code and any edits made in
+the planning checkout. The user can save the draft and approve it for later without losing that checkout.
 
 **Acceptance: See saved edits across Sessions.** A user saves an edit in Workspace and opens the Plan from
 another worktree on a different branch. They see the latest text and status without a Git commit or merge.
@@ -594,8 +622,8 @@ stays untouched.
 **Requirement: Preserve existing child Plans.** Revising an Epic’s breakdown preserves each child’s saved edits,
 Work Kind, progress, and delivery choices unless the user changes them.
 
-**Requirement: Integrate the Epic’s code.** Architect names the integration branch, by default
-`epic/<epic-name>`. Child changes go there by default. The user can direct an individual change to another
+**Requirement: Integrate the Epic’s code.** Decomposition reuses the Architect’s planning checkout as the Epic
+integration checkout. Children deliver to its branch by default. The user can direct an individual child to another
 target. The child’s deviations remain visible in the Epic alongside its QA guidance.
 Users can see which children reached their chosen targets and which they verified themselves.
 RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
@@ -604,8 +632,12 @@ RunWield reviews the combined changes before the user merges the Epic branch. A 
 status. The next-child shortcut skips completed work. If the order is unclear, users can still open individual
 children and RunWield explains why automatic continuation is paused.
 
-**Requirement: Prepare code when work starts.** Each child starts with the latest code on its delivery target,
-including earlier children’s published changes. RunWield preserves unpublished work.
+**Requirement: Prepare code when work starts.** Each child gets its own checkout at its target before Planner first
+reads code. Unoverridden Sequence children use the saved common target. First execution refreshes the child’s
+checkout against its target, including earlier children’s published changes. RunWield preserves unpublished work.
+
+**Acceptance:** After child A publishes and its checkout is removed, child B’s Planner can read code introduced by A
+when both use the same target. Engineer continues in B’s checkout.
 
 **Requirement: Children are slices, and their boundaries can move.** A child moves the Epic forward; it need not be a
 finished feature by itself. Planner plans each child just before it runs and can reshape any unstarted sibling: move
@@ -701,8 +733,11 @@ from another client or [take over the work](#one-writer-per-plan). A missing wor
 while the Plan and other saved work remain available.
 
 **Resume the work that was approved.** RunWield resumes an interrupted execution or repair in the Session and
-checkout where it was left. If the checkout or branch changed unexpectedly, RunWield preserves the work and
-explains what I can do next. A saved implementation or repair report can finish that same work after restart.
+checkout where it was left. When Validation Repair Engineer stops for input during interactive Plan validation, my
+next message goes to the same Engineer with the repair conversation and tool results. I can reply again after I reopen
+the same Session. Reopening alone does not rerun the check or send the repair instructions again. If the checkout or
+branch changed unexpectedly, RunWield preserves the work and explains what I can do next. A saved implementation or
+repair report can finish that same work after restart.
 If RunWield cannot tell which work a report belongs to, the report and changes remain available and execution
 pauses for my decision. This also applies to named Quick Fix Plans. When Engineer stops a Quick Fix repair
 with a blocker, I can continue the repair and Mechanical Validation runs before RunWield generates the Manual
@@ -742,6 +777,9 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 - If a Project moves and the worktree is unavailable, I can open saved work and start other Plans.
 - If validation stops and the checked files still match, retry resumes at the saved step. A material change to the
   code reruns the checks and Semantic Review before a new Code Review decision.
+- If a failed check leaves Validation Repair Engineer waiting for a decision, I can ask an ordinary question and
+  reopen the same Session to answer it. The Engineer sees the earlier exchange. One accepted report resumes validation
+  for that repair. A message or a report from a different repair does not advance validation.
 - If the network drops after delivery may have finished, reconnect reports what RunWield can confirm before I retry.
   A report from earlier work cannot finish a newer execution.
 - If all automatic retries fail, the Session shows the cause, the work it preserved, and the next available action.
@@ -749,9 +787,11 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 #### Execution worktrees and preparation
 
 **Execute approved work in isolation.** Approved Git work starts from **Ready for Work** in an isolated worktree.
-Existing changes in the user's checkout stay in place. Execution follows the saved Plan and any relevant parent
-context. Starting work or refreshing the code preserves saved planning edits. Planner and Architect use relevant
-pending code changes when planning and leave unrelated edits out of the Plan.
+Existing changes in the user's checkout stay in place. First execution reuses the Plan's planning checkout, refreshes
+the saved target, and keeps local-only or local-ahead target commits. Only commits made since the planning base replay
+onto the refreshed target. Pending files and their staging state stay intact. A conflict or failed refresh leaves
+execution unstarted. RunWield takes the baseline after refresh and setup; reopening a started execution keeps its
+original baseline.
 
 **Prepare the worktree before Agent work.** RunWield runs the Project's configured worktree setup command, or a
 command the user confirms, before the first commit that runs the Project's Git hooks. If hooks exist and there
@@ -853,8 +893,9 @@ worktree is removed. Add `--json` to print the saved JSON. A report failure does
 
 - With no configured Verification Command, validation asks once. Repairs and resumed validation reuse the choice,
   which remains in Project settings after worktree removal.
-- If an Agent finishes focused repair checks, RunWield runs the full Verification Command. If it fails, the
-  workflow stays in repair.
+- When Validation Repair Engineer reports a completed code repair, RunWield runs the full Verification Command. If the
+  command fails, the workflow stays in repair. For a publication conflict, RunWield checks the staged merge before
+  publishing. A repair report does not make a check pass or grant permission to publish.
 - If a long validation run fails, I can find the complete log from progress and Delivery Evidence. The repair
   Agent can read the same log, including early errors that are outside the preview.
 - If two CI runs fail with different errors, Engineer follow-up uses the latest failure and includes my instructions.
@@ -931,7 +972,9 @@ delivery status. A non-Git Project shows the result of verification in place.
 
 **Choose where a standalone Planned Change lands.** Automatic merge into the target branch is off by
 default. I can change it in `wld settings`. Project settings take precedence over personal settings.
-For an untargeted Plan, the repository's default branch is the intended target.
+For newly planned work, the starting branch is the intended target unless the user or Project names another branch.
+RunWield remembers the target even if the user switches branches. A legacy ready Plan that has no saved target or
+planning checkout keeps its earlier target fallback.
 
 - **Off.** RunWield publishes to `plan/<plan-name>`. The completion report says **Ready for your merge/PR**
   and shows both the Plan Branch and the intended target.
@@ -1802,38 +1845,21 @@ the inherited metadata and append the home prompt followed by the project prompt
 
 #### Metrics exporter approval
 
-**Requirement: Resolve metrics exporter entries only after saved host approval.**
+**Requirement: Approve exporter code on the host.** Users can see installed exporters and their approval
+status without running them. Only an explicit yes to the exporter prompt in `wld install` grants approval.
+Approving a code extension and approving an exporter are separate choices. A Project cannot approve or
+replace the user’s exporter. Sending measurements also requires [destination consent](#export-consent).
 
-Current Core package discovery recognizes the top-level `wld.metricsExporter` declaration with contract `1`, a non-empty
-ID, and a relative entry that stays inside the real installed package path. The entry cannot also be a Pi extension
-resource. Core lists only user-scope installed exporters and their approval state; it resolves approved entries without
-importing code. Session startup never loads an exporter entry through the Pi extension path.
-
-The declaration can include up to eight credential fields. Each has a unique key matching
-`^[A-Za-z][A-Za-z0-9_]{0,63}$`, a non-empty label of at most 64 characters, and a boolean `secret` value. Malformed fields
-invalidate the declaration. Core exposes the field shape for Workspace forms without executing exporter code. Field
-changes do not change approval identity.
-
-`wld install` asks a separate default-no exporter approval question for any new or existing unapproved exporter. Only
-`y` or `yes` saves approval. Core confirms the saved record before reporting approval. Host-global approval binds the
-exporter ID, configured user source, real installed path, and package version; Project settings cannot grant it or
-replace the approved package. `wld remove` deletes that source's approvals. Approval is not a sandbox and does not
-control npm lifecycle scripts. Core delivery requires a separate [Export grant](#usage-measurement-and-export).
+Approval applies to the installed exporter, its source, location, and version. If any of these change,
+the user must approve it again. Editing files in place without changing the version keeps approval.
+`wld remove` revokes approval for the removed package. Approval does not isolate exporter code or
+control package installation scripts.
 
 **Acceptance scenarios:**
 
-- Given a valid installed exporter, before approval Core lists it as unapproved and resolves no executable entry.
-  Refusal, empty input, EOF, a prompt error, or interruption before the approval write keeps it unapproved.
-- Given exporter approval, Core re-reads the saved global record and resolves the matching entry. Approving code
-  extensions does not approve an exporter; approving an exporter does not enable code extensions.
-- Given a Project package with the same identity or a Project approval record, the user's exporter resolution and
-  approval remain unchanged. An exporter-only package in an auto-discovered `extensions/` directory contributes no
-  Session extension and has an invalid exporter declaration.
-- Given a change to ID, source, real installed path, or version, Core reports the exporter unapproved without a settings
-  write. Reinstalling asks again. Local file edits without a version change keep approval.
-- Given removal, the source's approvals are deleted, other approvals remain, and a later reinstall asks again.
-- Given valid credential fields, discovery exposes them. Malformed, duplicate, or oversized fields invalidate the
-  declaration. Changing only valid credential fields preserves saved code approval.
+- A user installs a package and approves its extension but skips the exporter prompt. The exporter
+  stays unapproved. Starting a Session never runs it as an extension.
+- A user removes and reinstalls an approved exporter. RunWield asks for approval again.
 
 Package update trust policy and reconciliation of historical code-extension consent remain deferred. Existing
 unrestricted or filtered code-extension registrations are preserved, not relabeled as historical consent.
@@ -2484,6 +2510,10 @@ Open product questions:
 lists supported remote environments. [ADR-010](../adr/010-session-runtime-sibling-adapters-and-acp.md)
 and [ADR-014](../adr/014-file-authoritative-session-bundles.md) describe how Sessions run and save history.
 
+**Requirement: Resume planning in the same checkout.** A user who resumes planning in a saved Session
+continues in the same checkout, even before saving a Plan. Independent work started from the same history
+uses its own checkout. Once a draft exists, [Plan editing rules](#one-writer-per-plan) apply.
+
 **Requirement: Continue a saved conversation.** A Session enters history with the first submitted message.
 Reopening or reloading the Session shows its saved history, Project, Agent, model, and workflow progress.
 An open conversation keeps its own context until the user reloads it. Unsent Workspace drafts survive refresh.
@@ -2666,7 +2696,9 @@ successful verification.
   decision.
 - A user stops an Agent during a background test run. The test run stops and the workflow remains unfinished.
 
-### Capability-organized product requirements
+### Capability-organized product requirements (ID prefix: CORE-PRD)
+
+<a id="capability-organized-product-requirements"></a>
 
 **Scope and maturity:** Current bundled authoring guidance. Model compliance is not certified.
 
@@ -2679,8 +2711,16 @@ Agents keep implementation details out of every section.
 to a product promise or its availability calls for a PRD update alongside the code. Plans hold implementation
 and verification steps, ADRs record architectural decisions, and Work Records document delivery.
 
+**Requirement: Link Plans to scenarios.** When a capability uses scenario IDs, Planner keeps existing IDs
+and assigns IDs to new or changed scenarios that lack one. The Verification Plan lists the affected IDs
+under `### Scenarios`. Projects can omit IDs. For projects without PRDs, Planner defines scenarios in the Plan.
+
 **Acceptance scenarios:**
 
+- **CORE-PRD-1** Given a Plan that changes a PRD capability that uses scenario IDs, when Planner writes the Plan,
+  then the affected scenarios have IDs and the Plan claims them under `### Scenarios`.
+- **CORE-PRD-2** Given a project without PRDs, when Planner writes a Plan, then the Plan declares its own scenarios
+  with a Plan prefix.
 - Planning uncovers a new capability. The change that delivers it adds the capability and a representative
   scenario to the owning PRD.
 - A Plan delivers two proposed capabilities and part of a third. The same change updates each status and
@@ -2695,9 +2735,8 @@ and verification steps, ADRs record architectural decisions, and Work Records do
 [Workspace reports and settings](runwield-workspace-prd.md#personal-usage-and-outcomes), clear history,
 and authorize exports, including to [Langfuse Cloud](../../packages/langfuse-exporter/README.md).
 
-Installed exporter discovery and [saved host approval](#metrics-exporter-approval) are separate from destination
-consent. Workspace usage settings manage Export grants and write-only credentials through Core functions. Executable
-code approval remains host-only through `wld install`; there is no command-line destination setup flow.
+Users [approve exporter code](#metrics-exporter-approval) on the host and choose
+[export destinations](#export-consent) in Workspace.
 
 #### Recording and history
 
@@ -2871,30 +2910,44 @@ evidence. Protocol fixtures do not replace owner-authorized checks of native met
 
 #### Export consent
 
-**Requirement: Export only under explicit destination consent.** An Export grant binds an approved installed exporter
-identity, endpoint, external project, and explicit allowlist of canonical Project IDs. Project settings cannot grant
-export. A replacement checkout at a previously approved path requires its own consent. A legacy path-based grant can
-deliver only when the existing journal establishes its original boundary or a verified collision-adoption boundary.
-When Core cannot verify the legacy boundary, the owner can approve the Project again from its current journal position.
-Each Project starts at its journal byte position when added. An execution that started before that position is never
-exported, even if it finishes later. An execution-scoped row is eligible only with retained start evidence at or after
-the grant boundary in the same history; missing start evidence fails closed. Rows without an `executionId`, such as
-workflow outcomes, start at their own position. Endpoint or external-project changes and re-enablement
-create new consent and start positions. HTTPS is required except explicit permission for loopback HTTP.
-Credentials rotation preserves consent and fences.
+**Requirement: Choose what each destination receives.** The owner selects an
+[approved exporter](#metrics-exporter-approval), an endpoint, an external project, and the RunWield
+Projects allowed to send measurements there. This permission is an Export grant. Without it, RunWield
+sends nothing. Project settings cannot grant consent. New Projects require explicit selection, even
+when they reuse a previous Project’s location. Changing Workspace access leaves export consent unchanged.
+
+**Requirement: Export only future activity.** Each Project’s consent starts when the owner adds it.
+RunWield excludes work that began earlier or whose start it cannot verify. Independent workflow outcomes
+qualify when they occur after consent. Changing the endpoint or external project requires fresh consent.
+Pending measurements stay out of the new destination. Replacing credentials preserves consent.
+A different exporter needs its own grant.
+
+**Requirement: Protect the connection.** Destinations require HTTPS. The owner can explicitly allow
+HTTP for local development on a loopback address only.
+
+<a id="export-credentials"></a>
+
+**Requirement: Keep credentials private.** RunWield protects saved credentials on the host so only the
+owner can access them. Users can replace or clear credentials and see whether they are configured.
+RunWield never shows saved values or includes them in settings, measurements, status, logs, or errors.
+
+<a id="export-clear-and-revoke"></a>
+
+**Requirement: Revoke export consent.** Revoking consent stops new sends. RunWield tells the user if
+a request is already in progress and cannot be recalled. Re-enabling export covers only future activity.
+Users can [clear local history](#recording-and-history) separately.
 
 **Acceptance scenarios:**
 
-- Given no installed approved exporter, no grant, or an empty allowlist, a cycle sends nothing.
-- Given an execution or manual compaction started before consent and finished afterward, none of its observations are
-  sent. An execution-scoped usage row without retained start evidence is not sent. A new execution in a granted Project
-  is sent; an unlisted Project is not sent. An outcome without an execution ID is eligible at its own post-grant position.
-  Adding a Project starts only its future history.
-- Given a new endpoint, external project, or re-enablement, old pending history is not swept into the new grant.
-- Given a non-loopback HTTP endpoint, Core refuses consent. Loopback HTTP also requires explicit permission.
-- Given a changed installed identity, the old grant authorizes nothing, even if the new package has been approved.
-- Moving a Project’s history does not grant new export permissions or resend past activity. A different
-  Project at the old location needs its own consent.
+- An owner adds a Project to a destination while a task is running. That destination receives usage
+  from the next task and none from the task already in progress.
+- An owner moves a Project. The move neither authorizes a new destination nor resends past activity.
+  A different Project at the old location needs its own consent.
+- An owner approves a new exporter version. The previous version’s grant cannot authorize it.
+- An owner revokes consent during an export. The current request may finish. Re-enabling export later
+  leaves previously pending measurements unsent.
+
+#### Export delivery
 
 <a id="export-delivery-lifecycle"></a>
 
@@ -2951,25 +3004,6 @@ most about two seconds. This is failure isolation, not a security sandbox.
 
 - Given an exporter throw, hang, or `process.exit`, the host continues and records new local observations.
 - Given captured payloads, every reference is opaque and no path, Plan name, prompt, or raw local ID appears.
-
-<a id="export-clear-and-revoke"></a>
-
-**Requirement: Revoke export consent.** Revoking consent stops new sends. RunWield tells the user if
-a request is already in progress and cannot be recalled. Re-enabling export covers only future activity.
-Users can [clear local history](#recording-and-history) separately.
-
-**Acceptance scenario:** A user revokes consent during an export. The current request may finish, but
-RunWield sends nothing further until the user grants consent again.
-
-<a id="export-credentials"></a>
-
-**Requirement: Keep export secrets out of settings and measurement state.** Credentials live only in Core's
-`~/.wld/metrics-export/credentials.json`, with owner-only file mode `0600` inside a `0700` directory. A separate `0600`
-`host.json` retains the host reference key and owner identity across restarts. Settings, status, logs, errors, and
-ledgers contain no credential value. Status reports only whether credentials are configured.
-
-**Acceptance scenario:** Given configured credentials and a delivery, authentication receives the credentials, while
-settings, status, ledger, and observation contain none. Credentials and host identity files have owner-only modes.
 
 <a id="4-current-local-workspace-surface"></a>
 <a id="5-current-collaborative-planning-surface"></a>

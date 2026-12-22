@@ -53,6 +53,7 @@ test("a fresh matching clone opens the saved family, Session and records while p
 
     const workflow = await openCheckoutWorkflow({ cwd: root, planName: plan.name, planId: plan.id });
     const first = await workflow.startOrResume();
+    assert.equal(first.state.worktreeBaseBranch, "main");
     const cwd = first.state.executionCwd!;
     await writeFile(join(cwd, "before.txt"), "pending work\n");
     await first.release();

@@ -86,7 +86,7 @@ export type ValidationTrigger =
 
 /** The result of a Workflow validation run, including any work the host can continue. */
 export type WorkflowValidationResult = {
-    kind: "verified" | "paused" | "failed" | "semantic_repair_handoff" | "host_request";
+    kind: "verified" | "paused" | "failed" | "validation_repair_handoff" | "host_request";
     hostRequest?: ValidationHostRequest;
     workRecord?: WorkRecord;
     planName: string;
@@ -94,7 +94,7 @@ export type WorkflowValidationResult = {
     classification?: string;
     reason?: string;
     epicContinuation?: EpicContinuation;
-    semanticRepairHandoff?: SemanticRepairHandoff;
+    validationRepairHandoff?: ValidationRepairHandoff;
     recovery?: ValidationRecoveryResult;
     retainTaskCompletionClaim?: true;
     /** Set only after a completed check, accepted tool call, or explicit user decision. */
@@ -192,7 +192,6 @@ export interface ValidationPhaseInput<
     session: ValidationSessionPort<Metadata>;
     git: typeof projectGit;
     localCI: ValidationLocalCIPort;
-    supportsSemanticRepairHandoff?: boolean;
     hostTurn?: ValidationHostTurn;
     executionContext?: ValidationWorkflowState;
     /** Durable phase claimed by the validation supervisor. */
@@ -251,17 +250,13 @@ export type ReviewFeedbackRepairPacket = {
     activeWorkflow?: Partial<ValidationWorkflowState>;
 };
 
-/** A semantic repair ready to run in the execution Session. */
-export type SemanticRepairHandoff = {
-    semanticRound: number;
+/** A repair that needs a saved successor in its interactive Session. */
+export type ValidationRepairHandoff = {
     repairGeneration: string;
-    reviewLedger: ReviewLedger;
-    repairBaselineTree?: string;
-    lastRepairReport?: string;
-    diffText: string;
-    findingsSection: string;
-    activeWorkflow: Partial<ValidationWorkflowState>;
-};
+    cwd: string;
+} & (
+    { kind: "semantic_repair"; diffText: string } | { kind: "validation_repair"; step: "repair" | "publication_repair" }
+);
 
 /**
  * Outcome of a completion-gated active Agent repair turn.
@@ -292,7 +287,7 @@ export type IndependentRepairTurnRequest = {
 };
 
 /** Run or recover an accepted repair turn in the current Session segment. */
-export interface SemanticRepairTurnRequest {
+export interface SavedRepairTurnRequest {
     userRequest: string;
     cwd: string;
     repairGeneration: string;
@@ -429,6 +424,7 @@ export interface ValidationInteractionRequestMetadata {
     diffText?: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
 }
 
 type ValidationInteractionOption = { label: string; value: string; description?: string };
@@ -579,8 +575,9 @@ export type ValidationSessionPort<
     runIndependentRepairTurn(request: IndependentRepairTurnRequest): Promise<AgentTurnOutcome>;
     /** Stable identity for a Session that can roll to a persisted repair segment. */
     readonly segmentSessionId?: string;
-    /** Return null until the Session has opened the matching semantic repair segment. */
-    runSemanticRepairTurn?(request: SemanticRepairTurnRequest): Promise<AgentTurnOutcome | null>;
+    /** Return null until the Session has opened the matching repair segment. */
+    runSavedRepairTurn?(request: SavedRepairTurnRequest): Promise<AgentTurnOutcome | null>;
+    restoreExecutionAgentAfterRepair?(): Promise<void>;
     /** Continue the most recent focused repair session with its existing context. */
     continueLastRepairTurn(userRequest: string): Promise<AgentTurnOutcome | null>;
     /** Isolated Agent sessions: Semantic Reviewer and Reviewer-Feedback Engineer. */

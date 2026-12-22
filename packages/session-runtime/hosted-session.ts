@@ -311,6 +311,8 @@ export class HostedSession implements HostedInteractionSession {
     declare managed: ManagedSessionMetadata | null;
     declare managedOperationCapability: ManagedOperationCapability | null;
     lastSavedPlanReview: LastPlanReviewReference | null = null;
+    /** True for another live context opened from saved history. It never takes the original planning checkout. */
+    independentOperation = false;
     declare pendingManagedTurnIntent: PendingManagedTurnIntent;
     declare mcpIntegration: McpIntegration | null;
     declare mcpRequestServers: McpRequestServer[];
@@ -520,9 +522,9 @@ export class HostedSession implements HostedInteractionSession {
         lease.retain();
     }
 
-    async leaveDraft() {
+    async leaveDraft(planId?: string) {
         const draft = this.#openDraft;
-        if (!draft) return;
+        if (!draft || (planId !== undefined && draft.writer.id !== planId)) return;
         this.#openDraft = undefined;
         await openPlanStore(draft.project)
             .plans.unlock(draft.writer)

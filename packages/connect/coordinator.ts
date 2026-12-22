@@ -1,11 +1,20 @@
 import { assertPlanningWrite, incompleteDependenciesMessage } from "@runwield/plan-lifecycle";
-import { approvalHash, hasPlanEdits, openPlanStore, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
+import {
+    approvalHash,
+    hasPlanEdits,
+    openPlanStore,
+    planBodyHash,
+    planRevision,
+    type Plan,
+    type PlanCleanup,
+    type PlanCleanupReceipt,
+} from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
-import { planSettingsFromTriage, planTriage, type TriageMeta } from "@runwield/workflow/state";
+import { planSettingsFromTriage, type TriageMeta } from "@runwield/workflow/state";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import type { CodeReviewAnnotation } from "@runwield/workflow/host-contract";
 import { parseRecorderSections } from "@runwield/workflow/validation-host-recorder";
@@ -90,7 +99,7 @@ import {
     parseTaskCompletedInput,
     parseTriageReportInput,
     type WritePlanEnvelope,
-    type WritePlanPayload,
+    type WritePlanSubmission,
     type ProjectMovedRecovery,
     type StartExecutionEnvelope,
     type StatusEnvelope,
@@ -662,10 +671,16 @@ async function accept(
     envelope: WorkflowOperationEnvelope<{ actionId?: string }>,
     current: AttachedWorkflowRecord,
     changes: RecordChanges,
+    cleanup?: PlanCleanupReceipt,
 ): Promise<Decision> {
     const now = new Date().toISOString();
     const next = scrubAttachedChat({ ...current, ...changes, revision: current.revision + 1, updatedAt: now });
-    const result: AttachedOperationResult = { ok: true, operation, workflow: await viewOf(next) };
+    const result: AttachedOperationResult = {
+        ok: true,
+        operation,
+        workflow: await viewOf(next),
+        ...(cleanup && { cleanup }),
+    };
     next.acceptedOperations = {
         ...next.acceptedOperations,
         [envelope.operationId]: {
@@ -981,11 +996,11 @@ type PlanSubmission = { ok: true; plan: Plan; revision: string } | { ok: false; 
 
 async function submitPlanDocument(
     root: string,
-    workflowId: string,
-    payload: WritePlanPayload,
+    current: AttachedWorkflowRecord,
+    payload: WritePlanSubmission,
     triage: TriageOutcome,
-    expectedPlan: AttachedPlanReference | null,
 ): Promise<PlanSubmission> {
+    const { workflowId, plan: expectedPlan, replacementPlanRevision } = current;
     try {
         const { mode, actionId: _actionId, ...edits } = payload;
         if (!hasPlanEdits(edits) && mode !== "review")
@@ -1016,13 +1031,66 @@ async function submitPlanDocument(
                 name: edits.name!,
                 body: edits.body!,
                 settings,
-                sourceKey: `attached:${workflowId}`,
+                sourceKey:
+                    replacementPlanRevision === undefined
+                        ? `attached:${workflowId}`
+                        : `attached:${workflowId}:${replacementPlanRevision}`,
             });
+            if (plan.archived)
+                throw new Error("The earlier Plan is archived. Restore it before continuing this submission.");
         }
         return { ok: true, plan, revision: planBodyHash(plan.body) };
     } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
+}
+
+async function cleanUpAttachedPlan(
+    current: AttachedWorkflowRecord,
+    envelope: WritePlanEnvelope,
+    request: PlanCleanup,
+    location: AttachedWorkflowLocation,
+): Promise<Decision> {
+    if (current.pendingAction?.role !== "planner") {
+        return {
+            result: await rejected(
+                "write_plan",
+                rejection("action_superseded", "Plan cleanup requires a Planner action."),
+                current,
+            ),
+        };
+    }
+    let cleanup: PlanCleanupReceipt;
+    try {
+        const project = requireProject(location.projectRoot);
+        if (project.id !== location.projectId) throw new Error("The Project changed. Nothing was removed.");
+        cleanup = await openPlanStore(project).plans.cleanup(request);
+    } catch (error) {
+        return {
+            result: await rejected(
+                "write_plan",
+                rejection("invalid_outcome", error instanceof Error ? error.message : String(error)),
+                current,
+            ),
+        };
+    }
+    const removedSelection = current.plan && cleanup.affectedIds.includes(current.plan.planId);
+    return accept(
+        "write_plan",
+        envelope,
+        current,
+        {
+            state: current.state,
+            pendingAction: current.pendingAction,
+            ...(removedSelection && {
+                plan: null,
+                sequence: undefined,
+                review: null,
+                replacementPlanRevision: current.revision + 1,
+            }),
+        },
+        cleanup,
+    );
 }
 
 export async function writePlan(envelope: WritePlanEnvelope): Promise<AttachedOperationResult> {
@@ -1041,6 +1109,11 @@ export async function writePlan(envelope: WritePlanEnvelope): Promise<AttachedOp
                     ),
                 };
             }
+            if (!attachedWorkflowBelongsToLocation(location, current)) {
+                return {
+                    result: await rejected("write_plan", rejection("project_moved", "The project location changed.")),
+                };
+            }
             const checked = await checkWorkflowOperation("write_plan", envelope, current, "awaiting_planning");
             if (checked) return checked;
             if (current.planningActionId !== envelope.payload.actionId) {
@@ -1052,6 +1125,7 @@ export async function writePlan(envelope: WritePlanEnvelope): Promise<AttachedOp
                     ),
                 };
             }
+            if ("id" in envelope.payload) return cleanUpAttachedPlan(current, envelope, envelope.payload, location);
             if (!current.triageOutcome) {
                 return {
                     result: await rejected(
@@ -1063,10 +1137,9 @@ export async function writePlan(envelope: WritePlanEnvelope): Promise<AttachedOp
             }
             const submitted = await submitPlanDocument(
                 currentAttachedProjectRoot(current),
-                current.workflowId,
+                current,
                 envelope.payload,
                 current.triageOutcome,
-                current.plan,
             );
             if (!submitted.ok) {
                 return {
@@ -1235,8 +1308,8 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     current.sequence &&
                     source.admission === "ready" &&
                     (!runApproval?.sequenceApprovalRevision ||
-                        (await capturePlanReview(plans, current.sequence.parent.planId)).version.documentRevision !==
-                            runApproval.sequenceApprovalRevision);
+                        (await capturePlanReview(plans, current.sequence.parent.planId, requireProject(root))).version
+                            .documentRevision !== runApproval.sequenceApprovalRevision);
                 if ((reviewedHash && approvalHash(plan.body) !== reviewedHash) || sequenceChanged) {
                     const next: AttachedWorkflowRecord = {
                         ...current,
@@ -1437,8 +1510,8 @@ export type AttachedReviewOpenResult =
 async function prepareAttachedPlanReview(root: string, ref: AttachedPlanReference, triage: TriageOutcome | null) {
     const plan = await readAttachedPlan(root, ref);
     if (!plan || plan.archived) throw new Error("The selected Plan is unavailable.");
-    const { plans } = attachedPlanStore(root);
-    const snapshot = await capturePlanReview(plans, plan.id);
+    const project = requireProject(root);
+    const snapshot = await capturePlanReview(openPlanStore(project).plans, plan.id, project);
     const request = reviewRequest(snapshot, "planner", root, triage ?? undefined);
     return {
         snapshot,
@@ -1447,6 +1520,7 @@ async function prepareAttachedPlanReview(root: string, ref: AttachedPlanReferenc
         displayedVersion: snapshot.version,
         markdown: request.planContent!,
         sequenceDocuments: request.sequenceDocuments,
+        attrs: request.triageMeta,
         previousPlan: request.previousPlan,
         changed: request.changed,
     };
@@ -1523,7 +1597,7 @@ export async function openAttachedReviewRound(
                         planPath: planPath(plan.id),
                         documentRoot,
                         markdown: plan.body,
-                        attrs: planTriage(plan, current.triageOutcome ?? undefined),
+                        attrs: prepared.attrs,
                         previousPlan: prepared.previousPlan,
                         changed: prepared.changed,
                         triageMeta: current.triageOutcome,
@@ -1727,8 +1801,9 @@ async function applySavedReview(
                                       approvalControllerRevision: 0,
                                       approvalRevision: approvalHash(ready.body),
                                       approvalOperationId: submission.operationId,
-                                      sequenceApprovalRevision: (await capturePlanReview(plans, primary.id)).version
-                                          .documentRevision,
+                                      sequenceApprovalRevision: (
+                                          await capturePlanReview(plans, primary.id, requireProject(root))
+                                      ).version.documentRevision,
                                   },
                               }
                             : next;

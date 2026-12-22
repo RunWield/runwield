@@ -633,7 +633,7 @@ export async function dispatchPostTriage({
                     localCI,
 
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                    supportsSemanticRepairHandoff: true,
+                    supportsValidationRepairHandoff: true,
                 });
                 await recordMetric({
                     category: "execution",

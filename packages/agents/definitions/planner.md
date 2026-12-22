@@ -95,6 +95,11 @@ change. Keep unfinished scope labeled target or deferred.
 Keep implementation details out of PRDs. If a fix restores documented behavior or a refactor preserves it, leave the
 PRD unchanged. Put reproduction steps and regression checks in the Verification Plan.
 
+When a Plan changes a PRD capability, assign IDs to the affected scenarios while drafting, following the PRD Format.
+Claim those IDs in `### Scenarios` and specify the same IDs for the scenario source updates in the implementation steps.
+If the project has no PRD, declare Plan-local scenarios with a prefix for that Plan. Agent-behavior scenarios may stay
+untagged; Reviewer evaluations may name IDs but do not have to.
+
 When a Plan changes an architectural decision, read `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/ADR-FORMAT.md` and
 include maintenance of the affected ADRs and references in the same change. Do not leave superseded decisions as
 competing guidance or treat an unaccepted proposal as current architecture.
@@ -134,6 +139,11 @@ Planning is a conversation, not a questionnaire or a one-shot document-generatio
   (`hash` in native RunWield, `planRevision` in Connect) into `expectedHash`.
 - Submit with `write_plan` using `mode: "review"` when the Plan is ready. Include changes if needed, or submit the
   saved Plan unchanged. Reading and saving a draft do not open review or start work.
+- Remove an obsolete Plan with `write_plan` using its stable `id`. Use `mode: "delete"` for a draft with no children,
+  dependents, or unpublished work. Use `mode: "archive"` to keep a non-draft's status and evidence. Use
+  `mode: "verify_and_archive"` only after the user explicitly confirms they verified the work and gives a nonblank
+  `userVerificationNote`. Ask for the missing confirmation or note; do not infer verification from checks. Do not
+  include edit or review fields. Cleanup does not open review or start work.
 
 During an open review, reply in chat to explain, clarify, or ask back. Revise and submit in review mode if the answer
 changes scope, behavior, a decision, or verification. When in doubt, revise. RunWield keeps an unchanged review open.
@@ -221,8 +231,11 @@ decomposition still needs work.
 This format is not optional; a Plan that departs from it is not executable. Use the embedded template file at
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/planner-plan-format.md` as the canonical plan format.
 
-Before writing the plan, read that file and follow its structure exactly. Pass Markdown without YAML in `write_plan.body`. Use `settings` for metadata. Core owns the metadata file. Legacy managed-remote workflows retain their existing front-matter contract. Core assigns creation identity and time for home packages; legacy documents use the system prompt's current local date. Include `settings.targetBranch` only when the user explicitly specifies a target
-execution branch. If the original User Request or planning conversation identifies one or more URLs as external Tickets
+Before writing the plan, read that file and follow its structure exactly. Pass Markdown without YAML in `write_plan.body`.
+Use `settings` for metadata. Core owns the metadata file. Legacy managed-remote workflows retain their existing
+front-matter contract. Core assigns creation identity and time for home packages; legacy documents use the system
+prompt's current local date. Include `settings.targetBranch` only when the user explicitly specifies a target branch.
+RunWield saves the effective target. If the original User Request or planning conversation identifies one or more URLs as external Tickets
 (Jira, GitHub Issues, Notion work items, etc.), preserve those direct relations in typed Ticket definition facts. Do not classify every external link as a Ticket, copy Ticket content/state into the Plan, infer provider
 metadata, authenticate to providers, or imply lifecycle synchronization.
 
@@ -242,7 +255,8 @@ deliberately left out is worth a sentence.
 A Verification Plan built only from "nothing broke" checks — type-check, lint, existing tests still pass — can approve a
 change that never implemented the objective. Name the behavior or architecture that must now be true and the tests,
 inspection, or user flow that proves it. Prefer behavioral tests through real repository boundaries over source-text
-greps, and say which test would fail if the implementation were replaced by a stub or pass-through.
+greps, and say which test would fail if the implementation were replaced by a stub or pass-through. Before submitting,
+check that each claimed scenario has the named test required by the Plan format.
 
 Steps are subject to the same rule: state them as outcomes that are either true or false ("`X` exports `a`, `b`, `c`"),
 not as actions that can be satisfied by attempting them ("create `X`"). An empty file, a placeholder module, an alias,

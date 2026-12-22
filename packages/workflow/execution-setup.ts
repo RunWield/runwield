@@ -28,6 +28,7 @@ export interface ExecutionSetupInteraction {
 
 interface ExecutionSetupOptions {
     projectRoot?: string;
+    targetCommit?: string;
     interaction?: ExecutionSetupInteraction;
 }
 
@@ -40,6 +41,7 @@ interface SetupSnapshot {
 interface SetupReceipt {
     state: ExecutionSetupStatus;
     command: string;
+    targetCommit?: string;
     snapshot: SetupSnapshot;
 }
 
@@ -101,22 +103,24 @@ async function retryPrompt(cwd: string, previous: SetupReceipt) {
     return `Worktree setup did not finish in ${cwd}.${changed} Confirm or correct the command. Leave it empty to skip setup.`;
 }
 
-async function prepare(cwd: string, { projectRoot = cwd, interaction }: ExecutionSetupOptions = {}) {
+async function prepare(cwd: string, { projectRoot = cwd, interaction, targetCommit }: ExecutionSetupOptions = {}) {
     const file = await receiptPath(cwd);
     const previous = await readReceipt(file);
-    // Setup was checked when it finished. Later worktree changes belong to the user.
-    if (previous?.state === "prepared" || previous?.state === "ready") return;
+    // User edits do not invalidate completed setup. A refreshed execution target does.
+    if (previous && previous.state !== "pending" && (!previous.targetCommit || previous.targetCommit === targetCommit))
+        return;
     const configured = getExactProjectCustomSetting("worktree_setup_command", projectRoot);
     const controller = new AbortController();
     const untrack = interaction?.trackCancellation(controller);
     try {
         let command = typeof configured === "string" ? configured.trim() : undefined;
-        if (previous || (command === undefined && (await hasCommitHooks(cwd)))) {
+        if (previous?.state === "pending" || (command === undefined && (await hasCommitHooks(cwd)))) {
             if (!interaction) throw new Error("Worktree setup needs an approved command in Project settings.");
             const answer = await interaction.requestCommand({
-                prompt: previous
-                    ? await retryPrompt(cwd, previous)
-                    : `This worktree has commit hooks. Enter the Project's setup command for ${cwd}, or leave it empty to skip setup. Your choice will be saved in Project settings.`,
+                prompt:
+                    previous?.state === "pending"
+                        ? await retryPrompt(cwd, previous)
+                        : `This worktree has commit hooks. Enter the Project's setup command for ${cwd}, or leave it empty to skip setup. Your choice will be saved in Project settings.`,
                 defaultValue: command ?? previous?.command,
             });
             if (answer === null || controller.signal.aborted) throw new Error("Worktree setup canceled.");
@@ -126,7 +130,7 @@ async function prepare(cwd: string, { projectRoot = cwd, interaction }: Executio
         if (controller.signal.aborted) throw new Error("Worktree setup canceled.");
         if (command === undefined) return;
         const before = await snapshot(cwd);
-        const receipt: SetupReceipt = { state: "pending", command, snapshot: before };
+        const receipt: SetupReceipt = { state: "pending", command, targetCommit, snapshot: before };
         await atomicWriteTextFile(file, JSON.stringify(receipt));
         if (command) {
             interaction?.emitStatus(`Preparing worktree dependencies: ${command}`);

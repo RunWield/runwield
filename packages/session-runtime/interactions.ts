@@ -184,6 +184,7 @@ export interface RuntimeInteractionRequestMetadata {
     diffText?: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
     executionCwd?: string;
     guidedReview?: RuntimeInteractionGuidedReview;
     presentation?: "code_review_offer";

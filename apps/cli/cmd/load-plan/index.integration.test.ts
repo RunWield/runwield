@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { approvalHash, openPlanStore, type Plan, type PlanStatus, type PlanSummary } from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { runSavedPlanMenu } from "./plan-menu.ts";
 import { comparePlans } from "./plan-picker.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
@@ -412,5 +413,74 @@ test("loading a named reviewed Epic is passive and a picker selection can explic
         } finally {
             await plans.unlock(writer);
         }
+    });
+});
+
+test("inspect excludes commits already incorporated from the refreshed target", async () => {
+    await withProject(async (project) => {
+        const git = (cwd: string, ...args: string[]) =>
+            execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+        git(project.root, "init", "-b", "main");
+        git(project.root, "config", "user.name", "Test");
+        git(project.root, "config", "user.email", "test@example.invalid");
+        git(project.root, "commit", "--allow-empty", "-m", "Base");
+        git(project.root, "update-ref", "refs/remotes/origin/main", "HEAD");
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "change", body: "Approved Plan" });
+        const { path } = await projectGit.prepareWorktree(project, plan.id, "main");
+        await writeFile(join(path, "incoming.txt"), "Already on the target\n");
+        git(path, "add", "incoming.txt");
+        git(path, "commit", "-m", "Incorporate upstream target without advancing local target refs");
+        const targetCommit = git(path, "rev-parse", "HEAD");
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const writer = await plans.lock(plan.id, "Implementation");
+        await plans.start(writer, undefined, {
+            mode: "worktree",
+            baseBranch: "main",
+            baseCommit: targetCommit,
+            baselineTree: git(path, "rev-parse", "HEAD^{tree}"),
+            targetCommit,
+        });
+        await plans.unlock(writer);
+        await writeFile(join(path, "implementation.txt"), "Only this belongs in the diff\n");
+        const flow = scenario(["inspect"]);
+        await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+        expect(flow.messages.at(-1)).toContain("implementation.txt");
+        expect(flow.messages.at(-1)).not.toContain("incoming.txt");
+    });
+});
+
+test("inspect excludes local-ahead target commits from a started execution", async () => {
+    await withProject(async (project) => {
+        const git = (...args: string[]) =>
+            execFileSync("git", ["-C", project.root, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+        git("init", "-b", "main");
+        git("config", "user.name", "Test");
+        git("config", "user.email", "test@example.invalid");
+        git("commit", "--allow-empty", "-m", "Base");
+        const upstream = git("rev-parse", "HEAD");
+        const remote = join(project.path, "remote.git");
+        git("init", "--bare", "-b", "main", remote);
+        git("remote", "add", "origin", remote);
+        git("push", "-u", "origin", "main");
+        await writeFile(join(project.root, "local-target.txt"), "Already on the local target\n");
+        git("add", "local-target.txt");
+        git("commit", "-m", "Keep local target work");
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({
+            name: "change",
+            body: "Approved Plan",
+            settings: { targetBranch: "main" },
+        });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const started = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(started.writer!);
+        expect(git("rev-parse", "origin/main")).toBe(upstream);
+        expect(started.worktreeBaseCommit).toBe(git("rev-parse", "main"));
+        await writeFile(join(started.executionCwd!, "implementation.txt"), "Only this belongs in the diff\n");
+        const flow = scenario(["inspect"]);
+        await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+        expect(flow.messages.at(-1)).toContain("implementation.txt");
+        expect(flow.messages.at(-1)).not.toContain("local-target.txt");
     });
 });

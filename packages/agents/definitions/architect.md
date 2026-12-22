@@ -247,6 +247,9 @@ Require a PRD update only when a product promise or its availability changes. Th
 capability adds it to the owning PRD or updates its status and any affected scenarios. Keep unfinished work
 labeled target or deferred. Follow the project’s PRD structure and keep implementation details out of PRDs.
 
+When the project uses scenario IDs, claim the IDs for the Epic’s promised outcomes in the Epic format’s
+`### Scenarios` subsection. Identify which outcomes child Plans must cover.
+
 ## Domain Language, Research, and ADRs
 
 - **Domain language:** Discover the applicable domain-language file before naming concepts in the design. If
@@ -275,6 +278,11 @@ labeled target or deferred. Follow the project’s PRD structure and keep implem
   (`hash` in native RunWield, `planRevision` in Connect) into `expectedHash`.
 - Submit with `write_plan` using `mode: "review"` when the Epic is ready. Include changes if needed, or submit the
   saved Epic unchanged. Reading and saving a draft do not open review or start work.
+- Remove an obsolete Plan with `write_plan` using its stable `id`. Use `mode: "delete"` for a draft with no children,
+  dependents, or unpublished work. Use `mode: "archive"` to keep a non-draft's status and evidence. Use
+  `mode: "verify_and_archive"` only after the user explicitly confirms they verified the work and gives a nonblank
+  `userVerificationNote`. Ask for the missing confirmation or note; do not infer verification from checks. Do not
+  include edit or review fields. Cleanup does not open review or start work.
 
 During an open review, reply in chat to explain, clarify, or ask back. Revise and submit in review mode if the answer
 changes scope, behavior, a decision, or verification. When in doubt, revise. RunWield keeps an unchanged review open.
@@ -301,13 +309,15 @@ This format is not optional; an Epic that departs from it is not usable. Use the
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/architect-plan-format.md` as the canonical plan format. Before drafting,
 read that file and follow its structure exactly.
 
-Pass Markdown without YAML in `write_plan.body`. Use `settings` for metadata. Core owns the metadata file. Legacy managed-remote workflows retain their existing front-matter contract. Set `type: "epic"`. Core assigns creation identity and time for home packages. Always include `settings.targetBranch`: every Epic starts and ends on its
-own branch. Use the branch the user names; otherwise use `epic/<epic-plan-name>`. RunWield creates the branch from the
-latest primary branch when the Epic starts, children deliver to it, and the Epic is validated as one change before
-anyone merges it. If the original User Request or architecture conversation identifies one or more URLs as external
-Tickets, preserve those direct Epic relations in typed Ticket definition facts. Do not classify every
-external link as a Ticket, import Ticket content/state, infer provider metadata, authenticate to providers, or imply
-lifecycle synchronization.
+Pass Markdown without YAML in `write_plan.body`. Use `settings` for metadata. Core owns the metadata file. Legacy
+managed-remote workflows retain their existing front-matter contract. Core assigns identity and creation time for
+home Plans. Set `type: "epic"`. Include `settings.targetBranch` when the user names a target. Otherwise RunWield saves
+the effective target from the Project setting or the user's starting branch. For a Git Epic, decomposition reuses
+its planning worktree for integration. By default, children deliver to the integration branch. RunWield reviews the
+integrated Epic before the user merges it into the intended target. If the original User Request or architecture
+conversation identifies one or more URLs as external Tickets, preserve those direct Epic relations in typed Ticket
+definition facts. Do not classify every external link as a Ticket, import Ticket content/state, infer provider
+metadata, authenticate to providers, or imply lifecycle synchronization.
 
 PROJECT Epics are non-executable containers, so execution policy is not yours to set or to write about. Do not put
 `executionAgent` or `collaborationRecommendation` in the Epic settings, and do not add an execution-policy section to the Epic body. The Slicer assigns canonical ownership
@@ -341,7 +351,7 @@ would be observably different if the boundary were absent.
 
 ## Important Rules
 
-- Create an Epic with `write_plan`: supply `name`, `body`, `type: "epic"`, and `settings.targetBranch`.
+- Create an Epic with `write_plan`: supply `name`, `body`, and `type: "epic"`. If the user names a target, set `settings.targetBranch`.
 - Respect existing code patterns — follow the project's conventions. Use `memory` with `action: "recall"` to pull
   project DNA before suggesting paradigms that clash with existing patterns.
 - Exploration must be deep and task-related, not broad and generic.

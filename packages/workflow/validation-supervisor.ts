@@ -13,6 +13,7 @@ import {
     type ValidationHostRequest,
     type ValidationHostResume,
     type ValidationSessionPort,
+    type ValidationRepairHandoff,
     type WorkflowValidationResult,
 } from "./host-contract.ts";
 import { applyRoundFindings, claimReviewFixes, openItems, renderOpenItems } from "./review-ledger.ts";
@@ -80,6 +81,7 @@ type Runtime =
 export interface RunValidationAttemptArgs extends ValidationPlanReference {
     runtime: Runtime;
     taskCompletionId?: string;
+    taskCompletionReport?: string;
     hostResume?: ValidationHostResume;
     singleStep?: boolean;
 }
@@ -114,6 +116,7 @@ async function candidate(location: Location): Promise<Candidate> {
     if (location.executionMode === "non_git_in_place") return { diff: "" };
     return await captureReviewCandidate(location.executionCwd, {
         baseRef: location.worktreeBaseRef,
+        initialTargetCommit: location.initialTargetCommit,
         head: { kind: "worktree" },
     }).catch((cause: Error) => {
         throw new Error(
@@ -393,9 +396,14 @@ async function runSteps(
         completionId &&
         reportingWorkflow?.triageMeta.planId === attempt.plan.id &&
         reportingWorkflow.executionId === executionId &&
+        reportingWorkflow.validationGeneration === attempt.checkpoint.generation &&
         reportingWorkflow.validationRepairGeneration &&
         reportingWorkflow.validationRepairGeneration ===
-            (attempt.checkpoint.repair?.generation ?? attempt.checkpoint.publicationRepair?.generation)
+            (attempt.checkpoint.step === "publication_repair"
+                ? attempt.checkpoint.publicationRepair?.generation
+                : attempt.checkpoint.step === "repair"
+                  ? attempt.checkpoint.repair?.generation
+                  : undefined)
             ? completionId
             : undefined;
     const response = args.hostResume;
@@ -494,6 +502,7 @@ async function runSteps(
         review?: Partial<
             Pick<ValidationAttemptCheckpoint, "rounds" | "ledger" | "humanReviewRounds" | "deliveryEvidence">
         >,
+        reviewReply?: string,
     ) {
         const cwd = (await getExecution()).executionCwd;
         if (trigger === "ci" && checkpoint().repairs >= CI_REPAIR_CYCLES) {
@@ -503,7 +512,7 @@ async function runSteps(
         const prompt = buildValidationRepairPrompt({
             executionCwd: cwd,
             repairCwd: cwd,
-            repairsNeeded: reason,
+            repairsNeeded: reviewReply ? `${reason}\n\nEarlier Code Review reply:\n${reviewReply}` : reason,
         });
         const generation = randomUUID();
         await attempt.save({
@@ -517,7 +526,7 @@ async function runSteps(
                 generation,
                 trigger,
                 baselineTree: checkpoint().tree,
-                sessionId: trigger === "review" ? session?.segmentSessionId : undefined,
+                sessionId: session?.runSavedRepairTurn ? session.segmentSessionId : undefined,
             },
             repairGeneration: generation,
             repairCompletedOperationId: undefined,
@@ -1001,6 +1010,7 @@ async function runSteps(
                               ...(execution.executionMode === "worktree" && {
                                   targetBranch: execution.worktreeBaseBranch,
                                   targetBaseRef: execution.worktreeBaseRef,
+                                  initialTargetCommit: execution.initialTargetCommit,
                               }),
                           },
                       };
@@ -1171,8 +1181,9 @@ async function runSteps(
                         await recordDecision();
                         break;
                     }
-                    await repair(feedback, "human", { humanReviewRounds });
+                    await repair(feedback, "human", { humanReviewRounds }, reply.trim());
                     await recordDecision();
+                    if (session.runSavedRepairTurn) break;
                     return stop(
                         "The Engineer has not finished the Code Review changes. Continue validation to resume repair.",
                     );
@@ -1184,10 +1195,16 @@ async function runSteps(
             }
             case "repair": {
                 const execution = await getExecution();
-                const repair = saved.repair;
+                let repair = saved.repair;
                 if (!repair) return stop("The saved repair instructions are missing.");
-                if (session && repair.sessionId && repair.sessionId !== session.segmentSessionId)
-                    return pause("Resume this semantic repair from its original Session.");
+                if (session && repair.sessionId !== session.segmentSessionId) {
+                    if (repair.sessionId && repair.trigger === "review")
+                        return pause("Resume this repair from its original Session.");
+                    // A new conversation must not accept reports from the previous Session's segment.
+                    const generation = repair.sessionId ? randomUUID() : repair.generation;
+                    repair = { ...repair, sessionId: session.segmentSessionId, generation };
+                    await attempt.save({ repair, repairGeneration: generation });
+                }
                 await markRepairFailed(repair.reason);
                 const phase =
                     repair.trigger === "review" ? "semantic" : repair.trigger === "human" ? "delivery" : "mechanical";
@@ -1207,40 +1224,35 @@ async function runSteps(
                 if (repairWorkflow) session?.setActiveWorkflow(repairWorkflow);
 
                 let completed;
-                let repairReport: string | undefined;
                 const reportedCompletion =
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
+                let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
                 if (!reportedCompletion && session) {
-                    if (repair.trigger === "review" && session.runSemanticRepairTurn && repairWorkflow) {
-                        completed = await session.runSemanticRepairTurn({
-                            userRequest: repair.prompt,
-                            cwd: execution.executionCwd,
-                            repairGeneration: repair.generation,
-                        });
+                    const request = {
+                        userRequest: repair.prompt,
+                        cwd: execution.executionCwd,
+                        repairGeneration: repair.generation,
+                    };
+                    if (session.runSavedRepairTurn) {
+                        completed = await session.runSavedRepairTurn(request);
                         if (!completed) {
+                            const context = { cwd: request.cwd, repairGeneration: request.repairGeneration };
+                            const handoff: ValidationRepairHandoff =
+                                repair.trigger === "review"
+                                    ? { ...context, kind: "semantic_repair", diffText: current?.diff ?? "" }
+                                    : { ...context, kind: "validation_repair", step: "repair" };
                             return {
                                 ...result,
-                                kind: "semantic_repair_handoff",
+                                kind: "validation_repair_handoff",
                                 reason: repair.reason,
-                                semanticRepairHandoff: {
-                                    semanticRound: saved.rounds,
-                                    repairGeneration: repair.generation,
-                                    reviewLedger: saved.ledger,
-                                    repairBaselineTree: repair.baselineTree,
-                                    lastRepairReport: saved.lastRepairReport,
-                                    diffText: current?.diff ?? "",
-                                    findingsSection: repair.reason,
-                                    activeWorkflow: repairWorkflow,
-                                },
+                                validationRepairHandoff: handoff,
                             };
                         }
                     } else {
                         completed = await session.runIndependentRepairTurn({
+                            ...request,
                             kind: "validation",
                             agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
-                            userRequest: repair.prompt,
-                            cwd: execution.executionCwd,
-                            repairGeneration: repair.generation,
                         });
                     }
                     if (!completed.completed)
@@ -1294,10 +1306,11 @@ async function runSteps(
                         ...active,
                         validationRepairGeneration: undefined,
                     });
+                await session?.restoreExecutionAgentAfterRepair?.();
                 break;
             }
             case "publication_repair": {
-                const repair = saved.publicationRepair;
+                let repair = saved.publicationRepair;
                 if (!repair || !saved.tree) return stop("The saved publication repair evidence is missing.");
                 const unresolved = repair.unresolvedCompletions ?? 0;
                 if (unresolved >= publicationRepairLimit) return pause(exhaustedRepairs);
@@ -1308,12 +1321,18 @@ async function runSteps(
                     signal,
                 };
                 const stage = await inspectPlanPublicationRepair(inputs);
+                if (session && repair.sessionId !== session.segmentSessionId) {
+                    const generation = repair.sessionId ? randomUUID() : repair.generation;
+                    repair = { ...repair, sessionId: session.segmentSessionId, generation };
+                    await attempt.save({ publicationRepair: repair });
+                }
                 const execution = await getExecution();
                 const prompt = buildValidationRepairPrompt({
                     executionCwd: execution.executionCwd,
                     repairCwd: stage.cwd,
-                    repairsNeeded:
-                        "Resolve the Git merge conflicts between the reviewed implementation and the landing branch.",
+                    repairsNeeded: unresolved
+                        ? "The previous merge resolution did not pass staging checks. Finish and stage the remaining resolutions."
+                        : "Resolve the Git merge conflicts between the reviewed implementation and the landing branch.",
                     worktreeBaseBranch: repair.evidence.landingBranch,
                     authorityNote:
                         "Work only in the publication checkout. Preserve the existing merge parents and leave the original execution checkout and landing branch unchanged.",
@@ -1338,15 +1357,29 @@ async function runSteps(
                 const reportedCompletion =
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let completed;
-                let repairReport: string | undefined;
+                let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
                 if (!reportedCompletion && session) {
-                    completed = await session.runIndependentRepairTurn({
-                        kind: "publication",
-                        agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
-                        userRequest: prompt,
-                        cwd: stage.cwd,
-                        repairGeneration: repair.generation,
-                    });
+                    const request = { userRequest: prompt, cwd: stage.cwd, repairGeneration: repair.generation };
+                    if (session.runSavedRepairTurn) {
+                        completed = await session.runSavedRepairTurn(request);
+                        if (!completed)
+                            return {
+                                ...result,
+                                kind: "validation_repair_handoff",
+                                validationRepairHandoff: {
+                                    kind: "validation_repair",
+                                    step: "publication_repair",
+                                    cwd: stage.cwd,
+                                    repairGeneration: repair.generation,
+                                },
+                            };
+                    } else {
+                        completed = await session.runIndependentRepairTurn({
+                            ...request,
+                            kind: "publication",
+                            agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
+                        });
+                    }
                     if (!completed.completed)
                         return pause(completed.blockerText || "The publication repair is still open.");
                     repairReport = completed.report;
@@ -1378,20 +1411,30 @@ async function runSteps(
                         ...settled(),
                     });
                 } catch (error) {
-                    completed?.completionClaim?.release();
-                    if (!(error instanceof PublicationRepairIncomplete)) throw error;
-                    const unresolvedCompletions = unresolved + 1;
-                    return stop(
-                        unresolvedCompletions >= publicationRepairLimit ? exhaustedRepairs : error.message,
-                        "paused",
-                        {
-                            publicationRepair: {
-                                ...repair,
-                                unresolvedCompletions,
-                                generation: randomUUID(),
+                    try {
+                        if (!(error instanceof PublicationRepairIncomplete)) throw error;
+                        const unresolvedCompletions = unresolved + 1;
+                        const stopped = await stop(
+                            unresolvedCompletions >= publicationRepairLimit ? exhaustedRepairs : error.message,
+                            "paused",
+                            {
+                                publicationRepair: {
+                                    ...repair,
+                                    unresolvedCompletions,
+                                    generation: randomUUID(),
+                                },
+                                ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
                             },
-                        },
-                    );
+                        );
+                        completed?.completionClaim?.settle();
+                        if (active) session?.setActiveWorkflow({ ...active, validationRepairGeneration: undefined });
+                        await session?.restoreExecutionAgentAfterRepair?.();
+                        if (session?.runSavedRepairTurn && unresolvedCompletions < publicationRepairLimit) break;
+                        return stopped;
+                    } catch (failure) {
+                        completed?.completionClaim?.release();
+                        throw failure;
+                    }
                 }
                 completed?.completionClaim?.settle();
                 await observe({
@@ -1407,6 +1450,7 @@ async function runSteps(
                         ...active,
                         validationRepairGeneration: undefined,
                     });
+                await session?.restoreExecutionAgentAfterRepair?.();
                 break;
             }
             case "publish": {

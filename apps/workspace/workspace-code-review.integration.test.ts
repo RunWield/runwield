@@ -88,6 +88,7 @@ test("Workspace Code Review reload reads the execution patch and only that revis
         await runGit(projectRoot, ["add", "review.ts"]);
         await runGit(projectRoot, ["commit", "-m", "fixture base"]);
         await runGit(projectRoot, ["branch", "target"]);
+        const initialTargetCommit = await runGit(projectRoot, ["rev-parse", "HEAD"]);
         await runGit(projectRoot, ["switch", "-c", "execution"]);
         await fsWriteFile(`${projectRoot}/review.ts`, "export const label = 'first';\n");
         await withLiveWorkspaceInteraction(
@@ -100,6 +101,8 @@ test("Workspace Code Review reload reads the execution patch and only that revis
                     planName: "reload-code-review",
                     executionCwd: projectRoot,
                     targetBranch: "target",
+                    targetBaseRef: "refs/heads/target",
+                    initialTargetCommit,
                 },
             },
             async ({ app, cookie, csrf, origin, response, service, reference }) => {
@@ -180,7 +183,11 @@ test("Workspace Code Review reload reads the execution patch and only that revis
                     await runGit(unrelatedRoot, ["add", "unrelated.ts"]);
                     await runGit(unrelatedRoot, ["commit", "-m", "unrelated target"]);
                     await runGit(projectRoot, ["fetch", unrelatedRoot, "+target:refs/heads/target"]);
-                    await assertRejects(() => service.getLiveCodeReview(reference), Error, "no common ancestor");
+                    await assertRejects(
+                        () => service.getLiveCodeReview(reference),
+                        Error,
+                        "The review target has diverged from the upstream commit used to start execution.",
+                    );
                 } finally {
                     await fsRm(unrelatedRoot, { recursive: true });
                 }
@@ -189,7 +196,7 @@ test("Workspace Code Review reload reads the execution patch and only that revis
                 await assertRejects(
                     () => service.getLiveCodeReview(reference),
                     Error,
-                    "Review target is unavailable: target",
+                    "Review target is unavailable: refs/heads/target",
                 );
                 await runGit(projectRoot, ["update-ref", "refs/heads/target", "HEAD"]);
                 const accepted = await approve(currentRevision, "current");

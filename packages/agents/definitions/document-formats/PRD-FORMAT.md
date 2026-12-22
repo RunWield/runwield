@@ -75,6 +75,22 @@ Ideator agrees on outcomes and scenarios with the user. Planner links the releva
 what must stay unchanged, and turns scenarios into checks. Architect preserves those outcomes across the Epic,
 including journeys that span child Plans. Follow the project's conventions without requiring extra documents.
 
+### Scenario IDs
+
+Projects that do not use scenario IDs can omit them. When a Plan changes a capability that uses IDs or adopts them,
+assign IDs only to scenarios the Plan adds or changes. Leave IDs and text of unaffected scenarios as they are.
+
+- An ID combines a capability prefix and a number, such as `CORE-VAL-3`. Declare the prefix once on the capability
+  heading: `### Validation (ID prefix: CORE-VAL)`. Start each identified scenario bullet with its bold ID:
+  `- **CORE-VAL-3** Given ..., when ..., then ...`.
+- Use the highest scenario number in the file that declares the scenarios plus one. Start at 1 if that file has no
+  scenario IDs. In a Gherkin project, check the `.feature` file. If the scenarios are written in the PRD, check the
+  PRD file. Do not reuse a number the Plan can see was used before.
+- An ID matches only if no letter, digit, or hyphen comes directly before it and no letter, digit, or hyphen followed
+  by a digit comes directly after it. `CORE-VAL-3` does not match `XCORE-VAL-3`, `CORE-VAL-30`, or `CORE-VAL-3-1`.
+- In a Gherkin project, the `.feature` files own the scenarios. Link from the PRD to those files without copying the
+  scenarios into the PRD.
+
 ## Template
 
 ```md
@@ -113,7 +129,7 @@ producing a prototype an automatic prerequisite.
 
 ## Capability Requirements
 
-### <Stable capability name>
+### <Stable capability name> (ID prefix: EXPORT)
 
 **Scope and maturity:** Current, target, or deferred; identify mixed scope explicitly.
 
@@ -122,7 +138,7 @@ implementation details.
 
 **Acceptance scenarios:**
 
-- Given <starting condition>, when <action or event>, then <observable result>.
+- **EXPORT-1** Given <starting condition>, when <action or event>, then <observable result>.
 
 Add another scenario only if it shows a distinct outcome users or integrations rely on.
 

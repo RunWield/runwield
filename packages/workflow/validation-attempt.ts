@@ -50,6 +50,7 @@ interface PublicationRepair {
     unresolvedCompletions?: number;
     generation: string;
     evidence: PublicationRepairEvidence;
+    sessionId?: string;
     commit?: string;
 }
 

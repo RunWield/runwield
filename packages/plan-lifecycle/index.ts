@@ -38,6 +38,9 @@ export interface PlanDependency {
     status: PlanStatus | null;
 }
 
+/** The target and merge policy presented when the user approves a Plan. */
+export type PlanDelivery = { kind: "in_place" } | { kind: "git"; target: string; merge: "runwield" | "user" };
+
 export type PlanExecution =
     | { mode: "non_git_in_place" }
     | {
@@ -45,6 +48,8 @@ export type PlanExecution =
           baselineTree: string;
           baseBranch: string;
           baseCommit: string;
+          /** Target commit incorporated before execution, separate from the checkout baseline. */
+          targetCommit?: string;
           landingBranch?: string;
           implementationCommit?: string;
       };
@@ -53,6 +58,7 @@ export interface PlanState {
     status: PlanStatus;
     progress: string | null;
     approvedHash: string | null;
+    approvedDelivery?: PlanDelivery;
     deviations: PlanDeviation[];
     validation: PlanValidation;
     publication: PlanPublication;

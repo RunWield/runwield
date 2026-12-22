@@ -11,7 +11,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import { isGitCheckout, executionGit } from "@runwield/workflow/execution-git";
-import { projects } from "@runwield/projects";
+import { projectGit, projects } from "@runwield/projects";
+import { isPlanningAgent } from "./planning-checkout.ts";
 import { getHomeDir } from "@runwield/resources/home";
 import { personalGlobalRoot, remotePersonalResourcesActive } from "@runwield/resources/personal";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -251,6 +252,19 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
     const projectStateSections = [];
     if (projectStateContext) projectStateSections.push(["### Project State", "", projectStateContext].join("\n"));
     if (gitPromptState) projectStateSections.push("### Git\n\n" + gitPromptState);
+    if (hasProjectStatePlaceholder && isPlanningAgent(agent.name)) {
+        const project = projects.inspect(cwd);
+        const planning = project && (await projectGit.planningCheckoutAt(project, cwd));
+        if (planning)
+            projectStateSections.push(
+                [
+                    "### Planning checkout",
+                    `Committed source at first planning: ${planning.sourceBranch ?? planning.targetBranch}.`,
+                    `Intended target: ${planning.targetBranch} unless the Plan specifies another branch.`,
+                    "Pending application edits in the initiating checkout are not included.",
+                ].join("\n\n"),
+            );
+    }
     const projectStateContextSection =
         hasProjectStatePlaceholder && projectStateSections.length > 0 ? `${projectStateSections.join("\n\n")}\n` : "";
     finalSystemPrompt = finalSystemPrompt.replace("{{PROJECT_STATE_CONTEXT}}", projectStateContextSection);

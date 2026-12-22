@@ -425,19 +425,21 @@ list or download.
 and whether the choice comes from the Project, the global setting, or the default.
 **Record usage globally** changes only the [global choice](runwield-core-prd.md#recording-and-history).
 
-**Requirement: Manage destination consent without granting executable-code trust.** Settings shows missing, unapproved,
-and approved exporters. Only host `wld install` can install or approve code. Approved exporters enable destination
-creation. Each destination has its own Approved Projects, Credentials, Delivery status, and Destination tabs; tab changes
-keep unsaved input. Long Project lists are searchable and scroll within their section. New Projects are not exported
-until selected. Removing or disabling a Project changes Workspace access, not its Export grant. Allowlist edits preserve
-grant roots unavailable in Workspace and show only their count. Browser requests use registered Project IDs and opaque
-exporter identities; responses expose no root paths or package sources. HTTP requires explicit local-development consent
-and a loopback address. Remote-backed personal resources make configuration unavailable on this host.
+**Requirement: Set up export destinations.** Settings shows which exporters are installed and approved.
+For missing or unapproved exporters, Workspace explains how to
+[install and approve them on the host](runwield-core-prd.md#metrics-exporter-approval). Only approved
+exporters offer **Add destination**. When personal resources are remote, Workspace explains why export
+setup is unavailable on this host.
 
-**Requirement: Keep credentials write-only.** Exporters declare their credential fields. Authenticated same-origin
-requests save credentials through Core, outside settings files. Inputs are never prefilled, secret inputs are masked,
-and successful saves clear them. Responses expose only configured state. Credentials do not enter browser storage, URLs,
-rendered markup, diagnostics, or error text. Exporters with no declared fields have no credential form.
+**Requirement: Choose Projects for each destination.** Owners manage [export consent](runwield-core-prd.md#export-consent)
+for each destination separately. They can search long Project lists and switch tabs without losing
+selections or unsaved input. Workspace shows only the count of approved Projects it cannot access.
+Editing the visible selection preserves those approvals. Workspace keeps local paths and package
+sources private.
+
+**Requirement: Enter credentials without revealing saved values.** Settings asks only for the fields the
+exporter needs, masks secrets, and clears the inputs after saving. Saved values never return to the
+browser. Workspace keeps credentials out of browser storage, URLs, and error messages.
 
 **Requirement: Show delivery facts as Core reports them.** Each destination shows pending, accepted, confirmed, delivery
 unconfirmed, and rejected counts, sanitized codes, and the last attempt time. Refresh reads a new snapshot. Delivery
@@ -462,23 +464,20 @@ identifies any export in progress.
 - A disabled or unavailable Project stays out of the report, even through a direct link.
 - Workspace announces loading, explains when there is no recorded history, and offers **Retry** if loading fails.
 - A user follows a link to Settings and goes back to Report. Both views show the same recording and export status.
-- Given an unapproved or absent exporter, Settings offers host instructions, not an install, approval, or destination
-  creation control. An unknown or unapproved exporter key cannot create a grant.
-- Given an approved exporter, creating a destination grants only explicitly selected Projects. A later Project stays
-  unselected. Disabling an approved Project hides its root but does not remove consent; an allowlist edit keeps that root.
-- Given several destinations and many Projects, each card keeps its active tab and draft input. Searching a checklist
-  keeps approvals outside the visible results.
-- Given a saved credential, only configured state returns to the browser. A malformed request that contains a secret
-  returns a fixed error, and the secret is absent from responses, logs, settings, browser storage, and markup.
+- An owner searches for one Project and selects it. Previously approved Projects outside the search
+  results stay selected.
+- An owner saves credentials and reopens Settings. The fields are empty and the destination shows that
+  credentials are configured.
 - Given successful, confirmed, ambiguous, or rejected deliveries, displayed counts and codes equal Core's snapshot.
   There is no retry-all or resend control.
-- Given an endpoint or external-project change, confirmation starts a new Core grant boundary and old pending rows do
-  not send. Non-loopback HTTP is refused; loopback HTTP needs explicit consent and a visible badge.
+- An owner adds a local HTTP endpoint. Workspace requires an explicit **Local development endpoint**
+  choice and labels the destination accordingly.
 - With recording off, a user confirms **Retry clear**. The Report refreshes and recording stays off.
 - An owner turns on **Record usage globally**. Settings shows which Projects follow the global choice,
   which have their own setting, and whether each Project records usage.
-- Given an unpaired request, an invalid POST origin or CSRF token, or an unknown or disabled Project ID, the operation
-  is refused without a write. Remote-backed personal resources return a readable configuration-unavailable state.
+- An unpaired device or another website tries to change export settings. The saved choices stay intact.
+- An owner disables a Project in Workspace. The Project keeps its export approval, but the owner can
+  no longer select it through Workspace.
 
 <a id="63-project-experience"></a>
 
@@ -711,6 +710,10 @@ current code changes. Approval to run applies only to the originating Session.
 
 After a final decision, Workspace returns the user to the originating Session. If Workspace cannot confirm
 the decision, the review stays open. After reconnecting, the user can see whether RunWield accepted it.
+
+**Requirement: See where changes will land.** For Git work, the approval controls show the target
+and who will merge the changes. A Sequence shows this information for the selected child. Refreshing
+the review shows the current Plan and delivery choices.
 
 **Requirement: Review on any screen.** Users can read, navigate, annotate, and approve work on a phone or
 desktop. Users can show or hide Plan details and edit the full Markdown body. Standalone Plan Review remembers

@@ -45,6 +45,7 @@ import { getPlanReviewPreferences } from "./plan-review-preferences.ts";
 import { PlanReviewSettings } from "./PlanReviewSettings.tsx";
 import {
     buildPlanReviewExecutionPolicyPayload,
+    readPlanReviewDelivery,
     readPlanReviewExecutionPolicy,
     updatePlanReviewExecutionPolicy,
 } from "./plan-review-policy.ts";
@@ -449,6 +450,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     );
     const selectedVersionLabel = "the previous Plan";
     const trustedPolicy = readPlanReviewExecutionPolicy(initialPayload, parsed.frontmatter);
+    const [activeDelivery, setActiveDelivery] = useState(() => readPlanReviewDelivery(initialPayload));
+    const delivery = reviewGroup ? readPlanReviewDelivery(initialPayload) : activeDelivery;
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const { classification, executionAgent, collaborationRecommendation } = executionPolicy;
     const showExecutionPolicyControls = !reviewGroup && executionPolicy.canSelectExecutionPolicy;
@@ -506,6 +509,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 applyPlannerRevision({
                     ...revision,
                     revisedPlan: snapshot.plan,
+                    frontmatter: snapshot.frontmatter,
                     previousPlan: snapshot.previousPlan,
                     changed: snapshot.changed,
                 });
@@ -888,6 +892,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 applyPlannerRevision({
                     priorPlan: options.priorPlan,
                     revisedPlan: conversation.plan,
+                    frontmatter: conversation.frontmatter,
                     previousPlan: conversation.previousPlan,
                     changed: conversation.changed,
                     interactionId: `conversation-${conversation.revision}`,
@@ -953,6 +958,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     changed: interaction.request.planReview.changed,
                     interactionId: interaction.interactionId,
                     documentRevision: review?.documentRevision,
+                    frontmatter: review.frontmatter,
                     reply: options.agentMessageId
                         ? reply ||
                           (revisedPlan === options.priorPlan
@@ -973,6 +979,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (options.reply) upsertPlannerReply(options.agentMessageId, options.reply);
         setActiveInteractionId(options.interactionId);
         if (options.documentRevision) setActiveDocumentRevision(options.documentRevision);
+        if ("frontmatter" in options) setActiveDelivery(readPlanReviewDelivery(options));
         if (options.reviewRevision !== undefined) updateReviewRevision(options.reviewRevision);
         if (initialPayload.interactionAnswerBaseUrl) {
             setActiveInteractionAnswerUrl(
@@ -1340,6 +1347,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         reviewGroup?.busy
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
                                     sequenceCount={reviewGroup?.count}
                                     runFirstChildOnly={attachedSequence}
                                     onApprove={submitApprove}
@@ -1379,6 +1388,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     reviewGroup?.busy
                                 }
                                 primaryApprovalAction={primaryApprovalAction}
+                                delivery={delivery}
+                                epic={classification === "PROJECT" && !reviewGroup}
                                 sequenceCount={reviewGroup?.count}
                                 runFirstChildOnly={attachedSequence}
                                 onApprove={submitApprove}
@@ -2139,6 +2150,8 @@ function PlanReviewHeaderActions({
     setExecutionPolicy,
     disabled,
     primaryApprovalAction,
+    delivery,
+    epic,
     onApprove,
     isLoading,
     sequenceCount,
@@ -2188,6 +2201,7 @@ function PlanReviewHeaderActions({
                 ) : (
                     executionControls
                 ))}
+            {delivery && <PlanDeliveryNote delivery={delivery} epic={epic} />}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
                 runFirstChildOnly={runFirstChildOnly}
@@ -2197,6 +2211,18 @@ function PlanReviewHeaderActions({
                 isLoading={isLoading}
             />
         </div>
+    );
+}
+
+function PlanDeliveryNote({ delivery, epic }) {
+    const merge =
+        delivery.merge === "user"
+            ? `You’ll merge the finished ${epic ? "Epic" : "Plan"} branch yourself`
+            : "RunWield will merge the finished work into this branch";
+    return (
+        <p className="rw-plan-review-delivery" title={`Target: ${delivery.target} · ${merge}`}>
+            <span>Target:</span> <code>{delivery.target}</code> <span aria-hidden="true">·</span> <span>{merge}</span>
+        </p>
     );
 }
 

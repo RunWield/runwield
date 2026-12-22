@@ -7,6 +7,7 @@ import type { TriageMeta } from "@runwield/workflow/state";
 import { emitSystemStatus } from "./event-publication.ts";
 import { requestHostedSessionInteraction } from "./interaction-broker.ts";
 import { RuntimeInteractionTypes } from "./interactions.ts";
+import { claimPlanningCheckout } from "./planning-checkout.ts";
 import {
     acceptedTakeover,
     buildPlanConversationRequest,
@@ -109,7 +110,7 @@ export async function submitPlanForReview({
     const identity = hostedSession.getManagedMetadata();
     if (identity && identity.projectId !== project.id) throw new Error("The Session belongs to a different Project.");
     const { plans } = openPlanStore(project);
-    const selected = edits.id ? await plans.getById(edits.id) : await plans.write(edits);
+    const selected = edits.id ? await plans.getById(edits.id) : await plans.write(edits, undefined, cwd);
     const writerOwner = `${agentName} Session ${identity?.runwieldSessionId || "review"}`;
     const retained = hostedSession.getPlanningWriter?.(project.id, selected.id);
     try {
@@ -121,6 +122,7 @@ export async function submitPlanForReview({
                     ? await plans.write(edits, writer)
                     : await plans.checkWriter(writer, edits.expectedHash);
             assertPlanningWrite(plan.state);
+            if (plan.state.status === "draft") await claimPlanningCheckout(project, cwd, plan.id);
             const children = await sequenceChildren(plans, plan);
             if (plan.type === "sequence" && !children.length)
                 return textResult(`Write the child Plans before reviewing "${plan.name}".`);
@@ -162,10 +164,10 @@ export async function submitPlanForReview({
                 let text: string;
 
                 while (true) {
-                    let snapshot = await capturePlanReview(plans, plan.id);
+                    let snapshot = await capturePlanReview(plans, plan.id, project);
                     const reviewed = await requestRecoverablePlanReview({
                         requestReview: async () => {
-                            snapshot = await capturePlanReview(plans, plan.id);
+                            snapshot = await capturePlanReview(plans, plan.id, project);
                             const review = reviewRequest(snapshot, agentName, project.root, meta);
                             return decodePlanReview(
                                 await request({
@@ -175,7 +177,7 @@ export async function submitPlanForReview({
                                         ...review,
                                         refreshPlanReview: async () =>
                                             reviewRequest(
-                                                await capturePlanReview(plans, plan.id),
+                                                await capturePlanReview(plans, plan.id, project),
                                                 agentName,
                                                 project.root,
                                                 meta,
@@ -217,7 +219,7 @@ export async function submitPlanForReview({
                     signal?.throwIfAborted();
                     try {
                         if (answer.documentRevision && answer.documentRevision !== snapshot.version.documentRevision) {
-                            const current = await capturePlanReview(plans, plan.id);
+                            const current = await capturePlanReview(plans, plan.id, project);
                             if (current.version.documentRevision === answer.documentRevision) snapshot = current;
                         }
                         if (conversationTurn) {
