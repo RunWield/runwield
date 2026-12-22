@@ -134,10 +134,12 @@ type SavedMetadata = Metadata & { pendingEdit?: PendingEdit; pendingArchive?: Pl
 
 function readMetadata(
     { pendingEdit, pendingArchive, ...saved }: SavedMetadata,
-    archived: boolean,
+    location: Pick<Entry, "archived" | "name" | "parentId">,
     body?: string,
 ): Metadata {
-    if (archived && pendingArchive) return pendingArchive;
+    // A family move archives the child, but does not move it to the staged destination.
+    if (location.archived && pendingArchive?.name === location.name && pendingArchive.parentId === location.parentId)
+        return pendingArchive;
     return pendingEdit && body !== undefined && pendingEdit.digest === planBodyHash(body) ? pendingEdit.next : saved;
 }
 
@@ -158,7 +160,7 @@ async function readSummary(root: string, { entry, path }: ListedFile): Promise<P
             await assertContainedPath(root, bodyPath);
             body = await readFile(bodyPath, "utf8");
         }
-        const metadata = readMetadata(saved, entry.archived, body);
+        const metadata = readMetadata(saved, entry, body);
         if (
             metadata.kind !== "plan" ||
             metadata.id !== entry.id ||
@@ -268,7 +270,7 @@ export function filesystemStorage(
                 const metadataPath = join(directory, `${entry.id}.json`);
                 const text = await readFile(metadataPath, "utf8");
                 const saved: SavedMetadata = JSON.parse(text);
-                const metadata = readMetadata(saved, entry.archived, body);
+                const metadata = readMetadata(saved, entry, body);
                 if (body !== (await readFile(join(directory, BODY_FILE), "utf8"))) {
                     throw new Error("The document changed while opening. Retry.");
                 }
@@ -320,7 +322,7 @@ export function filesystemStorage(
                 if (document.kind === "plan" && source !== target && document.archived !== previous.archived) {
                     const currentText = await readFile(metadataPath, "utf8");
                     const saved: SavedMetadata = JSON.parse(currentText);
-                    const before = readMetadata(saved, previous.archived, previousBody ?? document.body);
+                    const before = readMetadata(saved, previous, previousBody ?? document.body);
                     if (document.archived && before.kind === "plan" && before.state.status !== document.state.status) {
                         await assertContainedPath(root, target);
                         await mkdir(dirname(target), { recursive: true });
@@ -336,8 +338,8 @@ export function filesystemStorage(
                         return refresh();
                     }
                     // Keep the archived state readable even if restore stops just after the move.
-                    if (previous.archived && saved.pendingArchive)
-                        await updateFile(metadataPath, JSON.stringify(saved.pendingArchive), currentText);
+                    if (before === saved.pendingArchive)
+                        await updateFile(metadataPath, JSON.stringify(before), currentText);
                 }
                 if (previousBody !== undefined && previousBody !== document.body) {
                     if ((await readFile(bodyPath, "utf8")) !== previousBody)
@@ -348,7 +350,7 @@ export function filesystemStorage(
                             digest: planBodyHash(document.body),
                             next: JSON.parse(metadataText),
                         };
-                        const before = readMetadata(JSON.parse(currentText), previous.archived, previousBody);
+                        const before = readMetadata(JSON.parse(currentText), previous, previousBody);
                         const current = before.kind === "plan" ? currentPlanMetadata(before) : before;
                         await updateFile(metadataPath, JSON.stringify({ ...current, pendingEdit }), currentText);
                     }
@@ -458,7 +460,11 @@ async function readWorkRecordSource(path: string, name = basename(path, extname(
         const files = (await readdir(folder)).filter((file) => file.endsWith(".json") && validId(file.slice(0, -5)));
         if (files.length > 1) throw new Error("Choose a folder containing one Work Record.");
         if (files.length) {
-            const meta = readMetadata(JSON.parse(await readFile(join(folder, files[0]), "utf8")), false, body);
+            const meta = readMetadata(
+                JSON.parse(await readFile(join(folder, files[0]), "utf8")),
+                { archived: false, name },
+                body,
+            );
             if (
                 meta.kind !== "work-record" ||
                 files[0] !== meta.id + ".json" ||
