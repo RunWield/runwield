@@ -4,7 +4,9 @@ import { captureWorktreeTree, type Project } from "@runwield/projects";
 import { executionGit } from "./execution-git.ts";
 import {
     inspectPublicationRepair,
+    preparePublicationRepair,
     PublicationConflict,
+    PublicationReintegrationRequired,
     publishExecutionWorktreeIsolated,
     removeCleanPublicationStage,
     sealPublicationRepair,
@@ -116,18 +118,23 @@ export async function inspectPlanPublicationRepair(repair: PlanPublicationRepair
     return await inspectPublicationRepair(await publicationRepairInput(repair), repair.evidence);
 }
 
-export async function completePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
+async function writableRepairInput(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
     const { assertSource, ...input } = await publicationRepairInput(repair);
-    return await sealPublicationRepair(
-        {
-            ...input,
-            async assertCurrent() {
-                await assertCurrent();
-                await assertSource();
-            },
+    return {
+        ...input,
+        async assertCurrent() {
+            await assertCurrent();
+            await assertSource();
         },
-        repair.evidence,
-    );
+    };
+}
+
+export async function preparePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
+    return await preparePublicationRepair(await writableRepairInput(repair, assertCurrent), repair.evidence);
+}
+
+export async function completePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
+    return await sealPublicationRepair(await writableRepairInput(repair, assertCurrent), repair.evidence);
 }
 
 /** Publish the reviewed candidate while retaining the Plan writer. Verification follows recording. */
@@ -196,7 +203,14 @@ export async function publishValidatedPlan(
         });
         return await savePublished(destination.landingBranch, commit, destination.remote);
     } catch (error) {
-        if (!signal?.aborted && !(error instanceof PublicationConflict || error instanceof PublicationCommitChanged)) {
+        if (
+            !signal?.aborted &&
+            !(
+                error instanceof PublicationConflict ||
+                error instanceof PublicationCommitChanged ||
+                error instanceof PublicationReintegrationRequired
+            )
+        ) {
             const reason = error instanceof Error ? error.message : String(error);
             await plans
                 .advance(writer, { type: "publication", outcome: { status: "failed", reason } }, revision)

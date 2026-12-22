@@ -1,5 +1,6 @@
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
+import { captureWorktreeReview } from "@runwield/projects";
 import type { ReviewSurface } from "@runwield/browser-review/review-launcher";
 import type { ReviewConversation, ReviewConversationEvent } from "@runwield/session-runtime/interactions";
 import type { ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
@@ -307,12 +308,19 @@ async function ensureCodeReviewHosted(
         const meta = action.request.interaction._meta;
         const conversation = await conversationFor(projectRoot, workflow, "code", browser, hostId);
         const { startCodeReviewSurface } = await import("@runwield/browser-review/review-launcher");
+        const cwd = meta?.executionCwd ?? workflow.execution?.executionCwd ?? projectRoot;
+        const targetBranch = meta?.targetBranch;
         const surface = await startCodeReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             rawPatch: String(meta?.diffText || ""),
             gitRef: String(meta?.targetBranch || ""),
-            agentCwd: meta?.executionCwd ?? workflow.execution?.executionCwd ?? projectRoot,
-            targetBranch: String(meta?.targetBranch || ""),
+            agentCwd: cwd,
+            sourceTrees: meta?.sourceTrees,
+            ...(meta?.sourceTrees &&
+                targetBranch && {
+                    readCodeReviewSnapshot: () =>
+                        captureWorktreeReview(cwd, targetBranch, meta.targetBaseRef, meta.initialTargetCommit),
+                }),
             planName: workflow.plan?.planName,
             planTitle: meta?.planTitle ?? meta?.planName ?? workflow.plan?.planName ?? "",
             planContent: String(meta?.planContent || ""),

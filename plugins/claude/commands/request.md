@@ -33,6 +33,11 @@ closed routing record. An unknown handoff role requires compatible Core/plugin u
    `name` on create, and optional `settings`. For a replacement body, send `planRevision` from `read_plan` as
    `expectedHash`. Omit `mode` to save a draft. Use `mode: "review"` to submit with or without edits. Follow the next result. A rejection with a pending action lets you repair the
    input and retry with a new `operationId`; reuse an ID only when retrying a call that returned no result.
+   For cleanup during planning, use the same envelope with `payload.actionId`, the target Plan's stable `payload.id`,
+   and `mode: "delete"` for an obsolete draft or `mode: "archive"` for a non-draft. Use `mode: "verify_and_archive"`
+   only after the user explicitly confirms they verified the work and supplies `payload.userVerificationNote`.
+   Ask for missing confirmation or a missing note. Send no edits. Report the affected IDs from `cleanup` and continue
+   planning with the returned action.
 4. When `workflow.nextAction.kind` is `review`, show `review.url`. Wait with MCP `status` using `{ workflowId, waitForRevision: <current revision>, timeoutMs: 30000 }` while the browser review is pending. Core returns compact status when the revision or action changes, or when the wait times out; repeat with the returned revision if still pending. Do not poll with shell sleep or request full status. After feedback, dispatch the Planner with the new action ID and tell that worker to fetch its own complete instructions with `get_instructions`; revise the Plan and submit with `write_plan` in review mode using the current workflow revision. The live browser page is reused for the next round. Browser edits are already saved; do not apply them twice.
 5. After cancellation, tell the user review was canceled and ask what to do next. The workflow remains open.
    `/runwield:plan-review` restores it in a fresh conversation. For `plan_ready`, immediately call `start_execution`

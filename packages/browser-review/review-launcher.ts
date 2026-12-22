@@ -1,4 +1,9 @@
-import { captureForegroundProcess } from "@runwield/resources/process";
+import {
+    readReviewWorktreeStatus,
+    type CodeReviewStatus,
+    type ReviewSnapshot,
+    type ReviewTrees,
+} from "@runwield/projects";
 import process from "node:process";
 /**
  * @module ui/review/review-launcher
@@ -26,14 +31,18 @@ export interface ReviewSurface<TDecision = ReviewDecisionValue> {
     stop(): void | Promise<void>;
 }
 
+type ForgeReview = ReturnType<typeof startReviewWorkspaceServer>["forgeReview"];
+
 interface ReviewSurfaceServer<TDecision> {
+    forgeReview?: ForgeReview;
     url: string;
     waitForDecision(): Promise<TDecision>;
     stop(): void | Promise<void>;
     beginReviewRound?(options: {
         reviewPayload: PlanReviewPayload | CodeReviewPayload;
         reviewConversation?: ReviewConversation;
-        readCodeReviewPatch?(): Promise<string>;
+        sourceTrees?: ReviewTrees;
+        readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
         onDecision?: ReviewDecisionSink;
         onReviewOpen?(): Promise<void | Response>;
         refreshPlanReview?: Parameters<typeof startReviewWorkspaceServer>[0]["refreshPlanReview"];
@@ -132,6 +141,7 @@ export interface StandaloneReviewPayload {
     commit?: StandaloneCommitState;
     reviewContext?: string;
     resultMessage?: string;
+    postedAnnotationIds?: string[];
 }
 
 interface CodeReviewSurfaceOptions {
@@ -141,12 +151,10 @@ interface CodeReviewSurfaceOptions {
     onDecision?: ReviewDecisionSink;
     onReviewOpen?(): Promise<void | Response>;
     rawPatch: string;
-    readCodeReviewPatch?(): Promise<string>;
+    sourceTrees?: ReviewTrees;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     gitRef: string;
     agentCwd: string;
-    targetBranch?: string;
-    targetBaseRef?: string;
-    initialTargetCommit?: string;
     planName?: string;
     planTitle?: string;
     planContent?: string;
@@ -165,12 +173,9 @@ interface CodeReviewPayload extends Record<string, unknown> {
     rawPatch: string;
     gitRef: string;
     agentCwd: string;
-    targetBranch?: string;
-    targetBaseRef?: string;
-    initialTargetCommit?: string;
     planName?: string;
     planTitle?: string;
-    reviewStatus: CodeReviewStatus;
+    reviewStatus?: CodeReviewStatus;
     planContent?: string;
     planAttrs?: { [key: string]: ReviewDecisionValue };
     guidedReview?: GuidedReviewPolicy;
@@ -192,6 +197,10 @@ const activeCodeReviewConversations = new Map<
     string,
     { server: ReviewSurfaceServer<ReviewDecisionValue>; pageUrl: string }
 >();
+export function activeForgeReview(conversationId: string) {
+    return activeCodeReviewConversations.get(conversationId)?.server.forgeReview;
+}
+
 let processExitCleanupInstalled = false;
 let processExitCleanupSignalHandlers: Array<{
     signal: "SIGINT" | "SIGTERM";
@@ -283,56 +292,6 @@ function registerReviewSurface<TDecision>(
                 if (activeReviewSurfaces.size === 0) uninstallProcessExitCleanup();
             }
         },
-    };
-}
-
-export interface CodeReviewStatus {
-    stagedFiles: string[];
-    unstagedFiles: string[];
-    untrackedFiles: string[];
-}
-
-async function loadCodeReviewStatus(cwd: string): Promise<CodeReviewStatus> {
-    const empty: CodeReviewStatus = {
-        stagedFiles: [],
-        unstagedFiles: [],
-        untrackedFiles: [],
-    };
-    try {
-        const output = await captureForegroundProcess("git", {
-            args: ["status", "--porcelain=v1", "-z"],
-            cwd,
-        });
-        if (!output.success) return empty;
-        return parseGitPorcelainStatus(new TextDecoder().decode(output.stdout));
-    } catch {
-        return empty;
-    }
-}
-
-function parseGitPorcelainStatus(text: string): CodeReviewStatus {
-    const stagedFiles = new Set<string>();
-    const unstagedFiles = new Set<string>();
-    const untrackedFiles = new Set<string>();
-    const parts = text.split("\0").filter(Boolean);
-    for (let index = 0; index < parts.length; index += 1) {
-        const entry = parts[index];
-        if (entry.length < 4) continue;
-        const x = entry[0];
-        const y = entry[1];
-        const path = entry.slice(3);
-        if (x === "?" && y === "?") {
-            untrackedFiles.add(path);
-            continue;
-        }
-        if (x === "R" || x === "C") index += 1;
-        if (x !== " " && x !== "?") stagedFiles.add(path);
-        if (y !== " " && y !== "?") unstagedFiles.add(path);
-    }
-    return {
-        stagedFiles: [...stagedFiles],
-        unstagedFiles: [...unstagedFiles],
-        untrackedFiles: [...untrackedFiles],
     };
 }
 
@@ -536,12 +495,10 @@ export async function startArtifactReadSurface<TDecision = ReviewDecisionValue>(
 export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
     standaloneReview,
     rawPatch,
-    readCodeReviewPatch,
+    sourceTrees,
+    readCodeReviewSnapshot,
     gitRef,
     agentCwd,
-    targetBranch,
-    targetBaseRef,
-    initialTargetCommit,
     planName,
     planTitle,
     planContent,
@@ -556,9 +513,10 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
     onDecision,
     onReviewOpen,
     agentTurnOwner,
-}: CodeReviewSurfaceOptions): Promise<ReviewSurface<TDecision>> {
+}: CodeReviewSurfaceOptions) {
     if (!agentCwd) throw new Error("startCodeReviewSurface: agentCwd is required");
-    const reviewStatus = await loadCodeReviewStatus(agentCwd);
+    const reviewStatus =
+        sourceTrees && readCodeReviewSnapshot ? await readReviewWorktreeStatus(agentCwd, sourceTrees.tree) : undefined;
     const resolvedAgentLabel = agentLabel || reviewConversation?.agentLabel || "Reviewer Feedback Engineer";
     const reviewPayload: CodeReviewPayload = {
         standaloneReview,
@@ -566,9 +524,6 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         rawPatch,
         gitRef,
         agentCwd,
-        targetBranch,
-        targetBaseRef,
-        initialTargetCommit,
         planName,
         planTitle,
         reviewStatus,
@@ -592,7 +547,8 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         existing.server.beginReviewRound({
             reviewPayload,
             reviewConversation,
-            readCodeReviewPatch,
+            sourceTrees,
+            readCodeReviewSnapshot,
             onDecision,
             onReviewOpen,
         });
@@ -600,6 +556,7 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         return {
             url: existing.pageUrl,
             opened: false,
+            forgeReview: existing.server.forgeReview,
             waitForDecision: () => existing.server.waitForDecision() as Promise<TDecision>,
             stop: async () => {
                 activeCodeReviewConversations.delete(conversationId);
@@ -612,7 +569,8 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         token,
         reviewPayload,
         reviewType: "code",
-        readCodeReviewPatch,
+        sourceTrees,
+        readCodeReviewSnapshot,
         reviewConversation,
         onDecision,
         onReviewOpen,

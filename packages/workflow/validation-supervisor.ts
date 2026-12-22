@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
 import { openPlanStore, type Plan, type PlanWriter } from "@runwield/plan-store";
-import { captureReviewCandidate, diffTrees } from "@runwield/projects";
+import { captureReviewCandidate, diffTrees, type ReviewSnapshot } from "@runwield/projects";
 import {
     assertHostValidationLive,
     hostResponseDigest,
@@ -65,10 +65,15 @@ import {
     completePlanPublicationRepair,
     finishPlanPublication,
     inspectPlanPublicationRepair,
+    preparePlanPublicationRepair,
     PublicationCommitChanged,
     publishValidatedPlan,
 } from "./publication.ts";
-import { PublicationConflict, PublicationRepairIncomplete } from "./isolated-publication.ts";
+import {
+    PublicationConflict,
+    PublicationReintegrationRequired,
+    PublicationRepairIncomplete,
+} from "./isolated-publication.ts";
 import { executionGit } from "./execution-git.ts";
 
 type Runtime =
@@ -89,12 +94,7 @@ export interface RunValidationAttemptArgs extends ValidationPlanReference {
 
 type Location = Awaited<ReturnType<typeof executionLocation>>;
 type ValidationSource = Awaited<ReturnType<typeof readValidationPlan>>;
-interface Candidate {
-    tree?: string;
-    head?: string;
-    ancestor?: string;
-    diff: string;
-}
+type Candidate = ReviewSnapshot | { diff: string; tree?: undefined; head?: undefined; ancestor?: undefined };
 
 const running = new Set<string>();
 
@@ -113,8 +113,7 @@ const publicationRepairLimit = 2;
 const exhaustedRepairs =
     "Two publication repairs left conflicts unresolved. The staging checkout is preserved for recovery.";
 
-async function candidate(location: Location): Promise<Candidate> {
-    if (location.executionMode === "non_git_in_place") return { diff: "" };
+async function gitCandidate(location: Exclude<Location, { executionMode: "non_git_in_place" }>) {
     return await captureReviewCandidate(location.executionCwd, {
         baseRef: location.worktreeBaseRef,
         initialTargetCommit: location.initialTargetCommit,
@@ -125,6 +124,10 @@ async function candidate(location: Location): Promise<Candidate> {
             { cause },
         );
     });
+}
+
+async function candidate(location: Location): Promise<Candidate> {
+    return location.executionMode === "non_git_in_place" ? { diff: "" } : await gitCandidate(location);
 }
 
 type ReviewerRequest = Extract<ValidationHostRequest, { kind: "reviewer" }>;
@@ -200,6 +203,7 @@ async function expandRequest(
             _meta: {
                 ...request.interaction._meta,
                 diffText: current.diff,
+                sourceTrees: current.tree ? { ancestor: current.ancestor, tree: current.tree } : undefined,
                 planContent: source.plan.body,
                 planTitle: codeReviewPlanTitle(source.plan.body, source.plan.name),
                 executionCwd: location.executionCwd,
@@ -1033,11 +1037,14 @@ async function runSteps(
                               planTitle: codeReviewPlanTitle(attempt.plan.body, attempt.plan.name),
                               planAttrs: planTriage(attempt.plan),
                               diffText: current?.diff ?? "",
+                              sourceTrees: current?.tree
+                                  ? { ancestor: current.ancestor, tree: current.tree }
+                                  : undefined,
                               executionCwd: execution.executionCwd,
                               ...(!offer && {
                                   reviewConversation: codeReview.conversation,
                                   ...(execution.executionMode === "worktree" && {
-                                      readCodeReviewPatch: async () => (await candidate(execution)).diff,
+                                      readCodeReviewSnapshot: () => gitCandidate(execution),
                                   }),
                                   onSurfaceReady: ({ url }: { url: string }) =>
                                       report(
@@ -1321,7 +1328,8 @@ async function runSteps(
                     expectedTree: saved.tree,
                     signal,
                 };
-                const stage = await inspectPlanPublicationRepair(inputs);
+                const stage = await preparePlanPublicationRepair(inputs, () => attempt.assertCurrent());
+                const reintegrationCommitted = Boolean(repair.evidence.previousRepairCommit && !stage.merging);
                 if (session && repair.sessionId !== session.segmentSessionId) {
                     const generation = repair.sessionId ? randomUUID() : repair.generation;
                     repair = { ...repair, sessionId: session.segmentSessionId, generation };
@@ -1359,7 +1367,7 @@ async function runSteps(
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let completed;
                 let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
-                if (!reportedCompletion && session) {
+                if (!reportedCompletion && !reintegrationCommitted && session) {
                     const request = { userRequest: prompt, cwd: stage.cwd, repairGeneration: repair.generation };
                     if (session.runSavedRepairTurn) {
                         completed = await session.runSavedRepairTurn(request);
@@ -1384,7 +1392,7 @@ async function runSteps(
                     if (!completed.completed)
                         return pause(completed.blockerText || "The publication repair is still open.");
                     repairReport = completed.report;
-                } else if (!reportedCompletion) {
+                } else if (!reportedCompletion && !reintegrationCommitted) {
                     const request = await awaitHost({
                         kind: "repair",
                         identity: { ...identity(), repairGeneration: repair.generation },
@@ -1501,11 +1509,12 @@ async function runSteps(
                         // The candidate check restarts validation for the new commit.
                         break;
                     }
-                    if (!(error instanceof PublicationConflict)) throw error;
-                    await attempt.advance({
-                        type: "publication",
-                        outcome: { status: "failed", reason: error.message },
-                    });
+                    if (error instanceof PublicationConflict) {
+                        await attempt.advance({
+                            type: "publication",
+                            outcome: { status: "failed", reason: error.message },
+                        });
+                    } else if (!(error instanceof PublicationReintegrationRequired)) throw error;
                     await attempt.save({
                         step: "publication_repair",
                         pending: undefined,

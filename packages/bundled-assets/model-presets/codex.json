@@ -30,19 +30,19 @@
             "thinkingLevel": "medium"
         },
         "architect": {
-            "model": "openai-codex/gpt-6-astra",
+            "model": "openai-codex/gpt-6.3-astra",
             "thinkingLevel": "high"
         },
         "planner": {
-            "model": "openai-codex/gpt-6-astra",
+            "model": "openai-codex/gpt-6.3-astra",
             "thinkingLevel": "high"
         },
         "ideator": {
-            "model": "openai-codex/gpt-6-astra",
+            "model": "openai-codex/gpt-6.3-astra",
             "thinkingLevel": "high"
         },
         "reviewer": {
-            "model": "openai-codex/gpt-6-astra",
+            "model": "openai-codex/gpt-6.3-astra",
             "thinkingLevel": "medium"
         }
     }

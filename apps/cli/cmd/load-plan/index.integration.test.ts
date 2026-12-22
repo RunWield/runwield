@@ -14,7 +14,10 @@ import { PromptSelectBlock } from "../../../tui/blocks.ts";
 import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
-import type { UiAPI } from "../../../tui/api.ts";
+import { createSilentUiApi, type UiAPI } from "../../../tui/api.ts";
+import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { runLoadPlanCommand } from "./index.ts";
 
 async function withProject(run: (project: Project) => Promise<void>) {
     const root = await mkdtemp(join(tmpdir(), "load-saved-plan-"));
@@ -551,3 +554,55 @@ test("inspect excludes local-ahead target commits from a started execution", asy
         expect(flow.messages.at(-1)).not.toContain("local-target.txt");
     });
 });
+
+for (const action of ["plan", "execute", "validate", "cancel"] as const) {
+    test(`load-plan ${action} updates the Session name only when continuing the Plan`, async () => {
+        await withRuntimeCommandFixture("load-plan-session-name-", async ({ projectRoot, setModelResponse }) => {
+            setModelResponse("What would you like to change?");
+            if (action === "execute") {
+                const git = (...args: string[]) => execFileSync("git", ["-C", projectRoot, ...args], { stdio: "pipe" });
+                git("init", "-b", "main");
+                git(
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    "Base",
+                );
+            }
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const plan = await plans.write({ name: "sample-plan", body: "# Improve the sample flow" });
+            if (action === "execute" || action === "validate") await plans.approve(plan.id, approvalHash(plan.body));
+            if (action === "validate") {
+                const writer = await plans.lock(plan.id, "test execution");
+                await plans.start(writer);
+                await plans.advance(writer, { type: "implement" });
+                await plans.unlock(writer);
+            }
+            const runtime = createInteractiveSessionRuntime();
+            const { sessionId } = await runtime.createSession({
+                cwd: projectRoot,
+                deferPersistenceUntilFirstMessage: true,
+            });
+            try {
+                const uiAPI = createSilentUiApi();
+                const errors: string[] = [];
+                uiAPI.appendSystemMessage = (message, isError) => {
+                    if (isError) errors.push(message);
+                };
+                uiAPI.promptSelect = (_prompt, options) =>
+                    Promise.resolve(options.find(({ value }) => value === action)?.value ?? null);
+                await runLoadPlanCommand([plan.id], { uiAPI, sessionId, sessionRuntime: runtime });
+                expect(errors).toEqual([]);
+                expect(runtime.getSessionSnapshot(sessionId)?.name).toBe(
+                    action === "cancel" ? null : "Improve the sample flow",
+                );
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        });
+    });
+}

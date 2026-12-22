@@ -123,3 +123,53 @@ test("a child edited after the prune preview survives confirmation", async () =>
     await expect(plans.prune(0, { expected })).rejects.toThrow("Archive changed");
     expect((await plans.get(child.id)).body).toBe("new work");
 });
+
+async function interruptedChildArchive() {
+    const { project, plans, draft } = await fixture();
+    const parent = await plans.write({ name: "sequence", body: "Overview", type: "sequence" });
+    await plans.write({ id: draft.id, parentId: parent.id });
+    const approved = await plans.approve(draft.id, approvalHash(draft.body));
+    await plans.cleanup({ mode: "verify_and_archive", id: draft.id, userVerificationNote: "I checked it." });
+    const active = join(project.path, "plans", parent.name, "children", draft.name);
+    const archive = join(project.path, "archive", "plans", draft.name);
+    // Recreate the filesystem state just before the rename commits the staged verification.
+    await rename(archive, active);
+    return { project, parent, draft, approved, active, archive };
+}
+
+test("archive completion is visible only after the child folder reaches the archive", async () => {
+    const { project, draft, approved, active, archive } = await interruptedChildArchive();
+    const reopened = openPlanStore(project).plans;
+    expect(await reopened.getById(draft.id)).toEqual(approved);
+    expect((await reopened.summaries()).find(({ id }) => id === draft.id)?.status).toBe("approved");
+    expect(await reopened.list(true)).toEqual([]);
+    await rename(active, archive);
+    expect(await openPlanStore(project).plans.getById(draft.id)).toMatchObject({
+        parentId: undefined,
+        archived: true,
+        state: { status: "user_verified", completion: { kind: "user", note: "I checked it." } },
+    });
+    expect((await reopened.summaries(true))[0].status).toBe("user_verified");
+});
+
+test("archiving a family does not commit a child's interrupted standalone verification", async () => {
+    const { project, parent, draft, approved } = await interruptedChildArchive();
+    const plans = openPlanStore(project).plans;
+    const dependent = await plans.write({ name: "follow-up", body: "Follow up", dependencies: [draft.id] });
+    await plans.approve(dependent.id, approvalHash(dependent.body));
+    await plans.archive(parent.id);
+
+    const reopened = openPlanStore(project).plans;
+    expect(await reopened.getById(draft.id)).toMatchObject({
+        parentId: parent.id,
+        archived: true,
+        state: approved.state,
+    });
+    expect((await reopened.summaries(true)).find(({ id }) => id === draft.id)?.status).toBe("approved");
+    const writer = await reopened.lock(dependent.id, "Dependency check");
+    await expect(reopened.checkStart(writer)).rejects.toThrow(/dependencies are incomplete.*approved/);
+    await reopened.unlock(writer);
+
+    await reopened.restore(parent.id);
+    expect(await openPlanStore(project).plans.getById(draft.id)).toEqual(approved);
+});

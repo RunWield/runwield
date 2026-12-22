@@ -2,7 +2,7 @@ export type HostDeliveryMode = "publication" | "in_place";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import type { WorkRecord } from "@runwield/plan-store";
-import type { projectGit } from "@runwield/projects";
+import type { projectGit, ReviewTrees } from "@runwield/projects";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
@@ -422,6 +422,7 @@ export interface ValidationInteractionRequestMetadata {
     planTitle?: string;
     executionCwd?: string;
     diffText?: string;
+    sourceTrees?: ReviewTrees;
     targetBranch?: string;
     targetBaseRef?: string;
     initialTargetCommit?: string;
