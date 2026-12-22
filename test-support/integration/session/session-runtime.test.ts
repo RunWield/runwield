@@ -20,6 +20,7 @@ import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
     realpath as fsRealpath,
+    rename as fsRename,
     rm as fsRm,
     rmdir as fsRmdir,
     stat as fsStat,
@@ -1361,6 +1362,139 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                 await plans.unlock(await plans.lock(plan.id, "Another Session after exit"));
             },
         );
+    });
+}
+
+for (const origin of ["planning", "execution"]) {
+    test(`load-plan reopens an implemented Epic child with Planner in its ${origin} worktree`, async () => {
+        await withRuntimeCommandFixture("replan-child-", async ({ projectRoot, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const epic = await plans.write({ name: "feature", type: "epic", body: "# Feature" });
+            const child = await plans.write({
+                name: "part",
+                parentId: epic.id,
+                body: "# Part",
+                settings: { order: 1 },
+            });
+            if (origin === "planning")
+                await projectGit.createPlanningCheckout(project, {
+                    sessionId: "earlier-session",
+                    targetBranch: "main",
+                    startCommit: await git(projectRoot, ["rev-parse", "HEAD"]),
+                    planId: child.id,
+                });
+            const { path, branch } = await projectGit.prepareWorktree(project, child.id, "main");
+            const baseCommit = await git(path, ["rev-parse", "HEAD"]);
+            const baselineTree = await git(path, ["rev-parse", "HEAD^{tree}"]);
+            await plans.approve(child.id, approvalHash(child.body));
+            const writer = await plans.lock(child.id, "Engineer");
+            await plans.start(writer, undefined, { mode: "worktree", baseBranch: "main", baseCommit, baselineTree });
+            await fsWriteFile(join(path, "code.txt"), "implemented");
+            await git(path, ["add", "code.txt"]);
+            await git(path, ["commit", "-m", "Implementation"]);
+            const commit = await git(path, ["rev-parse", "HEAD"]);
+            const implemented = await plans.advance(writer, { type: "implement", commit });
+            await plans.unlock(writer);
+            await fsWriteFile(join(path, "code.txt"), "staged");
+            await git(path, ["add", "code.txt"]);
+            await fsWriteFile(join(path, "code.txt"), "unstaged");
+            await fsWriteFile(join(path, "notes.txt"), "Only in the child worktree");
+            const sessionStore = openFileSessionStore();
+            let runtime = createSessionRuntime({ sessionStore });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+                let sawNotes = false;
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("bash", { command: "cat notes.txt" })),
+                    (context) => {
+                        sawNotes = JSON.stringify(context.messages).includes("Only in the child worktree");
+                        return fauxAssistantMessage(fauxText("What would you like to change?"));
+                    },
+                ]);
+                const load = async () => {
+                    const selections = ["children", "next_child", "return_to_planning", "confirm"];
+                    const errors: string[] = [];
+                    await runLoadPlanCommand([epic.id], {
+                        sessionId,
+                        sessionRuntime: runtime,
+                        uiAPI: {
+                            appendSystemMessage(message, isError) {
+                                if (isError) errors.push(message);
+                            },
+                            appendAgentMessageStart() {
+                                throw new Error("Planner messages belong to the Session.");
+                            },
+                            requestRender() {},
+                            showModelSelector() {},
+                            abortActivePrompt() {},
+                            promptText: () => Promise.resolve(null),
+                            promptSelect(_prompt, options) {
+                                const choice = selections.shift();
+                                assert(choice && options.some(({ value }) => value === choice));
+                                return Promise.resolve(choice);
+                            },
+                        },
+                    });
+                    return errors;
+                };
+                await git(path, ["switch", "-c", "unrelated"]);
+                match((await load()).join(" "), /Restore wld/);
+                equal((await plans.get(child.id)).state.status, "implemented");
+                await git(path, ["switch", branch]);
+                await fsRename(path, `${path}-moved`);
+                match((await load()).join(" "), /unavailable/);
+                equal((await plans.get(child.id)).state.status, "implemented");
+                await fsRename(`${path}-moved`, path);
+                assertEquals(await load(), []);
+                equal(runtime.getEffectiveAgentName(sessionId), "planner");
+                equal(sawNotes, true);
+                await rejects(plans.lock(child.id, "Other Session"), PlanInUse);
+                const draft = await plans.get(child.id);
+                equal(draft.state.status, "draft");
+                equal(draft.state.approvedHash, null);
+                equal(draft.state.executionId, implemented.state.executionId);
+                assertEquals(draft.state.execution, implemented.state.execution);
+                equal(await git(path, ["rev-parse", "HEAD"]), commit);
+                equal(await git(path, ["show", ":code.txt"]), "staged");
+                equal(await fsReadFile(join(path, "code.txt"), "utf8"), "unstaged");
+                equal(await fsReadFile(join(path, "notes.txt"), "utf8"), "Only in the child worktree");
+
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assertExists(managed);
+                await runtime.closeAllSessionsWhenIdle();
+                runtime = createSessionRuntime({ sessionStore });
+                const resumed = await runtime.resumeSession({ cwd: projectRoot, sessionId: managed.runwieldSessionId });
+                let directory = "";
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("bash", { command: "pwd; cat notes.txt" })),
+                    (context) => {
+                        directory = JSON.stringify(context.messages.at(-1));
+                        return fauxAssistantMessage(fauxText("Still here."));
+                    },
+                ]);
+                equal((await runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Continue." })).ok, true);
+                assertStringIncludes(directory, path);
+                assertStringIncludes(directory, "Only in the child worktree");
+
+                // A finished Plan's worktree must not get in the way of a new topic.
+                await runtime.leaveDraft(resumed.sessionId);
+                const closing = await plans.lock(child.id, "User");
+                await plans.advance(closing, { type: "user_verify", at: new Date().toISOString(), note: "Checked" });
+                await plans.unlock(closing);
+                await git(path, ["switch", "--discard-changes", "unrelated"]);
+                setModelResponseFactories([() => fauxAssistantMessage(fauxText("A new topic."))]);
+                equal(
+                    (await runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Something else." })).ok,
+                    true,
+                );
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        });
     });
 }
 

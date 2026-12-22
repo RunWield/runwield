@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import type { OwnerProjects } from "@runwield/owner-coordination";
 import {
     PlanStatuses,
+    canTransition,
     initialState,
     isComplete,
     transition,
-    type PlanEvent,
     type PlanState,
     type PlanStatus,
 } from "@runwield/plan-lifecycle";
@@ -273,15 +273,6 @@ function isKnownStatus(status: string): status is PlanStatus {
 function statusOption(status: string) {
     const meta = STATUS_META[status] || { status, label: status, description: "" };
     return { status, label: meta.label, description: meta.description };
-}
-
-function canTransition(state: PlanState, event: PlanEvent) {
-    try {
-        transition(state, event);
-        return true;
-    } catch {
-        return false;
-    }
 }
 
 function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: PlanState) {

@@ -12,7 +12,7 @@ import {
     type PlanSummary,
 } from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
-import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { executePlanAction, type PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { runSavedPlanMenu } from "./plan-menu.ts";
 import { comparePlans } from "./plan-picker.ts";
@@ -69,7 +69,7 @@ function scenario(selections: string[], text?: string) {
         },
         workflows: {
             decompose: () => Promise.resolve(),
-            review: (plan: Plan, intent: "resume" | "review") => {
+            review: (plan: Plan, intent: "resume" | "review" | "replan") => {
                 intents.push(intent);
                 reviewed.push(plan.id);
                 return Promise.resolve();
@@ -170,7 +170,11 @@ test("the picker and completions order by status, group and H1, and the child pi
             "Zulu  Epic  Draft",
             "First change  Planned Change  Draft",
         ]);
-        expect(menus.get("Open child Plan")).toEqual(["zebra  Planned Change  Draft", "apple  Planned Change  Draft"]);
+        expect(menus.get("Open child Plan")).toEqual([
+            "Work on next incomplete child — zebra",
+            "zebra  Planned Change  Draft",
+            "apple  Planned Change  Draft",
+        ]);
         const completions = await getLoadPlanCompletions("", project.root);
         expect(completions.filter((c) => !c.description).map((c) => c.value)).toEqual([
             ready.name,
@@ -178,6 +182,53 @@ test("the picker and completions order by status, group and H1, and the child pi
             epic.name,
             change.name,
         ]);
+    });
+});
+
+test("the Epic shortcut skips completed children and disappears when none remain", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "# Feature" });
+        const child = (name: string, order: number) =>
+            plans.write({ name, parentId: epic.id, body: "# " + name, settings: { order } });
+        const next = await child("next", 4);
+        const done = await child("done", 1);
+        const closed = await child("closed", 2);
+        const verified = await child("verified", 3);
+        const verify = async (id: string) => {
+            const writer = await plans.lock(id, "User");
+            await plans.advance(writer, { type: "user_verify", at: new Date().toISOString(), note: "Checked" });
+            await plans.unlock(writer);
+        };
+        await verify(done.id);
+        const closing = await plans.lock(closed.id, "User");
+        await plans.advance(closing, { type: "set_status", status: "closed_without_verification" });
+        await plans.unlock(closing);
+        await plans.approve(verified.id, approvalHash(verified.body));
+        const delivery = await plans.lock(verified.id, "Engineer");
+        await plans.start(delivery);
+        for (const event of [
+            { type: "implement" },
+            { type: "validation", outcome: { status: "passed" } },
+            { type: "set_status", status: "reviewed" },
+            { type: "publication", outcome: { status: "in_place" } },
+            { type: "verify", at: new Date().toISOString() },
+        ] as const)
+            await plans.advance(delivery, event);
+        await plans.unlock(delivery);
+        const flow = scenario(["children", "next_child", "plan"]);
+        await runSavedPlanMenu(project, epic.id, flow.ui, flow.workflows);
+        expect(flow.reviewed).toEqual([next.id]);
+        expect(flow.menus[1][0]).toBe("Work on next incomplete child — next");
+        await verify(next.id);
+        const complete = scenario(["children"]);
+        await runSavedPlanMenu(project, epic.id, complete.ui, complete.workflows);
+        expect(complete.menus[1]).toHaveLength(4);
+        await child("ambiguous", 1);
+        const ambiguous = scenario(["children"]);
+        await runSavedPlanMenu(project, epic.id, ambiguous.ui, ambiguous.workflows);
+        expect(ambiguous.menus[1]).toHaveLength(5);
+        expect(ambiguous.messages.join(" ")).toContain("duplicate order");
     });
 });
 
@@ -252,6 +303,70 @@ test("an unstarted draft offers Archive Plan after the planning actions and keep
     });
 });
 
+for (const status of ["in_progress", "implemented"]) {
+    test(`resetting an ${status} Plan requires confirmation and returns it to draft`, async () => {
+        await withProject(async (project) => {
+            const git = (...args: string[]) =>
+                execFileSync("git", ["-C", project.root, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+            git("init", "-b", "main");
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "Base",
+            );
+            const { plans } = openPlanStore(project);
+            const plan = await plans.write({ name: "change", body: "Original Plan" });
+            await plans.approve(plan.id, approvalHash(plan.body));
+            const { path } = await projectGit.prepareWorktree(project, plan.id, "main");
+            const writer = await plans.lock(plan.id, "Engineer");
+            const baseCommit = git("rev-parse", "HEAD");
+            await plans.start(writer, undefined, {
+                mode: "worktree",
+                baseBranch: "main",
+                baseCommit,
+                baselineTree: git("rev-parse", "HEAD^{tree}"),
+            });
+            if (status === "implemented") await plans.advance(writer, { type: "implement", commit: baseCommit });
+            await plans.unlock(writer);
+            const before = await plans.get(plan.id);
+            await writeFile(join(path, "new.txt"), "work");
+            const cancel = scenario(["reset_worktree", "cancel"]);
+            await runSavedPlanMenu(project, plan.id, cancel.ui, cancel.workflows);
+            const implemented = status === "implemented";
+            expect(cancel.menus[0]).toEqual([
+                implemented ? "Continue validation and publication" : "Resume execution",
+                "Review Plan",
+                "Inspect execution worktree",
+                ...(implemented ? ["Return to planning"] : []),
+                "Reset worktree and return Plan to draft",
+                "Put Plan on hold",
+                "Mark as User Verified",
+                "Close without verification",
+            ]);
+            expect(cancel.prompts[1]).toContain(path);
+            expect(cancel.prompts[1]).toContain("draft");
+            expect(await plans.get(plan.id)).toEqual(before);
+            expect(await readFile(join(path, "new.txt"), "utf8")).toBe("work");
+            const confirm = scenario(["reset_worktree", "confirm"]);
+            await runSavedPlanMenu(project, plan.id, confirm.ui, confirm.workflows);
+            const draft = await plans.get(plan.id);
+            expect(draft.state).toMatchObject({
+                status: "draft",
+                approvedHash: null,
+                validation: { status: "pending" },
+            });
+            expect(draft.state.executionId).not.toBe(before.state.executionId);
+            expect(draft.body).toBe(plan.body);
+            expect(git("-C", path, "status", "--porcelain")).toBe("");
+        });
+    });
+}
+
 test("an in-progress Plan closes without verification and keeps unpublished work", async () => {
     await withProject(async (project) => {
         const git = (...args: string[]) =>
@@ -279,7 +394,7 @@ test("an in-progress Plan closes without verification and keeps unpublished work
             "Resume execution",
             "Review Plan",
             "Inspect execution worktree",
-            "Reset execution worktree to baseline",
+            "Reset worktree and return Plan to draft",
             "Put Plan on hold",
             "Mark as User Verified",
             "Close without verification",
@@ -427,7 +542,7 @@ test("an unfinished worktree reset comes before every other option", async () =>
         const flow = scenario([]);
         await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
         expect(flow.menus[0]).toEqual([
-            "Reset execution worktree to baseline",
+            "Reset worktree and return Plan to draft",
             "Review Plan",
             "Inspect execution worktree",
             "Close without verification",
@@ -485,6 +600,54 @@ test("review and validation receive the selected Plan after a rename", async () 
         const validate = scenario(["validate"]);
         await runSavedPlanMenu(project, plan.id, validate.ui, validate.workflows);
         expect(validate.validated).toEqual([plan.id]);
+    });
+});
+
+test("Return to planning reopens started work that has no saved worktree without changing files", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "Feature" });
+        for (const status of ["in_progress", "implemented"] as const) {
+            const child = await plans.write({ name: status, parentId: epic.id, body: "Part" });
+            await plans.approve(child.id, approvalHash(child.body));
+            const writer = await plans.lock(child.id, "Engineer");
+            await plans.start(writer);
+            if (status === "implemented") await plans.advance(writer, { type: "implement" });
+            await plans.unlock(writer);
+            const cancel = scenario(["return_to_planning", "cancel"]);
+            await runSavedPlanMenu(project, child.id, cancel.ui, cancel.workflows);
+            expect(cancel.prompts[1]).toContain("No execution worktree is recorded");
+            expect(cancel.reviewed).toEqual([]);
+            expect((await plans.get(child.id)).state.status).toBe(status);
+            const confirm = scenario(["return_to_planning", "confirm"]);
+            await runSavedPlanMenu(project, child.id, confirm.ui, confirm.workflows);
+            expect(confirm.intents).toEqual(["resume"]);
+            expect((await plans.get(child.id)).state.status).toBe("draft");
+        }
+    });
+});
+
+test("a started Epic does not offer a route back to draft", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "Feature" });
+        await plans.approve(epic.id, approvalHash(epic.body));
+        const writer = await plans.lock(epic.id, "test");
+        await plans.start(writer);
+        await plans.unlock(writer);
+        const flow = scenario([]);
+        await runSavedPlanMenu(project, epic.id, flow.ui, flow.workflows);
+        expect(flow.menus[0]).not.toContain("Return to planning");
+        const started = await plans.get(epic.id);
+        const result = await executePlanAction(project.root, {
+            action: "reset_to_draft",
+            planId: epic.id,
+            expectedRevision: planRevision(started),
+            expectedStatus: started.state.status,
+            expectedWorktree: { kind: "none" },
+        });
+        expect(result.kind).toBe("invalid_action");
+        expect((await plans.get(epic.id)).state.status).toBe("in_progress");
     });
 });
 

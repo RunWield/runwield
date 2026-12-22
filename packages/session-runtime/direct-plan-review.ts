@@ -1,8 +1,8 @@
-import { PlanStatuses } from "@runwield/plan-lifecycle";
-import { openPlanStore, PlanInUse, planTitle, type Plan, type PlanWriter } from "@runwield/plan-store";
+import { canTransition, PlanStatuses } from "@runwield/plan-lifecycle";
+import { openPlanStore, PlanInUse, planRevision, planTitle, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { takeoverConfirmed } from "@runwield/workflow/plan-takeover";
-import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { executionLocation, type PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { PlanReviewEventPayload } from "@runwield/workflow/events";
 import type { RuntimeInteractionOption } from "./interactions.ts";
@@ -49,8 +49,11 @@ export interface DirectReviewPresentation {
     promptSelect(prompt: string, options: RuntimeInteractionOption[]): Promise<string | null>;
 }
 
+/** Review the saved Plan, continue a draft, or make a Plan with a worktree a draft and continue there. */
+export type DirectReviewIntent = "review" | "resume" | "replan";
+
 export interface DirectReviewOptions {
-    intent?: "review" | "resume";
+    intent?: DirectReviewIntent;
     projectRoot: string;
     plan: Plan;
     agentName: string;
@@ -121,8 +124,9 @@ export async function reviewLoadedPlanDirectly({
         const takeover = planTakeoverRequest(name, currentOwner);
         return takeoverConfirmed(await uiAPI.promptSelect(takeover.prompt, takeover.options || []));
     };
-    if (intent === "resume") {
-        if (plan.state.status !== PlanStatuses.DRAFT) throw new Error("This Plan is no longer a draft.");
+    if (intent === "resume" || intent === "replan") {
+        if (intent === "resume" && plan.state.status !== PlanStatuses.DRAFT)
+            throw new Error("This Plan is no longer a draft.");
         try {
             const outcome = await withReviewWriter(
                 plans,
@@ -130,15 +134,36 @@ export async function reviewLoadedPlanDirectly({
                 owner,
                 confirm,
                 async (writer, retain) => {
-                    const draft = await plans.checkWriter(writer);
-                    if (draft.state.status !== PlanStatuses.DRAFT) throw new Error("This Plan is no longer a draft.");
+                    const current = await plans.checkWriter(writer);
+                    if (
+                        intent === "replan" &&
+                        (current.state.execution?.mode !== "worktree" ||
+                            !canTransition(current.state, { type: "return_to_planning" }))
+                    )
+                        throw new Error("Choose a ready or implemented Plan with an execution worktree.");
+                    if (intent === "resume" && current.state.status !== PlanStatuses.DRAFT)
+                        throw new Error("This Plan is no longer a draft.");
+                    // Check the worktree before changing the Plan, so a missing one leaves the status alone.
+                    const worktree =
+                        current.state.execution?.mode === "worktree"
+                            ? (await executionLocation(project, current)).executionCwd
+                            : undefined;
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
+                    const draft =
+                        intent === "replan"
+                            ? await plans.advance(writer, { type: "return_to_planning" }, planRevision(selected))
+                            : current;
                     await session.activateForPlan?.(planTitle(draft.body, draft.name));
+                    const guidance =
+                        draft.state.execution?.mode === "worktree" && draft.state.execution.implementationCommit
+                            ? "Review the implementation in this worktree and preserve all existing work. "
+                            : "";
                     return await session.runPlanningAgent({
                         agentName,
+                        ...(worktree && { cwd: worktree }),
                         planName: draft.name,
                         triageMeta: planTriage(draft),
-                        initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
+                        initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). ${guidance}Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
                         intent: "resume",
                         planningWriter: { projectId: project.id, writer, retain },
                     });

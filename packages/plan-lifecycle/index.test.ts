@@ -15,6 +15,35 @@ function implementedPlan() {
 }
 
 describe("Plan lifecycle", () => {
+    test("replanning preserves the attempt and requires fresh approval and validation, while reset retires it", () => {
+        const execution = { mode: "worktree" as const, baseBranch: "main", baseCommit: "base", baselineTree: "tree" };
+        const started = transition(approvedPlan(), {
+            type: "start",
+            body,
+            dependencies: [],
+            execution,
+            executionId: "first",
+        });
+        const implemented = transition(started, { type: "implement", commit: "code" });
+        const checked = transition(implemented, { type: "validation", outcome: { status: "passed" } });
+        const draft = transition(checked, { type: "return_to_planning" });
+        expect(draft.approvedHash).toBeNull();
+        expect(draft.validation.status).toBe("pending");
+        const revised = body + "Updated scope.";
+        const approved = transition(draft, { type: "approve", body: revised, reviewedHash: approvalHash(revised) });
+        const resumed = transition(approved, { type: "start", body: revised, dependencies: [], executionId: "second" });
+        expect(resumed.executionId).toBe("first");
+        expect(resumed.execution).toEqual(implemented.execution);
+
+        const pending = transition(checked, { type: "begin_execution_reset", executionId: "second" });
+        expect(() => transition(pending, { type: "set_status", status: "implemented" })).toThrow("unfinished");
+        expect(() => transition(pending, { type: "reset_to_draft" })).toThrow();
+        const closed = transition(pending, { type: "set_status", status: "closed_without_verification" });
+        expect(closed.executionResetPending).toBeUndefined();
+        const reset = transition(pending, { type: "finish_execution_reset" });
+        expect(reset).toEqual({ ...initialState(), executionId: "second", execution });
+    });
+
     test("checks dependencies and approval before starting or resuming execution", () => {
         const approved = approvedPlan();
         const dependencies = [

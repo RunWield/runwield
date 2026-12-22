@@ -8,7 +8,8 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { agentRegistry } from "@runwield/agents";
-import { openPlanStore, PlanInUse } from "@runwield/plan-store";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { openPlanStore, PlanInUse, type Plan } from "@runwield/plan-store";
 import {
     isSameFilesystemPath,
     openRegistry,
@@ -56,12 +57,33 @@ async function reservedPlan(project: Project, id: string) {
     }
 }
 
-async function resumeSessionCheckout(hostedSession: HostedSession, project: Project, checkout: PlanningCheckout) {
+/** A Plan returned to draft keeps its execution record, and its worktree is open for planning again. */
+function executionStarted({ state }: Plan) {
+    return Boolean(state.execution) && state.status !== PlanStatuses.DRAFT;
+}
+
+/** The worktree a draft already owns, whether planning or execution created it. */
+async function ownedWorktree(project: Project, plan: Plan) {
+    const owned = await projectGit.worktree(project, plan.id);
+    if (!owned && plan.state.execution?.mode === "worktree")
+        throw new Error(`The saved worktree for ${plan.name} is unavailable. Restore it to continue planning.`);
+    if (owned && owned.branch !== owned.ownedBranch)
+        throw new Error(
+            `The Plan checkout at ${owned.path} is on ${owned.branch}. Restore ${owned.ownedBranch} to continue.`,
+        );
+    return owned;
+}
+
+async function resumeSessionCheckout(
+    hostedSession: HostedSession,
+    project: Project,
+    checkout: Pick<PlanningCheckout, "id" | "planId" | "pendingPlanId">,
+    open: (plan?: Plan) => Promise<{ path: string } | undefined>,
+) {
     const planId = checkout.planId ?? checkout.pendingPlanId;
     const plan = planId ? await reservedPlan(project, planId) : undefined;
-    const open = () => projectGit.openPlanningCheckout(project, checkout);
     if (!plan) return checkout.planId ? undefined : open();
-    if (plan.archived || plan.state.execution) return;
+    if (plan.archived || executionStarted(plan)) return;
     const { plans } = openPlanStore(project);
     const existing = hostedSession.getPlanningWriter(project.id, plan.id);
     try {
@@ -71,8 +93,9 @@ async function resumeSessionCheckout(hostedSession: HostedSession, project: Proj
             `Planning ${plan.name}`,
             () => Promise.resolve(false),
             async (writer, retain) => {
-                if ((await plans.checkWriter(writer)).state.execution) return;
-                const tree = await open();
+                if (executionStarted(await plans.checkWriter(writer))) return;
+                const tree = await open(plan);
+                if (!tree) return;
                 if (checkout.pendingPlanId && !(await openRegistry(project).bindCheckout(checkout.id, plan.id)))
                     throw new Error("The Plan’s worktree registration conflicts with its planning checkout.");
                 if (writer.token !== existing?.token)
@@ -110,7 +133,7 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
     const { plans } = openPlanStore(project);
     const plan = planId ? await plans.get(planId) : undefined;
     // An archived or started Plan keeps the directory its execution or recovery selected.
-    if (plan && (plan.archived || plan.state.execution)) return;
+    if (plan && (plan.archived || executionStarted(plan))) return;
     if (plan) {
         const writer = hostedSession.getPlanningWriter(project.id, plan.id);
         if (!writer) throw new Error(`Open ${plan.name} for planning before editing its checkout.`);
@@ -122,14 +145,8 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
                 throw new Error("The Plan’s worktree registration conflicts with its planning checkout.");
             return { path: tree.path, checkoutId: saved.id };
         }
-        const owned = await projectGit.worktree(project, plan.id);
-        if (owned) {
-            if (owned.branch !== owned.ownedBranch)
-                throw new Error(
-                    `The Plan checkout at ${owned.path} is on ${owned.branch}. Restore ${owned.ownedBranch} to continue.`,
-                );
-            return { path: owned.path, checkoutId: owned.id };
-        }
+        const owned = await ownedWorktree(project, plan);
+        if (owned) return { path: owned.path, checkoutId: owned.id };
         // Children and older drafts get their own checkout at the target their work lands on.
         const target =
             (await resolvePlanTarget(project, plan)) ?? (await startingSource(project, hostedSession.cwd)).branch;
@@ -143,7 +160,16 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
     }
 
     const registry = await openRegistry(project).checkouts();
-    const recorded = recordedCheckout(hostedSession)?.checkoutId;
+    const marker = recordedCheckout(hostedSession);
+    const recorded = marker?.checkoutId;
+    // Execution can create a Plan's worktree without a planning checkout record.
+    if (marker?.planId && !registry.some(({ id }) => id === recorded)) {
+        const { checkoutId: id, planId: owner } = marker;
+        const tree = await resumeSessionCheckout(hostedSession, project, { id, planId: owner }, (draft) =>
+            draft ? ownedWorktree(project, draft) : Promise.resolve(undefined),
+        );
+        if (tree) return { path: tree.path, checkoutId: id };
+    }
     const candidates = [
         registry.find(({ id, sessionId: owner, planId }) => id === recorded && (owner === sessionId || planId)),
         ...registry
@@ -152,7 +178,9 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
     ];
     for (const checkout of candidates) {
         if (!checkout) continue;
-        const tree = await resumeSessionCheckout(hostedSession, project, checkout);
+        const tree = await resumeSessionCheckout(hostedSession, project, checkout, () =>
+            projectGit.openPlanningCheckout(project, checkout),
+        );
         if (tree) return { path: tree.path, checkoutId: checkout.id };
     }
     const source = await startingSource(project, hostedSession.cwd);
@@ -233,7 +261,7 @@ export async function checkPlanningCheckoutWriter(hostedSession: HostedSession, 
     const plans = openPlanStore(project).plans;
     const writer = hostedSession.getPlanningWriter(project.id, planId);
     if (!writer) throw new Error("Open the saved draft for planning before editing its checkout.");
-    if ((await plans.checkWriter(writer)).state.execution)
+    if (executionStarted(await plans.checkWriter(writer)))
         throw new Error("Execution has started. This checkout is no longer open for planning.");
 }
 

@@ -447,8 +447,9 @@ changed or taken over. A stale answer cannot approve part of the group or start 
 keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
 
 **Requirement: Return work to planning.** Users can send a ready Plan back to Planner or a ready Epic outside
-a Sequence back to Architect. In `/load-plan`, **Return to planning** does this for ready Plans and for held Plans
-without execution. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
+a Sequence back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
+execution, implemented Planned Changes that are not yet published, and started Planned Changes with no recorded
+worktree. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
 their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect.
 
 **Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
@@ -648,8 +649,9 @@ Users can see which children reached their chosen targets and which they verifie
 RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
 
 **Requirement: Browse an Epic and its children.** Users see the saved children in order, with their current
-status. The next-child shortcut skips completed work. If the order is unclear, users can still open individual
-children and RunWield explains why automatic continuation is paused.
+status. The first option in the child list opens the actions for the next incomplete child, skipping verified and closed
+children. If the order is unclear, users can still open individual children and RunWield explains why
+automatic continuation is paused.
 
 **Requirement: Prepare code when work starts.** Each child gets its own checkout at its target before Planner first
 reads code. Unoverridden Sequence children use the saved common target. First execution refreshes the child’s
@@ -1058,13 +1060,19 @@ the applicable actions. I can continue, reset to the starting point, reopen for 
 resolve a merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays
 reviewed and I can retry publication.
 
-**Replan without losing the implementation.** Returning to Planner or reopening review keeps the current
-worktree, commits, staged changes, and untracked files. Approve & Run resumes with the newly approved Plan
-and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
+**Replan without losing the implementation.** For an implemented Plan, including a child, I can return
+the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review
+keeps the current worktree, commits, staged and unstaged changes, and untracked files. If the recorded worktree
+is missing or on another branch, RunWield stops before changing the Plan. Later turns, including after
+a restart, stay in that worktree. If no worktree was recorded, the
+confirmation says so and existing files stay as they are. Approve & Run resumes with the
+newly approved Plan and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
 was open. An explicit reset or abandonment ends that execution. A later approval leaves the abandoned
 execution and its saved work alone.
 
-**Confirm a reset before discarding work.** RunWield names the affected checkout and asks me to confirm.
+**Confirm a reset before discarding work.** I can reset an in-progress or implemented Plan, including a
+child, to its starting point and return it to draft for fresh approval. RunWield names the affected
+checkout and asks me to confirm.
 If the checkout changes before I confirm, RunWield asks again. A reset clears the prior execution's
 validation and publication status. If the reset stops partway through, the Plan shows the pending reset
 until I confirm a retry. The primary checkout, ignored files, and other worktrees stay intact.

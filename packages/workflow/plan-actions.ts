@@ -5,6 +5,7 @@ import { captureWorkflowOutcome } from "./outcome-observations.ts";
 import { confirmPlanWorktreeReset } from "./worktree-reset.ts";
 
 export { preparePlanWorktreeReset } from "./worktree-reset.ts";
+export { executionLocation } from "./workflow-source.ts";
 
 export type PlanWorktreeExpectation =
     { kind: "none" } | { kind: "attempt"; id: string; planId: string; branch: string };
@@ -224,15 +225,18 @@ export async function executePlanAction(
                             ? plans.start(writer, evidence.revision)
                             : advance({ type: "set_status", status: state.heldFromStatus });
                     }
-                    case "reset_to_draft":
+                    case "reset_to_draft": {
+                        const { type, state } = await plans.get(writer.id);
+                        if (type !== "change" && state.status !== PlanStatuses.ON_HOLD)
+                            throw new Error("Put this Plan on hold before resetting it to draft.");
                         // A planning checkout that execution has not used stays with the draft.
                         if (
                             evidence.worktree.kind === "attempt" &&
-                            ((await plans.get(writer.id)).state.execution ||
-                                !(await projectGit.planningCheckoutFor(project, writer.id)))
+                            (state.execution || !(await projectGit.planningCheckoutFor(project, writer.id)))
                         )
                             throw new Error("Resolve the Plan worktree before resetting this Plan.");
                         return advance({ type: "reset_to_draft" });
+                    }
                     case "return_to_planning":
                         return advance({ type: "return_to_planning" });
                     case "reset_worktree":
@@ -263,17 +267,21 @@ export async function executePlanAction(
                     outcome: "abandoned",
                 }).catch(() => {});
             }
+            // A reset can end the execution, so its old ID must not carry over.
+            const { executionId: _previous, ...current } = evidence;
             return {
                 kind: "success",
                 message:
                     request.action === "reset_worktree"
-                        ? "The execution worktree is back at its saved baseline. Resume execution to start again."
+                        ? plan.state.status === PlanStatuses.DRAFT
+                            ? "The worktree is back at its saved baseline. The Plan is now a draft."
+                            : "The execution worktree is back at its saved baseline. Resume execution to start again."
                         : `Plan is now ${plan.state.status}.`,
                 evidence: {
-                    ...evidence,
+                    ...current,
                     revision: planRevision(plan),
                     status: plan.state.status,
-                    ...(plan.state.executionId && { executionId: plan.state.executionId }),
+                    ...(executionId && { executionId }),
                 },
             };
         } finally {
