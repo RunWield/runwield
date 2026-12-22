@@ -654,8 +654,8 @@ unresolved findings visible. A change request in Code Review starts repair witho
 If only unstarted repair drafts block the Epic, users can retry integration review. A successful retry
 closes the drafts it checked and records why. Drafts edited during review stay open. New findings update
 the latest repair draft and preserve the author’s other edits. Started repairs must finish before retry.
-Users can merge the reviewed Epic branch or open a pull request. They can review all the children’s
-manual checks in the Epic’s [Manual QA checklist](#manual-qa-checklist).
+Users can merge the reviewed Epic branch or open a pull request. They can reopen the children's saved
+[Manual QA checklists](#manual-qa-checklist).
 
 **Requirement: Hold and resume.** **On hold** means paused and resumable. A held Plan keeps its previous stage and an
 optional reason. **Resume from hold** checks for relevant changes or missing work, then resumes, warns, or offers
@@ -729,8 +729,8 @@ branch changed unexpectedly, RunWield preserves the work and explains what I can
 repair report can finish that same work after restart.
 If RunWield cannot tell which work a report belongs to, the report and changes remain available and execution
 pauses for my decision. This also applies to named Quick Fix Plans. When Engineer stops a Quick Fix repair
-with a blocker, I can continue the repair and Mechanical Validation runs before RunWield generates the Manual
-QA checklist.
+with a blocker, I can continue the repair. Mechanical Validation runs before any optional
+[Manual QA checklist](#manual-qa-checklist) starts.
 
 **Recover automatically where possible.** RunWield fixes its own internal problems and resumes from the last
 completed step, preserving user content, approvals, and permissions. Opening saved progress leaves work as
@@ -755,8 +755,8 @@ and [Remote connection](#remote-connection).
 the configured Code Review, recording, and publication steps. Confirmed Git delivery earns Verified. When I
 approve work in a non-Git Project, the host records the work before verification completes in place. A restart
 preserves completed decisions and work through validation, Code Review, recording, publication, and cleanup.
-Connect uses the external host for repairs and Work Records and needs no RunWield model preset. Core provides
-its own Manual QA checklist. An external host can suggest manual checks in its conversation after delivery.
+Connect uses the external host for repairs and Work Records and needs no RunWield model preset. An external host can
+suggest manual checks in its conversation after delivery, independently of Core's [Manual QA checklist](#manual-qa-checklist).
 See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-verification-outcomes) and
 [Connect Preview acceptance](runwield-connect-prd.md#preview-acceptance) for availability.
 
@@ -897,19 +897,28 @@ worktree is removed. Add `--json` to print the saved JSON. A report failure does
 Core can suggest manual checks today. Automated Tester execution and QA Environment Profiles remain deferred.
 [Automated QA proposal](automated-qa-prd.md)
 
-**Give the owner concrete manual checks.** Core shows a short unchecked checklist after a Quick Fix passes
-Mechanical Validation. For a standalone Planned Change, the checklist appears during publication preparation,
-after automated validation and any Code Review decision. It uses the Plan's manual checks first and can suggest
-one to six actions based on the change. I can reopen the checklist from the saved Session.
+**Give the owner concrete manual checks.** Automatic generation is off by default. In
+[/settings](../user-documentation/settings.md#manual-qa-checklist), I can turn on **Generate Manual QA checklist**
+for all Projects or for this Project. An explicit Project choice takes precedence. When on, Core shows a short
+unchecked checklist after a Quick Fix passes Mechanical Validation or a standalone Plan finishes verified delivery.
+The checklist uses the Plan's manual checks first when available. I can reopen a saved checklist from the Session
+with generation off.
 
-**Keep Epic checks together.** Each child contributes a section to the Epic's Manual QA checklist before
-delivery. If I have edited the checklist or checked an item, a retry keeps my changes and avoids duplicate
-sections. The checklist stays with the Epic through archive and restore.
+**Keep Epic checks together.** When generation is on, Core saves a checklist attachment for each delivered Epic child.
+A retry preserves the saved checklist, including any edits, and creates no duplicate. Saved checklists stay with the
+Epic through archive and restore. Turning generation off adds no new attachment and keeps saved attachments available.
 
-**Keep advice and validation results clear.** The checklist shows checks I can perform. I can deliver with
-items still unchecked. A standalone checklist failure shows a warning and keeps successful validation.
-An Epic checklist problem can pause publication for recovery while the implementation's validation result
-stays visible.
+**Keep advice and validation results clear.** The checklist suggests checks I can perform. Successful validation,
+verified delivery, Work Records and Epic continuation do not depend on generating or using a checklist. If generation
+fails, Core shows a warning and keeps the successful result.
+
+**Acceptance scenarios**
+
+- With no preference, a Quick Fix passes its checks and returns to Engineer. A standalone Plan or Epic child finishes
+  verified delivery. There is no QA turn. The Plan still gets its Delivery Report and any configured Work Record.
+- I turn generation on for all Projects and off for this Project. A delivered child here adds no checklist and the Epic
+  continues. A Project without an override inherits On and gets a checklist after verified delivery.
+- I turn generation off after receiving a checklist. I can still open the saved Session entry or Epic child attachment.
 
 #### Code Review gate
 

@@ -212,7 +212,9 @@ You type `wld "add rate limiting to the public API"`. Then:
 8. **Delivery is verified by Git**, and the plan flips to `verified`. By default it lands on `plan/<plan-name>`, ready
    for you to merge or open a PR to the intended target. [Auto-merge into target branch](docs/user-documentation/settings.md#plan-delivery)
    delivers directly to that target when enabled.
-9. **A Manual QA checklist and a Work Record** are generated automatically, so the reasoning survives the PR.
+9. **A Work Record** is generated when automatic recording is on. To also get a checklist of manual checks after
+   verified delivery, turn on [Generate Manual QA checklist](docs/user-documentation/settings.md#manual-qa-checklist).
+   The checklist is off by default.
 
 Every one of those steps is a place you can interrupt, redirect, or stop. That's the whole idea.
 

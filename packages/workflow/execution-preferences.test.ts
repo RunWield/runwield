@@ -42,6 +42,7 @@ test("native preferences retain shared settings, preserve Project overrides and 
         deepEqual(snapshot, {
             cleanupMergedWorktrees: true,
             autoMergePlansIntoTargetBranch: false,
+            generateManualQaChecklist: false,
             publication: { plans: true, workRecords: false, autoGenerateRecords: true },
         });
         equal(preferences.hasProjectAutoMergeOverride(project), true);
@@ -77,11 +78,13 @@ test("native preferences retain shared settings, preserve Project overrides and 
         deepEqual(preferences.read(project), {
             cleanupMergedWorktrees: false,
             autoMergePlansIntoTargetBranch: false,
+            generateManualQaChecklist: false,
             publication: { plans: false, workRecords: true, autoGenerateRecords: false },
         });
         deepEqual(preferences.read(nested), {
             cleanupMergedWorktrees: false,
             autoMergePlansIntoTargetBranch: true,
+            generateManualQaChecklist: false,
             publication: { plans: true, workRecords: false, autoGenerateRecords: true },
         });
         deepEqual(snapshot.publication, { plans: true, workRecords: false, autoGenerateRecords: true });
@@ -91,6 +94,31 @@ test("native preferences retain shared settings, preserve Project overrides and 
         await rm(base, { recursive: true, force: true });
         await rm(personalSettings, { force: true });
     }
+});
+
+test("Manual QA accepts only true and inherits only when the Project key is absent", async (t) => {
+    const project = await mkdtemp(join(tmpdir(), "wld-qa-preferences-"));
+    const personalSettings = join(getHomeDir(), ".wld", "settings.json");
+    const projectSettings = join(project, ".wld", "settings.json");
+    t.after(async () => {
+        await rm(project, { recursive: true, force: true });
+        await rm(personalSettings, { force: true });
+    });
+    await mkdir(join(project, ".wld"));
+    const key = "generateManualQaChecklist";
+    await preferences.update(project, "global", { key, enabled: true });
+    equal(preferences.read(project).generateManualQaChecklist, true);
+    for (const invalid of ["true", null, 1]) {
+        await writeFile(projectSettings, JSON.stringify({ [key]: invalid, codereview: "always" }));
+        equal(preferences.read(project).generateManualQaChecklist, false);
+    }
+    await preferences.update(project, "project", { key, enabled: false });
+    equal(preferences.read(project).generateManualQaChecklist, false);
+    deepEqual(JSON.parse(await readFile(projectSettings, "utf8")), { [key]: false, codereview: "always" });
+    await preferences.update(project, "global", { key, enabled: false });
+    await preferences.update(project, "project", { key, enabled: true });
+    equal(preferences.read(project).generateManualQaChecklist, true);
+    deepEqual(JSON.parse(await readFile(personalSettings, "utf8")), { [key]: false });
 });
 
 test("plans in a linked checkout use the primary Project preference", async () => {

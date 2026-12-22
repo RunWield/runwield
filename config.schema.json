@@ -57,6 +57,11 @@
             "enum": ["none", "ask", "auto", "always"],
             "description": "Guided Review Explainer generation policy inside validation-time human code review. Manual generation remains available when the review surface supports it."
         },
+        "generateManualQaChecklist": {
+            "type": "boolean",
+            "default": false,
+            "description": "Generate advisory manual checks after a successful Quick Fix or verified Plan delivery. A Project setting overrides the global setting."
+        },
         "cleanupMergedWorktrees": {
             "type": "boolean",
             "description": "When true, successful merge-back removes a clean execution checkout and clears Plan worktree metadata; unexpected dirty state is preserved."

@@ -20,9 +20,10 @@ tracked **QA Environment Profile** so each Project pays the discovery cost once.
 
 ## Problem Statement
 
-The current [Core Manual QA checklist](runwield-core-prd.md#manual-qa-checklist) is generated automatically for successful
-QUICK_FIX checks and standalone Planned Changes. Epic children contribute to an advisory Epic artifact. Core owns the
-current checklist requirements; this proposal adds configurable and Agent-executed QA.
+The current [Core Manual QA checklist](runwield-core-prd.md#manual-qa-checklist) is off by default. The global or Project
+boolean `generateManualQaChecklist` enables it after successful QUICK_FIX checks and verified Plan delivery, including
+Epic child attachments. Core owns that checklist. The policy modes in this proposal, including automated Tester QA and
+per-run choice, remain deferred.
 
 The current checklist does not execute the procedures. It cannot show which behaviors passed, which failed, or why an
 Agent could not perform a check. It also cannot return evidence-backed defects to Engineer without starting an unrelated
@@ -43,8 +44,7 @@ Teams need different cost and confidence policies:
 - **Bounded repair:** an automated QA run can cause at most one implementation repair.
 - **User control over cost and risk:** destructive or costly procedures require explicit approval. Repeated QA also
   requires an informed user choice.
-- **Compatibility by default:** Projects that do not configure this feature continue to receive today's Manual QA
-  behavior.
+- **Compatibility by default:** Projects keep their current checklist preference unless they choose a new policy.
 - **Record only what worked:** the QA Environment Profile holds setup steps Tester used successfully, never steps it
   guessed from source.
 
@@ -62,8 +62,8 @@ Both scopes support these values:
 - `automated`: activate Tester and execute QA.
 - `ask`: explain the likely cost and ask the user to select automated QA, a manual checklist, or no QA for this run.
 
-The default is `manual` for both Planned Changes and QUICK_FIX work. Missing or invalid configuration uses the safe,
-compatible default rather than silently enabling Agent execution.
+Without a new policy, both Planned Changes and QUICK_FIX work keep the current checklist preference: `manual` if
+`generateManualQaChecklist` enables generation, or `none` otherwise. Invalid policy configuration does not enable Tester.
 
 This policy is separate from the existing **QA Intervention Policy**. Post-Verification QA Policy controls whether and
 how QA runs. QA Intervention Policy controls whether a manually selected Tester may report, add regression tests, or fix
@@ -74,8 +74,8 @@ PRD does not make it configurable.
 
 ### `manual` and `automated` are different positions in the flow
 
-Manual checklists retain their existing place after human review. Automated Tester QA runs before optional Human Code
-Review, so a QA repair cannot invalidate an approval the user has already given. Both happen before publication.
+Manual checklists retain their current place after successful Quick Fix checks or verified Plan delivery. Automated
+Tester QA would run before optional Code Review, so a QA repair cannot invalidate an approval the user has given.
 
 ### QA scope
 
@@ -363,7 +363,7 @@ An Epic child continues the chain unless one of these is true:
 - Tester is blocked and cannot finish QA, such as when it cannot reach the product at all.
 
 In every other case, including `passed_with_human_steps`, RunWield writes the QA result into the Epic's artifacts
-alongside the existing `manual-qa.md` handling and continues to the next child.
+and continues to the next child.
 
 An unanswerable destructive approval inside an unattended child is not by itself a stop. It converts that procedure to a
 human procedure, which lands the run at `passed_with_human_steps`, and the chain continues. Remaining human procedures
@@ -371,9 +371,8 @@ accumulate in the Epic artifacts for the user to work through.
 
 ### `manual` and `none` behavior
 
-`manual` preserves the current advisory behavior, including today's standalone checklist presentation, its position at
-publication preparation, and Epic checklist handling. It does not create an automated QA Report and does not create a QA
-Environment Profile.
+`manual` preserves the current advisory checklist for Quick Fixes and Plans, including Epic child attachments. It does
+not create an automated QA Report or a QA Environment Profile.
 
 `none` suppresses the post-verification checklist and automated Tester phase. It does not suppress Mechanical
 Validation, Semantic Review, optional Human Code Review, Work Record generation, or publication evidence.

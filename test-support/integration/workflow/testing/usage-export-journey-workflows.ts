@@ -30,6 +30,7 @@ export async function runJourneyPublication(
         await ensureRootAgentSession({ hostedSession, agentName: "engineer", cwd: publication.executionCwd });
         setExactProjectCustomSetting("verification_command", "test -f repair-done", publication.executionCwd);
         setExactProjectCustomSetting("codereview", "none", root);
+        setExactProjectCustomSetting("generateManualQaChecklist", true, root);
         await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
         respond(
             fauxAssistantMessage(fauxToolCall("bash", { command: "touch repair-done" })),
