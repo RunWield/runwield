@@ -441,10 +441,10 @@ sources private.
 exporter needs, masks secrets, and clears the inputs after saving. Saved values never return to the
 browser. Workspace keeps credentials out of browser storage, URLs, and error messages.
 
-**Requirement: Show delivery facts as Core reports them.** Each destination shows pending, accepted, confirmed, delivery
-unconfirmed, and rejected counts, sanitized codes, and the last attempt time. Refresh reads a new snapshot. Delivery
-unconfirmed means remote presence is uncertain; it is not a workflow failure and cannot be resent. Credential correction
-can resume items Core rejected for correction. Workspace does not calculate delivery eligibility or counts.
+**Requirement: Inspect delivery by destination.** Owners can open **Delivery status** to see counts
+for each [export status](runwield-core-prd.md#export-delivery), the latest codes, and the time of the
+last attempt. Codes reveal no private content. **Refresh** updates the counts without resending
+measurements. Workspace offers no manual resend action.
 
 **Requirement: Confirm history and consent changes.** Users select Projects and confirm **Clear history**
 after seeing [what clearing removes and preserves](runwield-core-prd.md#recording-and-history).
@@ -468,8 +468,8 @@ identifies any export in progress.
   results stay selected.
 - An owner saves credentials and reopens Settings. The fields are empty and the destination shows that
   credentials are configured.
-- Given successful, confirmed, ambiguous, or rejected deliveries, displayed counts and codes equal Core's snapshot.
-  There is no retry-all or resend control.
+- A destination has unconfirmed deliveries. The owner refreshes **Delivery status** and sees the
+  latest counts without triggering another send.
 - An owner adds a local HTTP endpoint. Workspace requires an explicit **Local development endpoint**
   choice and labels the destination accordingly.
 - With recording off, a user confirms **Retry clear**. The Report refreshes and recording stays off.
@@ -721,12 +721,36 @@ the user’s preferred width. Code Review remembers the choice of split or unifi
 See [Plan Review document defaults](../design-system.md#plan-review-document-defaults).
 
 **Requirement: Navigate a review.** Plan Review offers Contents and Versions. In Code Review, users can
-open **List options** in the Files panel to group files by kind, group by Git status when available, or
-browse the ungrouped tree. Code Review remembers the choice after a reload.
+open **List options** in the Files panel to group files by kind or browse the ungrouped tree. Grouping
+by Git status is available when the status matches the displayed comparison. Code Review remembers
+the choice after a reload. Arrow keys navigate the Files tree. Marking a folder **Viewed** or
+**Not viewed** applies to all files inside it.
 
 **Requirement: Open the right files.** Links in a Plan or Sequence open the documents for the selected Plan
 and revision. If a document has changed, the user can refresh the review. Plan and Code Review only open
 files within the reviewed Project. Opening a file leaves its contents and permissions unchanged.
+
+**Requirement: Inspect the displayed comparison.** In standalone and validation-time Code Review,
+each side shows the file from the revision under review, even after a rename. An older tab cannot
+open content from a newer revision. Patch-only reviews still support text diffs and comments. The
+diff minimap lets reviewers jump to changes and line comments. On desktop, reviewers can choose
+**Auto**, **Always**, or **Off**.
+
+**Requirement: Read and discuss Guided Review.** Reviewers can scroll through the guide, use J and K
+to move between chapters, and follow links to files and lines. Cmd/Ctrl-click looks up a definition on
+the selected side of the diff. Back restores the reading position and comments. Viewing all current
+files marks the chapter **Reviewed**. Unchecking it preserves each file’s **Viewed** mark.
+
+Reviewers can comment on selected overview or chapter text or leave a general comment. A comment
+keeps its quote, chapter, and pictures together. Rewriting the guide never attaches an old quote to
+new text.
+
+**Requirement: Compare images and source changes locally.** For supported images, reviewers can use
+side-by-side, swipe, onion skin, or **Highlight differences**. SVG offers **Image** and **Source**.
+Git LFS previews use verified local files without downloading them. For supported source files,
+reviewers can inspect semantic changes such as a moved and edited function. They can always return
+to the ordinary diff. When a preview or analysis is unavailable, reviewers can still read the text
+or binary summary and give feedback.
 
 **Requirement: Discuss changes in the review.** During Plan review and validation-time Code Review, users can
 ask questions, edit annotations, and choose which notes, answers, attachments, and suggested edits to share.
@@ -751,6 +775,11 @@ back to answer them or confirm approval under [Core’s Plan Question rules](run
 
 - A reviewer groups files by Git status, sees committed, staged, unstaged, and untracked changes, and
   selects a file to open its diff.
+- A reviewer follows a definition outside the diff and returns to the same place in the guide.
+  A quote and picture appear as one comment in both the guide and Annotations.
+- A reviewer opens a renamed file. Each side shows its own revision. A symlink cannot substitute
+  different content.
+- Semantic analysis fails for a changed function. The reviewer can still comment on the ordinary diff.
 - A user discusses a scope change and chooses to approve the unchanged Plan. Workspace still asks them to
   confirm any unanswered questions before approval.
 - Two children in a Sequence have validation documents with the same name. Each link opens the correct child’s

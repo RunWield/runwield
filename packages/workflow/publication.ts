@@ -1,9 +1,12 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { captureWorktreeTree, type Project } from "@runwield/projects";
 import { executionGit } from "./execution-git.ts";
 import {
     inspectPublicationRepair,
+    preparePublicationRepair,
     PublicationConflict,
+    PublicationReintegrationRequired,
     publishExecutionWorktreeIsolated,
     removeCleanPublicationStage,
     sealPublicationRepair,
@@ -32,7 +35,7 @@ async function checkedPlan(project: Project, writer: PlanWriter, executionId: st
     if (plan.state.approvedHash !== expectedApprovalHash || approvalHash(plan.body) !== expectedApprovalHash)
         throw new Error("Confirm the changed Plan before publishing it.");
     if (!(
-        (plan.state.status === "reviewed" || plan.state.status === "verified") &&
+        (plan.state.status === PlanStatuses.REVIEWED || plan.state.status === PlanStatuses.VERIFIED) &&
         plan.state.validation.status === "passed"
     ))
         throw new Error("The Plan must pass validation and review before publication.");
@@ -115,18 +118,23 @@ export async function inspectPlanPublicationRepair(repair: PlanPublicationRepair
     return await inspectPublicationRepair(await publicationRepairInput(repair), repair.evidence);
 }
 
-export async function completePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
+async function writableRepairInput(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
     const { assertSource, ...input } = await publicationRepairInput(repair);
-    return await sealPublicationRepair(
-        {
-            ...input,
-            async assertCurrent() {
-                await assertCurrent();
-                await assertSource();
-            },
+    return {
+        ...input,
+        async assertCurrent() {
+            await assertCurrent();
+            await assertSource();
         },
-        repair.evidence,
-    );
+    };
+}
+
+export async function preparePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
+    return await preparePublicationRepair(await writableRepairInput(repair, assertCurrent), repair.evidence);
+}
+
+export async function completePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
+    return await sealPublicationRepair(await writableRepairInput(repair, assertCurrent), repair.evidence);
 }
 
 /** Publish the reviewed candidate while retaining the Plan writer. Verification follows recording. */
@@ -195,7 +203,14 @@ export async function publishValidatedPlan(
         });
         return await savePublished(destination.landingBranch, commit, destination.remote);
     } catch (error) {
-        if (!signal?.aborted && !(error instanceof PublicationConflict || error instanceof PublicationCommitChanged)) {
+        if (
+            !signal?.aborted &&
+            !(
+                error instanceof PublicationConflict ||
+                error instanceof PublicationCommitChanged ||
+                error instanceof PublicationReintegrationRequired
+            )
+        ) {
             const reason = error instanceof Error ? error.message : String(error);
             await plans
                 .advance(writer, { type: "publication", outcome: { status: "failed", reason } }, revision)
@@ -213,7 +228,7 @@ export async function finishPlanPublication(
     expectedApprovalHash: string,
 ): Promise<Plan> {
     const { plans, plan } = await checkedPlan(project, writer, executionId, expectedApprovalHash);
-    if (plan.state.status === "verified") return plan;
+    if (plan.state.status === PlanStatuses.VERIFIED) return plan;
     if (!(await verifyPublication(project, plan.state.publication)))
         throw new Error("Confirm publication on the landing branch before verifying this Plan.");
     const verified = await plans.advance(writer, { type: "verify", at: new Date().toISOString() }, planRevision(plan));

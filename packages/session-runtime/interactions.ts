@@ -1,3 +1,4 @@
+import type { ReviewSnapshot, ReviewTrees } from "@runwield/projects";
 /**
  * @module @runwield/session-runtime/interactions
  * Requests, responses, and host adapter callbacks for Session Runtime interactions.
@@ -182,6 +183,8 @@ export interface RuntimeInteractionRequestMetadata {
     planContent?: string;
     planAttrs?: TriageMeta;
     diffText?: string;
+    sourceTrees?: ReviewTrees;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     targetBranch?: string;
     targetBaseRef?: string;
     initialTargetCommit?: string;

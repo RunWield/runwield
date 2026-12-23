@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import type { PlanReadAvailability, WorkspacePlanMetadata, countChildPlanProgress } from "../server/plan-adapter.ts";
 import type { PlanCardActions, PlanCardDragActions } from "./PlanCard.tsx";
 import { detailHref } from "./PlanCard.tsx";
@@ -113,7 +114,7 @@ export function EpicCard({ epic, url, draggableCard = false }: ProjectCardProps)
             {epic.readAvailability?.kind === "pending" ? (
                 <p className="notice muted">{epic.readAvailability.message}</p>
             ) : null}
-            {epic.status === "on_hold" ? <p className="hold-summary">{holdMetadata(epic)}</p> : null}
+            {epic.status === PlanStatuses.ON_HOLD ? <p className="hold-summary">{holdMetadata(epic)}</p> : null}
             <div className="progress-meter" aria-label={`${label} child progress`}>
                 <span>
                     {progress.verified} RunWield / {progress.userVerified || 0} user / {progress.total} complete

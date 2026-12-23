@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { extractYaml, splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { readWorkRecordSources, type PlanStore, type WorkRecord } from "@runwield/plan-store";
 import { join } from "node:path";
@@ -47,7 +48,10 @@ function historicalRecord(source: RecordSource): RecordSource {
         planIds,
         archived: status !== "approved",
     };
-    if (status === "approved" && (completionMode === "verified" || completionMode === "user_verified"))
+    if (
+        status === "approved" &&
+        (completionMode === PlanStatuses.VERIFIED || completionMode === PlanStatuses.USER_VERIFIED)
+    )
         record.completionMode = completionMode;
     return record;
 }

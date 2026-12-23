@@ -1,5 +1,6 @@
 import { agentRegistry } from "@runwield/agents";
-import { openPlanStore, planRevision } from "@runwield/plan-store";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { openPlanStore, planRevision, planTitle } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { CLI_BIN } from "@runwield/resources/cli-name";
@@ -7,6 +8,7 @@ import { getCwd } from "@runwield/resources/home";
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { planningAgentFor } from "@runwield/workflow/routing";
 import { planTriage } from "@runwield/workflow/state";
 import process from "node:process";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
@@ -54,9 +56,10 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
         const project = await admitProjectWithIdentityChoice(snapshot.cwd);
         if (!project) return;
         const ui = uiAPI;
-        const activateForPlan = async (selectedId: string, name: string) => {
-            setTerminalTitleForName(name);
-            await runtime.renameSession(selectedId, name);
+        const activateForPlan = async (selectedId: string, title: string) => {
+            const result = await runtime.renameSession(selectedId, title);
+            if (!result.ok) throw new Error(`Could not name the Session: ${result.error}`);
+            setTerminalTitleForName(title);
         };
 
         await runSavedPlanMenu(project, ref, ui, {
@@ -96,7 +99,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                         intent,
                         projectRoot: project.root,
                         plan,
-                        agentName: plan.type === "change" ? agents.PLANNER : agents.ARCHITECT,
+                        agentName: planningAgentFor(plan.type),
                         uiAPI: ui,
                         session: {
                             managedRunwieldSessionId:
@@ -110,7 +113,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                             switchAgent: async (agentName) => {
                                 await runtime.switchAgent(selectedId, { agentName });
                             },
-                            activateForPlan: (name) => activateForPlan(selectedId, name),
+                            activateForPlan: (title) => activateForPlan(selectedId, title),
                             executeApprovedPlan: (input) => runtime.executeApprovedPlan(selectedId, input),
                             executePlan: (input) => runtime.executePlan(selectedId, input),
                             runPlanningAgent: (input) => runtime.runPlanningAgent(selectedId, input),
@@ -128,6 +131,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                 }
             },
             execute: async (plan, approvalEvidence) => {
+                await activateForPlan(id, planTitle(plan.body, plan.name));
                 const result = await runtime.executeApprovedPlan(id, {
                     planName: plan.name,
                     triageMeta: planTriage(plan),
@@ -142,6 +146,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
             },
             decompose: async (plan) => {
                 if (!plan.state.approvedHash) throw new Error("Approve this Epic before splitting it into children.");
+                await activateForPlan(id, planTitle(plan.body, plan.name));
                 const result = await runtime.runSlicerAgent(id, {
                     planName: plan.name,
                     triageMeta: planTriage(plan),
@@ -151,6 +156,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                 await runtime.leaveDraft(id);
             },
             validate: async (plan) => {
+                await activateForPlan(id, planTitle(plan.body, plan.name));
                 const result = await runtime.runValidation(id, { planName: plan.name, triageMeta: planTriage(plan) });
                 if (result?.error) throw new Error(result.error);
                 if (
@@ -176,6 +182,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                 options.replaceRuntimeSession?.(nextId);
             },
             integrate: async (plan) => {
+                await activateForPlan(id, planTitle(plan.body, plan.name));
                 const result = await runtime.runEpicIntegrationGate(id, { epicPlanName: plan.id });
                 if (result.kind === "passed")
                     ui.appendSystemMessage(`Integration review passed for ${plan.name}.`, false, "RunWield");
@@ -188,14 +195,14 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
             },
             reconcileEpicDelivery: async (plan, confirm) => {
                 const store = openPlanStore(project);
-                if (plan.state.status === "reviewed") {
+                if (plan.state.status === PlanStatuses.REVIEWED) {
                     const { confirmReviewedEpicDelivery } = await import("@runwield/workflow/epic-integration");
                     if (!(await confirmReviewedEpicDelivery(project.root, plan.id, confirm))) return plan;
                     plan = await store.plans.get(plan.id);
                     ui.appendSystemMessage(`Verified delivery for ${plan.name}.`, false, "RunWield");
                 }
                 if (
-                    plan.state.status === "verified" &&
+                    plan.state.status === PlanStatuses.VERIFIED &&
                     plan.state.publication.status === "published" &&
                     !(await store.workRecords.list(true)).some(({ planIds }) => planIds.includes(plan.id))
                 ) {

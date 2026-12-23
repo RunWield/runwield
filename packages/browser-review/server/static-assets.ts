@@ -116,6 +116,7 @@ function contentTypeForAsset(path: string) {
     if (extension === ".png") return "image/png";
     if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg";
     if (extension === ".webp") return "image/webp";
+    if (extension === ".wasm") return "application/wasm";
     if (extension === ".woff2") return "font/woff2";
     return "application/octet-stream";
 }

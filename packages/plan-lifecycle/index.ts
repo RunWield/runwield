@@ -1,20 +1,7 @@
 import { approvalHash } from "./approval-hash.ts";
+import { PlanStatuses, type PlanStatus } from "./status.ts";
 
-export { approvalHash };
-
-export type PlanStatus =
-    | "draft"
-    | "approved"
-    | "ready_for_work"
-    | "ready_for_decomposition"
-    | "in_progress"
-    | "implemented"
-    | "reviewed"
-    | "verified"
-    | "user_verified"
-    | "closed_without_verification"
-    | "on_hold"
-    | "failed";
+export { approvalHash, PlanStatuses, type PlanStatus };
 
 export type PlanValidation = { status: "pending" } | { status: "passed" } | { status: "failed"; reason: string };
 
@@ -108,7 +95,7 @@ export type PlanEvent =
 
 export function initialState(): PlanState {
     return {
-        status: "draft",
+        status: PlanStatuses.DRAFT,
         approvedHash: null,
         progress: null,
         deviations: [],
@@ -120,7 +107,7 @@ export function initialState(): PlanState {
 }
 
 export function isComplete(status: PlanStatus): boolean {
-    return status === "verified" || status === "user_verified";
+    return status === PlanStatuses.VERIFIED || status === PlanStatuses.USER_VERIFIED;
 }
 
 export function blockingDependencies(dependencies: readonly PlanDependency[]): PlanDependency[] {
@@ -135,40 +122,47 @@ export function incompleteDependenciesMessage(dependencies: readonly PlanDepende
 }
 
 const nextStatuses: Readonly<Record<PlanStatus, readonly PlanStatus[]>> = {
-    draft: [],
-    approved: ["ready_for_work", "ready_for_decomposition"],
-    ready_for_work: [],
-    ready_for_decomposition: ["ready_for_work"],
-    in_progress: ["implemented", "failed"],
-    implemented: ["reviewed"],
-    reviewed: ["implemented"],
-    verified: [],
-    user_verified: [],
-    closed_without_verification: ["draft"],
-    on_hold: ["draft"],
-    failed: ["draft"],
+    [PlanStatuses.DRAFT]: [],
+    [PlanStatuses.APPROVED]: [PlanStatuses.READY_FOR_WORK, PlanStatuses.READY_FOR_DECOMPOSITION],
+    [PlanStatuses.READY_FOR_WORK]: [],
+    [PlanStatuses.READY_FOR_DECOMPOSITION]: [PlanStatuses.READY_FOR_WORK],
+    [PlanStatuses.IN_PROGRESS]: [PlanStatuses.IMPLEMENTED, PlanStatuses.FAILED],
+    [PlanStatuses.IMPLEMENTED]: [PlanStatuses.REVIEWED],
+    [PlanStatuses.REVIEWED]: [PlanStatuses.IMPLEMENTED],
+    [PlanStatuses.VERIFIED]: [],
+    [PlanStatuses.USER_VERIFIED]: [],
+    [PlanStatuses.CLOSED_WITHOUT_VERIFICATION]: [PlanStatuses.DRAFT],
+    [PlanStatuses.ON_HOLD]: [PlanStatuses.DRAFT],
+    [PlanStatuses.FAILED]: [PlanStatuses.DRAFT],
 };
 
-function isClosed(status: PlanStatus): boolean {
-    return isComplete(status) || status === "closed_without_verification";
+/** The Plan needs no more work: it is verified, or the user closed it. */
+export function isClosed(status: PlanStatus): boolean {
+    return isComplete(status) || status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION;
 }
 
 function setStatus(state: PlanState, status: PlanStatus): PlanState {
     if (state.status === status) return state;
+    if (state.executionResetPending && status !== PlanStatuses.CLOSED_WITHOUT_VERIFICATION)
+        throw new Error("Confirm the unfinished worktree reset before changing the Plan status.");
     if (!isClosed(state.status)) {
-        if (status === "on_hold") return { ...state, status, heldFromStatus: state.status };
-        if (status === "closed_without_verification") return { ...state, status, heldFromStatus: null };
+        if (status === PlanStatuses.ON_HOLD) return { ...state, status, heldFromStatus: state.status };
+        if (status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION) return { ...state, status, heldFromStatus: null };
     }
-    if (state.status === "on_hold" && status === state.heldFromStatus && status !== "in_progress") {
+    if (
+        state.status === PlanStatuses.ON_HOLD &&
+        status === state.heldFromStatus &&
+        status !== PlanStatuses.IN_PROGRESS
+    ) {
         return { ...state, status, heldFromStatus: null };
     }
     if (!nextStatuses[state.status].includes(status)) {
         throw new Error(`Cannot change Plan status from ${state.status} to ${status}.`);
     }
-    if (status === "draft") {
+    if (status === PlanStatuses.DRAFT) {
         return { ...initialState(), deviations: state.deviations };
     }
-    if (state.status === "reviewed" && status === "implemented") {
+    if (state.status === PlanStatuses.REVIEWED && status === PlanStatuses.IMPLEMENTED) {
         return { ...state, status, validation: { status: "pending" }, publication: { status: "pending" } };
     }
     return { ...state, status };
@@ -183,8 +177,13 @@ function confirmReviewedBody(body: string, reviewedHash: string): void {
 function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }>): PlanState {
     if (state.executionResetPending)
         throw new Error("Confirm the unfinished worktree reset before resuming execution.");
-    const status = state.status === "on_hold" ? state.heldFromStatus : state.status;
-    if (status !== "approved" && status !== "ready_for_work" && status !== "in_progress" && status !== "failed") {
+    const status = state.status === PlanStatuses.ON_HOLD ? state.heldFromStatus : state.status;
+    if (
+        status !== PlanStatuses.APPROVED &&
+        status !== PlanStatuses.READY_FOR_WORK &&
+        status !== PlanStatuses.IN_PROGRESS &&
+        status !== PlanStatuses.FAILED
+    ) {
         throw new Error(`Cannot start execution while the Plan is ${state.status}.`);
     }
     if (state.approvedHash === null) {
@@ -197,7 +196,7 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     if (dependencyBlocker) throw new Error(dependencyBlocker);
     return {
         ...state,
-        status: "in_progress",
+        status: PlanStatuses.IN_PROGRESS,
         heldFromStatus: null,
         holdReason: undefined,
         heldAt: undefined,
@@ -216,15 +215,36 @@ export function canResetExecution(state: PlanState): boolean {
         state.execution?.mode === "worktree" &&
         state.executionId &&
         state.approvedHash &&
-        (["in_progress", "failed", "implemented", "reviewed"].includes(state.status) ||
-            (state.status === "on_hold" && state.executionResetPending)) &&
+        (new Set<PlanStatus>([
+            PlanStatuses.IN_PROGRESS,
+            PlanStatuses.FAILED,
+            PlanStatuses.IMPLEMENTED,
+            PlanStatuses.REVIEWED,
+        ]).has(state.status) ||
+            (state.status === PlanStatuses.ON_HOLD && state.executionResetPending)) &&
         !publicationComplete(state.publication),
     );
 }
 
+/** Resetting active or implemented work also ends its approval. Other resets keep the Plan in progress. */
+export function resetReturnsToDraft(state: PlanState) {
+    const status = state.executionResetPending ? state.heldFromStatus : state.status;
+    return status === PlanStatuses.IN_PROGRESS || status === PlanStatuses.IMPLEMENTED;
+}
+
 export function assertPlanningWrite(state: PlanState) {
-    if (["draft", "approved", "ready_for_work", "ready_for_decomposition"].includes(state.status)) return;
-    const next = ["in_progress", "implemented", "reviewed"].includes(state.status)
+    if (
+        new Set<PlanStatus>([
+            PlanStatuses.DRAFT,
+            PlanStatuses.APPROVED,
+            PlanStatuses.READY_FOR_WORK,
+            PlanStatuses.READY_FOR_DECOMPOSITION,
+        ]).has(state.status)
+    )
+        return;
+    const next = new Set<PlanStatus>([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED]).has(
+        state.status,
+    )
         ? "Use a Plan Deviation or pair checkpoint to change active work."
         : "Use Reset status to draft before editing.";
     throw new Error(`Cannot edit a Plan in ${state.status}. ${next}`);
@@ -239,7 +259,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             if (state.approvedHash !== null) throw new Error("Confirm the Plan deviation to change approval.");
             return {
                 ...state,
-                status: state.status === "draft" ? "approved" : state.status,
+                status: state.status === PlanStatuses.DRAFT ? PlanStatuses.APPROVED : state.status,
                 approvedHash: event.reviewedHash,
             };
         case "accept_deviation":
@@ -248,7 +268,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             if (state.approvedHash === null) throw new Error("The Plan has no approved body to compare.");
             if (state.approvedHash === event.reviewedHash) return state;
             if (isClosed(state.status)) throw new Error("Cannot change approval for a closed Plan.");
-            if (event.type === "decline_deviation") return setStatus(state, "on_hold");
+            if (event.type === "decline_deviation") return setStatus(state, PlanStatuses.ON_HOLD);
             if (!event.reason.trim()) throw new Error("Record a reason for accepting the Plan deviation.");
             const deviation = {
                 previousHash: state.approvedHash,
@@ -263,14 +283,23 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         }
         case "manual_move": {
             if (
-                state.status === "on_hold" ||
-                !["ready_for_work", "ready_for_decomposition", "implemented"].includes(event.status)
+                state.status === PlanStatuses.ON_HOLD ||
+                !new Set<PlanStatus>([
+                    PlanStatuses.READY_FOR_WORK,
+                    PlanStatuses.READY_FOR_DECOMPOSITION,
+                    PlanStatuses.IMPLEMENTED,
+                ]).has(event.status)
             )
                 throw new Error("Choose an available manual status.");
             return setStatus(state, event.status);
         }
         case "reset_to_draft":
-            if (state.status !== "on_hold") throw new Error("Only a held Plan can be reset to draft.");
+            if (
+                state.executionResetPending ||
+                (state.status !== PlanStatuses.ON_HOLD &&
+                    (!resetReturnsToDraft(state) || state.execution?.mode === "worktree"))
+            )
+                throw new Error("This Plan cannot be reset to draft without resetting its worktree.");
             return { ...initialState(), deviations: state.deviations };
         case "begin_execution_reset": {
             const { execution, approvedHash, deviations } = state;
@@ -285,8 +314,8 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const { implementationCommit: _implementationCommit, ...baseline } = execution;
             return {
                 ...initialState(),
-                status: "on_hold",
-                heldFromStatus: "in_progress",
+                status: PlanStatuses.ON_HOLD,
+                heldFromStatus: state.status,
                 holdReason: "The worktree reset is unfinished. Inspect the worktree and confirm the reset again.",
                 execution: baseline,
                 executionId: event.executionId,
@@ -296,26 +325,39 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             };
         }
         case "finish_execution_reset": {
-            if (state.status !== "on_hold" || !state.executionResetPending)
+            if (state.status !== PlanStatuses.ON_HOLD || !state.executionResetPending)
                 throw new Error("This Plan has no pending worktree reset.");
+            if (resetReturnsToDraft(state)) {
+                const { deviations, execution, executionId } = state;
+                return { ...initialState(), deviations, execution, executionId };
+            }
             const { executionResetPending: _pending, holdReason: _reason, ...next } = state;
-            return { ...next, status: "in_progress", heldFromStatus: null };
+            return { ...next, status: PlanStatuses.IN_PROGRESS, heldFromStatus: null };
         }
         case "revise_plan":
             assertPlanningWrite(state);
             return { ...initialState(), deviations: state.deviations };
         case "return_to_planning": {
-            if (state.status !== "ready_for_work" && state.status !== "ready_for_decomposition")
-                throw new Error("Only a ready Plan can return to planning.");
+            if (
+                state.status === PlanStatuses.IMPLEMENTED &&
+                state.execution?.mode === "worktree" &&
+                state.executionId &&
+                !publicationComplete(state.publication)
+            ) {
+                const { deviations, execution, executionId, progress } = state;
+                return { ...initialState(), deviations, execution, executionId, progress };
+            }
+            if (state.status !== PlanStatuses.READY_FOR_WORK && state.status !== PlanStatuses.READY_FOR_DECOMPOSITION)
+                throw new Error("Choose a ready Plan or an implemented Plan with a worktree.");
             const { deviations, execution, executionId } = state;
             return { ...initialState(), deviations, execution, executionId };
         }
         case "set_status": {
             const next = setStatus(state, event.status);
             if (state === next) return state;
-            if (event.status === "on_hold")
+            if (event.status === PlanStatuses.ON_HOLD)
                 return { ...next, holdReason: event.reason, heldAt: event.at, heldWorktree: event.heldWorktree };
-            if (event.status === "closed_without_verification")
+            if (event.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION)
                 return {
                     ...next,
                     closedWithoutVerificationReason: event.reason,
@@ -325,7 +367,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                     heldWorktree: undefined,
                     executionResetPending: undefined,
                 };
-            return state.status === "on_hold"
+            return state.status === PlanStatuses.ON_HOLD
                 ? { ...next, holdReason: undefined, heldAt: undefined, heldWorktree: undefined }
                 : next;
         }
@@ -334,34 +376,35 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         case "implement": {
             const execution = state.execution;
             if (
-                state.status === "implemented" &&
+                state.status === PlanStatuses.IMPLEMENTED &&
                 execution?.mode === "worktree" &&
                 execution.implementationCommit !== event.commit
             )
                 throw new Error("The Plan already records a different implementation commit.");
-            const implemented = setStatus(state, "implemented");
+            const implemented = setStatus(state, PlanStatuses.IMPLEMENTED);
             if (execution?.mode !== "worktree") return implemented;
             if (!event.commit?.trim()) throw new Error("The worktree needs an implementation commit.");
             return { ...implemented, execution: { ...execution, implementationCommit: event.commit } };
         }
         case "progress":
-            if (state.status !== "in_progress") throw new Error("Start execution before recording progress.");
+            if (state.status !== PlanStatuses.IN_PROGRESS)
+                throw new Error("Start execution before recording progress.");
             return { ...state, progress: event.description };
         case "review_epic":
             if (
                 state.execution?.mode !== "worktree" ||
-                state.status !== "implemented" ||
+                state.status !== PlanStatuses.IMPLEMENTED ||
                 state.validation.status !== "passed" ||
                 !event.commit
             )
                 throw new Error("The Epic must pass integration checks before review.");
             return {
                 ...state,
-                status: "reviewed",
+                status: PlanStatuses.REVIEWED,
                 execution: { ...state.execution, implementationCommit: event.commit },
             };
         case "validation":
-            if (state.status !== "implemented" && state.status !== "reviewed") {
+            if (state.status !== PlanStatuses.IMPLEMENTED && state.status !== PlanStatuses.REVIEWED) {
                 throw new Error(`Cannot record validation while the Plan is ${state.status}.`);
             }
             if (publicationComplete(state.publication) && event.outcome.status !== "passed") {
@@ -369,7 +412,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             }
             return { ...state, validation: { ...event.outcome } };
         case "publication":
-            if (state.status !== "reviewed" || state.validation.status !== "passed") {
+            if (state.status !== PlanStatuses.REVIEWED || state.validation.status !== "passed") {
                 throw new Error("The Plan must pass validation and review before recording publication.");
             }
             if (
@@ -383,28 +426,36 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             }
             return { ...state, publication: { ...event.outcome } };
         case "verify":
-            if (state.status === "verified") return state;
+            if (state.status === PlanStatuses.VERIFIED) return state;
             if (
-                state.status !== "reviewed" ||
+                state.status !== PlanStatuses.REVIEWED ||
                 state.validation.status !== "passed" ||
                 !publicationComplete(state.publication)
             ) {
                 throw new Error("The Plan must pass validation and complete publication before verification.");
             }
-            return { ...state, status: "verified", completion: { kind: "runwield", at: event.at } };
+            return { ...state, status: PlanStatuses.VERIFIED, completion: { kind: "runwield", at: event.at } };
         case "user_verify":
             if (
-                state.status === "user_verified" &&
+                state.status === PlanStatuses.USER_VERIFIED &&
                 state.completion?.kind === "user" &&
                 state.completion.note === event.note
             ) {
                 return state;
             }
-            if (isClosed(state.status) || state.status === "on_hold" || state.status === "failed") {
+            if (
+                isClosed(state.status) ||
+                state.status === PlanStatuses.ON_HOLD ||
+                state.status === PlanStatuses.FAILED
+            ) {
                 throw new Error(`Cannot record User Verification while the Plan is ${state.status}.`);
             }
             if (!event.note.trim()) throw new Error("A User Verification note is required.");
-            return { ...state, status: "user_verified", completion: { kind: "user", at: event.at, note: event.note } };
+            return {
+                ...state,
+                status: PlanStatuses.USER_VERIFIED,
+                completion: { kind: "user", at: event.at, note: event.note },
+            };
     }
 }
 
@@ -414,4 +465,14 @@ export interface ReviewAnswerReference {
     operationId: string;
     documentRevision: string;
     decisionDigest: string;
+}
+
+/** Whether the lifecycle accepts this event for the Plan's current state. */
+export function canTransition(state: PlanState, event: PlanEvent) {
+    try {
+        transition(state, event);
+        return true;
+    } catch {
+        return false;
+    }
 }

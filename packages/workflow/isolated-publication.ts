@@ -26,6 +26,7 @@ export interface PublicationRepairEvidence {
     landingBranch: string;
     targetHead: string;
     sourceCommit: string;
+    previousRepairCommit?: string;
     remote?: PublicationRemote;
     remoteConfiguration?: string;
     createRemote: boolean;
@@ -45,6 +46,12 @@ export class PublicationRepairIncomplete extends Error {}
 export interface PublicationRepairReceipt {
     evidence: PublicationRepairEvidence;
     commit: string;
+}
+
+export class PublicationReintegrationRequired extends Error {
+    constructor(readonly evidence: PublicationRepairEvidence) {
+        super("Integrate the accepted publication repair with the updated landing branch.");
+    }
 }
 
 export interface StagedPublicationInput extends PublicationTarget {
@@ -404,9 +411,10 @@ export async function verifyAcceptedPublicationRepair(
         : await gitContains(project.root, repair.commit, `refs/heads/${landingBranch}`);
 }
 
-function assertOriginalLanding(landing: Landing, repair: PublicationRepairEvidence) {
-    if (landing.targetHead !== repair.targetHead || landing.createRemote !== repair.createRemote)
-        throw new Error("The landing branch changed during publication repair. The staging files are preserved.");
+function repairParents(repair: PublicationRepairEvidence): [string, string] {
+    return repair.previousRepairCommit
+        ? [repair.previousRepairCommit, repair.targetHead]
+        : [repair.targetHead, repair.sourceCommit];
 }
 
 async function mergeSource(stage: string) {
@@ -433,28 +441,51 @@ export async function readPublicationRepairCheckout(
         throw new Error(`The saved publication repair checkout is unavailable. Its files are preserved at ${cwd}.`);
     const head = await executionGit(cwd, "rev-parse", "HEAD");
     const merging = await mergeSource(cwd);
-    if (merging === repair.sourceCommit && head === repair.targetHead) return { cwd, merging: true, head };
-    if (
-        !merging &&
-        (await executionGit(cwd, "show", "-s", "--format=%P", head)) === `${repair.targetHead} ${repair.sourceCommit}`
-    )
+    const parents = repairParents(repair);
+    if (merging === parents[1] && head === parents[0]) return { cwd, merging: true, head };
+    if (!merging && (await executionGit(cwd, "show", "-s", "--format=%P", head)) === parents.join(" "))
         return { cwd, merging: false, head };
     throw new Error(`The publication repair checkout changed. Its files are preserved at ${cwd}.`);
 }
 
 export async function inspectPublicationRepair(destination: PublicationTarget, repair: PublicationRepairEvidence) {
     await assertRepairConfiguration(destination, repair);
-    return await withLanding(destination, async (landing) => {
-        assertOriginalLanding(landing, repair);
-        return await readPublicationRepairCheckout(destination.project, destination.planId, repair);
-    });
+    return await readPublicationRepairCheckout(destination.project, destination.planId, repair);
+}
+
+/** Start the recorded reintegration, or reopen the merge that a previous call started. */
+export async function preparePublicationRepair(input: StagedPublicationInput, repair: PublicationRepairEvidence) {
+    await assertRepairConfiguration(input, repair);
+    const { project, planId, signal } = input;
+    const cwd = stagingPath(project, planId);
+    if (
+        repair.previousRepairCommit &&
+        (await stagingExists(project, planId)) &&
+        (await executionGit(cwd, "rev-parse", "--abbrev-ref", "HEAD")) === "HEAD" &&
+        (await executionGit(cwd, "rev-parse", "HEAD")) === repair.previousRepairCommit &&
+        !(await mergeSource(cwd)) &&
+        !(await executionGit(cwd, "status", "--porcelain", "--untracked-files=all")) &&
+        (await captureWorktreeTree(cwd)) === (await executionGit(cwd, "rev-parse", "HEAD^{tree}"))
+    ) {
+        await input.assertCurrent();
+        try {
+            await executionGitWithSignal(cwd, signal, "merge", "--no-ff", "--no-edit", "--", repair.targetHead);
+        } catch (error) {
+            if (
+                signal?.aborted ||
+                (await mergeSource(cwd)) !== repair.targetHead ||
+                !(await executionGit(cwd, "ls-files", "-u"))
+            )
+                throw error;
+        }
+    }
+    return await readPublicationRepairCheckout(project, planId, repair);
 }
 
 /** Seal staged resolutions, or accept an existing clean merge commit with the recorded parents. */
 export async function sealPublicationRepair(input: StagedPublicationInput, repair: PublicationRepairEvidence) {
     await assertRepairConfiguration(input, repair);
-    return await withLanding(input, async (landing) => {
-        assertOriginalLanding(landing, repair);
+    return await withLanding(input, async () => {
         await input.assertCurrent();
         const { project, planId, signal } = input;
         const stage = await readPublicationRepairCheckout(project, planId, repair);
@@ -515,12 +546,12 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             if (
                 repair.evidence.sourceCommit !== sourceCommit ||
                 (await executionGit(project.root, "show", "-s", "--format=%P", repair.commit)) !==
-                    `${repair.evidence.targetHead} ${sourceCommit}`
+                    repairParents(repair.evidence).join(" ") ||
+                !(await gitContains(project.root, sourceCommit, repair.commit))
             )
                 throw new Error("The confirmed publication repair does not match the reviewed work.");
             // A push may have succeeded before its receipt was saved. Never send it again in that case.
             if (!createRemote && (await gitContains(project.root, repair.commit, targetHead))) return repair.commit;
-            assertOriginalLanding(landing, repair.evidence);
             const checkout = await readPublicationRepairCheckout(project, planId, repair.evidence);
             if (
                 checkout.merging ||
@@ -529,6 +560,21 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
                 (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
             )
                 throw new Error(`The accepted publication repair changed. Its files are preserved at ${stage}.`);
+            if (createRemote && !repair.evidence.createRemote)
+                throw new Error(`The upstream branch was removed. The publication repair is preserved at ${stage}.`);
+            if (targetHead !== repair.evidence.targetHead) {
+                if (!(await gitContains(project.root, repair.evidence.targetHead, targetHead)))
+                    throw new Error(
+                        `The landing branch history was rewritten. The publication repair is preserved at ${stage}.`,
+                    );
+                // Checkpoint the new merge parents before changing the staging checkout.
+                throw new PublicationReintegrationRequired({
+                    ...repair.evidence,
+                    targetHead,
+                    createRemote,
+                    previousRepairCommit: repair.commit,
+                });
+            }
         }
         const exists = await stagingExists(project, planId);
         if (!repair && (await gitContains(project.root, sourceCommit, targetHead))) {
@@ -567,10 +613,11 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             commit = await executionGit(stage, "rev-parse", "HEAD");
         }
         const expectedParents = `${targetHead} ${sourceCommit}`;
-        const candidateMatches =
-            commit === sourceCommit
-                ? await gitContains(stage, targetHead, commit)
-                : (await executionGit(stage, "show", "-s", "--format=%P", commit)) === expectedParents;
+        const candidateMatches = repair
+            ? commit === repair.commit && (await gitContains(stage, targetHead, commit))
+            : commit === sourceCommit
+              ? await gitContains(stage, targetHead, commit)
+              : (await executionGit(stage, "show", "-s", "--format=%P", commit)) === expectedParents;
         if (!candidateMatches)
             throw new Error(
                 `The landing branch or reviewed source changed. The publication checkout is preserved at ${stage}.`,

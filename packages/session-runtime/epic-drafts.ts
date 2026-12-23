@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
 import { executionGit } from "@runwield/workflow/execution-git";
 import { projectGit, projects } from "@runwield/projects";
@@ -67,12 +68,13 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
     const { identity, epic, plans, children } = await observeEpic(cwd, name);
     if (identity.projectId !== expected.projectId || identity.planId !== expected.planId)
         throw new Error("The Epic identity changed. Reopen the Epic.");
-    const alreadyReady = epic.state.status === "ready_for_work" || epic.state.status === "in_progress";
+    const alreadyReady =
+        epic.state.status === PlanStatuses.READY_FOR_WORK || epic.state.status === PlanStatuses.IN_PROGRESS;
     const writeResults: Array<{ name: string; action: string }> = [];
     const childNames = children.map((child) => child.name);
     if (alreadyReady) return { alreadyReady, status: epic.state.status, childNames, writeResults };
     if (
-        epic.state.status !== "ready_for_decomposition" ||
+        epic.state.status !== PlanStatuses.READY_FOR_DECOMPOSITION ||
         (expected.revision && identity.revision !== expected.revision)
     )
         throw new Error("The Epic changed. Reopen it before continuing.");
@@ -98,7 +100,8 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
         }
         for (const draft of ordered) {
             const saved = children.find((child) => child.name === draft.title);
-            if (saved && saved.state.status !== "draft") throw new Error("Only child drafts can be changed by Slicer.");
+            if (saved && saved.state.status !== PlanStatuses.DRAFT)
+                throw new Error("Only child drafts can be changed by Slicer.");
             const dependencies = draft.dependencies.map((dep) => ids.get(dep)!);
             const settings: Plan["settings"] = {
                 order: draft.order,
@@ -129,7 +132,11 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
             if (!saved) childNames.push(child.name);
             writeResults.push({ name: child.name, action: saved ? "updated" : "created" });
         }
-        const ready = await plans.advance(writer, { type: "set_status", status: "ready_for_work" }, identity.revision);
+        const ready = await plans.advance(
+            writer,
+            { type: "set_status", status: PlanStatuses.READY_FOR_WORK },
+            identity.revision,
+        );
         if (tree && base) {
             const baseCommit = await executionGit(tree.path, "rev-parse", "HEAD");
             const baselineTree = await executionGit(tree.path, "rev-parse", "HEAD^{tree}");

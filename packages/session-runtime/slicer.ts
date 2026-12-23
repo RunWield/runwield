@@ -3,6 +3,7 @@
  * Slicer pseudo-agent orchestration for PROJECT plans.
  */
 
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
@@ -336,7 +337,7 @@ export async function runSlicerAgent({
             decompositionApproval &&
             (epic.id !== decompositionApproval.planId ||
                 approvalHash(epic.body) !== decompositionApproval.revision ||
-                epic.state.status !== "ready_for_decomposition")
+                epic.state.status !== PlanStatuses.READY_FOR_DECOMPOSITION)
         )
             throw new Error(SAVED_APPROVAL_CHANGED);
         boundary = beginSlicerContextPhase({ planName, hostedSession, sessionManager });

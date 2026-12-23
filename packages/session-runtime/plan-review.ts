@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isComplete, type PlanDelivery, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import { PlanReviewConflict, planRevision, type Plan, type PlanStore, type PlanWriter } from "@runwield/plan-store";
 import type { Project } from "@runwield/projects";
+import { planTakeoverPrompt, takeoverConfirmed } from "@runwield/workflow/plan-takeover";
 import { resolvePlanDelivery } from "@runwield/workflow/plan-target";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 import {
@@ -250,13 +251,11 @@ export function reviewRequest(
 }
 
 export function planTakeoverRequest(planName: string, owner: string): RuntimeInteractionRequest {
+    const { prompt, options } = planTakeoverPrompt(planName, owner);
     return {
         type: RuntimeInteractionTypes.APPROVAL,
-        prompt: `"${planName}" is in use by ${owner}. Take over this Plan?`,
-        options: [
-            { value: "confirm", label: "Take over", _meta: { accepted: true } },
-            { value: "cancel", label: "Cancel", _meta: { accepted: false } },
-        ],
+        prompt,
+        options: options.map((option) => ({ ...option, _meta: { accepted: takeoverConfirmed(option.value) } })),
     };
 }
 

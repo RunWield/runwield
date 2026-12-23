@@ -1,14 +1,20 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { ReviewConversation, ReviewServerOutput } from "@runwield/session-runtime/interactions";
 import type { ReviewPayload, ReviewRequestState } from "../routes/api/review-handlers.ts";
 import type { ReviewAgentPayload } from "../routes/api/review-agent-handlers.ts";
-import type { CodeReviewStatus } from "../review-launcher.ts";
 
 import { realpath } from "node:fs/promises";
 import { readContainedTextFile } from "@runwield/resources/fs";
 import { sessionArtifactKindLabel } from "@runwield/workflow-presentation/session-sidebar";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { getCwd } from "@runwield/resources/home";
-import { getWorktreeReviewDiff, projects } from "@runwield/projects";
+import {
+    projects,
+    readReviewWorktreeStatus,
+    type CodeReviewStatus,
+    type ReviewSnapshot,
+    type ReviewTrees,
+} from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
 import { extractYaml, splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { savedAttachmentResponse } from "../saved-markdown.ts";
@@ -25,10 +31,12 @@ import { reviewImageApi, reviewImageUploadApi } from "../routes/api/review-image
 import {
     resolveWorkspaceFile,
     reviewFileContentApi,
+    reviewSnapshotFileApi,
+    reviewSnapshotImageApi,
     reviewLocalConfigApi,
     reviewOpenInAppsApi,
 } from "../routes/api/review-file-handlers.ts";
-import { reviewWidgetApi } from "../routes/api/review-widget-handlers.ts";
+import { ForgeReviewPublication } from "../standalone/forge-review.ts";
 import { isPublicWorkspaceAsset } from "./public-workspace-assets.ts";
 import { jsonNotFound } from "./router.ts";
 import { handleStaticRoute } from "./static-assets.ts";
@@ -49,6 +57,7 @@ export type WorkspaceApp = {
     handler: () => (request: Request) => Promise<Response>;
 };
 const REVIEW_PAYLOAD_HEADER = "x-runwield-review-payload";
+const STANDALONE_RELOAD_GRACE_MS = 2000;
 
 export type ReviewServerOutputListener = (output: ReviewServerOutput) => void;
 
@@ -171,7 +180,9 @@ function linkedRecordNotices(markdown: string): string[] {
         const { attrs } = extractYaml(markdown);
         if (attrs.kind !== "work_record") return [];
         return [
-            ...(attrs.completionMode === "user_verified" ? ["Completion verification was attested by the user."] : []),
+            ...(attrs.completionMode === PlanStatuses.USER_VERIFIED
+                ? ["Completion verification was attested by the user."]
+                : []),
             ...(typeof attrs.supersededBy === "string"
                 ? [`This record was superseded by ${attrs.supersededBy.slice(0, 8)}.`]
                 : []),
@@ -183,25 +194,30 @@ function linkedRecordNotices(markdown: string): string[] {
 
 export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) {
     const { cwd = getCwd(), token, reviewPayload, reviewType, reviewConversation } = options;
+    const forgeReview =
+        reviewType === "code" && reviewPayload.standaloneReview?.mode === "pr"
+            ? new ForgeReviewPublication()
+            : undefined;
     let planRefreshRequests = 0;
     let publishedPlanRefresh = 0;
-    const hasLiveCodeReviewPatch = () =>
-        reviewType === "code" && Boolean(options.readCodeReviewPatch || reviewPayload.targetBranch?.trim());
-    const readCodeReviewPatch = () =>
-        options.readCodeReviewPatch?.() ??
-        getWorktreeReviewDiff(
-            cwd,
-            reviewPayload.targetBranch ?? "",
-            reviewPayload.targetBaseRef,
-            reviewPayload.initialTargetCommit,
-        );
+    let standalonePageId: string | undefined;
+    let standaloneClose: ReturnType<typeof setTimeout> | undefined;
+    const isDisplayedSnapshot = (snapshot: ReviewSnapshot) =>
+        snapshot.diff === reviewPayload.rawPatch &&
+        snapshot.ancestor === options.sourceTrees?.ancestor &&
+        snapshot.tree === options.sourceTrees?.tree;
     const refreshCodeReviewPage = async () => {
-        while (hasLiveCodeReviewPatch()) {
+        let readSnapshot: ReviewRoundOptions["readCodeReviewSnapshot"];
+        while ((readSnapshot = options.readCodeReviewSnapshot)) {
             const revision = reviewPayload.reviewRevision;
-            const patch = await readCodeReviewPatch();
-            if (revision !== reviewPayload.reviewRevision) continue;
-            if (patch !== reviewPayload.rawPatch) {
-                reviewPayload.rawPatch = patch;
+            const comparisonCwd = reviewPayload.agentCwd ?? cwd;
+            const snapshot = await readSnapshot();
+            const status = await readReviewWorktreeStatus(comparisonCwd, snapshot.tree);
+            if (revision !== reviewPayload.reviewRevision || readSnapshot !== options.readCodeReviewSnapshot) continue;
+            reviewPayload.reviewStatus = status;
+            if (!isDisplayedSnapshot(snapshot)) {
+                reviewPayload.rawPatch = snapshot.diff;
+                options.sourceTrees = snapshot;
                 reviewPayload.reviewRevision = (revision ?? 0) + 1;
             }
             return;
@@ -209,18 +225,18 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
     };
     const reviewDecisionSink = () => {
         const onDecision = options.onDecision;
-        if (!hasLiveCodeReviewPatch()) return onDecision;
+        const readSnapshot = options.readCodeReviewSnapshot;
+        if (!readSnapshot) return onDecision;
         const revision = reviewPayload.reviewRevision;
-        const patch = reviewPayload.rawPatch;
         return (async (decision) => {
             if (!decision.exit && !decision.canceled) {
-                let current: string;
+                let snapshot: ReviewSnapshot;
                 try {
-                    current = await readCodeReviewPatch();
+                    snapshot = await readSnapshot();
                 } catch {
                     throw new Error("The current diff is unavailable. Reload Code Review and try again.");
                 }
-                if (revision !== reviewPayload.reviewRevision || patch !== current)
+                if (revision !== reviewPayload.reviewRevision || !isDisplayedSnapshot(snapshot))
                     throw new Error("The diff changed. Reload Code Review and review the latest changes.");
             }
             return await onDecision?.(decision);
@@ -239,9 +255,15 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
     }
     let codeReviewAgent: ReturnType<typeof loadCodeReviewAgent> | undefined;
     return {
+        forgeReview,
         async cleanup() {
-            const agent = await codeReviewAgent?.catch(() => undefined);
-            if (agent) await agent.module.cleanupReviewAgentState(agent.state);
+            clearTimeout(standaloneClose);
+            try {
+                await forgeReview?.close();
+            } finally {
+                const agent = await codeReviewAgent?.catch(() => undefined);
+                if (agent) await agent.module.cleanupReviewAgentState(agent.state);
+            }
         },
         handler() {
             return async (request: Request) => {
@@ -251,11 +273,22 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
                     }
-                    return await reviewImageUploadApi(request);
+                    return await (forgeReview ? forgeReview.upload(request) : reviewImageUploadApi(request));
                 }
                 if (request.method === "GET" && url.pathname === "/api/image") {
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
+                    }
+                    if (forgeReview) {
+                        const image = forgeReview.image(url.searchParams.get("path") ?? "");
+                        if (image) {
+                            const file = Bun.file(image.filePath);
+                            if (!(await file.exists())) return new Response("Image not found.", { status: 404 });
+                            return new Response(file, {
+                                headers: { "content-type": image.mimeType, "cache-control": "no-store" },
+                            });
+                        }
+                        return await reviewImageApi(request, { cwd, projectOnly: true });
                     }
                     const digest = /^(?:\.\/)?attachments\/([a-f0-9]{64})$/.exec(
                         url.searchParams.get("path") ?? "",
@@ -278,7 +311,8 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     }
                     return await reviewImageApi(request, { cwd });
                 }
-                if (request.method === "GET" && url.pathname === "/api/file-content") {
+                const imageRequest = url.pathname === "/api/review-image" || url.pathname === "/api/review-image-sizes";
+                if (request.method === "GET" && (url.pathname === "/api/file-content" || imageRequest)) {
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
                     }
@@ -290,22 +324,23 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     ) {
                         return Response.json({ error: "Plan is outside this review." }, { status: 403 });
                     }
-                    const source = reviewPayload.standaloneReview;
-                    return await reviewFileContentApi(request, {
-                        cwd: source && typeof reviewPayload.agentCwd === "string" ? reviewPayload.agentCwd : cwd,
-                        headRef:
-                            source &&
-                            typeof source === "object" &&
-                            "headRef" in source &&
-                            typeof source.headRef === "string"
-                                ? source.headRef
-                                : undefined,
-                        targetBranch:
-                            typeof reviewPayload.targetBranch === "string" ? reviewPayload.targetBranch : undefined,
-                        targetBaseRef:
-                            typeof reviewPayload.targetBaseRef === "string" ? reviewPayload.targetBaseRef : undefined,
-                        initialTargetCommit: reviewPayload.initialTargetCommit,
-                    });
+                    if (reviewType === "code") {
+                        const revision = reviewPayload.reviewRevision;
+                        const trees = options.sourceTrees;
+                        return await (imageRequest ? reviewSnapshotImageApi : reviewSnapshotFileApi)(
+                            request,
+                            trees && {
+                                cwd,
+                                trees,
+                                patch: reviewPayload.rawPatch ?? "",
+                                revision: String(revision ?? 0),
+                                isCurrent: () =>
+                                    trees === options.sourceTrees && revision === reviewPayload.reviewRevision,
+                            },
+                        );
+                    }
+                    if (imageRequest) return await reviewSnapshotImageApi(request);
+                    return await reviewFileContentApi(request, { cwd });
                 }
                 if (request.method === "GET" && url.pathname === "/api/open-in/apps") {
                     if (!hasReviewAssetToken(request, token)) {
@@ -341,7 +376,12 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
                     }
-                    reviewConversation.onExit();
+                    const page = url.searchParams.get("page");
+                    if (page === null) reviewConversation.onExit();
+                    else if (page === standalonePageId && standaloneClose === undefined) {
+                        // A reload requests a replacement page before the grace period ends.
+                        standaloneClose = setTimeout(() => reviewConversation.onExit?.(), STANDALONE_RELOAD_GRACE_MS);
+                    }
                     return Response.json({ ok: true });
                 }
                 if (request.method === "GET" && url.pathname === "/api/review/conversation") {
@@ -375,6 +415,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             rawPatch: typeof reviewPayload.rawPatch === "string" ? reviewPayload.rawPatch : "",
                             gitRef: typeof reviewPayload.gitRef === "string" ? reviewPayload.gitRef : "",
                             reviewStatus: reviewPayload.reviewStatus || null,
+                            sourceReadable: Boolean(options.sourceTrees),
                             events: reviewConversation.events.map((event) => ({ ...event })),
                         },
                         { headers: { "cache-control": "no-store" } },
@@ -384,6 +425,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     reviewType === "code" &&
                     (url.pathname.startsWith("/api/agents/") ||
                         url.pathname.startsWith("/api/guide/") ||
+                        url.pathname.startsWith("/api/review/widgets/") ||
                         url.pathname.startsWith("/api/ai-review/"))
                 ) {
                     if (
@@ -394,21 +436,6 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     }
                     const agent = await (codeReviewAgent ??= loadCodeReviewAgent());
                     const response = await agent.module.reviewAgentApi(request, url, agent.state);
-                    if (response) return response;
-                }
-                if (reviewType === "code" && url.pathname.startsWith("/api/review/widgets/")) {
-                    if (
-                        !hasReviewAssetToken(request, token) &&
-                        request.headers.get("x-runwield-review-token") !== token
-                    ) {
-                        return new Response("Review token required.", { status: 401 });
-                    }
-                    const agent = await (codeReviewAgent ??= loadCodeReviewAgent());
-                    const response = reviewWidgetApi(request, url, {
-                        token,
-                        reviewPayload,
-                        widgets: agent.state.widgets,
-                    });
                     if (response) return response;
                 }
                 if (url.pathname.startsWith("/api/review/") || isLegacyReviewApiPath(url.pathname)) {
@@ -428,6 +455,15 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                 if (!hasWorkspaceToken(request, token)) return new Response("Review token required.", { status: 401 });
                 const expectedPath = reviewType === "plan" ? "/review/plan" : "/review/code";
                 if (url.pathname === expectedPath) {
+                    const page =
+                        reviewPayload.standaloneReview && reviewConversation?.onExit && request.method === "GET"
+                            ? crypto.randomUUID()
+                            : undefined;
+                    if (page) {
+                        standalonePageId = page;
+                        clearTimeout(standaloneClose);
+                        standaloneClose = undefined;
+                    }
                     const opened = await options.onReviewOpen?.();
                     if (opened instanceof Response) return opened;
                     const refreshPlan = options.refreshPlanReview;
@@ -450,10 +486,18 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     try {
                         await refreshCodeReviewPage();
                     } catch {
-                        return new Response("The current diff is unavailable. Reload Code Review and try again.", {
-                            status: 500,
-                            headers: { "cache-control": "no-store" },
-                        });
+                        const message = "The current diff is unavailable. Reload Code Review and try again.";
+                        const headers = new Headers({ "cache-control": "no-store" });
+                        if (!page) return new Response(message, { status: 500, headers });
+                        // The error page replaces the review page and owns the next exit beacon.
+                        const exitUrl = `/api/review/exit?${new URLSearchParams({ token, page })}`;
+                        const exit = escapeReviewPayloadJson(JSON.stringify(exitUrl));
+                        headers.set("content-type", "text/html; charset=utf-8");
+                        return new Response(
+                            `<!doctype html><html lang="en"><title>Code Review</title><p>${message}</p>
+<script>addEventListener("pagehide", () => navigator.sendBeacon(${exit}));</script></html>`,
+                            { status: 500, headers },
+                        );
                     }
                     const payload = currentReviewPagePayload({
                         cwd,
@@ -461,6 +505,8 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                         reviewType,
                         token,
                     });
+                    if (reviewType === "code") payload.sourceReadable = Boolean(options.sourceTrees);
+                    if (page) payload.standalonePageId = page;
                     const response =
                         (await renderAstroReviewPage(request, cwd, payload)) ||
                         renderStaticReviewFallback(reviewType, payload);
@@ -483,9 +529,6 @@ function currentReviewPagePayload({ cwd, reviewPayload, reviewType, token }: Cur
         if (typeof payload.planPath === "string") payload.planPath = relativeReviewPlanPath(cwd, payload.planPath);
         payload.sequenceDocuments = reviewSequenceDocuments(cwd, payload.sequenceDocuments);
     }
-    delete payload.targetBranch;
-    delete payload.targetBaseRef;
-    delete payload.initialTargetCommit;
     delete payload.agentCwd;
     return payload;
 }
@@ -626,10 +669,9 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
         reviewStatus?: CodeReviewStatus | null;
         token?: string;
         mode?: string;
-        targetBranch?: string;
-        targetBaseRef?: string;
-        initialTargetCommit?: string;
+        sourceReadable?: boolean;
         agentCwd?: string;
+        standalonePageId?: string;
         surface?: string;
         markdown?: string;
         artifactKind?: string;
@@ -642,7 +684,8 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
 interface ReviewRoundOptions {
     reviewPayload: WorkspaceReviewPayload;
     reviewConversation?: ReviewConversation;
-    readCodeReviewPatch?(): Promise<string>;
+    sourceTrees?: ReviewTrees;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     onDecision?: ReviewRequestState["onDecision"];
     onReviewOpen?: ReviewPageOpenListener;
     refreshPlanReview?: () => Promise<RefreshedPlanReview | Response>;
@@ -701,7 +744,7 @@ export function startReviewWorkspaceServer(options: ReviewWorkspaceServerOptions
                   };
         resolveReviewDecision(options.token, canceledDecision);
         stopPromise ??= Promise.resolve(app.cleanup())
-            .then(() => registration.release())
+            .finally(() => registration.release())
             .catch((error) => {
                 const text = error instanceof Error ? error.stack || error.message : String(error);
                 options.onOutput?.({ stream: "stderr", text: `${text}\n` });
@@ -717,23 +760,29 @@ export function startReviewWorkspaceServer(options: ReviewWorkspaceServerOptions
 
     return {
         url,
+        forgeReview: app.forgeReview,
         waitForDecision: () => decision.promise,
         beginReviewRound({
             reviewPayload,
             reviewConversation,
-            readCodeReviewPatch,
+            sourceTrees,
+            readCodeReviewSnapshot,
             onDecision,
             onReviewOpen,
             refreshPlanReview,
         }: ReviewRoundOptions) {
             appOptions.onDecision = onDecision;
             appOptions.onReviewOpen = onReviewOpen;
-            appOptions.readCodeReviewPatch = readCodeReviewPatch;
+            appOptions.readCodeReviewSnapshot = readCodeReviewSnapshot;
             appOptions.refreshPlanReview = refreshPlanReview;
             const priorRevision = options.reviewPayload.reviewRevision;
             // Hosted Code Review replaces the decision callback even when the patch is unchanged.
             const codeRoundChanged =
-                reviewPayload.agentTurnOwner === "host" || options.reviewPayload.rawPatch !== reviewPayload.rawPatch;
+                reviewPayload.agentTurnOwner === "host" ||
+                options.reviewPayload.rawPatch !== reviewPayload.rawPatch ||
+                appOptions.sourceTrees?.ancestor !== sourceTrees?.ancestor ||
+                appOptions.sourceTrees?.tree !== sourceTrees?.tree;
+            if (codeRoundChanged) appOptions.sourceTrees = sourceTrees;
             for (const key of Object.keys(options.reviewPayload))
                 delete options.reviewPayload[key as keyof WorkspaceReviewPayload];
             Object.assign(options.reviewPayload, reviewPayload);

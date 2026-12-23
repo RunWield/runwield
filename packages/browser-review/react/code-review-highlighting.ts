@@ -6,8 +6,8 @@ import {
     hasResolvedLanguages,
     resolveLanguage,
     setCustomExtension,
-} from "@pierre/diffs";
-import type { SupportedLanguages } from "@pierre/diffs";
+    type SupportedLanguages,
+} from "@pierre/diffs-semantic";
 
 const HIGHLIGHTING_READY_TIMEOUT_MS = 3000;
 
@@ -43,30 +43,28 @@ export function codeReviewLanguagesFor(paths: readonly string[]): ResolvableLang
     return [...languages];
 }
 
-export async function prepareCodeReviewHighlighting(
-    paths: readonly string[],
-): Promise<CodeReviewHighlightingResult> {
+export async function prepareCodeReviewHighlighting(paths: readonly string[]): Promise<CodeReviewHighlightingResult> {
     const entries = codeReviewLanguageEntriesFor(paths);
     const languages = [...new Set(entries.map((entry) => entry.language))];
     const fallbacks: CodeReviewHighlightingFallback[] = [];
 
-    await Promise.all(languages.map(async (language) => {
-        try {
-            if (!hasResolvedLanguages(language)) await resolveLanguage(language);
-        } catch {
-            for (const entry of entries.filter((candidate) => candidate.language === language)) {
-                setCustomExtension(entry.lookupKey, "text");
-                fallbacks.push({
-                    path: entry.path,
-                    lookupKey: entry.lookupKey,
-                    language,
-                });
+    await Promise.all(
+        languages.map(async (language) => {
+            try {
+                if (!hasResolvedLanguages(language)) await resolveLanguage(language);
+            } catch {
+                for (const entry of entries.filter((candidate) => candidate.language === language)) {
+                    setCustomExtension(entry.lookupKey, "text");
+                    fallbacks.push({
+                        path: entry.path,
+                        lookupKey: entry.lookupKey,
+                        language,
+                    });
+                }
+                console.warn(`[RunWield] Code review syntax highlighting fell back to plain text for ${language}.`);
             }
-            console.warn(
-                `[RunWield] Code review syntax highlighting fell back to plain text for ${language}.`,
-            );
-        }
-    }));
+        }),
+    );
 
     return { languages, fallbacks };
 }
@@ -83,11 +81,13 @@ export function useCodeReviewHighlighting(files: readonly CodeReviewHighlightFil
             if (!canceled) setReady(true);
         }, HIGHLIGHTING_READY_TIMEOUT_MS);
 
-        prepareCodeReviewHighlighting(paths).then(() => {
-            if (!canceled) setReady(true);
-        }).finally(() => {
-            globalThis.clearTimeout(timer);
-        });
+        prepareCodeReviewHighlighting(paths)
+            .then(() => {
+                if (!canceled) setReady(true);
+            })
+            .finally(() => {
+                globalThis.clearTimeout(timer);
+            });
 
         return () => {
             canceled = true;

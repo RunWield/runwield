@@ -3,11 +3,10 @@ import { agentRegistry } from "@runwield/agents";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
 import { formatCodeReviewAnnotations, runCodeReview } from "../code-review.ts";
-import { type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../review-launcher.ts";
+import { activeForgeReview, type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../review-launcher.ts";
 import type { BrowserPort } from "@runwield/resources/browser";
 import { buildGuidedReviewPolicy, recommendGuidedReview } from "@runwield/workflow/review";
 import { ensureReviewWorktree, settleReviewWorktree } from "./review-worktree.ts";
-import { postForgeReview } from "./forge-review.ts";
 import { refreshPRTarget, type ReviewTarget } from "./review-target.ts";
 import { type ApprovalPublicationState, approveAndCommit } from "./review-commit.ts";
 import { checkAuth } from "@plannotator/shared/pr-provider.ts";
@@ -49,13 +48,18 @@ export async function runStandaloneReview(
         }
         while (!controller.signal.aborted) {
             const cwd = target.worktree?.path || target.projectRoot;
-            const diffText = await target.computeDiff(cwd);
+            const snapshot = await target.captureComparison(cwd);
+            const diffText = snapshot.diff;
+            const publication = activeForgeReview(conversation.id)?.status;
             const payload: StandaloneReviewPayload = {
                 mode: target.mode,
                 baseLabel: target.baseLabel,
                 headRef: target.worktree || target.mode === "uncommitted" ? undefined : target.gitRef,
                 reviewContext: target.reviewContext,
                 resultMessage,
+                ...(publication?.postedAnnotationIds.length && {
+                    postedAnnotationIds: publication.postedAnnotationIds,
+                }),
             };
             if (target.mode === "pr") {
                 const clean =
@@ -69,15 +73,20 @@ export async function runStandaloneReview(
                 } catch {
                     unavailableReason = `Install ${cli} and run ${cli} auth login.`;
                 }
+                const partialOnOlderHead = publication?.head && publication.head !== target.metadata.headSha;
                 payload.forge = {
                     platform: target.ref.platform,
                     label: target.ref.platform === "github" ? "GitHub" : "GitLab",
                     available: !unavailableReason,
                     unavailableReason: unavailableReason || undefined,
-                    postEnabled: clean && !unavailableReason,
-                    postDisabledReason: clean
-                        ? undefined
-                        : target.recoveryReason || "Push the Engineer changes and refresh the PR before posting.",
+                    postEnabled: clean && !unavailableReason && !publication?.uncertain && !partialOnOlderHead,
+                    postDisabledReason: publication?.uncertain
+                        ? "Check the forge for the unconfirmed submission before starting another review."
+                        : partialOnOlderHead
+                          ? "Part of the review was posted on an older head. Check the forge before starting a new review."
+                          : clean
+                            ? undefined
+                            : target.recoveryReason || "Push the Engineer changes and refresh the PR before posting.",
                 };
             }
             if (target.mode === "uncommitted") {
@@ -97,8 +106,9 @@ export async function runStandaloneReview(
                           ? `${target.branch} vs ${target.baseLabel}`
                           : "Uncommitted changes",
                 diffText,
+                sourceTrees: snapshot,
                 ...(target.mode !== "pr" || target.worktree
-                    ? { readCodeReviewPatch: () => target.computeDiff(cwd) }
+                    ? { readCodeReviewSnapshot: () => target.captureComparison(cwd) }
                     : {}),
                 executionCwd: cwd,
                 browser,
@@ -118,20 +128,25 @@ export async function runStandaloneReview(
                         target.mode === "pr" &&
                         ["post_comments", "approve_pr"].includes(String(decision.reviewAction))
                     ) {
-                        const result = await postForgeReview(target, {
+                        const forgeReview = activeForgeReview(conversation.id);
+                        if (!forgeReview) throw new Error("The PR review ended before posting.");
+                        const result = await forgeReview.submit(target, {
                             action: decision.reviewAction === "approve_pr" ? "approve" : "comment",
                             feedback: decision.feedback,
                             annotations: decision.annotations,
+                            globalAttachments: decision.globalAttachments,
                             signal: controller.signal,
                         });
                         resultMessage = result.message;
                         print(resultMessage);
-                        if (result.status === "posted" || result.status === "partial") {
+                        if (result.status === "posted") {
                             conversation.completed = true;
                             break;
                         }
-                        await refreshPRTarget(target);
-                        if (target.recoveryReason) resultMessage += ` ${target.recoveryReason}`;
+                        if (result.status === "refused") {
+                            await refreshPRTarget(target);
+                            if (target.recoveryReason) resultMessage += ` ${target.recoveryReason}`;
+                        }
                     } else if (target.mode === "uncommitted" && decision.reviewAction === "approve_commit") {
                         const result = await approveAndCommit(cwd, controller.signal, approvalState);
                         resultMessage = result.message;

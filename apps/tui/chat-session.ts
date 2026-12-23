@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { SessionRuntime as RuntimeContract } from "@runwield/session-runtime";
 import { projects } from "@runwield/projects";
 import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
@@ -325,7 +326,12 @@ export async function startInteractiveSession(
                     ...(context?.status ? { status: context.status } : {}),
                 };
                 const status = String(triageMeta.status || "");
-                const validationStatus = ["implemented", "validated_ci", "reviewed", "validated"].includes(status);
+                const validationStatus = [
+                    PlanStatuses.IMPLEMENTED,
+                    "validated_ci",
+                    PlanStatuses.REVIEWED,
+                    "validated",
+                ].includes(status);
                 const result =
                     validationStatus || action.kind === "recover"
                         ? await sessionRuntime.runValidation(sessionId, {

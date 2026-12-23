@@ -1,4 +1,4 @@
-import { approvalHash, transition, type PlanStatus } from "@runwield/plan-lifecycle";
+import { approvalHash, transition, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecycle";
 import { planWorkspace, type Project } from "@runwield/projects";
 import type { Entry, Plan, PlanWriter, StorageAdapter } from "./adapter.ts";
 import { planRevision, resolve, withPlanLocks } from "./adapter.ts";
@@ -81,7 +81,7 @@ export function management(
                 if (expected && (plan.archived || planRevision(plan) !== planRevision(expected)))
                     throw new Error("The Plan changed. Refresh before archiving.");
                 if (plan.archived === archived) return { plan, affectedIds };
-                if (cleanup && plan.state.status === "draft")
+                if (cleanup && plan.state.status === PlanStatuses.DRAFT)
                     throw new Error("Cleanup can only archive a non-draft Plan.");
                 const destination = archived ?? plan.archived;
                 const parentId = cleanup ? undefined : entry.parentId;
@@ -166,7 +166,7 @@ export function management(
             }
             if (cleanup) {
                 const target = result.removed.find((plan) => plan.id === cleanup.entry.id);
-                if (!target || target.archived || target.state.status !== "draft")
+                if (!target || target.archived || target.state.status !== PlanStatuses.DRAFT)
                     throw new Error("Cleanup can only delete an active draft Plan.");
                 if (result.removed.length !== 1 || result.dependents.length)
                     throw new Error("Cannot delete a draft with children or dependents through Plan cleanup.");

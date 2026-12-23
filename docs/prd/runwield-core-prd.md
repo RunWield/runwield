@@ -169,6 +169,17 @@ keep their labels and Work Record notices; other Markdown uses **Document**.
 **Requirement: Identify the Session in the terminal title.** Named Sessions use `W. <session title>` with no hyphen.
 Unnamed Sessions use `W.`. Session names are sanitized before display.
 
+**Requirement: Name Sessions when work starts.** When a user chooses to continue work on a saved Plan through
+`/load-plan`, use the Plan's first level-one heading as the Session Name. If there is no level-one heading, use the
+saved Plan name. When a Prompt Template or Skill starts work in an unnamed Session, use the resolved template or Skill name.
+
+**Acceptance scenarios:**
+
+- Given a saved Plan, choosing Resume planning, Execute Plan, or Continue validation and publication sets the Session
+  Name to the Plan title. Browsing or canceling the Plan menu leaves the name unchanged.
+- Given an unnamed Session, invoking a Prompt Template or Skill sets its Session Name. A Skill alias uses the Skill's
+  declared name. An existing Session Name stays unchanged.
+
 **Requirement: Copy selected TUI text on macOS.** Selecting text in the fullscreen TUI copies it through the native
 clipboard command, shared with `/copy`. RunWield reports copy failure when the command fails. Copying does not depend
 on the terminal accepting OSC 52 clipboard writes.
@@ -336,9 +347,10 @@ the copied files, shows what remains unfinished and lets the user work on other 
 Users can read a Plan in several clients at once. Only one client can edit or run that Plan at a time.
 Users can work on independent Plans in parallel, including different children of the same Epic or Sequence.
 
-**Acceptance:** A user opens a Plan for editing in a second client before the first save. The first client
-keeps control unless the user confirms takeover. After confirmation, the second client continues from the
-last save and the first can no longer overwrite it. A user can also take over immediately after a crash.
+**Acceptance:** A user opens a Plan for editing in a second client before the first save. RunWield
+uses the same takeover prompt in every client, with **Cancel** first. Canceling leaves the first client
+in control. Confirming lets the second client continue from the last save and prevents the first from
+overwriting it. A user can take over immediately after a crash.
 
 #### Plan identity and contents
 
@@ -397,7 +409,7 @@ and does not offer takeover, cascade, or discard. It reports which Plans moved o
 **Scope and maturity:** Current baseline.
 
 **Requirement: Review a saved Plan in one conversation.** Users can open and annotate a draft, approved, or ready
-Plan. They discuss Plans with Planner and Epics with Architect. Asking a question leaves the text and status
+Plan. They discuss Plans and Sequences with Planner and Epics with Architect. Asking a question leaves the text and status
 unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
 Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
@@ -406,7 +418,7 @@ writer or changing the Session. They use `write_plan` to save a draft quietly. O
 opens review. It saves supplied changes first, or reviews the existing Plan as saved. Cleanup does not open review or
 start execution.
 
-**Acceptance:** A Sequence has three drafts. Architect deletes the obsolete leaf by ID, then submits group review.
+**Acceptance:** A Sequence has three drafts. Planner deletes the obsolete leaf by ID, then submits group review.
 The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
 appear in the active list or the archive.
 
@@ -434,8 +446,10 @@ changed or taken over. A stale answer cannot approve part of the group or start 
 **Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
 keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
 
-**Requirement: Return work to planning.** Users can send a ready Plan back to Planner or a ready Epic outside
-a Sequence back to Architect. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
+**Requirement: Return work to planning.** Users can send a ready Plan or a held Sequence back to Planner, or a ready
+Epic back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
+execution, implemented Planned Changes that are not yet published, and started Planned Changes with no recorded
+worktree. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
 their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect.
 
 **Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
@@ -459,8 +473,8 @@ During review, users can compare an Agent’s latest revision with the immediate
 Approval ends that comparison. Users review external edits directly. The Plan Store keeps one current
 Plan with its approval and [delivery evidence](#delivery-and-publication). Users cannot restore earlier drafts.
 
-If approved work changes materially, RunWield pauses for confirmation. Accepting records a Plan
-Deviation and makes the revised requirement the basis for future work. Declining stops work and
+If approved work changes materially, RunWield pauses for confirmation. `/load-plan` and execution ask the same question.
+Accepting records a Plan Deviation and makes the revised requirement the basis for future work. Declining stops work and
 preserves the current text, prior decision and unfinished work for recovery. Restarting cannot
 silently accept the change.
 
@@ -553,6 +567,13 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
   Within each status, Epics and Sequences come before Planned Changes. Each group sorts by title.
 - Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
   Project as it was.
+- The Plan menu lists the next useful step first, so Enter continues the Plan. Ways to review and inspect it come
+  next, then **Return to planning** and resetting the worktree. **Stop or finish this Plan** comes last and holds Hold,
+  User Verified, Close, and Archive. A lone choice appears directly in the menu. Drafts do not offer User Verified. An
+  unfinished worktree reset comes first because the user must confirm it before work can continue.
+- Inspecting a worktree, or canceling the child picker, the stop choices, or a question the menu asks, returns to the
+  Plan's menu with nothing changed. Resuming a held Plan asks first only when RunWield has a warning to show.
+- An Epic in progress lists its children before integration review until every child is complete or closed.
 - When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
   previous Project, even if the names match.
 - Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and
@@ -629,8 +650,9 @@ Users can see which children reached their chosen targets and which they verifie
 RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
 
 **Requirement: Browse an Epic and its children.** Users see the saved children in order, with their current
-status. The next-child shortcut skips completed work. If the order is unclear, users can still open individual
-children and RunWield explains why automatic continuation is paused.
+status. The first option in the child list opens the actions for the next incomplete child, skipping verified and closed
+children. If the order is unclear, users can still open individual children and RunWield explains why
+automatic continuation is paused.
 
 **Requirement: Prepare code when work starts.** Each child gets its own checkout at its target before Planner first
 reads code. Unoverridden Sequence children use the saved common target. First execution refreshes the child’s
@@ -780,6 +802,9 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 - If a failed check leaves Validation Repair Engineer waiting for a decision, I can ask an ordinary question and
   reopen the same Session to answer it. The Engineer sees the earlier exchange. One accepted report resumes validation
   for that repair. A message or a report from a different repair does not advance validation.
+- If the landing branch advances during publication repair, RunWield keeps the accepted resolution and merges the new
+  commits into it. A clean merge continues to publication without repeating validation or review. If new conflicts
+  occur, RunWield resumes repair in the same staging checkout with the earlier resolution preserved.
 - If the network drops after delivery may have finished, reconnect reports what RunWield can confirm before I retry.
   A report from earlier work cannot finish a newer execution.
 - If all automatic retries fail, the Session shows the cause, the work it preserved, and the next available action.
@@ -1033,13 +1058,19 @@ the applicable actions. I can continue, reset to the starting point, reopen for 
 resolve a merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays
 reviewed and I can retry publication.
 
-**Replan without losing the implementation.** Returning to Planner or reopening review keeps the current
-worktree, commits, staged changes, and untracked files. Approve & Run resumes with the newly approved Plan
-and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
+**Replan without losing the implementation.** For an implemented Plan, including a child, I can return
+the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review
+keeps the current worktree, commits, staged and unstaged changes, and untracked files. If the recorded worktree
+is missing or on another branch, RunWield stops before changing the Plan. Later turns, including after
+a restart, stay in that worktree. If no worktree was recorded, the
+confirmation says so and existing files stay as they are. Approve & Run resumes with the
+newly approved Plan and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
 was open. An explicit reset or abandonment ends that execution. A later approval leaves the abandoned
 execution and its saved work alone.
 
-**Confirm a reset before discarding work.** RunWield names the affected checkout and asks me to confirm.
+**Confirm a reset before discarding work.** I can reset an in-progress or implemented Plan, including a
+child, to its starting point and return it to draft for fresh approval. RunWield names the affected
+checkout and asks me to confirm.
 If the checkout changes before I confirm, RunWield asks again. A reset clears the prior execution's
 validation and publication status. If the reset stops partway through, the Plan shows the pending reset
 until I confirm a retry. The primary checkout, ignored files, and other worktrees stay intact.
@@ -1291,17 +1322,20 @@ pushes.
 
 **Requirement: Refresh the selected Git source.** Reload reads the latest local patch from the current checkout,
 selected branch, or existing review worktree, according to the review source. A PR or MR without a review worktree
-continues to show the fetched head until Forge refresh updates it. The review checks the displayed patch before
-accepting a decision and leaves the review open if the patch changed or became unavailable.
+continues to show the fetched head until Forge refresh updates it. RunWield checks the displayed patch and Git pair
+before accepting a decision. Source reads use that pair without creating a review worktree; see
+[Workspace review](./runwield-workspace-prd.md#browser-plan-review-and-workflow) for the shared reader and its fallbacks.
 
 **Requirement: Source-specific actions.**
 
 - **PR or MR review:** Post comments submits a neutral review; Approve submits annotations and approval. Global notes
-  become the review body; file and line comments keep their scope and side. A partial GitLab submission reports the
-  failed comments and leaves the submitted ones as they are. Posting is available while local edits
-  match the PR head. When the remote head moves, the review refreshes, clears old annotations, and marks Guided Review
-  prose stale. A clean review worktree fast-forwards to the new head; local work and rewritten history are kept with a
-  recovery reason.
+  become the review body; file and line comments keep their scope and side. RunWield uploads only pictures owned by
+  the review through GitHub repository attachments or GitLab project Markdown uploads. Posting requires credentials
+  that the Forge accepts for uploads. A failure leaves the draft open and never submits a text-only substitute.
+  An active retry reuses confirmed uploads and skips confirmed submissions. If the Forge could not confirm the result,
+  the reviewer checks the Forge before retrying. Posting is available while the reviewed comparison matches the PR
+  head. If the head moves, the review refreshes, keeps unsent drafts, and marks old line anchors and guide prose stale.
+  A clean review worktree fast-forwards; local work and rewritten history stay with a recovery reason.
 - **Branch review:** Engineer feedback.
 - **Uncommitted review:** Approve & Commit. Operator follows the bundled commit rules, commits, and pushes, setting
   `origin HEAD` as upstream when needed. RunWield confirms a clean tree, a new HEAD, and upstream equality. A failed
@@ -1332,8 +1366,10 @@ terminal prints the review link, progress, result, cleanup outcome, and Engineer
 - Given a PR in a matching remote, Post comments and Approve reach the Forge; a foreign repository is rejected.
   In a checkout or linked worktree, a repository mismatch prints a concise error and exits with code 1, without a
   stack trace or runtime-crash recovery advice.
-- Given a moved remote head, posting refreshes the review and marks Guided Review stale; local edits and commits stay
-  protected.
+- Given a moved remote head, posting keeps unsent drafts, marks old line anchors and Guided Review stale, and protects
+  local edits and commits.
+- Given an authorized upload, each picture appears in its own comment. Given an upload failure or a partial GitLab
+  post, the reviewer can remove or retry unsent work without repeating confirmed uploads or comments.
 - Given failed checkout setup, an unchanged unused worktree is removed and the next Engineer request retries; changes
   made during the failed setup stay protected.
 - Given a review worktree created after the page opened, later Guided Review jobs use that worktree.
@@ -2951,59 +2987,48 @@ Users can [clear local history](#recording-and-history) separately.
 
 <a id="export-delivery-lifecycle"></a>
 
-**Requirement: Core owns delivery authorization and lifecycle.** The TUI and owner Workspace host run export at startup
-and every 60 seconds, independent of cwd, open Sessions, Workspace registration, or browser access. Remote personal
-resource hosts do not start it. Core takes a non-blocking destination OS lock, then the configuration lock and journal
-guard. Grant and exporter-approval edits share the configuration lock. Under the guard Core checks current consent,
-installed approval, and history, and syncs the send intent. Core builds the observation and spawns the worker before
-locking, then hands the authorized request to that worker with synchronous `postMessage` under the configuration and
-journal guards. It awaits network results only after release. Failed authorization terminates the worker without a
-request. Clear or revoke committed before dispatch prevents that request. Pending payloads exist only in journals; a
-cursor retains scan positions and eligible execution starts, rebuilding older cursors without start evidence. A
-content-free ledger retains durable intents and outcomes across host restarts. Recovery visits all destinations,
-including revoked grants. In-flight status requires both an unsettled intent and a held destination send lock; a dead
-process does not remain in flight.
+**Requirement: Send approved measurements automatically.** The TUI and the owner’s Workspace host
+export eligible measurements while running, even when the Project is closed or absent from Workspace.
+Hosts that use remote personal resources do not start exports. Pending exports survive a restart.
+Running both hosts does not send the same measurement twice. Each send requires
+[current consent](#export-consent) and [exporter approval](#metrics-exporter-approval).
 
-**Acceptance scenarios:**
-
-- Given an unregistered granted Project B while cwd is Project A, a cycle sends B's eligible rows.
-- Given two simultaneous hosts, each observation reaches the destination once. Every request has a durable prior intent.
-- If the user clears history or revokes consent before a request is sent, the request never leaves the device.
-- If the export process stops unexpectedly, RunWield marks uncertain deliveries as unconfirmed
-  (`process_lost`). They no longer appear in progress and RunWield does not resend them.
+**Requirement: Limit what leaves the device.** RunWield exports only model usage, completed executions
+and tool calls, validation attempts, completed repair rounds, confirmed publications, and explicit
+workflow abandonments. Exports exclude work content, commands, free text, local names, paths, and
+identifiers. Context usage, lists of available tools, separate latency samples, and legacy measurements
+stay local.
 
 <a id="export-delivery-states"></a>
 
-**Requirement: Export states preserve acceptance uncertainty.** Accepted means transport reports acceptance; Confirmed
-means bounded read-back proves remote presence. Unconfirmed means acceptance is unknown and automatic resend is
-forbidden. Retryable non-acceptance returns to Pending with capped backoff, at most one hour. Permanent non-acceptance
-stays Rejected. Needs-correction rejection resumes only after credentials change. Later rows do not wait for backoff or
-Unconfirmed rows. Optional confirmation checks Accepted and Unconfirmed items at most three times over successive
-cycles. Not-found-yet or mismatch never changes an item to Pending or Rejected. Status shows
-current-grant/current-history counts, approval, credential configuration, sanitized codes, and last attempt time,
-without observation content. Local reporting remains independent of these remote delivery states.
+**Requirement: Explain delivery status.** For each destination, RunWield counts measurements by status
+for the current Export grant and retained history.
 
-**Acceptance scenarios:**
+- **Pending** means a measurement is waiting to be sent. After a temporary failure, RunWield retries
+  automatically only when it knows the destination did not accept the measurement.
+- **Accepted** means the destination acknowledged the request.
+- **Confirmed** means RunWield verified that the destination has the measurement.
+- **Delivery unconfirmed** means RunWield cannot tell whether the destination accepted the measurement.
+  RunWield does not resend it, even after a restart.
+- **Rejected** means the destination refused the measurement. A rejection caused by invalid credentials
+  returns to **Pending** only when the owner replaces them. Permanent rejections stay rejected.
 
-- Given a lost response after remote acceptance, later cycles and restart never send the observation again.
-- Given a 503, later rows proceed while that item waits. A permanent rejection stays Rejected; a correction rejection
-  becomes Pending only when the credentials revision changes.
-- Given read-back presence, Accepted or Unconfirmed becomes Confirmed. Three unsuccessful checks leave it unchanged.
+An accepted or unconfirmed measurement can become confirmed without another send. If RunWield cannot
+verify its presence, the status stays unchanged. Delayed or uncertain deliveries do not block later ones.
 
 <a id="export-failure-isolation"></a>
 
-**Requirement: Exporter failures cannot stop local work.** Core gives trusted approved exporter code one immutable
-contract-1 observation, transport credentials, destination context, and a deadline. References are host-keyed hashes,
-not raw local IDs. Only model usage, finished executions, finished tool calls, validation attempts, finished repair
-rounds, confirmed publication, and abandoned-workflow observations are exported. Legacy rows, context, command, tool
-exposure, latency samples, paths, names, prompts, and free text are excluded. Each call runs in a Worker, stopped at 30
-seconds. Throws, malformed results, hangs, and worker exits become Unconfirmed. Shutdown terminates calls and waits at
-most about two seconds. This is failure isolation, not a security sandbox.
+**Requirement: Keep local work running.** Even if an exporter fails or stops responding, users can
+continue working, recording usage, and reading local reports. Export problems never count as workflow
+failures. If an export stops before RunWield learns the result, the delivery shows as unconfirmed.
 
 **Acceptance scenarios:**
 
-- Given an exporter throw, hang, or `process.exit`, the host continues and records new local observations.
-- Given captured payloads, every reference is opaque and no path, Plan name, prompt, or raw local ID appears.
+- A destination receives a measurement but the response is lost. RunWield shows **Delivery unconfirmed**.
+  Later, RunWield verifies the measurement and shows **Confirmed**. The destination received it once.
+- An owner replaces invalid credentials. RunWield retries the affected measurements and leaves
+  permanently rejected ones alone.
+- The owner revokes consent or clears history while a measurement is pending. RunWield never sends it.
 
 <a id="4-current-local-workspace-surface"></a>
 <a id="5-current-collaborative-planning-surface"></a>
