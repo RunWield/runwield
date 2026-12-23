@@ -48,6 +48,7 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
             key: "autoGenerateWorkRecords",
             enabled: false,
         });
+        if (reportCompletion) setExactProjectCustomSetting("generateManualQaChecklist", true, projectRoot);
         const ui = makeUi();
         const hostedSession = attachRecorder(new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot }), ui);
         const prompts: string[] = [];

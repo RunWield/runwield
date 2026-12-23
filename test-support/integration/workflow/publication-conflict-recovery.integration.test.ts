@@ -158,6 +158,7 @@ test("a live Session publishes a merge committed by its independent publication 
             const source = await git(executionCwd, ["rev-parse", "HEAD"]);
             setExactProjectCustomSetting("verification_command", "true", executionCwd);
             setExactProjectCustomSetting("codereview", "none", project.root);
+            setExactProjectCustomSetting("generateManualQaChecklist", true, project.root);
             await workflowExecutionPreferences.update(project.root, "project", {
                 key: "autoGenerateWorkRecords",
                 enabled: false,

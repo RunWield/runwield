@@ -27,7 +27,9 @@ When an idea from Ideator is ready to build, send the build request through the 
 
 Engineer makes the change directly. RunWield then runs your project's verification command (`verification_command` in
 [settings](settings.md)). If the checks fail, a fresh Engineer Session fixes them and the checks run again, up to three
-times. Quick fixes have no Plan, no AI review, and no separate worktree.
+times. Quick fixes have no Plan, no AI review, and no separate worktree. With
+[Generate Manual QA checklist](settings.md#manual-qa-checklist) on, RunWield suggests manual checks in the Session
+before handing control back to Engineer. The setting is off by default.
 
 ## Planned changes
 
@@ -50,7 +52,9 @@ times. Quick fixes have no Plan, no AI review, and no separate worktree.
    standalone Plans land on `plan/<plan-name>`; you then merge that branch or open a PR to the intended target. To deliver
    directly to the target, enable [Auto-merge into target branch](settings.md#plan-delivery). Review shows the target and
    who merges before you approve. Until delivery is confirmed,
-   the Plan stays reviewed and publication can be retried.
+   the Plan stays reviewed and publication can be retried. After verified delivery, RunWield can suggest manual checks
+   in the Session if [Generate Manual QA checklist](settings.md#manual-qa-checklist) is on. The checklist does not
+   affect the Delivery Report or automatic Work Record recording.
 
 In review chat, annotations, images, edits, and question answers queue automatically. X excludes a type from one send
 without deleting its items. Send accepts a message, queued context, or both. **Submit answer** sends only that question's
@@ -78,8 +82,10 @@ Large work becomes an **Epic**: a container Plan that holds the design and a lis
    Planned Change.
 
 After one is verified, RunWield starts the next in a fresh Session automatically. It stops at the first Plan that's on
-hold, needs recovery, or depends on a Plan that isn't done. RunWield saves generated Manual QA checklists as Plan attachments.
-The checklist is yours to use and does not affect verification.
+hold, needs recovery, or depends on a Plan that isn't done. If
+[Generate Manual QA checklist](settings.md#manual-qa-checklist) is on, RunWield saves the child's checklist as a Plan
+attachment after verified delivery. Turning the setting off keeps earlier checklists available. The checklist does not
+affect verification or continuation.
 
 An Epic with its own branch receives an integration check after its children are delivered. A passing Epic stays
 **reviewed** until you merge its checked work into the final target; loading the Epic reconciles that delivery.

@@ -798,8 +798,8 @@ use. The earlier record remains current until explicit confirmation.
 
 Attached delivery starts no Core Operator or Manual QA model turn and saves no Epic-child Manual QA artifact. After
 `delivered`, `/wld:validate` instructs Claude to suggest manual checks from the Plan in the conversation. These
-checks are not saved as documents, Memories, or Work Records and do not claim user verification. Core's own Recorder and
-Manual QA turns remain unchanged.
+checks are not saved as documents, Memories, or Work Records and do not claim user verification. Core's
+[Manual QA checklist setting](runwield-core-prd.md#manual-qa-checklist) does not control these suggestions.
 
 Shared requirements: [Core Work records](runwield-core-prd.md#work-records) and
 [capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd).
