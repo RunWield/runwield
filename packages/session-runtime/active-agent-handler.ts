@@ -31,7 +31,7 @@ import {
 } from "@runwield/workflow/decisions";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
-import { runMechanicalValidation } from "./interactive-validation.ts";
+import { runMechanicalValidation, skipQuickFixMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import { switchActiveAgent } from "./active-agent.ts";
 import { isPlanningAgent, selectPlanningCheckout } from "./planning-checkout.ts";
@@ -765,18 +765,12 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
 
             if (workflow && quickFix) {
-                hostedSession.clearActiveExecutionWorkflow();
-                if (acceptedCompletion.noRepoChanges === true) {
-                    acknowledgeCompletion();
-                    if (!hostedSession.getActiveExecutionWorkflow()) {
-                        hostedSession.setActiveExecutionWorkflow(rearmQuickFixExecution(workflow, Date.now()));
-                    }
-                    emitSystemStatus(hostedSession, "No repository files changed; Mechanical Validation skipped.", {
-                        header: "RunWield",
-                    });
+                if (acceptedCompletion.noRepoChanges === true && workflow.validationContinuation !== true) {
+                    skipQuickFixMechanicalValidation(hostedSession, workflow, acknowledgeCompletion);
                     requestAgentStoppedAttention();
                     return { kind: "complete" };
                 }
+                hostedSession.clearActiveExecutionWorkflow();
                 await runMechanicalValidation(
                     {
                         completingWorkflow: workflow,

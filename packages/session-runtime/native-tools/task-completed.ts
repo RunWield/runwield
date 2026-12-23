@@ -160,6 +160,7 @@ export function createTaskCompletedTool({
             const noRepoChanges =
                 normalizedAgentName === executionRoles.quickFixAgent &&
                 !isPlanExecutionWorkflow(activeWorkflow) &&
+                activeWorkflow?.validationContinuation !== true &&
                 "noRepoChanges" in params &&
                 params.noRepoChanges === true
                     ? true

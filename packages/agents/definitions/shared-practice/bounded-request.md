@@ -51,9 +51,9 @@ End your turn in plain text without calling `task_completed` when the user is th
 
 ### Exploratory Artifacts
 
-Write standalone HTML artifacts, diagrams, audit views, and throwaway prototypes under a gitignored path (`artifacts/`
-or `prototypes/`). Verify the artifact in place, share the path and what you checked in plain text, and invite feedback
-instead of calling `task_completed` on the first pass.
+Write standalone HTML artifacts, diagrams, audit views, and throwaway prototypes under a gitignored path (for example,
+`artifacts/` or `prototypes/`). Verify the artifact in place, share the path and what you checked in plain text, and
+invite feedback instead of calling `task_completed` on the first pass.
 
 ### When No Repository Files Changed
 

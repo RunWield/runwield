@@ -26,6 +26,7 @@ export { createValidationSessionPort, type ValidationSessionOptions } from "./va
 export {
     runMechanicalValidation,
     runManualQaChecklistPrompt,
+    skipQuickFixMechanicalValidation,
     type MechanicalValidationResult,
     type RunMechanicalValidationOptions,
     type RunManualQaChecklistPromptOptions,

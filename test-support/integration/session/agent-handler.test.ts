@@ -415,6 +415,8 @@ test("follow-up QUICK_FIX completion with noRepoChanges skips Mechanical Validat
             true,
         );
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals((fixture.hostedSession.getActiveExecutionWorkflow()?.executionAttemptStartedAtMs ?? 0) > 1, true);
+        assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.validationContinuation, undefined);
         assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
 
         await tool.execute(
@@ -433,6 +435,68 @@ test("follow-up QUICK_FIX completion with noRepoChanges skips Mechanical Validat
         assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
         await fixture.hostedSession.dispose();
     });
+});
+
+test("a pending QUICK_FIX repair ignores noRepoChanges and still runs Mechanical Validation", async () => {
+    await withRuntimeCommandFixture(
+        "agent-handler-quick-fix-repair-no-repo-",
+        async ({ projectRoot, setModelResponse }) => {
+            setModelResponse("Continuing repair.");
+            await setCustomSetting(
+                "verification_command",
+                process.platform === "win32"
+                    ? `"${process.execPath}" ${"--eval"} "process.exit(0)"`
+                    : `'${process.execPath.replaceAll("'", "'\"'\"'")}' ${"--eval"} 'process.exit(0)'`,
+                "project",
+                projectRoot,
+            );
+            const events: CapturedRuntimeEvent[] = [];
+            const fixture = await activateHandler(projectRoot, "engineer", events);
+            try {
+                fixture.hostedSession.setActiveExecutionWorkflow({
+                    planName: "quick-fix",
+                    triageMeta: { classification: "QUICK_FIX", summary: "Repair pending failure" },
+                    executionAgent: "engineer",
+                    executionStarted: true,
+                    executionAttemptStartedAtMs: 10,
+                    projectRoot,
+                    executionCwd: projectRoot,
+                    manualQaName: "repair-no-repo",
+                    manualQaContext: "Pending repair must still rerun Mechanical Validation.",
+                    validationContinuation: true,
+                });
+                recordAcceptedTaskCompletion({
+                    hostedSession: fixture.hostedSession,
+                    toolCallId: "repair-no-repo-call",
+                    agentName: "engineer",
+                    report: "- No new repo edits on this turn.",
+                    noRepoChanges: true,
+                    timestampMs: Date.now(),
+                });
+
+                await fixture.handler("continue repair", [], fixture.sessionManager);
+
+                assertEquals(
+                    events.filter((event) => event.type === RuntimeEventTypes.TOOL_START && event.toolName === "bash")
+                        .length,
+                    1,
+                );
+                assertEquals(
+                    events.some(
+                        (event) =>
+                            event.type === RuntimeEventTypes.SYSTEM_STATUS &&
+                            typeof event.message === "string" &&
+                            event.message.includes("Mechanical Validation skipped"),
+                    ),
+                    false,
+                );
+                assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.validationContinuation, undefined);
+                assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
+            } finally {
+                await fixture.hostedSession.dispose();
+            }
+        },
+    );
 });
 
 test("a later QUICK_FIX completion preserves the pending Mechanical Validation repair", async () => {

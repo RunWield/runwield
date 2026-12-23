@@ -96,7 +96,10 @@ test("registered context-dependent tools build definitions from the caller's aut
     const complete = toolRegistry.get("task_completed");
     equal("browserPreflightOutcome" in complete.define("summary").parameters.properties, false);
     equal("browserPreflightOutcome" in complete.define("frontend-implementation").parameters.properties, true);
-    equal("noRepoChanges" in complete.define("quick-fix-implementation").parameters.properties, true);
+    const quickFixParams = complete.define("quick-fix-implementation").parameters;
+    equal("noRepoChanges" in quickFixParams.properties, true);
+    equal("noRepoChanges" in quickFixParams.properties && quickFixParams.properties.noRepoChanges.type, "boolean");
+    deepStrictEqual(quickFixParams.required, ["message"]);
     equal("noRepoChanges" in complete.define("implementation").parameters.properties, false);
     equal("noRepoChanges" in complete.define("frontend-implementation").parameters.properties, false);
     equal("noRepoChanges" in complete.define("summary").parameters.properties, false);

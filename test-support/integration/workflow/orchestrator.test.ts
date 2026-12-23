@@ -412,10 +412,7 @@ test("QUICK_FIX keeps its real workflow when Engineer stops before task_complete
         const statusMessages = fixture.events
             .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
             .map((event) => event.message);
-        assertEquals(
-            statusMessages.some((message) => message.toLowerCase().includes("blocker")),
-            false,
-        );
+        assertEquals(statusMessages, []);
         await fixture.hostedSession.dispose();
     });
 });
@@ -442,15 +439,15 @@ test("OPERATION emits no blocker status when Operator ends a turn without task_c
 
         assertEquals(ci.calls, []);
         assertEquals(fixture.hostedSession.getRootAgentName(), "operator");
+        const assistantText = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.ASSISTANT_TEXT_DELTA)
+            .map((event) => event.delta)
+            .join("");
+        assertStringIncludes(assistantText, "Please confirm before I proceed.");
         const statusMessages = fixture.events
             .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
             .map((event) => event.message);
-        assertEquals(
-            statusMessages.some(
-                (message) => message.toLowerCase().includes("blocker") || message.includes("unfinished"),
-            ),
-            false,
-        );
+        assertEquals(statusMessages, []);
         await fixture.hostedSession.dispose();
     });
 });
@@ -458,6 +455,14 @@ test("OPERATION emits no blocker status when Operator ends a turn without task_c
 test("QUICK_FIX skips Mechanical Validation when noRepoChanges is true and rearms for later edits", async () => {
     await withRuntimeCommandFixture("orchestrator-quick-fix-no-repo-", async ({ projectRoot, setModelMessages }) => {
         await initializeGitProject(projectRoot);
+        await setCustomSetting(
+            "verification_command",
+            process.platform === "win32"
+                ? `"${process.execPath}" ${"--eval"} "process.exit(0)"`
+                : `'${process.execPath.replaceAll("'", "'\"'\"'")}' ${"--eval"} 'process.exit(0)'`,
+            "project",
+            projectRoot,
+        );
         setModelMessages([taskCompleted("Built gitignored HTML artifact.", true)]);
         const fixture = createSessionFixture(projectRoot);
         const ci = defineLocalCIFixture();
@@ -476,8 +481,11 @@ test("QUICK_FIX skips Mechanical Validation when noRepoChanges is true and rearm
             localCI: ci.port,
         });
 
+        const rearmed = fixture.hostedSession.getActiveExecutionWorkflow();
         assertEquals(ci.calls, []);
-        assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(rearmed?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(rearmed?.executionStarted, true);
+        assertEquals(rearmed?.validationContinuation, undefined);
         assertEquals(fixture.hostedSession.getRootAgentName(), "engineer");
         assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
         const statusMessages = fixture.events
@@ -487,6 +495,18 @@ test("QUICK_FIX skips Mechanical Validation when noRepoChanges is true and rearm
             statusMessages.some((message) => message.includes("Mechanical Validation skipped")),
             true,
         );
+
+        const activeHandler = fixture.hostedSession.getActiveOnMessage();
+        assertExists(activeHandler);
+        setModelMessages([taskCompleted("Edited repository source.")]);
+        await activeHandler("Now edit the code.", [], fixture.sessionManager);
+        assertEquals(
+            fixture.events.filter((event) => event.type === RuntimeEventTypes.TOOL_START && event.toolName === "bash")
+                .length,
+            1,
+        );
+        assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
         await fixture.hostedSession.dispose();
     });
 });

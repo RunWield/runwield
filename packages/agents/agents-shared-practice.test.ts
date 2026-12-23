@@ -426,6 +426,8 @@ test("quick fix Engineer receives the bounded-request contract", async () => {
     assertStringIncludes(normalizedPrompt, "noRepoChanges: true");
     const planEngineer = await agentRegistry.get("plan-engineer");
     assertEquals(planEngineer.systemPrompt.includes("Finishing vs. Staying Interactive"), false);
+    assertEquals(planEngineer.systemPrompt.includes("Exploratory Artifacts"), false);
+    assertEquals(planEngineer.systemPrompt.includes("noRepoChanges: true"), false);
 });
 
 test("plan execution personas receive validation continuation and pair ceremony", async () => {

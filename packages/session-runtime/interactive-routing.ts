@@ -59,7 +59,7 @@ import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
 import { executePlan } from "./interactive-execution.ts";
 import { runPlanningAgent } from "./interactive-planning.ts";
-import { runMechanicalValidation } from "./interactive-validation.ts";
+import { runMechanicalValidation, skipQuickFixMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { projectGit } from "@runwield/projects";
@@ -363,15 +363,10 @@ export async function dispatchPostTriage({
         }
 
         const quickFixWorkflow = hostedSession.getActiveExecutionWorkflow();
-        hostedSession.clearActiveExecutionWorkflow();
-        if (acceptedCompletion.noRepoChanges === true) {
-            acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
-            if (quickFixWorkflow && !hostedSession.getActiveExecutionWorkflow()) {
-                hostedSession.setActiveExecutionWorkflow(rearmQuickFixExecution(quickFixWorkflow, Date.now()));
-            }
-            emitSystemStatus(hostedSession, "No repository files changed; Mechanical Validation skipped.", {
-                header: "RunWield",
-            });
+        if (acceptedCompletion.noRepoChanges === true && quickFixWorkflow?.validationContinuation !== true) {
+            skipQuickFixMechanicalValidation(hostedSession, quickFixWorkflow, () =>
+                acknowledgeTaskCompletion(hostedSession, acceptedCompletion),
+            );
             await recordMetric({
                 category: "execution",
                 event: "quick_fix_completed_observed",
@@ -379,12 +374,12 @@ export async function dispatchPostTriage({
                 details: {
                     taskCompletedObserved: true,
                     mechanicalValidationRan: false,
-                    noRepoChanges: true,
                 },
             });
             return;
         }
 
+        hostedSession.clearActiveExecutionWorkflow();
         const manualQaContext = buildQuickFixManualQaContext(decoratedRequest, messages);
         const mechanicalResult = await runMechanicalValidation(
             {

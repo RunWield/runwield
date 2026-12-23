@@ -778,6 +778,29 @@ test("QUICK_FIX Engineer records noRepoChanges only when true and omits it other
             executionAgent: "engineer",
         });
         const tool = createTaskCompletedTool({ hostedSession, agentName: "engineer", now: () => 500 });
+        assertEquals("noRepoChanges" in tool.parameters.properties, true);
+        validateToolArguments(tool, {
+            type: "toolCall",
+            id: "valid-omitted",
+            name: tool.name,
+            arguments: { message: "- Done." },
+        });
+        validateToolArguments(tool, {
+            type: "toolCall",
+            id: "valid-true",
+            name: tool.name,
+            arguments: { message: "- Done.", noRepoChanges: true },
+        });
+        assertThrows(
+            () =>
+                validateToolArguments(tool, {
+                    type: "toolCall",
+                    id: "invalid-type",
+                    name: tool.name,
+                    arguments: { message: "- Done.", noRepoChanges: "yes" },
+                }),
+            /Validation failed/,
+        );
 
         const skipped = await (tool.execute as CompletionTestExecute)("no-repo", {
             message: "- Built gitignored HTML artifact.",
@@ -811,9 +834,48 @@ test("QUICK_FIX Engineer records noRepoChanges only when true and omits it other
             owningSession: null,
         });
 
+        const explicitUndefined = await (tool.execute as CompletionTestExecute)("undefined-flag", {
+            message: "- Undefined flag.",
+            noRepoChanges: undefined,
+        });
+        assertEquals(explicitUndefined.details, {
+            outcome: "task_completed",
+            message: "- Undefined flag.",
+        });
+        assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+            agentName: "engineer",
+            report: "- Undefined flag.",
+            timestampMs: 500,
+            owningSession: null,
+        });
+
         const metrics = await readMetrics();
         assertEquals(metrics[0].details, { hasMessage: true, noRepoChanges: true });
         assertEquals(metrics[1].details, { hasMessage: true });
+        assertEquals(metrics[2].details, { hasMessage: true });
+    });
+});
+
+test("QUICK_FIX Engineer ignores noRepoChanges during a pending validation continuation", async () => {
+    const hostedSession = new HostedSession({ id: "task-completed-quick-fix-continuation", cwd: TASK_PROJECT_ROOT });
+    hostedSession.setActiveExecutionWorkflow({
+        planName: "quick-fix",
+        triageMeta: { classification: "QUICK_FIX" },
+        executionAgent: "engineer",
+        validationContinuation: true,
+    });
+    const tool = createTaskCompletedTool({ hostedSession, agentName: "engineer", now: () => 600 });
+
+    const result = await (tool.execute as CompletionTestExecute)("repair-call", {
+        message: "- Attempted repair.",
+        noRepoChanges: true,
+    });
+    assertEquals(result.details, { outcome: "task_completed", message: "- Attempted repair." });
+    assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+        agentName: "engineer",
+        report: "- Attempted repair.",
+        timestampMs: 600,
+        owningSession: null,
     });
 });
 
