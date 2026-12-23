@@ -46,6 +46,10 @@
             "type": "string",
             "description": "Command used by workflow validation. Usually project-scoped."
         },
+        "test_results_path": {
+            "type": "string",
+            "description": "JUnit file or directory written by the Verification Command, relative to the execution checkout root."
+        },
         "codereview": {
             "type": "string",
             "enum": ["none", "ask", "always"],

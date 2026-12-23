@@ -374,6 +374,10 @@ Request. _Avoid_: Semantic Review, duplicate review
 
 ### Plans & Review
 
+**Scenario evidence**: The test names or tracked file paths and result that Workflow Validation reports for a
+claimed Scenario ID at the checked commit. Fresh JUnit results can show an individual test result. A tag and a passing
+Verification Command alone show only that the suite passed.
+
 **Tutorial**: Optional TUI guidance around one small real Planned Change. It explains normal Plan Review, approved
 execution, Workflow Validation, and delivery as their real events occur. It is not Init, a separate Plan lifecycle, a
 sample project, or a substitute for validation. _Avoid_: Onboarding workflow, training Plan, Workspace tutorial

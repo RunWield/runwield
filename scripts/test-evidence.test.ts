@@ -111,6 +111,26 @@ test("zero-test files and successful early exits fail without fresh JUnit eviden
     }
 });
 
+test("a failing test retains its JUnit report without counting as passing", async () => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-test-evidence-failure-"));
+    try {
+        const file = join(root, "fixture.test.js");
+        const reports = join(root, "reports");
+        await writeFile(
+            file,
+            'import {test} from "node:test"; test("failed assertion", () => { throw new Error("fixture failure"); });\n',
+        );
+        const result = await runFixture(file, reports);
+        assertEquals(result.code, 1, result.output);
+        assertEquals(result.summary.failed, 1);
+        assertEquals(result.summary.passed, 0);
+        assertEquals(result.reports.length, 1);
+        assertStringIncludes(await readFile(join(reports, result.reports[0]), "utf8"), 'message="fixture failure"');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
 test("reusing a report directory cannot retain passing XML after an early exit", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-test-evidence-reuse-"));
     try {

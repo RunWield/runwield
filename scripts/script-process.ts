@@ -37,6 +37,16 @@ export async function captureScriptProcess(
     command: string,
     options: ScriptProcessOptions = {},
 ): Promise<ScriptProcessOutput> {
+    const { signal } = options;
+    if (signal?.aborted) {
+        return {
+            code: exitCode(null, "SIGTERM"),
+            success: false,
+            stdout: new Uint8Array(),
+            stderr: new Uint8Array(),
+        };
+    }
+
     // Bun's node:child_process adapter can miss exit events for short-lived children on macOS.
     const child = Bun.spawn([command, ...(options.args ?? [])], {
         cwd: options.cwd,
@@ -50,18 +60,18 @@ export async function captureScriptProcess(
         child.kill("SIGTERM");
         killTimer = setTimeout(() => child.kill("SIGKILL"), 1000);
     };
-    if (options.signal?.aborted) abort();
-    else options.signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
     try {
         const [code, stdout, stderr] = await Promise.all([
             child.exited,
             new Response(child.stdout).bytes(),
             new Response(child.stderr).bytes(),
         ]);
-        return { code, success: code === 0 && !options.signal?.aborted, stdout, stderr };
+        return { code, success: code === 0 && !signal?.aborted, stdout, stderr };
     } finally {
         clearTimeout(killTimer);
-        options.signal?.removeEventListener("abort", abort);
+        signal?.removeEventListener("abort", abort);
     }
 }
 interface ScriptExit {

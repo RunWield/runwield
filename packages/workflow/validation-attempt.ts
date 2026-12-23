@@ -12,6 +12,7 @@ import { projects, type Project } from "@runwield/projects";
 import type { DeliveryEvidenceEntry } from "./delivery-report.ts";
 import type { PublicationRepairEvidence } from "./isolated-publication.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
+import type { ScenarioEvidence } from "./scenario-evidence.ts";
 import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
 import type { ValidationCheckpoint } from "./validation-checkpoint.ts";
 
@@ -73,6 +74,7 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     repairs: number;
     ledger: ReviewLedger;
     deliveryEvidence: DeliveryEvidenceEntry[];
+    scenarioEvidence?: ScenarioEvidence;
     codeReview?: {
         decision: "approved" | "skipped" | "not_required";
         recordedAt: string;

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" errors="1" failures="1" skipped="1" tests="4" time="0.012">
+    <testcase classname="test_cart.TestPayment" name="test_empty_cart" time="0.001" />
+    <testcase classname="test_cart.TestPayment" name="test_refund[&lt;0]" time="0.004">
+      <failure message="assert 2 &gt; 3"><![CDATA[
+        <testcase classname="fake" name="only example text" />
+      ]]></failure>
+    </testcase>
+    <testcase classname="test_cart.TestPayment" name="test_declined" time="0.003">
+      <error message="failed on setup"/><skipped message="not run" />
+    </testcase>
+    <testcase classname="test_cart.TestPayment" name="test_cash" time="0.004"><skipped type="pytest.skip" message="later" /></testcase>
+  </testsuite>
+</testsuites>

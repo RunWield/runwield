@@ -3,6 +3,7 @@ import type { Plan, WorkRecord } from "@runwield/plan-store";
 import { isArtifactKind, type ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { GuidedReviewMode } from "./guided-review.ts";
 import type { getCodeReviewMode } from "./review-settings.ts";
+import type { ScenarioEvidence, ScenarioEvidenceRow } from "./scenario-evidence.ts";
 import type { TriageMeta } from "./state.ts";
 import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 
@@ -42,6 +43,7 @@ export interface DeliveryReport {
     deliveredCommit?: string;
     targetBranch?: string;
     rows: DeliveryReportRow[];
+    scenarios?: ScenarioEvidenceRow[];
     artifacts: DeliveryReportArtifact[];
     settings: string;
     workRecordFailed: boolean;
@@ -78,6 +80,7 @@ export interface DeliveryReportInput {
     workRecordFailed: boolean;
     semanticRequired: boolean;
     evidence?: DeliveryEvidenceSummary;
+    scenarioEvidence?: ScenarioEvidence;
 }
 export type DeliveryReportRecording =
     | { status: "generated" | "linked"; recordId: string }
@@ -135,6 +138,7 @@ export function deliveryReportInput(
         guidedReview,
         workRecordFailed: outcome?.status === "failed",
         semanticRequired: true,
+        scenarioEvidence: checkpoint.scenarioEvidence,
         evidence: {
             entries: checkpoint.deliveryEvidence,
             artifacts: [{ title: "Delivery Report", kind: "report", path: `delivery/${plan.id}` }],
@@ -161,6 +165,21 @@ export function parseDeliveryReport(json: string): DeliveryReport {
                 typeof row.detail !== "string" ||
                 !["success", "warning", "neutral"].includes(row.tone),
         ) ||
+        (report.scenarios !== undefined &&
+            (!Array.isArray(report.scenarios) ||
+                report.scenarios.some(
+                    (row) =>
+                        typeof row?.id !== "string" ||
+                        typeof row.result !== "string" ||
+                        !Array.isArray(row.matches) ||
+                        row.matches.some(
+                            (match) =>
+                                typeof match !== "string" &&
+                                (typeof match?.name !== "string" ||
+                                    typeof match.className !== "string" ||
+                                    !["passed", "failed", "skipped"].includes(match.status)),
+                        ),
+                ))) ||
         !Array.isArray(report.artifacts) ||
         report.artifacts.some(
             (artifact) =>
@@ -172,6 +191,44 @@ export function parseDeliveryReport(json: string): DeliveryReport {
     )
         throw new Error("The saved Delivery Report is invalid.");
     return report;
+}
+
+function singleLine(value: string): string {
+    return value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+}
+
+export function formatScenarioMatch(match: ScenarioEvidenceRow["matches"][number]): string {
+    if (typeof match === "string") return singleLine(match);
+    const name = match.className ? `${match.className}: ${match.name}` : match.name;
+    return `${singleLine(name)} (${match.status})`;
+}
+
+function scenarioSummary({
+    rows,
+    resultsSource,
+    duplicateDeclarations,
+    diagnostics,
+}: ScenarioEvidence): DeliveryReportRow {
+    const counts = new Map<ScenarioEvidenceRow["result"], number>();
+    for (const { result } of rows) counts.set(result, (counts.get(result) ?? 0) + 1);
+    const sourceDetail = {
+        junit: "Fresh JUnit results.",
+        stale: "Stale JUnit results ignored.",
+        none: "No fresh JUnit results.",
+    }[resultsSource];
+    const hasWarning = counts.has("test failed") || duplicateDeclarations.length || diagnostics?.length;
+    return {
+        label: "Scenarios",
+        outcome: `${rows.length} claimed: ${[...counts].map(([result, count]) => `${count} ${result}`).join(", ")}`,
+        detail: [
+            sourceDetail,
+            ...duplicateDeclarations.map(({ id, paths }) => `Duplicate declaration of ${id}: ${paths.join(", ")}.`),
+            ...(diagnostics ?? []),
+        ]
+            .map(singleLine)
+            .join(" "),
+        tone: hasWarning ? "warning" : counts.get("test passed") === rows.length ? "success" : "neutral",
+    };
 }
 
 /** Called only after publication gates succeed. Retry-budget counters are not historical totals. */
@@ -244,6 +301,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
                       : "Detailed test results unavailable."
             }`,
         },
+        ...(input.scenarioEvidence?.rows.length ? [scenarioSummary(input.scenarioEvidence)] : []),
         {
             label: "AI Code Review",
             outcome: !input.semanticRequired
@@ -317,6 +375,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         deliveredCommit: confirmed ? publication?.publishedCommit : undefined,
         targetBranch: landingBranch,
         rows,
+        ...(input.scenarioEvidence?.rows.length ? { scenarios: input.scenarioEvidence.rows } : {}),
         artifacts: [
             ...(input.evidence?.artifacts || []),
             ...(input.planPath ? [{ title: "Plan", kind: "plan" as const, path: input.planPath }] : []),
@@ -368,6 +427,16 @@ export function formatDeliveryReportText(
                         : ""
                 }`,
         ),
+        ...(report.scenarios?.length
+            ? [
+                  "Scenario ID | Result | Matching tests or files",
+                  ...report.scenarios.map(({ id, result, matches }) =>
+                      [singleLine(id), singleLine(result), matches.map(formatScenarioMatch).join(", ") || "—"].join(
+                          " | ",
+                      ),
+                  ),
+              ]
+            : []),
         `Settings: ${report.settings}`,
     ].join("\n");
 }

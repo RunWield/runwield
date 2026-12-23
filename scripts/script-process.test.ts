@@ -9,12 +9,13 @@ test(
     "script processes preserve signal exit codes across capture and inherited I/O",
     {
         skip: process.platform === "win32",
+        timeout: 5_000,
     },
     async () => {
         const args = ["-c", "kill -TERM $$"];
         const expected = 128 + constants.signals.SIGTERM;
         const captured = await captureScriptProcess("/bin/sh", { args });
-        const inherited = await waitForScriptExit(spawn("/bin/sh", args, { stdio: "ignore" }));
+        const inherited = await waitForScriptExit(spawn("/bin/sh", args, { stdio: "inherit" }));
         for (const output of [captured, inherited]) {
             assertEquals(output.code, expected);
             assertEquals(output.success, false);

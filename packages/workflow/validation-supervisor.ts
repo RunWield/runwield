@@ -27,6 +27,7 @@ import {
     type DeliveryReportRecording,
 } from "./delivery-report.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
+import { claimedScenarios, collectScenarioEvidence } from "./scenario-evidence.ts";
 import { getCodeReviewMode, getGuidedReviewMode } from "./review-settings.ts";
 import {
     planTriage,
@@ -155,6 +156,7 @@ async function reviewerInput(
             request.requiredScope === "repair" ? repairDiff : current.diff,
             checkpoint.ledger,
             request.requiredScope,
+            checkpoint.scenarioEvidence,
         ),
     };
 }
@@ -528,6 +530,7 @@ async function runSteps(
         await attempt.save({
             ...review,
             step: "repair",
+            scenarioEvidence: undefined,
             tree: undefined,
             pending: undefined,
             repair: {
@@ -668,6 +671,7 @@ async function runSteps(
                 await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
             await attempt.save({
                 step: "ci",
+                scenarioEvidence: undefined,
                 pending: undefined,
                 tree: undefined,
                 afterHumanRepair: undefined,
@@ -773,8 +777,19 @@ async function runSteps(
                     return stop(
                         "The execution worktree changed while the validation command ran. Run it again on the updated work.",
                     );
+                const claimed = claimedScenarios(attempt.plan.body);
+                const scenarioEvidence = claimed.length
+                    ? await collectScenarioEvidence({
+                          cwd,
+                          commit: checkedCandidate.head,
+                          claimed,
+                          resultsPath: workflowValidationCommand.resultsPath(cwd),
+                          runStartedAt: ci.runStartedAt,
+                      })
+                    : undefined;
                 const afterReviewRepair = saved.rounds >= SEMANTIC_REVIEW_CYCLES;
                 await attempt.save({
+                    scenarioEvidence,
                     step: saved.afterHumanRepair ? "human" : afterReviewRepair ? "semantic_limit" : "review",
                     afterHumanRepair: undefined,
                     tree: checkedCandidate.tree,
@@ -1188,6 +1203,7 @@ async function runSteps(
                         await markRepairFailed(feedback);
                         await attempt.save({
                             step: "ci",
+                            scenarioEvidence: undefined,
                             pending: undefined,
                             humanReviewRounds,
                             lastRepairReport: outcome.taskReport.report,

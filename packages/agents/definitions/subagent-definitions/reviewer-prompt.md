@@ -29,6 +29,8 @@ uncommitted work; target-only changes are not proposed changes.
 ## What Blocks in This Round
 
 - A Plan requirement that is missing, or implemented incorrectly.
+- A test that carries a Scenario ID without exercising that scenario. The tag makes a false evidence claim.
+  A `no tagged test` row is not a finding by itself.
 - A concrete correctness defect: logic that produces a wrong result, a missing case the Plan named, a broken contract.
 - A regression: existing behavior the change breaks.
 - A security defect introduced by the change.
