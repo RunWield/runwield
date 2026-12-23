@@ -27,7 +27,14 @@ export const DEV_DELIVERY_REPORT = buildDeliveryReport({
         resultsSource: "junit",
         duplicateDeclarations: [],
         rows: [
-            { id: "DEMO-1", result: "test passed", matches: ["DEMO-1: preserves the checked candidate after resume"] },
+            {
+                id: "DEMO-1",
+                result: "test passed",
+                matches: [
+                    { name: "DEMO-1: preserves the checked candidate after resume", className: "", status: "passed" },
+                    { name: "DEMO-1: resumes after a restart", className: "", status: "skipped" },
+                ],
+            },
             { id: "DEMO-2", result: "no tagged test", matches: [] },
         ],
     },

@@ -71,9 +71,27 @@ test("uses fresh testcase results before tracked tags and tests both name fields
             resultsSource: "junit",
             duplicateDeclarations: [],
             rows: [
-                { id: "CORE-VAL-1", result: "test passed", matches: ["CORE-VAL-1: first", "CORE-VAL-1: second"] },
-                { id: "CORE-VAL-2", result: "test failed", matches: ["CORE-VAL-2: passed", "CORE-VAL-2: failed"] },
-                { id: "CORE-VAL-3", result: "test skipped", matches: ["CORE-VAL-3: skipped"] },
+                {
+                    id: "CORE-VAL-1",
+                    result: "test passed",
+                    matches: [
+                        { name: "CORE-VAL-1: first", className: "", status: "skipped" },
+                        { name: "second", className: "CORE-VAL-1", status: "passed" },
+                    ],
+                },
+                {
+                    id: "CORE-VAL-2",
+                    result: "test failed",
+                    matches: [
+                        { name: "CORE-VAL-2: passed", className: "", status: "passed" },
+                        { name: "CORE-VAL-2: failed", className: "", status: "failed" },
+                    ],
+                },
+                {
+                    id: "CORE-VAL-3",
+                    result: "test skipped",
+                    matches: [{ name: "CORE-VAL-3: skipped", className: "", status: "skipped" }],
+                },
                 { id: "CORE-VAL-4", result: "tagged; not in results", matches: ["test.ts"] },
                 { id: "CORE-VAL-5", result: "no tagged test", matches: [] },
             ],
@@ -109,6 +127,122 @@ test("ignores stale reports and searches tracked files at the checked commit wit
             ],
         },
     );
+});
+
+test("a longer scenario ID does not match a shorter claim in tests or tracked files", async (t) => {
+    const repo = await checkout(t, { "test.ts": "test('CORE-VAL-3-API-1: tagged test');\n" });
+    await writeFile(
+        join(repo.cwd, "results.xml"),
+        '<testsuite><testcase name="CORE-VAL-3-API-1: passed" /></testsuite>',
+    );
+    const claimed = ["CORE-VAL-3"];
+    const junit = await collectScenarioEvidence({ ...repo, claimed, resultsPath: "results.xml", runStartedAt });
+    const tracked = await collectScenarioEvidence({ ...repo, claimed });
+    const expected = [{ id: "CORE-VAL-3", result: "no tagged test", matches: [] }];
+    assert.deepEqual([junit.rows, tracked.rows], [expected, expected]);
+});
+
+test("fenced examples in tracked Markdown do not declare a scenario", async (t) => {
+    const repo = await checkout(t, {
+        "primary.md": "- **CORE-VAL-3** A declaration.\n",
+        "examples.md": ["~~~~markdown", "~~~", "- **CORE-VAL-3** An example.", "~~~~", ""].join("\n"),
+    });
+    const evidence = await collectScenarioEvidence({ ...repo, claimed: ["CORE-VAL-3"] });
+    assert.deepEqual(evidence.duplicateDeclarations, []);
+});
+
+test("fences opened on Markdown list items do not declare scenarios", async (t) => {
+    const repo = await checkout(t, {
+        "primary.md": "- **CORE-VAL-3** First declaration.\n- **CORE-VAL-4** First declaration.\n",
+        "examples.md": [
+            "- ```md",
+            "  - **CORE-VAL-3** An example.",
+            "  ```",
+            "",
+            "  - **CORE-VAL-4** A real declaration after the fence.",
+            "",
+        ].join("\n"),
+        "inline.md": "- ```inline code```\n\n  - **CORE-VAL-4** A real declaration after inline code.\n",
+    });
+    const evidence = await collectScenarioEvidence({ ...repo, claimed: ["CORE-VAL-3", "CORE-VAL-4"] });
+    assert.deepEqual(evidence.duplicateDeclarations, [
+        { id: "CORE-VAL-4", paths: ["examples.md", "inline.md", "primary.md"] },
+    ]);
+});
+
+test("a tab-indented line keeps a Markdown list-item fence open", async (t) => {
+    const repo = await checkout(t, {
+        "primary.md": "- **CORE-VAL-3** A declaration.\n",
+        "example.md": ["- ```md", "\tCORE-VAL-3", "  - **CORE-VAL-3** An example.", "  ```", ""].join("\n"),
+    });
+    const evidence = await collectScenarioEvidence({ ...repo, claimed: ["CORE-VAL-3"] });
+    assert.deepEqual(evidence.duplicateDeclarations, []);
+});
+
+test("a new Markdown list item ends the preceding item's unclosed fence at the checked commit", async (t) => {
+    const repo = await checkout(t, {
+        "primary.md": "- **CORE-VAL-3** First declaration.\n",
+        "second.md": ["- ```md", "- Actual scenarios", "  - **CORE-VAL-3** Second declaration.", ""].join("\n"),
+    });
+    await writeFile(join(repo.cwd, "second.md"), "Remove the declaration from the working copy.\n");
+    const evidence = await collectScenarioEvidence({ ...repo, claimed: ["CORE-VAL-3"] });
+    assert.deepEqual(evidence.duplicateDeclarations, [{ id: "CORE-VAL-3", paths: ["primary.md", "second.md"] }]);
+});
+
+test("collects declarations across a large set of tracked Markdown paths", async (t) => {
+    const { cwd, commit } = await checkout(t, {
+        "first.md": "- **PLAN-1** First declaration.\n",
+        "reference.md": "See PLAN-1.\n",
+        "spec.ts": "test('PLAN-1: tagged test');\n",
+        "z-last.md": "- **PLAN-1** Last declaration.\n",
+    });
+    const git = (args: string[], input?: string) => execFileSync("git", args, { cwd, input, encoding: "utf8" }).trim();
+    const entries = git(["ls-tree", commit]);
+    const reference = git(["ls-tree", commit, "reference.md"]).split("\t")[0];
+    // Reuse one blob to make more than 2 MiB of matching paths without writing thousands of files.
+    const references = Array.from({ length: 9_000 }, (_, index) => `${reference}\tm-${index}-${"x".repeat(235)}.md`);
+    const tree = git(["mktree"], [entries, ...references, ""].join("\n"));
+    const checkedCommit = git([
+        "-c",
+        "user.name=Validation test",
+        "-c",
+        "user.email=test@example.com",
+        "commit-tree",
+        tree,
+        "-m",
+        "Large candidate",
+    ]);
+    const evidence = await collectScenarioEvidence({ cwd, commit: checkedCommit, claimed: ["PLAN-1"] });
+    assert.deepEqual(evidence.duplicateDeclarations, [{ id: "PLAN-1", paths: ["first.md", "z-last.md"] }]);
+    assert.deepEqual(evidence.rows, [{ id: "PLAN-1", result: "tagged; suite passed", matches: ["spec.ts"] }]);
+});
+
+test("collects declarations from a tracked Markdown path longer than a Windows command line can carry", async (t) => {
+    const { cwd, commit } = await checkout(t, { "first.md": "- **PLAN-1** A declaration.\n" });
+    const git = (args: string[], input?: string) => execFileSync("git", args, { cwd, input, encoding: "utf8" }).trim();
+    const first = git(["ls-tree", commit]);
+    const leaf = `${"x".repeat(57)}.md`;
+    const directory = "z".repeat(254);
+    // Write only Git objects: this 32,700-character path need not fit on the checkout filesystem.
+    let tree = git(["mktree"], first.replace("first.md", leaf) + "\n");
+    for (let depth = 1; depth < 128; depth++) {
+        tree = git(["mktree"], `040000 tree ${tree}\t${directory}\n`);
+    }
+    tree = git(["mktree"], `${first}\n040000 tree ${tree}\t${directory}\n`);
+    const checkedCommit = git([
+        "-c",
+        "user.name=Validation test",
+        "-c",
+        "user.email=test@example.com",
+        "commit-tree",
+        tree,
+        "-m",
+        "Candidate with long Markdown path",
+    ]);
+    const evidence = await collectScenarioEvidence({ cwd, commit: checkedCommit, claimed: ["PLAN-1"] });
+    assert.deepEqual(evidence.duplicateDeclarations, [
+        { id: "PLAN-1", paths: ["first.md", `${directory}/`.repeat(128) + leaf] },
+    ]);
 });
 
 test("rejects report paths outside the execution checkout", async (t) => {

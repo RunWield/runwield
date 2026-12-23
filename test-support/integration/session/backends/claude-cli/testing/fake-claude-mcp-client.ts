@@ -125,23 +125,27 @@ async function runMcpCalls(configPath: string): Promise<void> {
         const calls = (callsJson ? JSON.parse(callsJson) : []) as FixtureMcpCall[];
         const results: JsonValue[] = [];
         for (const call of calls) {
+            let response: JsonObject;
             try {
                 const result = await client.callTool({
                     name: call.name,
                     arguments: call.arguments ?? {},
                 });
-                results.push({
+                response = {
                     name: call.name,
                     isError: result.isError === true,
                     text: extractCallResultText(result.content as ToolResultContentBlock[]),
-                });
+                };
             } catch (error) {
-                results.push({
+                response = {
                     name: call.name,
                     isError: true,
                     error: error instanceof Error ? error.message : String(error),
-                });
+                };
             }
+            // A later terminal tool call can stop Claude before the batch finishes.
+            await appendLogLine({ mcp: { response } });
+            results.push(response);
         }
         await appendLogLine({ mcp: { calls: results } });
     } finally {

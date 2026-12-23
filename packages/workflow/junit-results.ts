@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-interface JUnitTestCase {
+export interface JUnitTestCase {
     name: string;
     className: string;
     status: "passed" | "failed" | "skipped";
@@ -27,6 +27,9 @@ const entities = new Map([
     ["apos", "'"],
 ]);
 
+// XML 1.0 permits these character ranges in both source text and references.
+const invalidXmlCharacter = new RegExp(String.raw`[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]`, "u");
+
 function decode(value: string): string {
     return value.replace(/&(?:([a-z]+|#[0-9]+|#x[0-9a-fA-F]+);)?/g, (_, reference?: string) => {
         if (!reference) throw new Error("Incomplete XML entity.");
@@ -35,15 +38,9 @@ function decode(value: string): string {
         if (reference.startsWith("#")) {
             const hex = reference.startsWith("#x");
             const code = Number.parseInt(reference.slice(hex ? 2 : 1), hex ? 16 : 10);
-            if (
-                code === 9 ||
-                code === 10 ||
-                code === 13 ||
-                (code >= 0x20 && code <= 0xd7ff) ||
-                (code >= 0xe000 && code <= 0xfffd) ||
-                (code >= 0x10000 && code <= 0x10ffff)
-            ) {
-                return String.fromCodePoint(code);
+            if (code <= 0x10ffff) {
+                const character = String.fromCodePoint(code);
+                if (!invalidXmlCharacter.test(character)) return character;
             }
         }
         throw new Error(`Invalid XML entity: &${reference};`);
@@ -64,6 +61,7 @@ function readAttributes(text: string): Map<string, string> {
 }
 
 function parseJUnit(xml: string): JUnitTestCase[] {
+    if (invalidXmlCharacter.test(xml)) throw new Error("Invalid character in XML.");
     // Keep XML syntax here. In particular, markup in a failure message or log is not a test case.
     const token =
         /<!--[^]*?-->|<\?[^]*?\?>|<!\[CDATA\[[^]*?\]\]>|<\/([\w:.-]+)\s*>|<([\w:.-]+)((?:[^<>'"]|"[^"<]*"|'[^'<]*')*)>|([^<]+)/gy;
@@ -103,7 +101,11 @@ function parseJUnit(xml: string): JUnitTestCase[] {
             if (!selfClosing) stack.push(element);
         } else if (text !== undefined) {
             if (!parent && text.trim()) throw new Error("Unexpected text outside JUnit root.");
+            if (text.includes("]]>")) throw new Error("Unexpected ]]> in XML text.");
             decode(text);
+        } else if (raw.startsWith("<!--")) {
+            const content = raw.slice(4, -3);
+            if (content.includes("--") || content.endsWith("-")) throw new Error("Invalid XML comment.");
         } else if (!parent && raw.startsWith("<![CDATA[")) {
             throw new Error("Unexpected CDATA outside JUnit root.");
         }

@@ -252,7 +252,7 @@ test("confirmed delivery records failed and passing CI, the repair, and both rev
     assert.equal(report.deliveredCommit, git(root, "rev-parse", "main"));
 });
 
-test("CORE-VAL-1 and CORE-VAL-3: publication reports a fresh passing test and a missing tag after resume", async (t) => {
+test("CORE-VAL-1 and CORE-VAL-3: publication reports fresh per-test results and a missing tag after resume", async (t) => {
     const { root, git, plans, plan, workspace, args } = await gitValidationFixture(
         t,
         `# Plan
@@ -266,7 +266,7 @@ test("CORE-VAL-1 and CORE-VAL-3: publication reports a fresh passing test and a 
     await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
     await workflowValidationCommand.save(
         workspace.path,
-        `mkdir -p .ci-cache && printf '<testsuite><testcase name="CORE-VAL-1: %s" /></testsuite>\\n' "$(cat source.txt)" > .ci-cache/results.xml`,
+        `mkdir -p .ci-cache && printf '<testsuite><testcase name="CORE-VAL-1: %s" /><testcase name="CORE-VAL-1: deferred"><skipped /></testcase></testsuite>\\n' "$(cat source.txt)" > .ci-cache/results.xml`,
         "exact-project",
     );
     setExactProjectCustomSetting("test_results_path", ".ci-cache/results.xml", workspace.path);
@@ -276,7 +276,11 @@ test("CORE-VAL-1 and CORE-VAL-3: publication reports a fresh passing test and a 
     await rm(join(workspace.path, ".ci-cache", "results.xml"));
     const reviewer = request(await runValidationAttempt(args), "reviewer");
     assert.match(reviewer.prompt, /^## Scenario evidence$/m);
-    assert.match(reviewer.prompt, /CORE-VAL-1: test passed.*CORE-VAL-1: after/);
+    assert.match(
+        reviewer.prompt,
+        /CORE-VAL-1: test passed.*"name":"CORE-VAL-1: after","className":"","status":"passed"/,
+    );
+    assert.match(reviewer.prompt, /"name":"CORE-VAL-1: deferred","className":"","status":"skipped"/);
     assert.match(reviewer.prompt, /CORE-VAL-3: no tagged test/);
     const repair = request(
         await runValidationAttempt({
@@ -324,7 +328,14 @@ test("CORE-VAL-1 and CORE-VAL-3: publication reports a fresh passing test and a 
         "2 claimed: 1 test passed, 1 no tagged test",
     );
     assert.deepEqual(report.scenarios, [
-        { id: "CORE-VAL-1", result: "test passed", matches: ["CORE-VAL-1: named test"] },
+        {
+            id: "CORE-VAL-1",
+            result: "test passed",
+            matches: [
+                { name: "CORE-VAL-1: named test", className: "", status: "passed" },
+                { name: "CORE-VAL-1: deferred", className: "", status: "skipped" },
+            ],
+        },
         { id: "CORE-VAL-3", result: "no tagged test", matches: [] },
     ]);
 });

@@ -3,6 +3,7 @@ import {
     type DeliveryReport,
     type DeliveryReportArtifact,
     deliveryRowArtifacts,
+    formatScenarioMatch,
 } from "@runwield/workflow/delivery-report";
 import { RunWieldButton, RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
@@ -104,7 +105,7 @@ export function DeliveryReportCard({ report, sessionPath, onRetryWorkRecord }: D
                                     <code>{id}</code>
                                 </th>
                                 <td>{result}</td>
-                                <td>{matches.join(", ") || "—"}</td>
+                                <td>{matches.map(formatScenarioMatch).join(", ") || "—"}</td>
                             </tr>
                         ))}
                     </tbody>

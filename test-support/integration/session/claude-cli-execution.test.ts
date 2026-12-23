@@ -756,7 +756,7 @@ test("Claude CLI Planner can read, save and review; a reader-only role cannot wr
             },
         });
         try {
-            await runIsolatedAgentSession({
+            const messages = await runIsolatedAgentSession({
                 hostedSession: hosted,
                 agentName: primaryAgentIds.PLANNER,
                 userRequest: "Review a revision",
@@ -772,13 +772,21 @@ test("Claude CLI Planner can read, save and review; a reader-only role cannot wr
             for (const name of ["read_plan", "write_plan", "init_save_verification_command"])
                 assertEquals(tools.includes(name), true);
             for (const name of ["plan_written", "runwield_plan_written"]) assertEquals(tools.includes(name), false);
-            const results = first.find((entry) => entry.mcp?.calls).mcp.calls;
+            const [read, save] = first.flatMap((entry) => (entry.mcp?.response ? [entry.mcp.response] : []));
+            assertEquals([read?.name, read?.isError], ["read_plan", false]);
+            assertStringIncludes(read.text, "Original");
+            assertEquals([save?.name, save?.isError], ["write_plan", false]);
+            assertStringIncludes(save.text, "Saved bridge");
+            // The accepted review can stop Claude before the MCP client receives the final response.
+            const results = messages.filter((message) => message.role === "toolResult");
             assertEquals(
-                results.map((result: { isError: boolean }) => result.isError),
-                [false, false, false],
+                results.map(({ toolName, isError }) => [toolName, isError]),
+                [
+                    ["read_plan", false],
+                    ["write_plan", false],
+                    ["write_plan", false],
+                ],
             );
-            assertStringIncludes(results[0].text, "Original");
-            assertStringIncludes(results[1].text, "Saved bridge");
             assertEquals(reviews, 1);
             const version = await plans.getById(plan.id);
             assertEquals(version.body, "Revised");

@@ -172,7 +172,13 @@ export function parseDeliveryReport(json: string): DeliveryReport {
                         typeof row?.id !== "string" ||
                         typeof row.result !== "string" ||
                         !Array.isArray(row.matches) ||
-                        row.matches.some((match) => typeof match !== "string"),
+                        row.matches.some(
+                            (match) =>
+                                typeof match !== "string" &&
+                                (typeof match?.name !== "string" ||
+                                    typeof match.className !== "string" ||
+                                    !["passed", "failed", "skipped"].includes(match.status)),
+                        ),
                 ))) ||
         !Array.isArray(report.artifacts) ||
         report.artifacts.some(
@@ -189,6 +195,12 @@ export function parseDeliveryReport(json: string): DeliveryReport {
 
 function singleLine(value: string): string {
     return value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+}
+
+export function formatScenarioMatch(match: ScenarioEvidenceRow["matches"][number]): string {
+    if (typeof match === "string") return singleLine(match);
+    const name = match.className ? `${match.className}: ${match.name}` : match.name;
+    return `${singleLine(name)} (${match.status})`;
 }
 
 function scenarioSummary({
@@ -419,7 +431,9 @@ export function formatDeliveryReportText(
             ? [
                   "Scenario ID | Result | Matching tests or files",
                   ...report.scenarios.map(({ id, result, matches }) =>
-                      [id, result, matches.join(", ") || "—"].map(singleLine).join(" | "),
+                      [singleLine(id), singleLine(result), matches.map(formatScenarioMatch).join(", ") || "—"].join(
+                          " | ",
+                      ),
                   ),
               ]
             : []),

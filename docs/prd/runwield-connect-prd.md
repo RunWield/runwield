@@ -859,7 +859,7 @@ cannot take over its execution attempt. Compatibility, consent, current-action, 
 validation operation as running, with its operation identity, start time, and available checkpoint progress. It does
 not suggest starting another validation operation. Recovery guidance appears after the operation has settled or its
 owner is gone; elapsed time alone does not establish interruption. Shared Core owns
-[latest-failure repair context](runwield-core-prd.md#validation) and full validation before publication.
+[latest-failure repair context](runwield-core-prd.md#validation-id-prefix-core-val) and full validation before publication.
 
 **Requirement: Start with necessary setup and preserve work after interruption.**
 

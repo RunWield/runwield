@@ -46,3 +46,58 @@ test("reads nested JUnit files and reports malformed reports without taking part
     assert.equal(result.errors.length, 1);
     assert.ok(result.errors[0].includes(broken));
 });
+
+test("rejects a JUnit report with a literal CDATA terminator in ordinary log text", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-junit-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const path = join(root, "invalid-log.xml");
+    await writeFile(path, '<testsuite><testcase name="PLAN-1"><system-out>]]></system-out></testcase></testsuite>');
+    const result = await readJUnitResults([path]);
+    assert.deepEqual(result.testCases, []);
+    assert.equal(result.filesRead, 0);
+    assert.equal(result.errors.length, 1);
+    assert.ok(result.errors[0].includes(path));
+});
+
+test("rejects a JUnit report with two consecutive hyphens inside an XML comment", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-junit-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const path = join(root, "invalid-comment.xml");
+    await writeFile(path, '<testsuite><!-- a--b --><testcase name="PLAN-1"/></testsuite>');
+    const result = await readJUnitResults([path]);
+    assert.deepEqual(result.testCases, []);
+    assert.equal(result.filesRead, 0);
+    assert.equal(result.errors.length, 1);
+    assert.ok(result.errors[0].includes(path));
+});
+
+test("accepts an escaped CDATA terminator in ordinary text and a real CDATA section", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-junit-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const path = join(root, "valid-log.xml");
+    await writeFile(
+        path,
+        '<testsuite><testcase name="PLAN-1: ]]>"><system-out>]]&gt;<![CDATA[log]]></system-out></testcase></testsuite>',
+    );
+    assert.deepEqual(await readJUnitResults([path]), {
+        testCases: [{ name: "PLAN-1: ]]>", className: "", status: "passed" }],
+        errors: [],
+        filesRead: 1,
+        staleFiles: 0,
+    });
+});
+
+test("reports a literal NUL in a JUnit log and does not accept the test result", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-junit-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const path = join(root, "invalid-character.xml");
+    await writeFile(
+        path,
+        '<testsuite><testcase name="PLAN-1"><system-out>bad\0log</system-out></testcase></testsuite>',
+    );
+    const result = await readJUnitResults([path]);
+    assert.deepEqual(result.testCases, []);
+    assert.equal(result.filesRead, 0);
+    assert.equal(result.errors.length, 1);
+    assert.ok(result.errors[0].includes(path));
+});
