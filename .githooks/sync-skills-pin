@@ -1,0 +1,22 @@
+#!/bin/sh
+
+[ -e skills/.git ] || exit 0
+old_pin=$(git rev-parse --verify "$1:skills" 2>/dev/null) || exit 0
+new_pin=$(git rev-parse --verify HEAD:skills 2>/dev/null) || exit 0
+[ "$old_pin" != "$new_pin" ] || exit 0
+[ "$(git rev-parse --verify :skills)" = "$new_pin" ] || exit 0
+
+# The hook's Git variables can point at the parent instead of the submodule.
+local_vars=$(git rev-parse --local-env-vars) || exit 1
+unset $local_vars
+cd skills || exit 1
+[ "$(git rev-parse --verify HEAD)" = "$old_pin" ] || exit 0
+git symbolic-ref -q HEAD >/dev/null
+[ "$?" = 1 ] || exit 0
+changes=$(git status --porcelain --untracked-files=all) || exit 1
+[ -z "$changes" ] || exit 0
+
+if ! git checkout --quiet --detach --no-overwrite-ignore "$new_pin"; then
+    echo 'Could not update skills. From the RunWield checkout, run: git submodule update --init skills' >&2
+    exit 1
+fi
