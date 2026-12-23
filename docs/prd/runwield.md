@@ -132,8 +132,8 @@ Avoid public phrasing such as "Wield AI" because it risks brand collision and po
 - **Artifacts over traces:** Durable team knowledge lives in Plans, PRDs, ADRs, and Work Records, not raw chat logs.
 - **Private working space:** In-between user/agent conversations are private-first. Artifacts persist; chat minutia does
   not become shared project knowledge by default.
-- **Local-first core:** Core artifacts are repo-local markdown first. Workspace enhances collaboration and cross-project
-  knowledge search while preserving independent local use.
+- **Local-first core.** Users can work with their Markdown documents locally. Workspace adds collaboration and
+  search across Projects.
 - **Distilled memory:** Future planning should use approved/final records and rationale, not noisy intermediate debate.
 - **Owner control:** The user chooses when to share artifacts, approve work, and execute it.
 
@@ -160,9 +160,13 @@ A Plan connects:
 
 Plans are prospective: they describe what the team intends to do and how.
 
-Core stores Plan Markdown with protected identity and lifecycle metadata in a personal Project store. Workspace uses the same canonical Plan. Repository documents support explicit import and optional delivery copies. Optional external Ticket links preserve user-identified demand provenance for
-navigation; RunWield still does not make external trackers mandatory, fetch Ticket data, or synchronize Ticket lifecycle
-state.
+Every Session and interface uses the same current Plan for the Project, regardless of branch or worktree.
+Users can [import Plans](runwield-core-prd.md#plan-authoring-and-external-adoption) from a repository.
+[Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle) covers approval, progress, and completion.
+[Publishing optional copies](runwield-core-prd.md#delivery-and-publication) with delivered work is a target.
+
+Users can link a Plan to the external Ticket that prompted the work. RunWield works without an external tracker
+and neither fetches Ticket data nor updates Ticket status.
 
 <a id="42-prd"></a>
 
@@ -207,9 +211,9 @@ each surface document owns its detailed behavior. A reference adds context, not 
 | [Connect](runwield-connect-prd.md#capability-requirements)     | External-host opt-in, host model ownership, host compatibility, privacy, setup and recovery                                    |
 | [ACP](runwield-acp-protocol-prd.md#capability-requirements)    | Client Sessions, target Workspace access, negotiated interactions, Telegram reference journey, recovery and conformance        |
 
-Workspace owns [Personal usage and outcomes](runwield-workspace-prd.md#personal-usage-and-outcomes), including its
-owner-only browser report and Project access. Core owns the
-[measurement and reporting rules](runwield-core-prd.md#usage-measurement-and-export).
+Core defines [what RunWield measures](runwield-core-prd.md#usage-measurement-and-export) and
+[how every usage report counts and explains results](runwield-core-prd.md#usage-reports).
+[Workspace](runwield-workspace-prd.md#personal-usage-and-outcomes) owns browser access, navigation, and controls.
 
 When behavior changes, update the owning capability and its acceptance scenarios in the same implementation change.
 Other PRDs and Plans link to that owner. Proposed additions, changes, and removals stay labeled until reconciled with
@@ -290,9 +294,9 @@ in a Plan, and what completed work taught the team in a Work Record. Requirement
 named observable outcomes and acceptance scenarios. Shared requirements have one owner and references; current, target,
 and deferred behavior remain distinct. A Plan or record is not proof that an unmet target already works.
 
-Project artifacts remain repository-owned Markdown and usable outside RunWield. They survive surface changes without
-conversion to proprietary document-only storage. Work Records distill results and lessons rather than becoming raw
-review logs or replacing Git’s commit history. Operational memory remains separate from these durable artifacts.
+Project documents remain usable as Markdown outside RunWield. Users can switch interfaces without converting
+their documents. Work Records summarize results and lessons. Git keeps the commit history. Operational memory
+remains separate from these durable artifacts.
 
 Detailed owners:
 [Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd),
@@ -336,7 +340,7 @@ Detailed owners: [Connect first-class use](runwield-connect-prd.md#first-class-c
 
 ### Public documentation
 
-**Scope and maturity:** Current. `docs.runwield.dev` is deployed from the release-aligned documentation branch.
+**Scope and maturity:** Current. The public manual is available at `docs.runwield.dev`.
 
 **Requirement: Find usable instructions.** Users can search and navigate a public manual for installing, using,
 configuring, and troubleshooting RunWield. Internal PRDs, Plans, audits, research, and product proposals do not appear
@@ -348,9 +352,9 @@ Stable release. Candidate and unreleased `main` behavior does not replace those 
 **Requirement: Correct documentation independently.** Maintainers can correct the current Stable manual without
 publishing or changing a product release. Corrections remain present when the next Stable release updates the manual.
 
-**Requirement: Release the manual with Stable.** A Stable release publishes its qualified manual archive and deploys
-that manual without operator recovery. `docs/stable` gains one commit per Stable release. Retries reuse that commit;
-independent corrections remain supported.
+**Requirement: Release the manual with Stable.** Each Stable release includes a downloadable manual and updates
+the public site. Readers keep access to the last valid manual if an update fails. Publishing a Candidate leaves
+the Stable manual in place.
 
 **Shared requirements:** [Core installation and updates](runwield-core-prd.md#installation-and-updates) owns truthful
 package availability. [Core execution, validation, and recovery](runwield-core-prd.md#execution-validation-and-recovery)
@@ -360,18 +364,10 @@ remains authoritative for product delivery and recovery.
 
 - Given a new user, when they open the documentation home, they can reach installation, first-use, configuration, and
   troubleshooting guidance without navigating internal product records.
-- Given a Candidate or an unreleased change on `main`, when it changes documentation, the public manual continues to
-  identify and describe the latest Stable release.
-- Given an error in Stable documentation, when a reviewed correction is published, the manual changes while the Stable
-  product tag and assets remain unchanged; the correction is retained in the next Stable manual.
-- Given a Candidate release, when publication succeeds, no docs asset is attached, `docs/stable` gains no commit, and
-  the live manual stays on the latest Stable.
-- Given a Stable release, when publication succeeds, its qualified manual archive is published with the binaries and
-  deployed from `docs/stable` without rebuilding; a correction made during qualification is preserved.
-- Given a retried Stable publication, when docs deployment runs again, it reuses the release merge commit and
-  `docs/stable` gains no new commit.
-- Given a failed or stale documentation deployment, when publication stops or is retried, the last valid manual remains
-  live and an older release cannot replace a newer one.
+- A reader can download the manual for a Stable release alongside its binaries. Publishing a later Candidate keeps the
+  public site on the latest Stable release.
+- When a maintainer corrects the published manual, readers see the fix before another product release and can still
+  find it in the next Stable manual.
 
 <a id="8-delivery-and-references"></a>
 

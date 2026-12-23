@@ -210,18 +210,27 @@ verification attestations, merge confirmation and Work Record state separate. Se
 Show exact checked and delivered commits separately. Link recorded artifacts to the existing Markdown reader. Missing
 history is unavailable; resettable retry counters must not be presented as lifetime totals. The count labels identify
 recorded runs and repair cycles started. The card is saved completion evidence, not a live dashboard.
+On narrow screens, wrap long identifiers and keep every action within reach.
 
 ### Shared Markdown artifact reader
 
 `ArtifactReadSurface` is the single read-only Markdown reader for Plans, PRDs, ADRs, Work Records, Epic artifacts, and
-reports. Artifact kind changes labels and document metadata, never the reader implementation. All launches use its
-full-window logo/title header, one Contents header, shared sidebar controls, and read-only document body.
+reports. Artifact kind changes labels and document metadata, never the reader implementation. The reader replaces
+the Workspace shell. Its full-window header shows the W. logo, document title, path, and one return action.
+
+- **Back to Session** returns to the Session that opened the document.
+- **Back to Search** restores the query and filters.
+- **Close** dismisses a locally opened reader.
+
+Use `RunWieldPanelToggle` for Contents, as in Plan and Code Review. Show one Contents header and collapse control.
+Hide the imported sidebar’s duplicate tab row. Contents starts collapsed at widths of 980 px or less. On phones,
+Contents fills the document pane when open. Selecting a heading returns to the document. Keep the toolbar reachable
+so readers can reopen Contents.
 
 Workspace Session links and Ideator PRD/ADR review prompts use the registered-artifact route. TUI artifact review
 prompts, the Session artifact picker, `wld plans read`, and `wld wr read` use `startArtifactReadSurface`, which renders
-the same component. Workspace launches return to the originating Session; local launches use Close. Feedback remains in
-the owning Session interaction; opening or closing a reader does not approve a Plan. Surface Lab has one Read-only
-Markdown fixture for the shared reader.
+the same component. Feedback stays in the owning Session. Opening or closing a reader does not approve a Plan.
+Surface Lab has one Read-only Markdown fixture for the shared reader.
 
 ### Document callouts
 
@@ -246,6 +255,7 @@ shows the title in the alert header instead of the visible kind label; the kind 
 
 A callout has a tinted border, a muted fill, and card corners. Plannotator shows the authored title next to its icon, or
 the kind label when there is no title. The kind remains accessible in both cases, so meaning does not depend on color.
+Wrap the title and body within the callout on narrow screens and in print.
 Styles in `components.css` only change the box appearance; they do not move text or change block attributes. On paper,
 `print.css` draws a gray box and keeps the header legible.
 
@@ -256,11 +266,12 @@ their text intact; matching callout styling there is deferred.
 ### Plan Review document defaults
 
 Plan Review starts Wide unless a valid standalone width choice is saved. Workspace review uses the full document width.
-The front matter card starts hidden; a framed `.rw-review-toolbar-trigger` in the View toolbar switches between Show
-front matter and Hide front matter and exposes `aria-expanded`. It shares its border, fill, spacing, and active state
-with Files. Use the document-field icon, a tooltip, and an accessible label; keep the icon visible when toolbar text is
-hidden on phones. Omit the toggle for documents without front matter.
-Edit keeps the full Markdown and editable YAML, independent of the card's visibility.
+Keep Plan details collapsed when the document opens. For documents with front matter, the framed
+`.rw-review-toolbar-trigger` in the View toolbar switches between Show front matter and Hide front matter and
+exposes `aria-expanded`. It shares its border, fill, spacing, and active state with Files. Use the document-field
+icon, a tooltip, and an accessible label. Keep the icon visible when toolbar text is hidden on phones. Omit the
+front matter toggle for documents without front matter. Edit shows the full Markdown body, including any YAML,
+regardless of which details are visible.
 
 ### Phone review layout
 
@@ -447,14 +458,7 @@ chat and provider overhead). Do not expose storage generation or restate that th
 TUI, do not repeat agent, model, thinking, cost, folder, or branch details from the footer; the detailed context
 breakdown may expand on the footer's compact context percentage. Artifacts lists only explicitly registered,
 Project-relative Markdown artifacts; never infer an artifact by scraping transcript text. Each artifact opens in the
-shared read-only artifact surface and returns to the owning Session.
-
-Artifact readers replace the Workspace shell with the same full-window layout as standalone readers. Keep the W. logo,
-artifact title, path, and Back to Session action in their own header. Standalone launches retain Close. The document
-toolbar uses `RunWieldPanelToggle` for Contents, matching review controls. Contents starts collapsed at widths of 980 px
-or less. On phones, opening it fills the document pane; selecting a heading returns to the document. The toolbar remains
-reachable for collapsing or restoring Contents. Show one Contents header and collapse control; hide the imported
-sidebar’s duplicate tab row.
+[shared reader](#shared-markdown-artifact-reader) and returns to the owning Session.
 
 Use the `.session-context-*` classes and `--rw-*` semantic tokens for the tab rail, fields, workflow rows, and artifact
 links. The sidebar is a flat adjacent pane with dividers, not a stack of floating cards. At narrow browser widths it
@@ -677,8 +681,8 @@ Tab rules:
 - use the shared `.rw-underline-tabs` rail for Plan Board views, Session context, and both review sidebars;
 - in every standalone and Workspace Plan/Code Review, put the Annotations/chat tabs in the right sidebar header beside
   its collapse control. Do not add a separate Annotations heading above them. Without chat, retain the simple heading;
-- use the same tabs for Plan Contents/Versions and Code Files/Changes in the left sidebar header; keep both labels
-  visible and the collapse control beside the rail;
+- keep Contents and Versions visible in the Plan Review left sidebar header with the collapse control beside
+  the tabs. Code Review uses a single Files panel with **List options** for grouping files.
 - keep the rail and its links/buttons square, with no enclosing box; a thin baseline runs under the tabs;
 - active tabs use strong text and a thicker 3px accent underline; links use `aria-current`, buttons use `aria-selected`;
 - hover states use `--rw-surface-muted`; keyboard focus has a visible inset outline;
@@ -985,8 +989,8 @@ content for each mode; do not give one mode a separate dashboard-detail layout.
 Workspace Plan Review and Code Review replace the entire owner shell with `ReviewLayout.astro`, the same full-window
 layout used by standalone reviews. Their own compact toolbar contains branding, options, and decision controls; only the
 review's Contents/Files and Annotations sidebars are present. Do not mount the Workspace Project/Session sidebar, its
-restore control, or a second header on review routes. Workspace Plan Review keeps its wide document canvas. Read-only
-artifact readers use that full-window shell too, with their own logo/title header and Back to Session.
+restore control, or a second header on review routes. Workspace Plan Review keeps its wide document canvas. The
+[shared reader](#shared-markdown-artifact-reader) uses the same full-window layout.
 
 Plannotator-specific mapping:
 
@@ -1175,14 +1179,20 @@ not claimed.” Do not add a separate theme or token for this status.
 ### Plan home, Dashboard rows, and workflow progress
 
 Dashboard, Sessions, and Plan home share the persistent Workspace navigation sidebar for switching Plans and Sessions.
-The shared artifact reader uses the Workspace title header and action slot, without a duplicate header or logo. Contents
-starts collapsed; Contents and Workflow pane controls share one aligned row and the shared sidebar motion. On narrow
-screens both panes start collapsed and open over the document. Keep Plan home usable when workflow evidence is
-unavailable.
+Keep long titles within the sidebar. Hide the sidebar scrollbar in browser tabs and installed apps while keeping
+every item reachable by wheel, touch, and keyboard.
 
-The owner Dashboard uses compact category rows for **Needs You**, **Ready to Continue**, **In Progress**, and **Recently
-Finished**. Rows are links to the repair destination, Plan, or Session. Long names shrink and truncate inside the row;
-the action label must remain reachable on phones.
+In Plan home, the embedded reader uses the Workspace title header and action slot without a duplicate header or logo.
+Contents starts collapsed. Align the Contents and Workflow controls in one row and use the shared sidebar motion.
+On narrow screens both panes start collapsed and open over the document. Keep Plan home usable when workflow
+evidence is unavailable.
+
+Use compact rows for the [Dashboard categories](prd/runwield-workspace-prd.md#attention-dashboard). Give **Needs You**
+the most visual emphasis and keep **Running Quietly** secondary. Link each row to the repair destination, Plan, or
+Session. Use the Plan name as the title, or the Session name for a question without a Plan. Show the reason and next
+step below the title. Show the update time and, for finished work, the completion time. Truncate long titles within
+the row so the action stays reachable on phones. When the list refreshes, keep keyboard focus on the same row.
+If the row disappears, move focus to its section heading.
 
 Use the workflow progress pattern when Plan home or a Session Workflow sidebar must show an ordered RunWield workflow
 such as Execution, Tests and CI, AI review, repair, Code Review, Publication, and Completion.

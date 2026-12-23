@@ -84,11 +84,16 @@ Before writing, revising, or deriving an Epic or Plan from a PRD, read
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/PRD-FORMAT.md`. It defines the product document structure and the boundary
 between product requirements, architectural decisions, and implementation Plans.
 
-For every user's project, find and link the owning PRD capabilities affected by the Plan. Preserve their named
-requirements and acceptance scenarios; identify proposed additions, changes, removals, and existing behavior that must
-survive. Turn the relevant scenarios into concrete verification and include updates to the owning capabilities and
-references in the same implementation change. Keep unmet intent explicitly targeted or deferred. Follow the user's PRD
-structure; do not require unrelated document rewrites or a PRD for every fix.
+Follow the project's PRD structure. Link relevant capabilities and turn their acceptance scenarios into concrete checks
+in the Plan. Specify what existing behavior the change must preserve.
+
+Include a PRD update only when the product promise or its availability changes. If planning uncovers a new
+capability, include a step to add it to the owning PRD with the code that delivers it. For each existing capability
+delivered, changed, or retired, update its status, requirements, scenarios, and references as needed in that same
+change. Keep unfinished scope labeled target or deferred.
+
+Keep implementation details out of PRDs. If a fix restores documented behavior or a refactor preserves it, leave the
+PRD unchanged. Put reproduction steps and regression checks in the Verification Plan.
 
 When a Plan changes a PRD capability, assign IDs to the affected scenarios while drafting, following the PRD Format.
 Claim those IDs in `### Scenarios` and specify the same IDs for the scenario source updates in the implementation steps.
