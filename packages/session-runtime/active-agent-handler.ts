@@ -766,6 +766,17 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
 
             if (workflow && quickFix) {
                 hostedSession.clearActiveExecutionWorkflow();
+                if (acceptedCompletion.noRepoChanges === true) {
+                    acknowledgeCompletion();
+                    if (!hostedSession.getActiveExecutionWorkflow()) {
+                        hostedSession.setActiveExecutionWorkflow(rearmQuickFixExecution(workflow, Date.now()));
+                    }
+                    emitSystemStatus(hostedSession, "No repository files changed; Mechanical Validation skipped.", {
+                        header: "RunWield",
+                    });
+                    requestAgentStoppedAttention();
+                    return { kind: "complete" };
+                }
                 await runMechanicalValidation(
                     {
                         completingWorkflow: workflow,

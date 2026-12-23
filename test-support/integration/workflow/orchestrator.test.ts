@@ -23,7 +23,7 @@ import { git } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, type SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { dispatchPostTriage, type DispatchPostTriageArgs } from "@runwield/session-runtime/host/interactive-workflow";
 import { readLatestTriageOutcome } from "@runwield/session-runtime/host/workflow-results";
@@ -75,8 +75,13 @@ function defineLocalCIFixture(results: ValidationLocalCIResult[] = []): LocalCIF
     };
 }
 
-function taskCompleted(summary: string): ReturnType<typeof fauxAssistantMessage> {
-    return fauxAssistantMessage(fauxToolCall("task_completed", { message: summary }));
+function taskCompleted(summary: string, noRepoChanges?: boolean): ReturnType<typeof fauxAssistantMessage> {
+    return fauxAssistantMessage(
+        fauxToolCall("task_completed", {
+            message: summary,
+            ...(noRepoChanges ? { noRepoChanges: true } : {}),
+        }),
+    );
 }
 
 function publishPlanOutcome(
@@ -404,6 +409,84 @@ test("QUICK_FIX keeps its real workflow when Engineer stops before task_complete
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.planName, "quick-fix");
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.executionAgent, "engineer");
         assertEquals(ci.calls, []);
+        const statusMessages = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
+            .map((event) => event.message);
+        assertEquals(
+            statusMessages.some((message) => message.toLowerCase().includes("blocker")),
+            false,
+        );
+        await fixture.hostedSession.dispose();
+    });
+});
+
+test("OPERATION emits no blocker status when Operator ends a turn without task_completed", async () => {
+    await withRuntimeCommandFixture("orchestrator-operation-prose-exit-", async ({ projectRoot, setModelMessages }) => {
+        await initializeGitProject(projectRoot);
+        setModelMessages([fauxAssistantMessage(fauxText("Please confirm before I proceed."))]);
+        const fixture = createSessionFixture(projectRoot);
+        const ci = defineLocalCIFixture();
+
+        await dispatchPostTriage({
+            hostedSession: fixture.hostedSession,
+            triage: {
+                routingIntent: "OPERATION",
+                complexity: "LOW",
+                summary: "Update local config",
+            },
+            userRequest: "Update my model preset.",
+            images: [],
+            sessionManager: fixture.sessionManager,
+            localCI: ci.port,
+        });
+
+        assertEquals(ci.calls, []);
+        assertEquals(fixture.hostedSession.getRootAgentName(), "operator");
+        const statusMessages = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
+            .map((event) => event.message);
+        assertEquals(
+            statusMessages.some(
+                (message) => message.toLowerCase().includes("blocker") || message.includes("unfinished"),
+            ),
+            false,
+        );
+        await fixture.hostedSession.dispose();
+    });
+});
+
+test("QUICK_FIX skips Mechanical Validation when noRepoChanges is true and rearms for later edits", async () => {
+    await withRuntimeCommandFixture("orchestrator-quick-fix-no-repo-", async ({ projectRoot, setModelMessages }) => {
+        await initializeGitProject(projectRoot);
+        setModelMessages([taskCompleted("Built gitignored HTML artifact.", true)]);
+        const fixture = createSessionFixture(projectRoot);
+        const ci = defineLocalCIFixture();
+
+        await dispatchPostTriage({
+            hostedSession: fixture.hostedSession,
+            triage: {
+                routingIntent: "QUICK_FIX",
+                complexity: "LOW",
+                summary: "Create graph artifact",
+                sessionName: "menu-graph",
+            },
+            userRequest: "Create an HTML graph under artifacts/.",
+            images: [],
+            sessionManager: fixture.sessionManager,
+            localCI: ci.port,
+        });
+
+        assertEquals(ci.calls, []);
+        assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(fixture.hostedSession.getRootAgentName(), "engineer");
+        assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
+        const statusMessages = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
+            .map((event) => event.message);
+        assertEquals(
+            statusMessages.some((message) => message.includes("Mechanical Validation skipped")),
+            true,
+        );
         await fixture.hostedSession.dispose();
     });
 });

@@ -421,6 +421,11 @@ test("quick fix Engineer receives the bounded-request contract", async () => {
         normalizedPrompt,
         "Multiple sequential `task_completed` calls in one QUICK_FIX session are normal",
     );
+    assertStringIncludes(normalizedPrompt, "Finishing vs. Staying Interactive");
+    assertStringIncludes(normalizedPrompt, "Exploratory Artifacts");
+    assertStringIncludes(normalizedPrompt, "noRepoChanges: true");
+    const planEngineer = await agentRegistry.get("plan-engineer");
+    assertEquals(planEngineer.systemPrompt.includes("Finishing vs. Staying Interactive"), false);
 });
 
 test("plan execution personas receive validation continuation and pair ceremony", async () => {

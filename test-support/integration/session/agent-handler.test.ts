@@ -364,6 +364,77 @@ test("sequential QUICK_FIX completions each run Mechanical Validation", async ()
     });
 });
 
+test("follow-up QUICK_FIX completion with noRepoChanges skips Mechanical Validation and rearms for later edits", async () => {
+    await withRuntimeCommandFixture("agent-handler-quick-fix-no-repo-", async ({ projectRoot, setModelResponse }) => {
+        setModelResponse("Continuing QUICK_FIX work.");
+        await setCustomSetting(
+            "verification_command",
+            process.platform === "win32"
+                ? `"${process.execPath}" ${"--eval"} "process.exit(0)"`
+                : `'${process.execPath.replaceAll("'", "'\"'\"'")}' ${"--eval"} 'process.exit(0)'`,
+            "project",
+            projectRoot,
+        );
+        const events: CapturedRuntimeEvent[] = [];
+        const fixture = await activateHandler(projectRoot, "engineer", events);
+        fixture.hostedSession.setActiveExecutionWorkflow({
+            planName: "quick-fix",
+            triageMeta: { classification: "QUICK_FIX" },
+            executionAgent: "engineer",
+            executionStarted: true,
+            executionAttemptStartedAtMs: 1,
+            projectRoot,
+            executionCwd: projectRoot,
+            manualQaName: "no-repo follow-up",
+            manualQaContext: "First turn writes only gitignored artifact; second turn edits code.",
+        });
+        const tool = createTaskCompletedTool({
+            hostedSession: fixture.hostedSession,
+            agentName: "engineer",
+        });
+
+        await tool.execute(
+            "quick-fix-no-repo-1",
+            { message: "- Wrote gitignored artifact.", noRepoChanges: true },
+            undefined,
+            undefined,
+            EXTENSION_CONTEXT,
+        );
+        await fixture.handler("artifact completion", [], fixture.sessionManager);
+        assertEquals(
+            events.filter((event) => event.type === RuntimeEventTypes.TOOL_START && event.toolName === "bash").length,
+            0,
+        );
+        assertEquals(
+            events.some(
+                (event) =>
+                    event.type === RuntimeEventTypes.SYSTEM_STATUS &&
+                    typeof event.message === "string" &&
+                    event.message.includes("Mechanical Validation skipped"),
+            ),
+            true,
+        );
+        assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
+
+        await tool.execute(
+            "quick-fix-repo-2",
+            { message: "- Edited repository source." },
+            undefined,
+            undefined,
+            EXTENSION_CONTEXT,
+        );
+        await fixture.handler("code completion", [], fixture.sessionManager);
+        assertEquals(
+            events.filter((event) => event.type === RuntimeEventTypes.TOOL_START && event.toolName === "bash").length,
+            1,
+        );
+        assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
+        await fixture.hostedSession.dispose();
+    });
+});
+
 test("a later QUICK_FIX completion preserves the pending Mechanical Validation repair", async () => {
     await withRuntimeCommandFixture("agent-handler-quick-fix-repair-", async ({ projectRoot, setModelResponse }) => {
         setModelResponse("Repair blocked by a missing dependency.");

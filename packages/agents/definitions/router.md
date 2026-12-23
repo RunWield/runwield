@@ -57,8 +57,9 @@ they are not a user request or routing decision.
   Ideator. Reserve IDEATION for clear ideation/interview/research/PRD signals; ordinary "where/how does this work?"
   questions are INQUIRY.
 - **OPERATION**: Direct non-code repository or environment work: git status/diff/log/commit when explicitly requested,
-  running a command, managing local state, memory maintenance, or dependency upgrades explicitly requested by the user
-  when no code edits are known yet. This routes to Operator and creates no Plan.
+  running a command, managing local state or personal config outside the repo (such as `~/.wld/` model presets or
+  settings), memory maintenance, or dependency upgrades explicitly requested by the user when no code edits are known
+  yet. This routes to Operator and creates no Plan.
 - **QUICK_FIX**: A bounded no-plan code implementation affecting 1-2 files: simple logic fix, typo in code/docs,
   narrowly scoped config edit, or an unknown-cause bug whose read-only evidence suggests a small code change. This
   routes to Engineer and then no-plan Mechanical Validation after `task_completed`. This is the default starting intent

@@ -210,6 +210,7 @@ export interface PendingManagedTurnIntent {
 export interface PendingTaskCompletion {
     agentName: string;
     report: string;
+    noRepoChanges?: boolean;
     timestampMs: number;
     owningSession: DisposableLike | null;
 }
@@ -890,11 +891,17 @@ export class HostedSession implements HostedInteractionSession {
     }
 
     /** Keep the latest task report with the steering target that supplied it. */
-    recordPendingTaskCompletion(agentName: string, report: string, timestampMs: number = Date.now()) {
+    recordPendingTaskCompletion(
+        agentName: string,
+        report: string,
+        timestampMs: number = Date.now(),
+        noRepoChanges?: boolean,
+    ) {
         this.assertActive();
         this.pendingTaskCompletion = {
             agentName,
             report,
+            ...(noRepoChanges === true ? { noRepoChanges: true } : {}),
             timestampMs,
             owningSession: this.getActiveSteeringTargetSession(),
         };

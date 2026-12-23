@@ -26,6 +26,7 @@ interface ObservedCompletionEvent extends Partial<Omit<RuntimeAssistantTextDelta
 }
 interface CompletionTestParameters extends PairCheckpointParameters {
     message?: string;
+    noRepoChanges?: boolean;
     browserPreflightOutcome?: BrowserPreflightOutcome;
 }
 interface CompletionTestDetails {
@@ -35,6 +36,7 @@ interface CompletionTestDetails {
     checkpointNumber?: number;
     decision?: PairCheckpointResolutionDecision | "pending";
     message?: string;
+    noRepoChanges?: boolean;
     browserPreflightOutcome?: BrowserPreflightOutcome;
 }
 interface CompletionTestResult {
@@ -765,4 +767,75 @@ test("Frontend completion requires a report and a recognized preflight outcome a
             /Validation failed/,
         );
     }
+});
+
+test("QUICK_FIX Engineer records noRepoChanges only when true and omits it otherwise", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        const hostedSession = new HostedSession({ id: "task-completed-no-repo-changes", cwd: projectRoot });
+        hostedSession.setActiveExecutionWorkflow({
+            planName: "quick-fix",
+            triageMeta: { classification: "QUICK_FIX" },
+            executionAgent: "engineer",
+        });
+        const tool = createTaskCompletedTool({ hostedSession, agentName: "engineer", now: () => 500 });
+
+        const skipped = await (tool.execute as CompletionTestExecute)("no-repo", {
+            message: "- Built gitignored HTML artifact.",
+            noRepoChanges: true,
+        });
+        assertEquals(skipped.details, {
+            outcome: "task_completed",
+            message: "- Built gitignored HTML artifact.",
+            noRepoChanges: true,
+        });
+        assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+            agentName: "engineer",
+            report: "- Built gitignored HTML artifact.",
+            noRepoChanges: true,
+            timestampMs: 500,
+            owningSession: null,
+        });
+
+        const normal = await (tool.execute as CompletionTestExecute)("repo-edit", {
+            message: "- Edited source file.",
+            noRepoChanges: false,
+        });
+        assertEquals(normal.details, {
+            outcome: "task_completed",
+            message: "- Edited source file.",
+        });
+        assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+            agentName: "engineer",
+            report: "- Edited source file.",
+            timestampMs: 500,
+            owningSession: null,
+        });
+
+        const metrics = await readMetrics();
+        assertEquals(metrics[0].details, { hasMessage: true, noRepoChanges: true });
+        assertEquals(metrics[1].details, { hasMessage: true });
+    });
+});
+
+test("Plan Engineer does not expose or honor noRepoChanges", async () => {
+    const hostedSession = new HostedSession({ id: "task-completed-plan-no-repo", cwd: TASK_PROJECT_ROOT });
+    hostedSession.setActiveExecutionWorkflow({
+        planName: "planned-change",
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "planned-change-id" },
+        executionAgent: "engineer",
+    });
+    const tool = createTaskCompletedTool({ hostedSession, agentName: "Plan Engineer", now: () => 700 });
+    assertEquals("noRepoChanges" in tool.parameters.properties, false);
+
+    const result = await (tool.execute as CompletionTestExecute)("plan-call", {
+        message: "- Implemented the Plan.",
+        noRepoChanges: true,
+    });
+    assertEquals(result.details, { outcome: "task_completed", message: "- Implemented the Plan." });
+    assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+        agentName: "plan-engineer",
+        report: "- Implemented the Plan.",
+        timestampMs: 700,
+        owningSession: null,
+    });
 });

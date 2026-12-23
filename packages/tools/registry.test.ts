@@ -96,6 +96,10 @@ test("registered context-dependent tools build definitions from the caller's aut
     const complete = toolRegistry.get("task_completed");
     equal("browserPreflightOutcome" in complete.define("summary").parameters.properties, false);
     equal("browserPreflightOutcome" in complete.define("frontend-implementation").parameters.properties, true);
+    equal("noRepoChanges" in complete.define("quick-fix-implementation").parameters.properties, true);
+    equal("noRepoChanges" in complete.define("implementation").parameters.properties, false);
+    equal("noRepoChanges" in complete.define("frontend-implementation").parameters.properties, false);
+    equal("noRepoChanges" in complete.define("summary").parameters.properties, false);
 });
 
 test("code_batch validates requests and builds bounded results in read order", () => {
