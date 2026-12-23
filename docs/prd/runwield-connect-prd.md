@@ -276,8 +276,8 @@ historical FEATURE evidence.
 
 **Requirement: Offer direct and routed entry to the same current role.**
 
-- Dedicated source commands are `/runwield:ideator` and `/runwield:guide` in Claude Code, and `$runwield:ideator` and
-  `$runwield:guide` in Codex. They skip activation, status, and Router. Distribution retains the existing `wld` namespace.
+- Dedicated source commands are `/wld:ideator` and `/wld:guide` in Claude Code, and `$wld:ideator` and
+  `$wld:guide` in Codex. They skip activation, status, and Router.
 - Normal `/wld:request` or `$wld:run` requests retain Router. `IDEATION` hands off to Ideator; `INQUIRY` hands off to
   Guide. The host retains the original request and answers it as the selected role.
 - Both paths fetch `get_role_instructions`. It accepts only `role: ideator | guide` and host evidence; MCP supplies the
@@ -1364,6 +1364,6 @@ evidence under the [compatibility policy](#compatibility-and-honest-availability
   an acceptance question. Other host/version ranges need their own evidence.
 - **Claude installation and update:** Use the `runwield` marketplace and `wld@runwield` plugin, with Core installed
   separately through its installer or package manager. Core owns compatibility checks and exact update guidance. Stable
-  packages come from `RunWield/plugins`; local source-checkout packages retain `runwield@runwield` for development.
+  packages come from `RunWield/plugins`; local source-checkout packages also use `wld@runwield`.
 
 Transport, internal workflow contracts, and worker coordination belong in architecture and implementation planning.

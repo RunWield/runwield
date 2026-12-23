@@ -5,7 +5,7 @@
     },
     "plugins": [
         {
-            "name": "runwield",
+            "name": "wld",
             "source": "./plugins/claude"
         }
     ]

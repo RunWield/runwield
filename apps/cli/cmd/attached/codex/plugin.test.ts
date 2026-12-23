@@ -305,7 +305,7 @@ test("the Codex repository marketplace resolves the native package without insta
 test("the installed Codex package remains self-contained and leaves project cwd to the host", async () => {
     const temporary = await mkdtemp(join(tmpdir(), "runwield-codex-package-"));
     try {
-        const installed = join(temporary, "cache", "runwield", manifest.version);
+        const installed = join(temporary, "cache", manifest.name, manifest.version);
         await cp(PLUGIN, installed, { recursive: true });
         const files = await readdir(installed, { recursive: true });
         const skills = files.filter((path) => path.endsWith("SKILL.md"));
@@ -423,10 +423,10 @@ test("Codex can install and remove the repository package in an isolated configu
         assert.equal(before.installed.length, 0);
         assert.deepEqual(
             before.available.map((entry) => entry.pluginId),
-            ["runwield@runwield"],
+            ["wld@runwield"],
         );
-        const installed: InstalledPlugin = JSON.parse(run(["plugin", "add", "runwield@runwield", "--json"]));
-        assert.equal(installed.pluginId, "runwield@runwield");
+        const installed: InstalledPlugin = JSON.parse(run(["plugin", "add", "wld@runwield", "--json"]));
+        assert.equal(installed.pluginId, "wld@runwield");
         assert.equal(installed.version, manifest.version);
         assert.equal(installed.installedPath.startsWith(await realpath(config)), true);
         assert.deepEqual(
@@ -437,7 +437,7 @@ test("Codex can install and remove the repository package in an isolated configu
         const active: PluginListing = JSON.parse(run(["plugin", "list", "--marketplace", marketplace.name, "--json"]));
         assert.deepEqual(
             active.installed.map(({ pluginId, enabled }) => ({ pluginId, enabled })),
-            [{ pluginId: "runwield@runwield", enabled: true }],
+            [{ pluginId: "wld@runwield", enabled: true }],
         );
         assert.deepEqual(await readdir(project), []);
         assert.equal((await readdir(home)).includes(".wld"), false);
@@ -448,13 +448,13 @@ test("Codex can install and remove the repository package in an isolated configu
         const workflowSkills = skills.filter((entry) => entry.pluginId === installed.pluginId);
         assert.deepEqual(
             workflowSkills.map(({ name, enabled }) => ({ name, enabled })),
-            ["guide", "ideator", "run"].map((role) => ({ name: `runwield:${role}`, enabled: true })),
+            ["guide", "ideator", "run"].map((role) => ({ name: `wld:${role}`, enabled: true })),
         );
         for (const skill of workflowSkills) {
             assert.equal(skill.path, join(installed.installedPath, "skills", skill.name.split(":")[1], "SKILL.md"));
         }
         assert.equal((await readdir(home)).includes(".wld"), false);
-        run(["plugin", "remove", "runwield@runwield", "--json"]);
+        run(["plugin", "remove", "wld@runwield", "--json"]);
         const removed: PluginListing = JSON.parse(run(["plugin", "list", "--marketplace", marketplace.name, "--json"]));
         assert.equal(removed.installed.length, 0);
         run(["plugin", "marketplace", "remove", marketplace.name, "--json"]);

@@ -207,7 +207,7 @@ child.on("error",()=>process.exit(1));child.on("close",code=>process.exit(code??
     }
     install(): void {
         this.plugin(["marketplace", "add", join(this.root, "marketplace")]);
-        this.plugin(["add", "runwield@runwield"]);
+        this.plugin(["add", "wld@runwield"]);
     }
     protocolHost(run: string): CodexHost {
         const host = new CodexHost({

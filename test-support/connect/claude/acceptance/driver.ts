@@ -96,21 +96,21 @@ class Journey {
             "--scope",
             "local",
         ]);
-        world.plugin("stale-adapter", ["install", "runwield@runwield", "--scope", "local"]);
-        let host = this.start("stale-adapter", "stale-adapter", `/runwield:request ${FEATURE}`);
+        world.plugin("stale-adapter", ["install", "wld@runwield", "--scope", "local"]);
+        let host = this.start("stale-adapter", "stale-adapter", `/wld:request ${FEATURE}`);
         await this.expect((body) => body.ok === false && field(body, "rejection", "code") === "incompatible_adapter");
         host.resume();
         await host.finishTurn(this.remaining());
         await host.stop("stale-adapter");
         await this.snapshot("stale-adapter");
-        world.plugin("installed", ["uninstall", "runwield@runwield", "--scope", "local"]);
+        world.plugin("installed", ["uninstall", "wld@runwield", "--scope", "local"]);
         world.plugin("installed", ["marketplace", "remove", "runwield", "--scope", "local"]);
         world.plugin("installed", ["marketplace", "add", join(world.root, "marketplace"), "--scope", "local"]);
-        world.plugin("installed", ["install", "runwield@runwield", "--scope", "local"]);
+        world.plugin("installed", ["install", "wld@runwield", "--scope", "local"]);
         await world.snapshot("installed", null);
         await this.ordinary("inactive-before", "inactive-before", world.sentinels[0]);
 
-        host = this.start("request", "request", `/runwield:request ${FEATURE}`);
+        host = this.start("request", "request", `/wld:request ${FEATURE}`);
         let body = await this.expect((body) => body.ok === true && state(body) === "triaging");
         const activated = await world.snapshot("activated", "request");
         const workflowId = field(body, "workflow", "workflowId");
@@ -170,7 +170,7 @@ class Journey {
         await page.requireStopped();
         await this.snapshot("plan-killed");
 
-        host = this.start("plan-restored", "plan-restored", "/runwield:plan-review");
+        host = this.start("plan-restored", "plan-restored", "/wld:plan-review");
         body = await this.expect(
             (body) =>
                 body.ok === true &&
@@ -192,18 +192,18 @@ class Journey {
             : undefined;
         if (typeof executionCwd !== "string") throw new Error("No execution checkout");
         await world.checkInstrumentation(executionCwd);
-        world.plugin("disabled", ["disable", "runwield@runwield", "--scope", "local"]);
+        world.plugin("disabled", ["disable", "wld@runwield", "--scope", "local"]);
         await this.ordinary("disabled", "disabled", world.sentinels[2]);
-        world.plugin("uninstalled", ["uninstall", "runwield@runwield", "--scope", "local"]);
+        world.plugin("uninstalled", ["uninstall", "wld@runwield", "--scope", "local"]);
         await this.ordinary("uninstalled", "uninstalled", world.sentinels[3]);
-        world.plugin("reinstalled", ["install", "runwield@runwield", "--scope", "local"]);
+        world.plugin("reinstalled", ["install", "wld@runwield", "--scope", "local"]);
         await world.snapshot("reinstalled", null);
 
         const beforeCi = await this.ciCount();
-        host = this.start("validate", "ci-started", "/runwield:validate");
+        host = this.start("validate", "ci-started", "/wld:validate");
         await world.waitForCiStart(host, beforeCi, this.remaining());
         await world.interruptCi(host);
-        host = this.start("ci-resumed", "ci-resumed", "/runwield:validate");
+        host = this.start("ci-resumed", "ci-resumed", "/wld:validate");
         await this.expect(
             (body) =>
                 body.ok === true &&

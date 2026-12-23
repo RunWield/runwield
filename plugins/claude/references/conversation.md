@@ -25,7 +25,7 @@ implementation, or lifecycle instructions. Continue quietly on nonblocking compa
 
 ## Explicit planning handoff
 
-Only an explicit user request to plan starts planning. Invoke the normal `/runwield:request` flow as a fresh request
+Only an explicit user request to plan starts planning. Invoke the normal `/wld:request` flow as a fresh request
 containing the agreed task and relevant artifact paths, not the host transcript. Preserve Router, Core's
 `start_planning` preparation boundary, Plan review, and execution gates. An Ideator or Guide answer, a saved PRD, or a
 requested Markdown explanation does not start planning, implementation, or a commit.
