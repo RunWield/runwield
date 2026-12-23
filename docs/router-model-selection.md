@@ -128,7 +128,7 @@ Use `scripts/run-router-golden-set.ts` to run the real Router against the golden
 thinking level, and sampling temperature for that run:
 
 ```sh
-./scripts/with-bun.sh scripts/run-router-golden-set.ts --model <provider/model> \
+bun scripts/run-router-golden-set.ts --model <provider/model> \
   --thinking-level medium --temperature 0.1 --rerun --out <results.csv>
 ```
 

@@ -63,20 +63,18 @@ user choices are saved in the Validation Checkpoint. Each new decision wait has 
 apply to a new wait with the same prompt.
 
 Repair completion records a matching repair generation before validation resumes. A fresh process can consume a saved
-receipt and run CI; repeating a settled completion runs no checks and writes no new evidence. CI-exhaustion answers
-enter the same Core decision branches without running CI first: Retry runs CI once, Engineer follow-up returns a repair
-request, and Stop pauses. A later invocation without an answer runs CI again. Operational retry waits return a pause
-instead of sleeping.
+receipt and run CI; repeating a settled completion runs no checks and writes no new evidence. If CI fails after the
+automatic repair limit, validation pauses at CI. Entering `retry` in the Session runs CI again and allows a fresh set
+of automatic repairs. Without an explicit Session retry, the repair limit stays in effect. Operational retry waits
+return a pause instead of sleeping.
 
 Attached status checks the same durable operation holder and settlement evidence as operation admission. An unsettled
 holder projects `validation_running` before any pending host action, with its operation ID, start time, and the latest
 available checkpoint phase. Inspection never clears the holder, advances validation, or treats elapsed time as proof
 of interruption. A settled or dead holder permits the existing recovery path and original operation-ID replay.
 
-CI exhaustion saves the latest failure with its CI run ID and, for Git checkouts, the implementation candidate hash
-captured before the command. Engineer follow-up retains this evidence and the user's text; it never substitutes the
-Plan's older `failureReason`. Legacy saved decisions without run identity retain their recorded diagnostics without
-inventing provenance. Repair completion still runs the full configured command before review and publication.
+At the repair limit, RunWield saves the latest CI failure and keeps the checkout. A new repair receives the failure
+from the new CI run. Repair completion still runs the full configured command before review and publication.
 
 Run `bun scripts/connect-codex-validation-acceptance.ts` to qualify the installed Codex plugin through native MCP in a
 disposable repository. Add `--core <compiled executable>` to qualify a frozen compiled candidate without replacing the

@@ -1082,7 +1082,8 @@ See [Remote connection](#remote-connection) for remote setup and cleanup, and
 **Choose how to recover the Plan.** When I load an in-progress, failed, or implemented Plan, RunWield offers
 the applicable actions. I can continue, reset to the starting point, reopen for review, retry validation, or
 resolve a merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays
-reviewed and I can retry publication.
+reviewed and I can retry publication. If CI still fails after the automatic repair limit, RunWield explains the pause
+and keeps the work. In the Session, I can enter `retry` to run CI and allow another bounded set of repairs.
 
 **Replan without losing the implementation.** For an implemented Plan, including a child, I can return
 the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review

@@ -43,11 +43,10 @@ Never run `bun test` directly. The isolated runner and preload guard give every
 test file its own process, disposable HOME, temporary directory, and
 `MNEMOTECA_DB_PATH`. `bun run ci` runs all checks and tests.
 
-Read `.bun-version` at the Git root of **the worktree you are running in**. It is the single
-source for selecting Bun. Run `./scripts/with-bun.sh run install:locked` before checks and use
-the same launcher for tests, builds, and scripts. It selects the checkout's version even if
-another Bun is on PATH. To upgrade Bun, edit the root `.bun-version`. Refer to that file in
-agent instructions and plans so a saved version number cannot override the checkout.
+Use the Bun version listed in `.bun-version` at the Git root of **the worktree you are running in**.
+If `bun --version` differs, install the listed version. Run `bun run install:locked` before checks.
+To upgrade the project’s Bun version, edit the root `.bun-version`. Refer to that file in agent
+instructions and plans instead of writing a version number.
 Installation uses separate frozen locks for the root and docs dependency graphs and disables lifecycle scripts.
 
 Two rules keep tests safe:

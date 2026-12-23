@@ -312,7 +312,7 @@ See [RunWield Skills](https://github.com/RunWield/skills). Contributors maintain
 
 ### Contributing
 
-Use the Bun version in the root `.bun-version`. The commands below can be run with `./scripts/with-bun.sh` in place of `bun`.
+Use the Bun version in the root `.bun-version`.
 
 ```bash
 bun run install:locked       # frozen root and docs graphs; no lifecycle scripts

@@ -27,9 +27,8 @@ Product and architecture guidance:
 
 ## Development setup
 
-Use the root `.bun-version` for local work, CI, and releases. Run `./scripts/with-bun.sh` in place of `bun` to select that version.
-The launcher reuses a matching Bun on PATH or uses `bun x` to fetch and cache the selected runtime.
-Change the root file to upgrade.
+Install the Bun version listed in the root `.bun-version`. CI and releases also use this version.
+Update `.bun-version` to change the version used by the project.
 Install the pinned root and docs dependencies before running commands:
 
 ```bash
@@ -152,7 +151,7 @@ Use this as an orientation map, not a directory inventory:
 - `packages/session-runtime/` owns built-in Pi hooks, native file and Bash bindings, and helper adapters for Memory, Cymbal, Ketch, and Snip.
 - `packages/tools/` owns RunWield tool contracts. `packages/session-runtime/` binds tools that require a live Session.
 - `apps/plan-server/` owns self-hosted Plan sharing, including the HTTP API, database, and encrypted review page.
-  Build the deployable bundle with `./scripts/with-bun.sh run workspace:remote:build`.
+  Build the deployable bundle with `bun run workspace:remote:build`.
 - `apps/tui/` is the terminal adapter. `apps/workspace/` owns the personal browser Workspace and Astro build.
   `packages/browser-review/` owns the shared Plan, code, and document review surfaces and their HTTP handlers.
   `packages/owner-coordination/` owns browser pairing, devices, and Session coordination.
@@ -319,5 +318,12 @@ notices for third-party material and identify its source. Earlier releases retai
 ## Maintaining portable skills
 
 The `skills/` submodule checks out [RunWield/skills](https://github.com/RunWield/skills). Initialize it with
-`git submodule update --init skills`. Core keeps the review baseline and fails CI when the portable skills drift from
-their reviewed source definitions. See [skills maintenance](skills-maintenance.md) for the edit and publication steps.
+`git submodule update --init skills`.
+
+Enable the repository hooks with `bun run githooks:install`. When a checkout, merge, or rebase changes
+the `skills` pin, the hooks move a clean, detached checkout from the old pin to the new one. The hooks use commits
+already available locally and leave branches, local commits, and file edits alone. If the new commit is missing, run
+`git submodule update --init skills` after saving any work in `skills/`.
+
+Core keeps the review baseline and fails CI when the portable skills drift from their reviewed source definitions.
+See [skills maintenance](skills-maintenance.md) for the edit and publication steps.
