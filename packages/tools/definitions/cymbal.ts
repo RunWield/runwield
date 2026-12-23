@@ -32,14 +32,16 @@ const codeBatchParametersSchema = Type.Object(
 export const codeSearchDefinition = {
     name: "code_search",
     label: "Code Search",
-    description: "Search for symbols or full text using cymbal.",
+    description:
+        "Search for symbols or file text using Cymbal. Bare hyphenated names such as load-plan search file text.",
     promptSnippet: "Search project code and symbols efficiently",
     parameters: Type.Object({
-        query: Type.String({
-            description: "Symbol name or search query. DO NOT use spaces unless you want an exact phrase match.",
-        }),
+        query: Type.String({ description: "Symbol name or text to find." }),
         textSearch: Type.Optional(
-            Type.Boolean({ description: "Set to true to perform a full-text regex grep instead of symbol search." }),
+            Type.Boolean({ description: "Set to true to search file text with a regular expression." }),
+        ),
+        literal: Type.Optional(
+            Type.Boolean({ description: "Set to true to search file text as written, even if textSearch is true." }),
         ),
     }),
 } as const;
