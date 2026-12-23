@@ -601,7 +601,7 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `mascot`                                   | boolean           | default `true`                                  | global + project | Hides the agent mascot in TUI and Workspace when false.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `notifications`                            | object            | enabled by default                              | global + project | Attention notifications. TUI uses terminal BEL/OSC for agent stops, Plan review, `user_interview`, and `/compact`. Workspace uses browser alerts for live `agentStopped` events. Focused surfaces stay quiet by default.                                                                                                                                                                                                                                                                                                               |
 | `terminalStatus`                           | boolean           | default `true`                                  | global + project | Report Agent activity to the terminal. See [terminalStatus](#terminalstatus).                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `workflowMetrics`                          | boolean or object | default disabled                                | global + project | Opt-in local JSONL workflow metrics under `~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl`. Linked worktrees write to the primary project file. Accepts `true` or `{ "enabled": true }`.                                                                                                                                                                                                                                                                                                                       |
+| `workflowMetrics`                          | boolean or object | default disabled                                | global + project | Opt-in local JSONL workflow metrics under `~/.wld/workflow-metrics/<project-id>/metrics.jsonl`. Linked worktrees write to the primary project file. Accepts `true` or `{ "enabled": true }`.                                                                                                                                                                                                                                                                                                                                           |
 | `planServerUrl`                            | string            | unset                                           | global + project | Default Plan Server for `wld plans share`. See [`planServerUrl`](#planserverurl).                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `enableExternalSkills`                     | boolean           | default `true`                                  | global           | When true, RunWield includes project `.agents/skills` and home `~/.agents/skills`. When false, it omits both folders. External skills cannot conflict with bundled names or aliases.                                                                                                                                                                                                                                                                                                                                                   |
 | `enableExternalGlobalAgentsMd`             | boolean           | default `true`                                  | global           | When true, global prompt loading includes `~/.agents/AGENTS.md` after `~/.wld/RUNWIELD.md` and `~/.wld/AGENTS.md`.                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -634,12 +634,11 @@ Core next records activity.
 RunWield appends one JSON object per line to:
 
 ```text
-~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl
+~/.wld/workflow-metrics/<project-id>/metrics.jsonl
 ```
 
-`<project-basename>-<sha256-root>` uses a sanitized basename of at most 40 characters and the full SHA-256 of the
-primary checkout's real path. Linked execution worktrees write to the primary Project's file. Different roots have
-separate histories, reports, clear actions, and export grants.
+Linked execution worktrees write to the same file as the primary checkout. The Project ID keeps the journal in the
+same location if the checkout moves.
 
 Core adopts a legacy journal at first use. An unshared journal keeps its bytes and grant offsets. If a legacy directory
 contains rows from different Projects, Core copies only attributable rows into separate histories and marks a gap. These
@@ -647,6 +646,27 @@ copied rows appear in reports but are not exported under an existing grant.
 
 There is no automatic retention period. Use Clear history on the Usage page to remove selected Project measurements.
 Clear preserves Sessions, Plans, settings, and delivery fences; it cannot recall an export request already dispatched.
+
+#### Merge older journals
+
+From the RunWield source checkout, use the metrics import script to preview a merge into an existing Project journal.
+Pass directory names from `~/.wld/workflow-metrics` as `--source`. Verify that each old Project ID belongs to the same
+Project. For a folder-based journal, pass the exact historical checkout path as `--legacy-root`. Repeat the flag if the
+Project used more than one path.
+
+```bash
+bun scripts/import-workflow-metrics.ts --project "$project_id" \
+  --source "$retired_project_id" --source="$old_folder_bucket" \
+  --legacy-root "$old_checkout_path"
+```
+
+Add `--apply` to write the merge. The script preserves existing journal bytes, leaves source files in place, and
+reports duplicates, conflicts, and rows it did not import. It does not merge recording or recovery controls, other
+Projects' measurements, or history from before the destination's last clear. Do not delete a source journal if it
+contains history you still need.
+
+If the destination has an export approval, remove the Project from that approval first. Approve it again after the
+import to export only new measurements. If a journal changes during the scan, pause RunWield activity and retry.
 
 #### What is recorded
 
