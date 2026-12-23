@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { getCwd } from "@runwield/resources/home";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { runWithSnip, writeSnipCommandResult } from "./run-with-snip.ts";
@@ -121,8 +122,7 @@ function formatElapsed(elapsedMs: number): string {
     return `${(elapsedMs / 1000).toFixed(1)}s`;
 }
 
-if (import.meta.main) {
-    const cliArgs = process.argv.slice(2);
+async function runCli(cliArgs: string[]): Promise<number> {
     if (cliArgs.some((arg) => arg !== "--source-only" && arg !== "--static-only" && arg !== "--fail-fast")) {
         throw new Error("usage: bun run ci [--static-only] [--source-only] [--fail-fast]");
     }
@@ -139,7 +139,6 @@ if (import.meta.main) {
             staticOnly: cliArgs.includes("--static-only"),
         },
     );
-    await fsMkdir(".ci-cache", { recursive: true });
     await fsWriteFile(
         ".ci-cache/ci-timings.json",
         JSON.stringify(
@@ -152,5 +151,20 @@ if (import.meta.main) {
         ) + "\n",
     );
     if (result.exitCode === 0) console.log(`CI passed (${formatElapsed(performance.now() - start)})`);
-    process.exit(result.exitCode);
+    return result.exitCode;
+}
+
+if (import.meta.main) {
+    await fsMkdir(".ci-cache", { recursive: true });
+    // The build replaces the Workspace files that the running suite still needs.
+    const lock = openNativeFileLock(".ci-cache/ci.lock");
+    try {
+        if (!lock.tryLockSync(true)) {
+            console.log("Waiting for another CI run in this checkout to finish.");
+            await lock.lock(true);
+        }
+        process.exitCode = await runCli(process.argv.slice(2));
+    } finally {
+        lock.close();
+    }
 }
