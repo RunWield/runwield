@@ -2769,7 +2769,7 @@ under `### Scenarios`. Projects can omit IDs. For projects without PRDs, Planner
 
 **Scope and maturity:** Current. Users can record usage locally, view
 [Workspace reports and settings](runwield-workspace-prd.md#personal-usage-and-outcomes), clear history,
-and authorize exports, including to [Langfuse Cloud](../../packages/langfuse-exporter/README.md).
+and authorize exports, including to [Langfuse Cloud](#langfuse-export).
 
 Users [approve exporter code](#metrics-exporter-approval) on the host and choose
 [export destinations](#export-consent) in Workspace.
@@ -2903,46 +2903,22 @@ stay unassigned. Measurements never replace the Session history or the Plan’s 
 
 #### Langfuse export
 
-**Requirement: Langfuse export preserves Core evidence without content or duplicate totals.** The first-party package
-uses Langfuse Cloud v4 OTLP HTTP ingestion, not legacy ingestion. Each attempt sends one immutable observation. Model
-requests become generations; CLI turn aggregates become one explicitly labeled generation. Workflow and tool facts use
-fixed-name spans. Related facts have deterministic trace and parent IDs. No parent is resent to add a child. No prompts,
-input/output content, events, exceptions, local paths, arbitrary text, or automatic resource attributes are sent.
+**Requirement: Export usage to Langfuse Cloud.** Users can send measurements through the
+[Langfuse exporter](../../packages/langfuse-exporter/README.md) under Core’s [export consent](#export-consent)
+and [privacy and delivery rules](#export-delivery). RunWield counts usage once, distinguishes reported
+costs from estimates, and marks partial or missing measurements. It confirms delivery only when the
+measurements in Langfuse match what RunWield sent.
 
-Native usage buckets are non-overlapping. Cache-inclusive input is reduced only when both cache counts are known.
-Unknown cache basis keeps counts in metadata only. Reasoning is split from output. Partial rows send only known buckets,
-never zero for missing counts, and carry `usage_complete=false` with missing-bucket flags. Langfuse sums those sent
-buckets: its partial-row token total is a known subtotal, not a complete measurement. Cost carries Core's reported or
-calculated source. Partial or unavailable cost sends neither cost details nor a native model name. A known partial
-subtotal stays in metadata with `cost_complete=false`, not in the vendor's native cost total. Cost coverage is separate
-from token coverage: complete catalog cost can accompany partial tokens. Older rows keep their prior coverage rule.
-Reported zero stays zero. A native model name is sent only with supplied complete cost. Langfuse can add its own
-calculated cost to vendor totals without an estimate label; that is destination behavior, not additional RunWield cost
-evidence.
-
-Measured generation timestamps come from the row's observed edges. An unmeasured generation has zero duration at its
-observation time and `timing_measured=false`; this does not establish measured zero latency. The package performs no
-retries and installs no instrumentation. It distinguishes accepted, proven non-acceptance, and uncertain delivery under
-Core's delivery policy. Bounded public-API readback compares observation identity, native usage and cost, and
-availability; asynchronous absence is not rejection. A documented empty native map with a zero total, or empty native
-model name, can represent absence when the original availability metadata still matches. This does not invent a
-measurement. Native costs permit only floating-point roundoff; missing values and supplied zero remain distinct.
-Identical unmerged readback versions can confirm one immutable fact only when every returned field agrees; conflicting
-versions cannot. Vendor-added buckets, costs, or complete totals that contradict missing measurements remain mismatch
-evidence. Protocol fixtures do not replace owner-authorized checks of native metrics in a disposable project.
+Langfuse may add its own cost estimates to totals without labeling them as estimates. RunWield keeps
+those amounts separate from its recorded costs.
 
 **Acceptance scenarios:**
 
-- Given a complete priced request, reported-zero request, unavailable-cost request, historical partial turn, and complete CLI
-  aggregate, Langfuse receives one content-free observation per attempt with the corresponding native fields and flags.
-  Partial buckets stay absent; the aggregate creates no child generations or second parent total.
-- Given a Guided Review cost subtotal with partial cost coverage, Langfuse receives the subtotal in metadata with
-  `cost_complete=false`, without native cost details or a native model name. A historical partial-token turn with recorded complete
-  cost still sends native cost. Local cost coverage follows the separate cost fact.
-- Given uncertain ingestion or delayed readback, the exporter does not retry. Matching native readback confirms
-  presence, including equivalent empty native representations and fully identical unmerged versions. This does not
-  authorize a retry or claim exactly-once ingestion. Vendor-invented buckets, costs, complete values, or conflicting
-  versions that contradict Core evidence do not confirm it.
+- A model reports a turn total and a breakdown of the same usage. The export counts the turn once.
+- Guided Review reports only part of its cost. The export labels the known subtotal as partial.
+  Users can distinguish a reported zero from a missing cost or an unmeasured duration.
+- The response to an export is lost. RunWield can confirm delivery later if the measurements match.
+  A missing or conflicting result leaves delivery unconfirmed and does not trigger another send.
 
 #### Export consent
 
