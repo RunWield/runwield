@@ -344,10 +344,13 @@ test("publication repair preserves staging through an unresolved report and reco
             const handle = fixture.openRuntime("test", "publication-repair");
             const sessionId = handle.adoptedSessionId;
             const repairNotice = "Repairing publication conflicts in the saved staging checkout.";
-            const repairNotices: string[] = [];
-            const unsubscribe = handle.runtime.subscribeSessionEvents(sessionId, (event) => {
-                if (event.type === "system_status" && event.message === repairNotice) repairNotices.push(event.message);
-            });
+            let repairNotices = 0;
+            const countRepairNotices = (id: string) => {
+                handle.runtime.subscribeSessionEvents(id, (event) => {
+                    if (event.type === "system_status" && event.message === repairNotice) repairNotices++;
+                });
+            };
+            countRepairNotices(sessionId);
             try {
                 setModelResponseFactories([
                     () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" })),
@@ -363,7 +366,7 @@ test("publication repair preserves staging through an unresolved report and reco
                 const pending = readValidationCheckpoint(await plans.get(planId));
                 assert.equal(pending?.step, "publication_repair");
                 assert(pending.publicationRepair);
-                assert.deepEqual(repairNotices, [repairNotice]);
+                assert.equal(repairNotices, 1, "The saved handoff must not repeat the repair notice.");
 
                 let modelInput = "";
                 setModelResponseFactories([
@@ -404,14 +407,11 @@ test("publication repair preserves staging through an unresolved report and reco
                     ["planning", "validation_repair", "validation_repair"],
                 );
 
-                assert.deepEqual(repairNotices, [repairNotice, repairNotice]);
+                assert.equal(repairNotices, 2, "The next repair round must show one new notice.");
                 await handle.runtime.closeSession(sessionId);
                 const recovery = await handle.runtime.createSession({ cwd: projectRoot });
                 const recoveryId = recovery.sessionId;
-                handle.runtime.subscribeSessionEvents(recoveryId, (event) => {
-                    if (event.type === "system_status" && event.message === repairNotice)
-                        repairNotices.push(event.message);
-                });
+                countRepairNotices(recoveryId);
                 let recoveryInput = "";
                 setModelResponseFactories([
                     (context) => {
@@ -422,6 +422,7 @@ test("publication repair preserves staging through an unresolved report and reco
                 const planName = (await plans.get(planId)).name;
                 const resumed = await handle.runtime.runValidation(recoveryId, { planName, trigger: "load_plan" });
                 assert.equal(resumed?.kind, "paused", JSON.stringify(resumed));
+                assert.equal(repairNotices, 3, "The recovery Session must show one repair notice.");
                 assert.match(recoveryInput, /Finish and stage the remaining resolutions/);
                 assert(!recoveryInput.includes("I need a decision about the merge conflict."));
                 const recovered = readValidationCheckpoint(await plans.get(planId));
@@ -444,7 +445,7 @@ test("publication repair preserves staging through an unresolved report and reco
                     true,
                 );
                 assert.equal((await plans.get(planId)).state.publication.status, "published");
-                assert.deepEqual(repairNotices, [repairNotice, repairNotice, repairNotice]);
+                assert.equal(repairNotices, 3, "Completing the repair must not repeat the notice.");
                 assert.equal(handle.runtime.getRuntimeActiveExecutionWorkflow(recoveryId), null);
                 assert.notEqual(
                     handle.runtime.getSessionSnapshot(recoveryId)?.activeAgent,
@@ -468,7 +469,6 @@ test("publication repair preserves staging through an unresolved report and reco
             } finally {
                 await handle.close();
                 await fixture.cleanup();
-                unsubscribe();
                 await git(projectRoot, ["worktree", "remove", "--force", stage]).catch(() => {});
                 await dispose();
             }
