@@ -184,27 +184,24 @@ test("an actual laptop append failure reaches the remote Pi caller without creat
             if (request.kind === "hydrate" && response.ok) await rename(path, parkedPath);
             return response;
         });
-        const result = await captureScriptProcess(
-            fileURLToPath(new URL("../../../scripts/with-bun.sh", import.meta.url)),
-            {
-                args: [fileURLToPath(new URL("./remote-session-process-fixture.ts", import.meta.url))],
-                cwd: getCwd(),
-                env: {
-                    HOME: f.home,
-                    MNEMOTECA_DB_PATH: join(f.home, "mnemoteca.sqlite3"),
-                },
-                input: JSON.stringify({
-                    connection: {
-                        ...channel.connection,
-                        baseUrl: transport.baseUrl,
-                        timeoutMs: 5_000,
-                    },
-                    cwd: f.remoteProject,
-                    mount: f.mount,
-                }),
-                signal: AbortSignal.timeout(15_000),
+        const result = await captureScriptProcess(process.execPath, {
+            args: [fileURLToPath(new URL("./remote-session-process-fixture.ts", import.meta.url))],
+            cwd: getCwd(),
+            env: {
+                HOME: f.home,
+                MNEMOTECA_DB_PATH: join(f.home, "mnemoteca.sqlite3"),
             },
-        );
+            input: JSON.stringify({
+                connection: {
+                    ...channel.connection,
+                    baseUrl: transport.baseUrl,
+                    timeoutMs: 5_000,
+                },
+                cwd: f.remoteProject,
+                mount: f.mount,
+            }),
+            signal: AbortSignal.timeout(15_000),
+        });
         assert.equal(result.code, 0, new TextDecoder().decode(result.stderr));
         assert.deepEqual(received, [
             ["hydrate", 200],

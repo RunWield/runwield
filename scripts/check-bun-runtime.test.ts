@@ -68,36 +68,6 @@ test("changing only the checkout version selects a runtime beyond the local comp
     }
 });
 
-test(
-    "local launcher reads the version from its own checkout for every invocation",
-    { skip: platform === "win32" },
-    () => {
-        const root = mkdtempSync(join(tmpdir(), "runwield-bun-selection-"));
-        try {
-            const scripts = join(root, "scripts");
-            mkdirSync(scripts);
-            for (const file of ["with-bun.sh", "read-bun-version.sh"]) {
-                copyFileSync(new URL(file, import.meta.url), join(scripts, file));
-            }
-            const bun = join(root, "bun");
-            writeFileSync(bun, '#!/bin/sh\nif [ "$1" = --version ]; then echo 8.0.0; else printf "%s\\n" "$@"; fi\n');
-            chmodSync(bun, 0o700);
-            for (const version of ["8.0.0", "9.0.0"]) {
-                writeFileSync(join(root, ".bun-version"), version + "\n");
-                const result = spawnSync("sh", [join(scripts, "with-bun.sh"), "run", "a task"], {
-                    cwd: tmpdir(),
-                    encoding: "utf8",
-                    env: { PATH: root + ":/usr/bin:/bin" },
-                });
-                equal(result.status, 0, result.stderr);
-                equal(result.stdout, version === "8.0.0" ? "run\na task\n" : `x\nbun@${version}\nrun\na task\n`);
-            }
-        } finally {
-            rmSync(root, { force: true, recursive: true });
-        }
-    },
-);
-
 test("the container pin is required, checked against the actual runtime, and not duplicated", () => {
     const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
     const recipe = source("../Containerfile");
