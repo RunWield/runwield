@@ -315,7 +315,6 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         ...(resumeReviewer
                             ? { reviewerInput: { text: resumeCommand ? "" : userRequest, images } }
                             : {}),
-                        trigger: "session_resume",
                     });
                     requestAgentStoppedAttention();
                     return { kind: "complete", validationResult };

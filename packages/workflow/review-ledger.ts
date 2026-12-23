@@ -13,6 +13,7 @@
  * scratch, so anything held in a loop local is lost on every nudge.
  */
 
+import type { ReviewIssueCounts } from "@runwield/plan-store";
 import type { ReviewFinding } from "@runwield/tools";
 
 export interface LedgerItem {
@@ -107,6 +108,7 @@ interface RoundFindingsResult {
     ledger: ReviewLedger;
     resolvedCount: number;
     appendedCount: number;
+    counts: ReviewIssueCounts;
 }
 
 /**
@@ -129,10 +131,20 @@ export function applyRoundFindings(
     const byId = new Map(next.items.map((item) => [item.id, item]));
     let resolvedCount = 0;
     let appendedCount = 0;
+    let stillFailing = 0;
+    let reopened = 0;
+    const before = new Map(ledger.items.map((item) => [item.id, item]));
+    const counted = new Set<string>();
 
     for (const finding of findings || []) {
         const existing = finding.id ? byId.get(finding.id) : undefined;
         if (existing) {
+            const prior = before.get(existing.id);
+            if (prior && !finding.resolved && !counted.has(existing.id)) {
+                counted.add(existing.id);
+                if (prior.resolvedInRound == null) stillFailing++;
+                else reopened++;
+            }
             if (finding.title) existing.title = finding.title;
             if (finding.requirement) existing.requirement = finding.requirement;
             if (finding.evidence) existing.evidence = finding.evidence;
@@ -165,7 +177,13 @@ export function applyRoundFindings(
         appendedCount++;
     }
 
-    return { ledger: next, resolvedCount, appendedCount };
+    const recurring = stillFailing + reopened;
+    return {
+        ledger: next,
+        resolvedCount,
+        appendedCount,
+        counts: { newIssues: appendedCount, stillFailing, reopened, findings: appendedCount + recurring, recurring },
+    };
 }
 
 /** Render open items for a Reviewer prompt or a repair packet. */

@@ -228,7 +228,6 @@ export class RuntimeWorkflows {
             await this.runValidation(session.id, {
                 planName: resumed.executionContext?.planName ?? reference.planName,
                 executionContext: resumed.executionContext,
-                trigger: "execution_completion",
             });
         }
         return "handled";
@@ -459,7 +458,6 @@ export class RuntimeWorkflows {
                 planName: options.planName,
                 triageMeta: options.triageMeta,
                 executionContext: result.executionContext,
-                trigger: "execution_completion",
             })) || result
         );
     }
@@ -789,7 +787,7 @@ export class RuntimeWorkflows {
         const planId = workflow?.triageMeta.planId;
         if (!session || !managed || !workflow || !planId)
             throw new Error("The validation repair requires its saved Session and Plan.");
-        const resumeOptions = { ...options, trigger: "repair" as const, skipPendingSegmentResume: true };
+        const resumeOptions = { ...options, skipPendingSegmentResume: true };
         const root = workflow.projectRoot || session.cwd;
         const plans = savedPlans(root);
         if (!workflow.writer) throw new Error("The Plan writer is required to start its repair.");
@@ -866,7 +864,6 @@ export class RuntimeWorkflows {
                 planName: continuation.plan.planName,
                 triageMeta: continuation.activeWorkflow.triageMeta,
                 executionContext: continuation.activeWorkflow,
-                trigger: "repair",
                 skipPendingSegmentResume: true,
             },
         };

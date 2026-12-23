@@ -64,7 +64,7 @@ behavior.
 - [Plan lifecycle](#plan-lifecycle)
 - [Epic decomposition and hold](#epic-decomposition-and-hold)
 - [Execution, validation, and recovery](#execution-validation-and-recovery)
-- [Semantic review and repair](#semantic-review-and-repair)
+- [Semantic review and repair](#semantic-review-and-repair-id-prefix-core-rev)
 - [Standalone code review](#standalone-code-review)
 - [Frontend engineering and pair execution](#frontend-engineering-and-pair-execution)
 - [Theme selection](#theme-selection)
@@ -81,7 +81,7 @@ behavior.
 - [Work protection](#work-protection)
 - [Session continuity](#session-continuity)
 - [Capability-organized product requirements](#capability-organized-product-requirements-id-prefix-core-prd)
-- [Usage measurement and export](#usage-measurement-and-export)
+- [Usage measurement and export](#usage-measurement-and-export-id-prefix-core-usage)
 
 ### TUI conversation
 
@@ -912,14 +912,14 @@ children's deviations. Integration review sees the accepted change, and the Epic
 - If confirming a child deviation is interrupted, retry keeps one entry on the child and one in the Epic. A
   standalone Plan or a Sequence child keeps its own entry.
 
-#### Validation (ID prefix: CORE-VAL)
-
 <a id="validation"></a>
+
+#### Validation (ID prefix: CORE-VAL)
 
 **Check the change against the approved Plan.** Workflow Validation runs the Project's configured checks, then
 reviews the change against the approved Plan. The Plan shows whether implementation finished and whether
 validation passed. Failed checks and review findings go to a repair Agent in the execution worktree.
-See [Semantic review and repair](#semantic-review-and-repair).
+See [Semantic review and repair](#semantic-review-and-repair-id-prefix-core-rev).
 
 **Confirm the Verification Command once.** Validation reuses the command confirmed during Init or an earlier
 validation across worktrees, repairs, and resumed Sessions. If there is no command for the checkout or Project,
@@ -954,10 +954,26 @@ produces fresh JUnit results. Without fresh results, RunWield reports a tracked 
 RunWield reports a missing tag, and delivery can continue. A test that carries the ID without exercising the scenario
 makes a false evidence claim that blocks AI review.
 
+**Ask before doing more automatic repair work.** Each executable Plan, including each Epic child, gets three
+CI repairs automatically. The full check after a repair always runs, even after repair three or a user-approved
+extra repair. If the check still fails after the allowance runs out, RunWield saves the failure and asks before
+another repair. The [Recovery actions](#recovery-actions) apply in a live Session and when reopening the Plan or
+resuming without a Session. A changed candidate must pass a new check. Changing files does not restore allowances.
+
+**Keep validation counts with the implementation.** Plan metadata records completed Verification Command runs,
+CI repairs started, full and short AI reviews accepted, and AI repairs started. Review rounds record the numeric
+findings for that round. Missing commands, operational interruptions, skips, rejected verdicts, Code Review
+revisions, and publication repairs do not add to these counts. A completed command with a nonzero exit or timeout
+counts as one run. The counts survive Session changes, retained-work replanning, reapproval, publication, and
+archive or restore. A successful destructive reset that returns the Plan to draft clears the counts. A pending or
+failed reset retains them. Counts do not depend on optional [Usage recording](#usage-measurement-and-export-id-prefix-core-usage).
+
 **Keep the Delivery Report with the Plan.** After RunWield confirms publication, the Session shows the Delivery Report.
 The report records the checked candidate, the delivered commit, the review decisions, the Verification Command runs
-and log paths, and the Work Record outcome. Use `wld plans report <plan>` to read the saved report after the execution
-worktree is removed. Add `--json` to print the saved JSON. A report failure does not stop confirmed delivery.
+and log paths, and the Work Record outcome. The report shows the same totals and per-round findings as Plan metadata,
+including after a Code Review takeover. Use `wld plans report <plan>` after the worktree is removed. Add `--json`
+to print the structured counts and saved evidence. A report failure preserves Plan counts and does not stop confirmed
+delivery.
 
 **Acceptance scenarios**
 
@@ -975,6 +991,15 @@ worktree is removed. Add `--json` to print the saved JSON. A report failure does
   Agent can read the same log, including early errors that are outside the preview.
 - If two CI runs fail with different errors, Engineer follow-up uses the latest failure and includes my instructions.
 - If the checks passed before a restart and the files are unchanged, validation resumes at Semantic Review.
+- **CORE-VAL-7** After the third automatic CI repair completes, the check still runs, including after a restart.
+  A pass advances to the next gate. A failure saves the result and asks before repair four.
+- **CORE-VAL-4** When I load an Implemented child with an exhausted failed check, Validate shows its saved choice
+  before running CI or starting an Agent. Dismissal keeps the decision. Typed retry does not approve more work.
+- **CORE-VAL-5** Continue sends the latest saved failure; follow-up sends it with my instructions. The repair gets
+  its full check. The same answer cannot start two repairs, and an answer for a changed candidate cannot start a repair.
+- **CORE-VAL-6** Retained work keeps its counts through reapproval, publication, archive, restore, and report
+  failure. The report matches Plan metadata. An interrupted reset retains the counts; a destructive reset that
+  finishes in draft clears them.
 
 #### Manual QA checklist
 
@@ -1113,10 +1138,16 @@ See [Remote connection](#remote-connection) for remote setup and cleanup, and
 #### Recovery actions
 
 **Choose how to recover the Plan.** When I load an in-progress, failed, or implemented Plan, RunWield offers
-the applicable actions. I can continue, reset to the starting point, reopen for review, retry validation, or
-resolve a merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays
-reviewed and I can retry publication. If CI still fails after the automatic repair limit, RunWield explains the pause
-and keeps the work. In the Session, I can enter `retry` to run CI and allow another bounded set of repairs.
+the applicable actions. I can continue validation, reset to the starting point, reopen for review, or resolve a
+merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays reviewed and I can retry
+publication.
+
+**Continue from the saved validation decision.** If the current check already failed and no automatic repair remains,
+RunWield asks before running CI or dispatching an Agent. **Continue validation** sends the saved failure to Engineer.
+**Send follow-up to Engineer** asks for instructions and sends them with that failure. **Come back later**, Escape,
+a blank follow-up, or an unsupported answer starts no work. Reopen the Plan to return to the decision. Ordinary chat
+and typed resume commands cannot approve more work. If RunWield detects changed files, it checks the updated work
+before sending any failure to Engineer.
 
 **Replan without losing the implementation.** For an implemented Plan, including a child, I can return
 the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review
@@ -1132,7 +1163,7 @@ execution and its saved work alone.
 child, to its starting point and return it to draft for fresh approval. RunWield names the affected
 checkout and asks me to confirm.
 If the checkout changes before I confirm, RunWield asks again. A reset clears the prior execution's
-validation and publication status. If the reset stops partway through, the Plan shows the pending reset
+validation and publication status. Validation counts clear only when a destructive reset finishes in draft. If the reset stops partway through, the Plan shows the pending reset
 until I confirm a retry. The primary checkout, ignored files, and other worktrees stay intact.
 
 **Validate updated code before publication.** If the code changes before integration, RunWield runs new
@@ -1159,7 +1190,9 @@ publication recovery.
 - If the evidence for a missing Plan is unavailable, RunWield reports the problem while preserving the saved
   work. A separate Plan stays available to browse and validate.
 
-### Semantic review and repair
+<a id="semantic-review-and-repair"></a>
+
+### Semantic review and repair (ID prefix: CORE-REV)
 
 **Scope and maturity:** Current baseline. The Code Review offer and cancellation rules are in the
 [Code Review gate](#code-review-gate).
@@ -1188,20 +1221,22 @@ A missing target, missing execution commit, or unrelated history is a recoverabl
 Review patches use one fixed format, independent of user Git settings for prefixes, colors, external diff programs, and relative paths.
 
 **Requirement: Read the change before deciding.** The Reviewer receives the approved Plan. Rounds one and two read the
-complete diff of every changed file; round two also verifies earlier findings. Round three onward reads the complete
-repair diff and assesses every open issue. An approval or rejection with unread parts returns those parts and the
+complete diff of every changed file; round two also verifies earlier findings. A later round reads a repair diff
+when one is available for the candidate; otherwise it reads the full diff. Each round assesses every open issue. An approval or rejection with unread parts returns those parts and the
 instructions to read them, in the same review. A non-empty patch with no readable file headers stops the review with a
 clear reason before a Reviewer runs; it does not count as an empty change and cannot receive approval. Reading new
 required diff bytes does not spend the repeated protocol-error allowance; the cumulative model-turn limit still applies.
-For a paused validation checkpoint, `continue`, `resume`, or `retry` resumes validation before calling Engineer. In a
-live Session, an unchanged candidate keeps its Reviewer conversation and read receipts in the same validation generation
-and round. A changed candidate starts a fresh review context. An unfinished Engineer repair remains with Engineer.
+In a live Session, an unchanged candidate keeps its Reviewer conversation and read receipts in the same validation
+generation and round. A changed candidate starts a fresh review context without restoring the automatic allowance.
+An unfinished Engineer repair remains with Engineer.
 
 **Requirement: Distinguish repair claims from confirmed fixes.** Issue states are `new`, `fix claimed`,
 `fix confirmed`, and `fix rejected`. Each finding keeps its identity across rounds, with open and resolved items
 visible. Repair completion claims a fix for each supplied issue; independent review confirms or rejects each claim
-with a reason. Only confirmed fixes close issues. States and reasons survive recovery. Metrics separate first-round
-findings, defects missed earlier, repair-introduced defects, and issues still open.
+with a reason. Only confirmed fixes close issues. States and reasons survive recovery in the temporary ledger. In an
+accepted round, each blocking issue counts once: new, still failing, or reopened after a confirmed fix. Still failing
+and reopened findings are recurring. Confirmed fixes and advisories do not add to either count. A full review reads the
+required full diff, regardless of round number. A short review reads the required repair diff.
 
 **Requirement: Focused repair.** Semantic and Code Review repairs run with focused, fresh context in the same Session
 and Plan workflow, including for Frontend Engineer work. Feedback, annotations, images, and prior Code Review
@@ -1210,20 +1245,26 @@ turn can end with a plain-text reply without a repair completion signal. It reco
 [Code Review gate](#code-review-gate) uses patch identity to distinguish a reply from a repair and requires a confirmed
 [Plan Deviation](#plan-deviations) for scope changes; non-Git in-place turns always use repair.
 
-**Requirement: Hand the decision to the user after automatic rounds.** After three automatic rounds and their repairs
-and checks, users choose another verification round or Code Review. In Git-backed Code Review, only a conversation
-turn that changes the reviewed patch returns to checks; a reply-only turn keeps the decision, evidence, status, and CI
-results. After an owner-requested repair, CI runs and Code Review reopens in the same conversation without another AI
-review. Non-conversation feedback and non-Git in-place turns retain repair and checks. User rounds have no automatic
-limit. Users can nudge a stalled Reviewer or repair Agent in its existing conversation. Every pause explains what
-continuing will do. The round limit bounds automatic effort; the workflow continues under
-[Workflow completion](#workflow-completion-and-automatic-recovery).
+**Requirement: Hand the decision to the user after automatic rounds.** Each executable Plan gets three automatic
+AI reviews and their repairs, separate from the three automatic CI repairs. Once CI passes and the AI allowance is
+spent, I can choose **Continue validation**, **Send follow-up to Engineer**, **Open code review**, or **Come back later**.
+One Continue permits up to one extra CI repair, one extra AI review, and its repair. RunWield uses each stage's automatic
+allowance first. Remaining permission survives a restart but does not stack with a new choice. A repeated over-limit
+operation requires another choice. Engineer follow-up approves only the requested repair and its check. Code Review
+can take over from AI review only after CI passes. Subsequent Code Review changes go through CI and return to Code
+Review without restarting AI review. The [Code Review gate](#code-review-gate) still applies.
 
 **Requirement: Useful advisories.** Final nonblocking advisories go with the delivered Plan as labeled
 post-validation context, once. Review quality is judged by useful convergence and escaped defects.
 
 **Acceptance scenarios:**
 
+- **CORE-REV-7** Extra CI permission does not spend automatic AI reviews. Extra AI work does not spend automatic
+  CI repairs. If both allowances are spent, one Continue covers one extra operation of each kind. Restart keeps
+  the unused permission. A repeated extra operation needs a new choice. After passing CI, Code Review can take over.
+- **CORE-REV-8** Accepted full and short rounds save their required scopes. A new issue counts once on entry;
+  subsequent rejections count as still failing or reopened under the same ID. An accepted approval with no blockers
+  records zero findings. Rejected or replayed verdicts, confirmed fixes, and advisories add no blocking findings.
 - Given a missing Plan requirement, the finding stays visible through repair until the Reviewer confirms the fix.
 - Given user Git settings that change diff prefixes, colors, external diff output, or relative paths, review lists every
   changed file with its repository path and requires reading it.
@@ -1957,7 +1998,7 @@ changes do not change approval identity.
 `y` or `yes` saves approval. Core confirms the saved record before reporting approval. Host-global approval binds the
 exporter ID, configured user source, real installed path, and package version; Project settings cannot grant it or
 replace the approved package. `wld remove` deletes that source's approvals. Approval is not a sandbox and does not
-control npm lifecycle scripts. Core delivery requires a separate [Export grant](#usage-measurement-and-export).
+control npm lifecycle scripts. Core delivery requires a separate [Export grant](#usage-measurement-and-export-id-prefix-core-usage).
 
 **Acceptance scenarios:**
 
@@ -3010,7 +3051,7 @@ declares scenarios with a Plan prefix in the same subsection.
   verification and PRD updates in the implementation scope.
 - Given an unimplemented proposal, the revised PRD labels it target.
 
-### Usage measurement and export
+### Usage measurement and export (ID prefix: CORE-USAGE)
 
 <a id="usage-measurement-and-export"></a>
 
@@ -3164,6 +3205,14 @@ publication observation uses a deterministic identity from the delivery attempt.
 publication twice. Committed transitions keep their transition identity, allowlisted operation, and known stable Plan identity; review findings remain observed findings, not
 claims of prevented defects. Tool fan-out is not model-request fan-out.
 
+**Requirement: Measure accepted validation work.** Core Usage reports completed Verification Command runs, CI and AI
+repairs started, full and short AI reviews accepted, and each accepted round's new, still failing, and reopened blocking
+findings. Reports sum the occurrences and recurrences across Plans in the selected period and show each Plan's totals
+and rounds. Stable operation IDs prevent duplicates on retry or handoff. These measures are separate from broader
+validation attempts and repair rounds. They exclude Code Review revisions, publication repairs, and rejected calls.
+Journals and permitted exports contain no issue text, code, command output, log references, or prompts. A missing
+observation is never rebuilt from Plan metadata. Reset and deletion do not clear recorded Usage history.
+
 **Requirement: Publication recording precedes removal of attempt evidence and cannot gate delivery.** Both cleanup paths
 await a bounded, non-fatal recording attempt before pruning. Confirmed publication is observed even when cleanup keeps
 user files or a branch. A retained controller marker distinguishes complete, incomplete, and unverified observation
@@ -3233,6 +3282,10 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 
 **Acceptance scenarios:**
 
+- **CORE-USAGE-9** Given native and host validation across two Plans, Core Usage reports each accepted operation
+  once and preserves its round counts. The journal omits content and rejected verdicts add no rounds. Plan reset and
+  deletion leave the observations available. With collection off, Plan counts still advance and Usage shows its gap
+  without backfilling the missing observations.
 - Given roots that differ only by a slash versus a hyphen, their reports, clear actions, and grants remain separate.
   Legacy adoption retains an unshared journal's bytes and grant offset. A collided legacy journal gives each Project
   only its attributable report rows, exports none of the copied rows, and leaves the legacy file unchanged. This also

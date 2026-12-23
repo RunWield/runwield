@@ -339,7 +339,6 @@ export async function startInteractiveSession(
                               planName,
                               planContent: "",
                               triageMeta,
-                              trigger: action.kind === "recover" ? "repair" : "session_resume",
                           })
                         : await sessionRuntime.executePlan(sessionId, {
                               ...workflow,

@@ -216,7 +216,7 @@ handled without claiming certainty that does not exist.
 
 ## 7. Review correctness and retained feedback
 
-**Owner:** [Semantic review and repair](../prd/runwield-core-prd.md#semantic-review-and-repair).
+**Owner:** [Semantic review and repair](../prd/runwield-core-prd.md#semantic-review-and-repair-id-prefix-core-rev).
 
 **Required outcome:** Two initial whole-change reviews, actual change inspection, independently verified findings, and
 useful human feedback retained through repair. Preferences remain advisory. Human-driven review has no automatic round

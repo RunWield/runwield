@@ -1,5 +1,5 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
-import type { Plan, WorkRecord } from "@runwield/plan-store";
+import type { Plan, ReviewIssueCounts, ValidationCounts, WorkRecord } from "@runwield/plan-store";
 import { isArtifactKind, type ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { GuidedReviewMode } from "./guided-review.ts";
 import type { getCodeReviewMode } from "./review-settings.ts";
@@ -47,6 +47,8 @@ export interface DeliveryReport {
     artifacts: DeliveryReportArtifact[];
     settings: string;
     workRecordFailed: boolean;
+    validationCounts?: ValidationCounts;
+    validationEvidence?: DeliveryEvidenceEntry[];
 }
 interface DeliveryReportAttributes {
     planId?: string;
@@ -79,6 +81,7 @@ export interface DeliveryReportInput {
     codeReview: string;
     workRecordFailed: boolean;
     semanticRequired: boolean;
+    validationCounts?: ValidationCounts;
     evidence?: DeliveryEvidenceSummary;
     scenarioEvidence?: ScenarioEvidence;
 }
@@ -138,6 +141,7 @@ export function deliveryReportInput(
         guidedReview,
         workRecordFailed: outcome?.status === "failed",
         semanticRequired: true,
+        validationCounts: plan.validationCounts,
         scenarioEvidence: checkpoint.scenarioEvidence,
         evidence: {
             entries: checkpoint.deliveryEvidence,
@@ -255,7 +259,11 @@ export function scenarioSummary({
     };
 }
 
-/** Called only after publication gates succeed. Retry-budget counters are not historical totals. */
+function formatIssueCounts(counts: ReviewIssueCounts): string {
+    return `${counts.findings} findings (${counts.newIssues} new, ${counts.stillFailing} still failing, ${counts.reopened} reopened), ${counts.recurring} recurring`;
+}
+
+/** Called only after publication gates succeed. Report totals come from Plan metadata. */
 export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport {
     const { attrs, publication } = input;
     const confirmed = Boolean(publication?.verifiedAt && publication.publishedCommit);
@@ -296,17 +304,10 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         },
     };
     const missingRecordPath = (workRecordOutcome === "generated" || workRecordOutcome === "linked") && !workRecordPath;
-    const counts = (
-        kind: DeliveryEvidenceKind,
-        repair: DeliveryEvidenceKind,
-        nouns = "runs / repair cycles started",
-    ) => {
-        const entries = input.evidence?.entries || [];
-        const runs = entries.filter((entry) => entry.kind === kind).length;
-        const repairs = entries.filter((entry) => entry.kind === repair).length;
-        return runs || repairs ? `${runs} / ${repairs} recorded ${nouns}.` : "Run and repair totals unavailable.";
-    };
     const entries = input.evidence?.entries || [];
+    const counts = input.validationCounts;
+    const codeReviewRounds = entries.filter(({ kind }) => kind === "human").length;
+    const codeReviewRevisions = entries.filter(({ kind }) => kind === "human-revision").length;
     const ciRuns = entries.filter((entry) => entry.kind === "ci");
     const ci = ciRuns.at(-1);
     const ciLogs = ciRuns.filter(({ detail }) => detail).map(({ outcome, detail }) => `${outcome}: ${detail}`);
@@ -317,7 +318,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
             label: "Mechanical tests / CI",
             outcome: ciPassed ? "Passed" : "Evidence unavailable",
             tone: ciPassed ? "success" : "neutral",
-            detail: `${counts("ci", "ci-repair")} ${
+            detail: `${counts ? `${counts.ciRuns} / ${counts.ciRepairs} recorded runs / repair cycles started.` : "Run and repair totals unavailable."} ${
                 input.evidence?.artifacts.some((a) => a.title === "Test results")
                     ? "Test results attached."
                     : ciLogs.length
@@ -338,27 +339,44 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
                     ? "Passed"
                     : "Evidence unavailable",
             tone: input.semanticRequired && semantic?.outcome === "Approved" ? "success" : "neutral",
-            detail:
-                input.semanticRequired && semantic?.kind === "ai-skip"
-                    ? semantic.detail
-                    : input.semanticRequired
-                      ? `${counts("ai", "ai-repair")} ${
-                            input.evidence?.artifacts.some((a) => a.title === "Reviewer findings")
-                                ? "Reviewer findings attached."
-                                : "Reviewer findings unavailable."
-                        }`
-                      : "This workflow does not require semantic review. Run and repair totals unavailable.",
+            detail: [
+                counts &&
+                    `${counts.fullReviews} full, ${counts.shortReviews} short; ${counts.aiRepairs} AI repairs started.`,
+                counts && `${formatIssueCounts(counts)}.`,
+                semantic?.kind === "ai-skip" && semantic.detail,
+                input.evidence?.artifacts.some((artifact) => artifact.title === "Reviewer findings") &&
+                    "Reviewer findings attached.",
+                !input.semanticRequired && "This workflow does not require AI review.",
+                !counts && "Run and repair totals unavailable.",
+            ]
+                .filter(Boolean)
+                .join(" "),
         },
+        ...(counts?.reviewRounds.length
+            ? [
+                  {
+                      label: "AI review rounds",
+                      outcome: "Recorded",
+                      tone: "neutral" as const,
+                      detail: counts.reviewRounds
+                          .map(
+                              (round, index) =>
+                                  `#${index + 1} ${round.scope === "full" ? "full" : "short"}: ${formatIssueCounts(round)}`,
+                          )
+                          .join("; "),
+                  },
+              ]
+            : []),
         {
             label: "Code Review",
             outcome: humanApproved ? "Approved" : skipped ? "Skipped" : "Not recorded",
             tone: humanApproved ? "success" : "warning",
             detail: humanApproved
-                ? `Decision recorded ${attrs.humanReviewedAt}. ${counts(
-                      "human",
-                      "human-revision",
-                      "rounds / revisions started",
-                  )}`
+                ? `Decision recorded ${attrs.humanReviewedAt}. ${
+                      codeReviewRounds || codeReviewRevisions
+                          ? `${codeReviewRounds} / ${codeReviewRevisions} recorded rounds / revisions started.`
+                          : "Rounds and revisions unavailable."
+                  }`
                 : mode === "none"
                   ? "Reason: codereview = Never (stored: none). Rounds and revisions unavailable."
                   : skipped
@@ -411,6 +429,8 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
             mode === "none" ? "Never (stored: none)" : mode
         }; guidedReview = ${input.guidedReview} (effective). Policy does not mean verification was performed.`,
         workRecordFailed: input.workRecordFailed,
+        validationCounts: counts,
+        validationEvidence: input.evidence?.entries,
     };
 }
 export function deliveryRowArtifacts(report: DeliveryReport, label: string): DeliveryReportArtifact[] {

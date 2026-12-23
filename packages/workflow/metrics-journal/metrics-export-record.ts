@@ -36,6 +36,9 @@ export type MetricsExportKind =
     | "execution_finished"
     | "tool_call_finished"
     | "validation_attempt"
+    | "verification_command_completed"
+    | "validation_repair_started"
+    | "validation_review_accepted"
     | "repair_round_finished"
     | "publication_confirmed"
     | "workflow_abandoned";
@@ -101,6 +104,17 @@ const FIELDS: Record<MetricsExportKind, string[]> = {
         "fixConfirmedCount",
     ],
     repair_round_finished: ["outcome", "phase"],
+    verification_command_completed: ["outcome"],
+    validation_repair_started: ["outcome", "phase"],
+    validation_review_accepted: [
+        "outcome",
+        "round",
+        "reviewScope",
+        "newIssueCount",
+        "stillFailingCount",
+        "reopenedCount",
+        "advisoryCount",
+    ],
     publication_confirmed: ["outcome", "planKind"],
     workflow_abandoned: ["outcome"],
 };

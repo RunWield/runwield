@@ -463,7 +463,7 @@ not new remote proof; missing proof stays unconfirmed. Core owns
 ### Personal usage and outcomes
 
 **Scope and maturity:** Current personal owner Workspace reporting and usage settings. Core owns the
-[measurement, consent, and delivery rules](runwield-core-prd.md#usage-measurement-and-export).
+[measurement, consent, and delivery rules](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage).
 
 **Requirement: Keep usage separate from attention and Sessions.** `/usage` is an owner-only sidebar destination. It does
 not replace the [Attention dashboard](#attention-dashboard) or Session navigation. The report shows active days,

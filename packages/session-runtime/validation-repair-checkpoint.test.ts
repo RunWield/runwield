@@ -11,7 +11,7 @@ import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/
 import { projectGit, projects } from "@runwield/projects";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
-import { readValidationCheckpoint, ValidationAttempt } from "@runwield/workflow/validation-attempt";
+import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { HostedSession } from "./hosted-session.ts";
@@ -117,10 +117,16 @@ test("validation records the root completion before a command start can fail", a
     assert.equal(calls, 1);
 });
 
-test("CI at the automatic repair limit shows a pause and an explicit retry can start repair", async (t) => {
-    const { project, plan, plans, writer } = await fixture(t);
-    await new ValidationAttempt(project, plan, writer, () => {}).save({ repairs: 3 });
+test("CORE-VAL-4: typed retry cannot authorize extra work", async (t) => {
+    const { project, plan, plans, writer, save } = await fixture(t);
     await workflowValidationCommand.save(project.root, "printf 'compilation failed'; exit 1", "exact-project");
+    let result = await save();
+    for (let count = 0; count < 3; count++) {
+        const request = result.hostRequest;
+        assert.equal(request?.kind, "repair");
+        result = await save({ kind: "task_completed", identity: request.identity, report: "Tried a repair." });
+    }
+    assert.equal(result.hostRequest?.kind, "decision");
     await plans.unlock(writer);
     const faux = fauxProvider({ provider: "retry-ci-repair", tokensPerSecond: 0 });
     const models = await getModelRuntime();
@@ -129,30 +135,29 @@ test("CI at the automatic repair limit shows a pause and an explicit retry can s
     const settings = getSettingsManager(project.root);
     settings.setDefaultModelAndProvider("retry-ci-repair", faux.getModel().id);
     await settings.flush();
-    const store = openLocalFileSessionStore();
-    const runtime = createInteractiveSessionRuntime({ sessionStore: store });
-    t.after(async () => {
-        await runtime.closeAllSessions();
-        store.close();
-    });
+    const runtime = createInteractiveSessionRuntime();
+    t.after(() => runtime.closeAllSessions());
     const { sessionId } = await runtime.createSession({ cwd: project.root });
 
-    let pauseMessage = "";
-    t.after(
-        runtime.subscribeSessionEvents(sessionId, (event) => {
-            if (event.type === "system_status" && event.validationProgress?.outcome === "paused") {
-                pauseMessage = event.message;
-            }
-        }),
-    );
+    let choice: "canceled" | "continue" = "canceled";
+    let menus = 0;
+    runtime.setInteractionAdapter(sessionId, {
+        requestInteraction(request) {
+            assert.equal(request.type, "select");
+            menus++;
+            return choice === "continue" ? { outcome: "selected", value: "continue" } : { outcome: "canceled" };
+        },
+    });
     const paused = await runtime.runValidation(sessionId, { planName: plan.name });
     assert.equal(paused?.kind, "paused");
-    assert.match(pauseMessage, /retry/i);
+    assert.equal((await runtime.promptUserTurn(sessionId, { initialRequest: "retry" })).ok, true);
+    assert.equal(menus, 2);
     assert.equal(faux.state.callCount, 0);
     const failed = await plans.get(plan.id);
     assert.equal(failed.state.status, "implemented");
     assert.equal(failed.state.validation.status, "failed");
-    assert.equal(readValidationCheckpoint(failed)?.step, "ci");
+    assert.equal(failed.validationCounts?.ciRuns, 4);
+    assert.equal(failed.validationCounts?.ciRepairs, 3);
 
     let repairInput = "";
     faux.setResponses([
@@ -161,9 +166,11 @@ test("CI at the automatic repair limit shows a pause and an explicit retry can s
             return fauxAssistantMessage("I need more information to repair the check.");
         },
     ]);
-    assert.equal((await runtime.promptUserTurn(sessionId, { initialRequest: "retry" })).ok, true);
-    assert.match(repairInput, /compilation failed/);
+    choice = "continue";
+    const selected = await runtime.runValidation(sessionId, { planName: plan.name });
+    assert.match(repairInput, /compilation failed/, JSON.stringify(selected));
     assert.equal(readValidationCheckpoint(await plans.get(plan.id))?.step, "repair");
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRepairs, 4);
 });
 
 test("semantic repair opens one successor segment and pauses there without repeating the prompt", async (t) => {
@@ -273,7 +280,7 @@ test("a repair tool call made after a generation is superseded cannot advance va
     const saved = readValidationCheckpoint(await plans.get(plan.id));
     assert.equal(saved?.step, "repair");
     assert.equal(saved.repair?.generation, generation);
-    assert.equal(saved.repairs, pending.repairs);
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRepairs, 1);
     assert.equal(saved.repairCompletedOperationId, undefined);
     assert.equal(saved.lastSettledOperationId, pending.lastSettledOperationId);
     await assert.rejects(
@@ -318,15 +325,12 @@ test("a new Session can recover a failed check without the previous repair conve
             return fauxAssistantMessage("I need more information to fix the failed check.");
         },
     ]);
-    assert.equal(
-        (await runtime.runValidation(next.sessionId, { planName: plan.name, trigger: "load_plan" }))?.kind,
-        "paused",
-    );
+    assert.equal((await runtime.runValidation(next.sessionId, { planName: plan.name }))?.kind, "paused");
     assert.match(repairInput, /RunWield validation found a problem/);
     assert(!repairInput.includes(earlierReply));
     const recovered = readValidationCheckpoint(await plans.get(plan.id));
     assert.equal(recovered?.step, "repair");
     assert.equal(recovered.repair?.sessionId, runtime.getSessionSnapshot(next.sessionId)?.managed?.runwieldSessionId);
     assert.notEqual(recovered.repair?.generation, pending.repair.generation);
-    assert.equal(recovered.repairs, pending.repairs);
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRepairs, 1);
 });

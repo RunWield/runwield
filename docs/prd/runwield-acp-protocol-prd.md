@@ -150,7 +150,7 @@ available alternative and continue the conversation.
 Shared requirements: [Core Session continuity](runwield-core-prd.md#session-continuity),
 [Plan review](runwield-core-prd.md#plan-review),
 [execution and recovery](runwield-core-prd.md#execution-validation-and-recovery), and
-[local workflow metrics](runwield-core-prd.md#usage-measurement-and-export). ACP adapts these outcomes rather than
+[local workflow metrics](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage). ACP adapts these outcomes rather than
 defining another lifecycle.
 
 **Acceptance scenarios:**

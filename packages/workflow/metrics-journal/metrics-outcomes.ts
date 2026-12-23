@@ -30,6 +30,10 @@ export interface WorkflowOutcome {
     fixConfirmedCount?: number;
     findingCount?: number;
     advisoryCount?: number;
+    reviewScope?: "full" | "repair";
+    newIssueCount?: number;
+    stillFailingCount?: number;
+    reopenedCount?: number;
     elapsedMs?: number;
     managedSessionId?: string;
     segmentId?: string;

@@ -38,6 +38,12 @@ interface JournalRow {
     provider?: string;
     model?: string;
     outcome?: string;
+    phase?: string;
+    round?: number;
+    reviewScope?: string;
+    newIssueCount?: number;
+    stillFailingCount?: number;
+    reopenedCount?: number;
     aggregationBasis?: string;
     inputCacheBasis?: string;
     inputTokens?: number | null;
@@ -74,6 +80,37 @@ export interface UsageMeasure {
     exclusions: number;
 }
 
+export interface UsageValidationCounts {
+    ciRuns: number;
+    ciRepairs: number;
+    fullReviews: number;
+    shortReviews: number;
+    aiRepairs: number;
+    newIssues: number;
+    stillFailing: number;
+    reopened: number;
+    findings: number;
+    recurring: number;
+}
+
+export interface UsageReviewRound {
+    eventId: string;
+    round: number;
+    scope: "full" | "repair";
+    at: string;
+    newIssues: number;
+    stillFailing: number;
+    reopened: number;
+    findings: number;
+    recurring: number;
+}
+
+export interface UsagePlanValidation {
+    planId: string;
+    totals: UsageValidationCounts;
+    reviewRounds: UsageReviewRound[];
+}
+
 export interface UsageTotals {
     inputTokens: UsageMeasure;
     outputTokens: UsageMeasure;
@@ -89,6 +126,8 @@ export interface UsageTotals {
     publishedChangesExclusions: number;
     validationAttempts: number;
     repairRounds: number;
+    /** Observed work only. Missing when the selected period has no validation work observations. */
+    validationWork?: UsageValidationCounts;
     ongoing: number;
     abandoned: number;
 }
@@ -130,6 +169,7 @@ export interface UsageProjectReport {
     recordedThrough: string | null;
     totals: UsageTotals;
     daily: UsageDay[];
+    validationByPlan: UsagePlanValidation[];
     backends: UsageBreakdown[];
     models: UsageBreakdown[];
     links: UsageLink[];
@@ -193,7 +233,91 @@ function totals(): UsageTotals {
     };
 }
 
+function validationTotals(): UsageValidationCounts {
+    return {
+        ciRuns: 0,
+        ciRepairs: 0,
+        fullReviews: 0,
+        shortReviews: 0,
+        aiRepairs: 0,
+        newIssues: 0,
+        stillFailing: 0,
+        reopened: 0,
+        findings: 0,
+        recurring: 0,
+    };
+}
+
+function addValidationTotals(target: UsageValidationCounts, source: UsageValidationCounts): void {
+    for (const key of Object.keys(target) as (keyof UsageValidationCounts)[]) target[key] += source[key];
+}
+
+function issueCount(count: number | undefined): count is number {
+    return count !== undefined && Number.isSafeInteger(count) && count >= 0;
+}
+
+function reviewRound(row: JournalRow): UsageReviewRound | undefined {
+    const { eventId, round, reviewScope, newIssueCount, stillFailingCount, reopenedCount } = row;
+    if (
+        row.event !== "validation_review_accepted" ||
+        (row.outcome !== "approved" && row.outcome !== "feedback") ||
+        !eventId ||
+        !issueCount(round) ||
+        round === 0 ||
+        (reviewScope !== "full" && reviewScope !== "repair") ||
+        !issueCount(newIssueCount) ||
+        !issueCount(stillFailingCount) ||
+        !issueCount(reopenedCount)
+    )
+        return undefined;
+    const recurring = stillFailingCount + reopenedCount;
+    return {
+        eventId,
+        round,
+        scope: reviewScope,
+        at: row.ts,
+        newIssues: newIssueCount,
+        stillFailing: stillFailingCount,
+        reopened: reopenedCount,
+        findings: newIssueCount + recurring,
+        recurring,
+    };
+}
+
+function addValidationObservation(row: JournalRow, day: UsageTotals, plans: Map<string, UsagePlanValidation>): void {
+    const review = reviewRound(row);
+    const operation =
+        row.event === "verification_command_completed" &&
+        (row.outcome === "succeeded" || row.outcome === "failed" || row.outcome === "timed_out")
+            ? "ciRuns"
+            : row.event === "validation_repair_started" && row.phase === "mechanical"
+              ? "ciRepairs"
+              : row.event === "validation_repair_started" && row.phase === "semantic"
+                ? "aiRepairs"
+                : review
+                  ? review.scope === "full"
+                      ? "fullReviews"
+                      : "shortReviews"
+                  : undefined;
+    if (!operation) return;
+    let plan = row.planId && plans.get(row.planId);
+    if (row.planId && !plan) {
+        plan = { planId: row.planId, totals: validationTotals(), reviewRounds: [] };
+        plans.set(row.planId, plan);
+    }
+    for (const counts of [(day.validationWork ??= validationTotals()), ...(plan ? [plan.totals] : [])]) {
+        counts[operation]++;
+        if (review) {
+            for (const key of ["newIssues", "stillFailing", "reopened", "findings", "recurring"] as const)
+                counts[key] += review[key];
+        }
+    }
+    if (plan && review) plan.reviewRounds.push(review);
+}
+
 function sumTotals(target: UsageTotals, source: UsageTotals): void {
+    if (source.validationWork)
+        addValidationTotals((target.validationWork ??= validationTotals()), source.validationWork);
     for (const key of [
         "inputTokens",
         "outputTokens",
@@ -465,6 +589,7 @@ export class UsageReporter {
             const models = new Map<string, UsageTotals>();
             const incomplete: UsageLink[] = [];
             const ongoing: UsageLink[] = [];
+            const validationByPlan = new Map<string, UsagePlanValidation>();
             const latestWorkflows = new Map<string, JournalRow>();
             const starts = new Map<string, JournalRow>();
             const finishes = new Map<string, JournalRow>();
@@ -628,6 +753,7 @@ export class UsageReporter {
                 } else if (row.event === "publication_confirmed" && row.planKind !== "PROJECT") {
                     day.totals.publishedChangesExclusions++;
                 }
+                addValidationObservation(row, day.totals, validationByPlan);
                 if (
                     row.event === "validation_attempt" &&
                     !validationIds.has(row.operationId || row.eventId || row.ts)
@@ -684,6 +810,7 @@ export class UsageReporter {
                 recordedThrough: through,
                 totals: total,
                 daily,
+                validationByPlan: [...validationByPlan.values()],
                 backends: [...backends].map(([key, totals]) => ({ key, totals })),
                 models: [...models].map(([key, totals]) => ({ key, totals })),
                 links: selected.filter((row) => row.v === 2).map((row) => link(projectId, row)),

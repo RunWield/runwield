@@ -209,7 +209,7 @@ each surface document owns its detailed behavior. A reference adds context, not 
 
 Workspace owns [Personal usage and outcomes](runwield-workspace-prd.md#personal-usage-and-outcomes), including its
 owner-only browser report and Project access. Core owns the
-[measurement and reporting rules](runwield-core-prd.md#usage-measurement-and-export).
+[measurement and reporting rules](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage).
 
 When behavior changes, update the owning capability and its acceptance scenarios in the same implementation change.
 Other PRDs and Plans link to that owner. Proposed additions, changes, and removals stay labeled until reconciled with

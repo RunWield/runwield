@@ -2369,7 +2369,6 @@ export class WorkspaceSessionContinuationService {
                               planName: options.planName,
                               planContent: options.planContent || "",
                               triageMeta,
-                              trigger: options.action === "recover" ? "repair" : "session_resume",
                           });
                 if (result?.error) throw new Error(result.error);
                 if (result && "kind" in result && result.kind === "failed") {
@@ -2413,7 +2412,6 @@ export class WorkspaceSessionContinuationService {
             planContent: options.planContent || "",
             triageMeta,
             executionContext: result.executionContext,
-            trigger: "execution_completion",
         });
     }
 

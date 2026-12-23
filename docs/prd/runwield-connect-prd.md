@@ -697,7 +697,7 @@ QUICK_FIX, and safe-handoff fallback beyond non-Git consent remain targets.
 
 - `start_validation` runs the shared Core attempt owner and validation engine without a Core Session or model turn. Core
   owns CI, semantic convergence, finding identities, recovery, and all gate predicates. These remain authoritative under
-  [Core semantic review and repair](runwield-core-prd.md#semantic-review-and-repair).
+  [Core semantic review and repair](runwield-core-prd.md#semantic-review-and-repair-id-prefix-core-rev).
 - The Attached record persists each reviewer, repair, or user-decision request and its action identity. An outcome is
   saved before Core runs CI, outside the Attached record lock. A fresh process can restore the request or resume the
   saved outcome. Concurrent calls report that validation is running instead of starting competing host workers.
