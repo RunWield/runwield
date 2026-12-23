@@ -7,7 +7,7 @@
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { isPlanExecutionWorkflow, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { HostedSession } from "../hosted-session.ts";
 import { agentRegistry } from "@runwield/agents";
 import { executionRoles } from "@runwield/workflow/decisions";
@@ -56,6 +56,7 @@ export type TaskCompletedDetails =
     | {
           outcome: "task_completed";
           message: string;
+          noRepoChanges?: boolean;
           browserPreflightOutcome?: BrowserPreflightOutcome;
       };
 
@@ -85,8 +86,10 @@ function isValidationRepairAgent(agentName: string): boolean {
 }
 
 function reportKindForAgent(agentName: string): TaskCompletedReportKind {
-    if (normalizeAgentName(agentName) === "frontend-engineer") return "frontend-implementation";
-    if (isExecutionAgent(agentName) || isValidationRepairAgent(agentName)) return "implementation";
+    const normalized = normalizeAgentName(agentName);
+    if (normalized === "frontend-engineer") return "frontend-implementation";
+    if (normalized === executionRoles.quickFixAgent) return "quick-fix-implementation";
+    if (isExecutionAgent(normalized) || isValidationRepairAgent(normalized)) return "implementation";
     return "summary";
 }
 
@@ -154,6 +157,14 @@ export function createTaskCompletedTool({
                 };
             }
             const report = taskCompleted.normalizeReport(params.message);
+            const noRepoChanges =
+                normalizedAgentName === executionRoles.quickFixAgent &&
+                !isPlanExecutionWorkflow(activeWorkflow) &&
+                activeWorkflow?.validationContinuation !== true &&
+                "noRepoChanges" in params &&
+                params.noRepoChanges === true
+                    ? true
+                    : undefined;
             const browserPreflightOutcome =
                 "browserPreflightOutcome" in params ? params.browserPreflightOutcome : undefined;
             if (
@@ -311,6 +322,7 @@ export function createTaskCompletedTool({
                 toolCallId: _toolCallId,
                 agentName: normalizedAgentName,
                 report,
+                ...(noRepoChanges ? { noRepoChanges: true } : {}),
                 timestampMs,
             });
             if (isInitialPairCompletionCheckpoint(activeWorkflow)) {
@@ -322,7 +334,10 @@ export function createTaskCompletedTool({
                     category: "execution",
                     event: "task_completed",
                     agentName,
-                    details: { hasMessage: Boolean(params.message) },
+                    details: {
+                        hasMessage: Boolean(params.message),
+                        ...(noRepoChanges ? { noRepoChanges: true } : {}),
+                    },
                 },
                 targetHostedSession.cwd,
             );
@@ -359,6 +374,7 @@ export function createTaskCompletedTool({
                 details: {
                     outcome: "task_completed",
                     message: report,
+                    ...(noRepoChanges ? { noRepoChanges: true } : {}),
                     ...(normalizedAgentName === "frontend-engineer" ? { browserPreflightOutcome } : {}),
                 },
                 terminate: true,

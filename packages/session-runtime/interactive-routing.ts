@@ -59,7 +59,7 @@ import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
 import { executePlan } from "./interactive-execution.ts";
 import { runPlanningAgent } from "./interactive-planning.ts";
-import { runMechanicalValidation } from "./interactive-validation.ts";
+import { runMechanicalValidation, skipQuickFixMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { projectGit } from "@runwield/projects";
@@ -290,7 +290,6 @@ export async function dispatchPostTriage({
     }
 
     if (route.kind === "operation") {
-        const operatorDisplay = agentRegistry.displayName(route.agentName, projectRoot);
         await activateAgent(route.agentName);
 
         const { completion: acceptedCompletion } = await runRootTurnUntilTaskCompletion({
@@ -308,18 +307,10 @@ export async function dispatchPostTriage({
             agentName: route.agentName,
             details: { taskCompletedObserved: Boolean(completed), mechanicalValidationRan: false },
         });
-        if (!completed) {
-            emitSystemStatus(
-                hostedSession,
-                `${operatorDisplay} stopped before reporting the operation complete. Read its last message for the blocker; the operation is unfinished.`,
-                { header: "RunWield" },
-            );
-        }
         return;
     }
 
     if (route.kind === "quick_fix") {
-        const engineerDisplay = agentRegistry.displayName(route.agentName, projectRoot);
         const manualQaName = normalizedTriage.sessionName || "quick-fix";
         const initialManualQaContext = buildQuickFixManualQaContext(decoratedRequest);
         const gitAvailable = await isGitCheckout(projectRoot);
@@ -368,17 +359,28 @@ export async function dispatchPostTriage({
                 agentName: route.agentName,
                 details: { taskCompletedObserved: false, mechanicalValidationRan: false },
             });
-            emitSystemStatus(
-                hostedSession,
-                `${engineerDisplay} stopped before reporting the task complete, so Mechanical Validation did not run. Read its last message for the blocker. Staying with ${engineerDisplay}; validation resumes once the work is reported complete.`,
-                { header: "RunWield" },
-            );
             return;
         }
 
-        const manualQaContext = buildQuickFixManualQaContext(decoratedRequest, messages);
         const quickFixWorkflow = hostedSession.getActiveExecutionWorkflow();
+        if (acceptedCompletion.noRepoChanges === true && quickFixWorkflow?.validationContinuation !== true) {
+            skipQuickFixMechanicalValidation(hostedSession, quickFixWorkflow, () =>
+                acknowledgeTaskCompletion(hostedSession, acceptedCompletion),
+            );
+            await recordMetric({
+                category: "execution",
+                event: "quick_fix_completed_observed",
+                agentName: route.agentName,
+                details: {
+                    taskCompletedObserved: true,
+                    mechanicalValidationRan: false,
+                },
+            });
+            return;
+        }
+
         hostedSession.clearActiveExecutionWorkflow();
+        const manualQaContext = buildQuickFixManualQaContext(decoratedRequest, messages);
         const mechanicalResult = await runMechanicalValidation(
             {
                 completingWorkflow: quickFixWorkflow ?? undefined,

@@ -59,6 +59,7 @@ export interface TaskCompletedEventPayload {
     outcome: "task_completed";
     agentName: string;
     message: string;
+    noRepoChanges?: boolean;
     browserPreflightOutcome?: "pass" | "fail" | "not_applicable";
 }
 
@@ -123,7 +124,7 @@ export interface WorkflowEventHost {
 /** Access the volatile completion mirror alongside accepted reports from the transcript. */
 export interface WorkflowTaskCompletionHost extends WorkflowEventHost {
     /** Keep a completion available to the active host until it is consumed. */
-    recordPendingTaskCompletion(agentName: string, report: string, timestampMs: number): void;
+    recordPendingTaskCompletion(agentName: string, report: string, timestampMs: number, noRepoChanges?: boolean): void;
     /** Remove and return the pending completion for its owning agent session. */
     consumePendingTaskCompletion(owningSession: OwningSession): PendingCompletionReport | null;
 }
@@ -131,6 +132,7 @@ export interface WorkflowTaskCompletionHost extends WorkflowEventHost {
 interface PendingCompletionReport {
     agentName: string;
     report: string;
+    noRepoChanges?: boolean;
     timestampMs: number;
 }
 

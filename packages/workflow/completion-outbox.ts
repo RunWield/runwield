@@ -44,6 +44,7 @@ type AcceptedTaskCompletionEvent = {
     completionId: string;
     agentName: string;
     report: string;
+    noRepoChanges?: boolean;
     timestampMs: number;
     owner: "root";
     workflow: ActiveExecutionWorkflow;
@@ -61,6 +62,7 @@ export type PendingTaskCompletionClaim = {
     completionId: string | null;
     agentName: string;
     report: string;
+    noRepoChanges?: boolean;
     timestampMs: number;
     owningSession: OwningSession;
     workflow: ActiveExecutionWorkflow | null;
@@ -74,6 +76,7 @@ type RecordTaskCompletionArgs = {
     toolCallId: string;
     agentName: string;
     report: string;
+    noRepoChanges?: boolean;
     timestampMs: number;
 };
 
@@ -91,6 +94,9 @@ function isAcceptedEvent(event: WorkflowEventJournalRecord): event is AcceptedTa
         typeof event.agentName === "string" &&
         "report" in event &&
         typeof event.report === "string" &&
+        (!("noRepoChanges" in event) ||
+            event.noRepoChanges === undefined ||
+            typeof event.noRepoChanges === "boolean") &&
         "timestampMs" in event &&
         typeof event.timestampMs === "number" &&
         "owner" in event &&
@@ -166,12 +172,15 @@ function linkedReceipt(mirror: AcceptedTaskCompletionEvent, receipts: TaskComple
 
 function assertSameCompletion(
     args: RecordTaskCompletionArgs,
-    saved: Pick<AcceptedTaskCompletionEvent, "agentName" | "report"> & { workflow: ActiveExecutionWorkflow | null },
+    saved: Pick<AcceptedTaskCompletionEvent, "agentName" | "report" | "noRepoChanges"> & {
+        workflow: ActiveExecutionWorkflow | null;
+    },
     workflow: ActiveExecutionWorkflow | null,
 ): void {
     if (
         saved.agentName !== args.agentName ||
         saved.report !== args.report ||
+        Boolean(saved.noRepoChanges) !== Boolean(args.noRepoChanges) ||
         !sameCompletionWorkflow(saved.workflow, workflow)
     )
         throw new Error(`Task completion tool call ${args.toolCallId} was already accepted with different evidence.`);
@@ -220,6 +229,7 @@ export function recordAcceptedTaskCompletion(args: RecordTaskCompletionArgs): st
             {
                 agentName: receipt.payload.agentName,
                 report: receipt.payload.message,
+                noRepoChanges: receipt.payload.noRepoChanges,
                 workflow: receipt.workflow,
             },
             workflow,
@@ -230,6 +240,7 @@ export function recordAcceptedTaskCompletion(args: RecordTaskCompletionArgs): st
         assertSameCompletion(args, mirror, workflow);
         return mirror.completionId;
     }
+    const noRepoChanges = args.noRepoChanges === true ? true : undefined;
     const accepted =
         receipt ??
         workflowEvents(hostedSession).publish({
@@ -240,6 +251,7 @@ export function recordAcceptedTaskCompletion(args: RecordTaskCompletionArgs): st
                 outcome: "task_completed",
                 agentName,
                 message: report,
+                ...(noRepoChanges ? { noRepoChanges: true } : {}),
             },
         });
     let completionId: string | null = null;
@@ -251,6 +263,7 @@ export function recordAcceptedTaskCompletion(args: RecordTaskCompletionArgs): st
             completionId,
             agentName,
             report,
+            ...(noRepoChanges ? { noRepoChanges: true } : {}),
             timestampMs: accepted.acceptedAtMs,
             owner: "root",
             workflow: accepted.workflow,
@@ -261,7 +274,7 @@ export function recordAcceptedTaskCompletion(args: RecordTaskCompletionArgs): st
     // Keep the existing in-process fast path and compatibility for sessions that
     // do not have a persisted root SessionManager.
     if (!receipt && owningSession === hostedSession.getActiveSteeringTargetSession())
-        hostedSession.recordPendingTaskCompletion(agentName, report, timestampMs);
+        hostedSession.recordPendingTaskCompletion(agentName, report, timestampMs, noRepoChanges);
     return completionId;
 }
 
@@ -341,6 +354,7 @@ function claimTaskCompletion(
             completionId: accepted.completionId,
             agentName: accepted.agentName,
             report: accepted.report,
+            ...(accepted.noRepoChanges === true ? { noRepoChanges: true } : {}),
             timestampMs: accepted.timestampMs,
             owningSession,
             workflow: { ...accepted.workflow },
@@ -359,6 +373,7 @@ function claimTaskCompletion(
         completionId: null,
         agentName: volatile.agentName,
         report: volatile.report,
+        ...(volatile.noRepoChanges === true ? { noRepoChanges: true } : {}),
         timestampMs: volatile.timestampMs,
         owningSession,
         workflow: activeWorkflow ? { ...activeWorkflow } : null,
@@ -405,6 +420,7 @@ function completionClaim(event: WorkflowToolEvent, owningSession: OwningSession)
         completionId: event.eventId,
         agentName: payload.agentName,
         report: payload.message,
+        ...(payload.noRepoChanges === true ? { noRepoChanges: true } : {}),
         timestampMs: event.acceptedAtMs,
         owningSession,
         workflow: event.workflow ? { ...event.workflow } : null,
@@ -481,6 +497,7 @@ export function listPendingTaskCompletions(hostedSession: WorkflowTaskCompletion
             completionId: event.completionId,
             agentName: event.agentName,
             report: event.report,
+            ...(event.noRepoChanges === true ? { noRepoChanges: true } : {}),
             timestampMs: event.timestampMs,
             owningSession,
             workflow: { ...event.workflow },

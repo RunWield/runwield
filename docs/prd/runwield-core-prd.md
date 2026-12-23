@@ -289,7 +289,9 @@ the written identity, conversation, and input.
 - `INQUIRY`: Guide answers. Guide saves the answer as a Markdown document when the user asks for it.
 - `IDEATION`: Ideator explores and shapes product direction.
 - `OPERATION`: Operator performs a direct non-code repository or environment task.
-- `QUICK_FIX`: Engineer implements bounded code work with Mechanical Validation.
+- `QUICK_FIX`: Engineer implements bounded code work with Mechanical Validation. Engineer can end a turn in plain text
+  for user feedback or verification, and can pass `noRepoChanges: true` on `task_completed` to skip Mechanical
+  Validation when no tracked or non-ignored repository files changed.
 - `PLANNED_CHANGE`: Planner prepares planned executable work. Work Kind (`BUG_FIX`, `FEATURE`, `REFACTOR`,
   `MAINTENANCE`, `DOCUMENTATION`) records its nature.
 - `PROJECT`: Architect and Slicer shape Epic-scale work.
@@ -754,7 +756,12 @@ siblings active. Listings show held work separately from active and finished wor
 After approving a Plan, I can run the work, follow validation, and see whether delivery finished. I can
 resume interrupted validation from a saved Core Session or an external host.
 
-A Quick Fix can start without a Plan. Engineer makes the change and RunWield runs Mechanical Validation.
+A Quick Fix can start without a Plan. Engineer makes the change and RunWield runs Mechanical Validation when repository
+files changed. Engineer may end a turn in plain text without calling `task_completed` to share an exploratory artifact
+for feedback, ask the user to verify something only they can check, or ask a question; RunWield keeps the Session with
+Engineer without labeling that pause a blocker. When a Quick Fix touches no tracked or non-ignored repository files (for
+example, only gitignored artifacts or external config), Engineer may call `task_completed` with `noRepoChanges: true` to
+skip Mechanical Validation.
 If delivery stops, RunWield recovers automatically when possible and explains any decision the user needs to make.
 
 ```mermaid
