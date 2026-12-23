@@ -241,7 +241,7 @@ function isExcluded(file: string, excludedPaths: string[]) {
 }
 
 /**
- * Read the pinned Bun reporter's summary and require recorded test cases.
+ * Read the Bun reporter's summary and require recorded test cases.
  * Assertions may be zero for node:assert tests, so they are not a completion signal.
  */
 function readBunTestReport(xml: string) {
@@ -259,8 +259,7 @@ function readBunTestReport(xml: string) {
     if (tests === 0 || tests !== [...markup.matchAll(/<testcase\b/g)].length || skipped > tests) {
         throw new Error("JUnit report contains no tests or inconsistent test counts.");
     }
-    if (count("failures") > 0) throw new Error("JUnit report contains failing tests.");
-    return { tests, skipped };
+    return { tests, skipped, failures: count("failures") };
 }
 
 async function runIsolatedSuite(
@@ -388,8 +387,9 @@ async function runIsolatedSuite(
             let skipped = false;
             try {
                 const xml = await fsReadFile(freshReportPath, "utf8");
-                await fsCopyFile(freshReportPath, reportPath);
                 const evidence = readBunTestReport(xml);
+                await fsCopyFile(freshReportPath, reportPath);
+                if (evidence.failures > 0) throw new Error("JUnit report contains failing tests.");
                 skipped = evidence.tests === evidence.skipped;
             } catch (error) {
                 evidenceFailure = `Missing or invalid fresh JUnit test evidence: ${error instanceof Error ? error.message : String(error)}`;

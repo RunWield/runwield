@@ -246,7 +246,7 @@ test(
             assert.equal(terminal.localFlags & ~pendingInput, before.local & ~pendingInput);
             assert.ok(output.includes("\x1b[?2004l\x1b[?1049l\x1b[?25h"));
             const restoredOutput = output.slice(output.indexOf("\x1b[?1049l"));
-            assert.match(restoredOutput, /failed to create the event loop|ran out of file descriptors/);
+            assert.match(restoredOutput, /failed to create the event loop|ran out of file descriptors|\bEMFILE\b/);
             assert.match(restoredOutput, /RunWield reached the open-file limit/);
             child.kill("SIGTERM");
             assert.ok((await child.exited) > 0, "the launcher must report descriptor exhaustion as a failure");
@@ -267,7 +267,7 @@ test("supervisor explains catchable resource failures without replaying a comman
 });
 
 test(
-    "supervisor survives real Pi image-worker descriptor exhaustion and explains recovery",
+    "supervisor survives a fatal exit under image-worker descriptor exhaustion and explains recovery",
     {
         skip: process.platform === "win32" ? "POSIX descriptor limit fixture" : false,
     },
@@ -276,7 +276,7 @@ test(
         assert.equal(result.error, undefined, result.stderr);
         assert.equal(result.signal, null, "the supervisor itself must not abort");
         assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /failed to create the event loop|ran out of file descriptors/);
+        assert.match(result.stderr, /failed to create the event loop|ran out of file descriptors|\bEMFILE\b/);
         assert.match(result.stderr, /RunWield reached the open-file limit/);
         assert.match(result.stderr, /wld --continue/);
         assert.equal(result.stdout, "");

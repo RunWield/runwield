@@ -1307,9 +1307,7 @@ export async function runRootTurn({
     } else {
         await targetHostedSession.waitForAgentSteeringPreparations();
         signal?.throwIfAborted();
-        if (generatedTask && !targetHostedSession.backgroundTasks.isPending(generatedTask)) {
-            throw new Error("background_result_cancelled");
-        }
+        targetHostedSession.assertGeneratedTaskDispatchAvailable();
         transitionSteering = targetHostedSession.consumeAgentTransitionSteering();
     }
     const transitionPrompt = buildAgentTransitionPrompt(userRequest, images || [], transitionSteering);
@@ -1331,9 +1329,7 @@ export async function runRootTurn({
         const finalRequest = dispatch.userRequest;
         let messages;
         if (isExecutionSession(session) && session.kind === "claude-cli") {
-            if (generatedTask && !targetHostedSession.backgroundTasks.acknowledge(generatedTask)) {
-                throw new Error("background_result_cancelled");
-            }
+            targetHostedSession.claimGeneratedTaskDispatch();
             publishTransitionSteeringConsumption(targetHostedSession, transitionSteering);
             transitionSteeringConsumed = true;
             const transitionId = targetHostedSession.getAgentTransitionId?.();

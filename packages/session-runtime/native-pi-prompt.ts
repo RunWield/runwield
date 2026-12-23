@@ -187,7 +187,6 @@ export async function runPrompt({
         },
     });
 
-    const generatedTask = hostedSession?.generatedTaskTurn;
     nativeEvents.resetTurn(signal);
     try {
         signal?.throwIfAborted();
@@ -198,9 +197,7 @@ export async function runPrompt({
             if (hostedSession) {
                 await hostedSession.waitForAgentSteeringPreparations();
                 signal?.throwIfAborted();
-                if (generatedTask && !hostedSession.backgroundTasks.isPending(generatedTask)) {
-                    throw new Error("background_result_cancelled");
-                }
+                hostedSession.assertGeneratedTaskDispatchAvailable();
                 const availableSteering = hostedSession.listAgentTransitionSteering();
                 transitionSteering.splice(0, transitionSteering.length, ...availableSteering);
                 transitionPrompt = buildAgentTransitionPrompt(userRequest, baseImages, transitionSteering);
@@ -246,9 +243,7 @@ export async function runPrompt({
                 continue;
             loopGuard.throwIfStopped();
             // Claim the wake at dispatch so cancellation during preparation leaves user steering untouched.
-            if (generatedTask && !hostedSession.backgroundTasks.acknowledge(generatedTask)) {
-                throw new Error("background_result_cancelled");
-            }
+            hostedSession.claimGeneratedTaskDispatch();
             const consumedSteering = hostedSession.consumeAgentTransitionSteering();
             transitionSteering.splice(0, transitionSteering.length, ...consumedSteering);
             publishTransitionSteeringConsumption(hostedSession, consumedSteering);

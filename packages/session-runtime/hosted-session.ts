@@ -307,6 +307,7 @@ export class HostedSession implements HostedInteractionSession {
     declare activeCommandInvocationId: string | null;
     declare toolExecutionIds: Map<string, string>;
     declare generatedTaskTurn: BackgroundTaskReceipt | null;
+    #generatedTaskDispatchClaimed = false;
     declare metricsHumanInputPending: boolean;
     declare managed: ManagedSessionMetadata | null;
     declare managedOperationCapability: ManagedOperationCapability | null;
@@ -1376,6 +1377,22 @@ export class HostedSession implements HostedInteractionSession {
         this.backgroundCompletionWarning = null;
     }
 
+    /** Reject a withdrawn receipt before preparing the first root dispatch. */
+    assertGeneratedTaskDispatchAvailable(): void {
+        const receipt = this.generatedTaskTurn;
+        if (receipt && !this.#generatedTaskDispatchClaimed && !this.backgroundTasks.isPending(receipt)) {
+            throw new Error("background_result_cancelled");
+        }
+    }
+
+    /** Claim the receipt once. Keep it for attribution on every dispatch in the turn. */
+    claimGeneratedTaskDispatch(): void {
+        const receipt = this.generatedTaskTurn;
+        if (!receipt || this.#generatedTaskDispatchClaimed) return;
+        if (!this.backgroundTasks.acknowledge(receipt)) throw new Error("background_result_cancelled");
+        this.#generatedTaskDispatchClaimed = true;
+    }
+
     /** Suppress background output, clear queued steering, and wait for task settlement. */
     async settleBackgroundTasksForCompletion() {
         // Suppress synchronously before any result can enter a new turn.
@@ -1435,6 +1452,8 @@ export class HostedSession implements HostedInteractionSession {
     endTurn(turnId: string) {
         if (this.activeTurnId !== turnId) return false;
         this.activeTurnId = null;
+        this.generatedTaskTurn = null;
+        this.#generatedTaskDispatchClaimed = false;
         return true;
     }
 

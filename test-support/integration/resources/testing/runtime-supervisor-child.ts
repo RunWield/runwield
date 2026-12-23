@@ -1,6 +1,6 @@
 /** Real child-process failure scenarios. Never run inside the test runner. */
 import process from "node:process";
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
 import { reportRuntimeTerminalState, superviseRuntime } from "@runwield/resources/runtime-supervisor";
@@ -30,17 +30,23 @@ if (mode === "image-exhaustion" || mode === "supervisor-exhaustion" || mode === 
     }
     const descriptors: number[] = [];
     try {
-        while (true) descriptors.push(openSync(process.platform === "win32" ? "NUL" : "/dev/null", "r"));
-    } catch {
-        // Hold the descriptors while Pi tries to start its real image worker.
-    }
-    try {
+        let exhaustion: Error;
+        try {
+            while (true) descriptors.push(openSync(process.platform === "win32" ? "NUL" : "/dev/null", "r"));
+        } catch (error) {
+            if (!(error instanceof Error) || !("code" in error) || error.code !== "EMFILE") throw error;
+            exhaustion = error;
+        }
         const png =
             "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==";
         if (mode === "supervisor-exhaustion") {
             process.exitCode = await superviseRuntime(process.execPath, ["--version"]);
         } else {
             await resizeImage(Buffer.from(png, "base64"), "image/png", { maxWidth: 2, maxHeight: 2 });
+            // If Bun lets Pi recover from worker startup failure, force a fatal
+            // exit with the real OS diagnostic to test the supervisor's recovery.
+            writeSync(2, `fatal error: ${exhaustion.message}\n`);
+            process.abort();
         }
     } finally {
         for (const descriptor of descriptors) closeSync(descriptor);

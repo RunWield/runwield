@@ -15,7 +15,7 @@ import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
 import { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createBackgroundTaskTool } from "@runwield/session-runtime/host/native-tools/background-task";
 import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, type RuntimeUserMessageEvent } from "@runwield/session-runtime/events";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 
@@ -902,4 +902,204 @@ test("cancelling an acquired timer wake prevents model dispatch and preserves tr
             }
         },
     );
+});
+
+test("R1-1: later interval steers the same busy turn after the first wake is consumed", async (t) => {
+    await withRuntimeCommandFixture(
+        "background-busy-next-wake-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            const host = new SessionHost();
+            const runtime = new SessionRuntime({
+                sessionHost: host,
+                sessionStore: openFileSessionStore(),
+                ownsSessionStore: true,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
+            const firstWake = Promise.withResolvers<string>();
+            const release = Promise.withResolvers<void>();
+            let parent: ReturnType<typeof runtime.promptUserTurn> | undefined;
+            let finalContext = "";
+            t.mock.timers.enable({ apis: ["setInterval"] });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                await runtime.switchAgent(sessionId, { agentName: "engineer" });
+                const root = host.requireSession(sessionId).getRootAgentSession();
+                const queuedWake = () => activeSteeringMessages(root).find((text) => text.includes("Wake receipt:"));
+                const waitForQueuedWake = async () => {
+                    for (let attempt = 0; attempt < 300 && !queuedWake(); attempt++) await Bun.sleep(10);
+                    const wake = queuedWake();
+                    assert(wake, "The busy root did not queue the wake");
+                    return wake;
+                };
+                setModelResponseFactories([
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("background_task", { action: "timer", seconds: 1, repeat: true }),
+                        ),
+                    async () => {
+                        t.mock.timers.tick(1000);
+                        await waitForQueuedWake();
+                        return fauxAssistantMessage(fauxText("Deliver the first wake."));
+                    },
+                    async ({ messages }) => {
+                        firstWake.resolve(JSON.stringify(messages));
+                        await release.promise;
+                        return fauxAssistantMessage(fauxText("Deliver the second wake."));
+                    },
+                    ({ messages }) => {
+                        finalContext = JSON.stringify(messages);
+                        return fauxAssistantMessage(fauxText("Both wakes received."));
+                    },
+                ]);
+                parent = runtime.promptUserTurn(sessionId, { initialRequest: "Start periodic checks." });
+                const firstContext = await Promise.race([
+                    firstWake.promise,
+                    Bun.sleep(4000).then(() => {
+                        throw new Error("The first wake did not reach the busy root");
+                    }),
+                ]);
+                assertEquals(firstContext.match(/Wake receipt:/g)?.length, 1);
+                assertEquals(runtime.getSessionBackgroundTaskState(sessionId)?.pending, 0);
+                t.mock.timers.tick(1000);
+                const secondWake = await waitForQueuedWake();
+                assert(!firstContext.includes(secondWake));
+                release.resolve();
+                assertEquals((await parent).ok, true);
+                assertEquals(finalContext.match(/Wake receipt:/g)?.length, 2);
+            } finally {
+                release.resolve();
+                await parent?.catch(() => {});
+                await runtime.closeAllSessions();
+                t.mock.timers.reset();
+            }
+        },
+    );
+});
+
+test("R1-2: a timer wake can route from Router to Guide in one generated turn; R2-4: replay keeps the wake's receipt", async () => {
+    await withRuntimeCommandFixture("background-wake-triage-", async ({ projectRoot, setModelResponseFactories }) => {
+        const host = new SessionHost();
+        const runtime = new SessionRuntime({
+            sessionHost: host,
+            sessionStore: openFileSessionStore(),
+            ownsSessionStore: true,
+            ownerProcessKind: "test",
+            ownerInstanceId: crypto.randomUUID(),
+        });
+        const wakeTurn = Promise.withResolvers<boolean>();
+        let generatedTurnId: string | undefined;
+        let receiptId: string | undefined;
+        let guideContext = "";
+        setModelResponseFactories([
+            () => fauxAssistantMessage(fauxText("Ready.")),
+            () =>
+                fauxAssistantMessage(
+                    fauxToolCall("triage_report", {
+                        routingIntent: "INQUIRY",
+                        complexity: "LOW",
+                        summary: "Check the timer wake.",
+                    }),
+                ),
+            ({ messages }) => {
+                guideContext = JSON.stringify(messages);
+                return fauxAssistantMessage(fauxText("Timer checked."));
+            },
+        ]);
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+            await runtime.switchAgent(sessionId, { agentName: "router" });
+            assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Get ready." })).ok, true);
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === RuntimeEventTypes.USER_MESSAGE && event.origin === "background_task_result") {
+                    generatedTurnId = event.turnId;
+                    receiptId = event.receiptId;
+                }
+                if (event.type === RuntimeEventTypes.TURN_END && generatedTurnId && event.turnId === generatedTurnId) {
+                    wakeTurn.resolve(event.ok);
+                }
+            });
+            const timer = host.requireSession(sessionId).backgroundTasks.startTimer(1, false);
+            const ok = await Promise.race([
+                wakeTurn.promise,
+                Bun.sleep(4000).then(() => {
+                    throw new Error("The routed wake did not finish");
+                }),
+            ]);
+            assertEquals(ok, true);
+            assertStringIncludes(guideContext, "Wake receipt:");
+            assert(receiptId, "The live wake must carry a receipt");
+
+            const replayInputs: RuntimeUserMessageEvent[] = [];
+            const replay = await runtime.replaySession(sessionId, {
+                onEvent(event) {
+                    if (event.type === RuntimeEventTypes.USER_MESSAGE) replayInputs.push(event);
+                },
+            });
+            assertEquals(replay.ok, true);
+            const wakes = replayInputs.filter((event) => event.text.includes("Wake receipt:"));
+            const expectedWake = { origin: "background_task_result", taskId: timer.task_id, receiptId };
+            assertEquals(
+                wakes.map(({ origin, taskId, receiptId }) => ({ origin, taskId, receiptId })),
+                [expectedWake, expectedWake],
+            );
+            assert(wakes.every((event) => !event.text.startsWith("## User Request")));
+            const userInput = replayInputs.find((event) => event.text === "Get ready.");
+            assert(userInput);
+            assertEquals(userInput.origin, undefined);
+        } finally {
+            await runtime.closeAllSessions();
+        }
+    });
+});
+
+test("R1-3: a permanent prompt preparation error settles a finite result during host drain", async (t) => {
+    await withRuntimeCommandFixture("background-failed-wake-drain-", async ({ projectRoot, setModelResponse }) => {
+        const host = new SessionHost();
+        const runtime = new SessionRuntime({
+            sessionHost: host,
+            sessionStore: openFileSessionStore(),
+            ownsSessionStore: true,
+            ownerProcessKind: "test",
+            ownerInstanceId: crypto.randomUUID(),
+        });
+        const errors: string[] = [];
+        const repeated = Promise.withResolvers<never>();
+        setModelResponse("Ready.");
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+            await runtime.switchAgent(sessionId, { agentName: "engineer" });
+            assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Get ready." })).ok, true);
+            const session = host.requireSession(sessionId);
+            const root = session.getRootAgentSession();
+            assert(root instanceof AgentSession);
+            const getCompactionSettings = root.settingsManager.getCompactionSettings.bind(root.settingsManager);
+            t.mock.method(
+                root.settingsManager,
+                "getCompactionSettings",
+                (...args: Parameters<typeof getCompactionSettings>) => {
+                    if (session.generatedTaskTurn) throw new Error("Compaction settings unavailable");
+                    return getCompactionSettings(...args);
+                },
+            );
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === RuntimeEventTypes.TERMINAL_ERROR) {
+                    errors.push(event.message);
+                    if (errors.length > 1) repeated.reject(new Error("The failed wake was retried during drain"));
+                }
+            });
+            session.backgroundTasks.startShell({ command: "printf 'finite result'", cwd: projectRoot });
+            const drained = await Promise.race([
+                runtime.closeAllSessionsAfterDrain(),
+                repeated.promise,
+                Bun.sleep(4000).then(() => {
+                    throw new Error("Host drain did not finish");
+                }),
+            ]);
+            assertEquals(drained, { ok: true, closed: 1 });
+            assertEquals(errors, ["Compaction settings unavailable"]);
+        } finally {
+            await runtime.closeAllSessions();
+        }
+    });
 });

@@ -164,10 +164,10 @@ export class RuntimeTurns {
         this.resultDrains.set(sessionId, drain);
     }
 
-    /** A recorded root input is stronger evidence than a lost queue notification. */
+    /** A wake has been consumed once it leaves the queue and appears in the transcript. */
     reconcileBackgroundResultConsumption(session: import("../host.ts").HostedSession): void {
         const steering = this.steeringResults.get(session.id);
-        if (!steering) return;
+        if (!steering || steering.queueIndex === null || steering.queueIndex >= 0) return;
         const manager = session.getRootSessionManager();
         const entries = (manager?.getEntries?.() || []) as TaskTranscriptEntry[];
         const recorded = entries.some(
@@ -179,7 +179,7 @@ export class RuntimeTurns {
                     : Array.isArray(entry.message.content) &&
                       entry.message.content.some((block) => block.type === "text" && block.text === steering.text)),
         );
-        if (recorded && steering.queueIndex !== null && steering.queueIndex < 0) {
+        if (recorded) {
             session.backgroundTasks.acknowledge(steering.receipt);
             steering.unsubscribe();
             this.steeringResults.delete(session.id);
@@ -215,6 +215,11 @@ export class RuntimeTurns {
                             });
                             const initialLength = steeringTarget.getSteeringMessages().length;
                             const unsubscribe = steeringTarget.subscribe((event) => {
+                                if (event.type === "message_end") {
+                                    // Pi saves the message after notifying message_end listeners.
+                                    queueMicrotask(() => this.reconcileBackgroundResultConsumption(session));
+                                    return;
+                                }
                                 if (event.type !== "queue_update") return;
                                 const steering = this.steeringResults.get(sessionId);
                                 if (!steering || !event.steering) return;
@@ -264,10 +269,17 @@ export class RuntimeTurns {
                         initialImages: [],
                         generatedTask: result,
                     });
-                    if (!outcome.ok) await new Promise((resolve) => setTimeout(resolve, 300));
-                } catch {
-                    // Retry a failed delivery to this execution.
-                    await new Promise((resolve) => setTimeout(resolve, 300));
+                    if (outcome.error !== "managed_operation_in_progress") tasks.acknowledge(result);
+                } catch (error) {
+                    if (!(error instanceof SessionTurnInProgressError) && tasks.acknowledge(result)) {
+                        // The turn did not reach its own error handler.
+                        const detail = error instanceof Error ? error.message : String(error);
+                        this.events.emitSessionEvent(sessionId, {
+                            type: RuntimeEventTypes.TERMINAL_ERROR,
+                            message: `Could not deliver background task ${result.task_id}: ${detail}`,
+                            error: error instanceof Error ? error : detail,
+                        });
+                    }
                 } finally {
                     this.resultAcquisitions.delete(sessionId);
                 }
@@ -958,7 +970,6 @@ export class RuntimeTurns {
                           runHandler,
                       )
                     : await runHandler();
-            if (options.generatedTask) hostedSession.backgroundTasks.acknowledge(options.generatedTask);
             turns++;
             validationResult = turnResult?.validationResult || null;
             ok = true;
@@ -979,6 +990,8 @@ export class RuntimeTurns {
             });
             throw error;
         } finally {
+            // A settled turn does not retry an undelivered receipt after a terminal error.
+            if (options.generatedTask) hostedSession.backgroundTasks.acknowledge(options.generatedTask);
             this.queues.reconcileQueuedMessageSources(hostedSession);
             if (
                 hostedSession.notificationSurface === "workspace" &&
@@ -999,7 +1012,6 @@ export class RuntimeTurns {
                 result: turnEndResult,
             });
             hostedSession.endTurn(turnId);
-            hostedSession.generatedTaskTurn = null;
             hostedSession.metricsHumanInputPending = false;
             if (busyStarted) this.events.endBusyOperation(hostedSession.id, turnId);
             try {
