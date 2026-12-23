@@ -145,7 +145,7 @@ test("Homebrew validates both channels but publishes only qualified Stable depen
     assertStringIncludes(publish.if || "", "needs.metadata.outputs.kind == 'stable'");
     assertStringIncludes(publish.if || "", "needs.release.result == 'success'");
     for (const job of [check, publish]) {
-        assertEquals(job["runs-on"], "macos-15");
+        assertEquals(job["runs-on"], "macos-latest");
         assertEquals(job["timeout-minutes"], 30);
         const commands = script(job);
         assertEquals(commands.includes("--mnemoteca-tag"), false);
