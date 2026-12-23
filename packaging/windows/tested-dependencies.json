@@ -12,11 +12,11 @@
         },
         {
             "name": "cymbal",
-            "version": "v0.15.0",
-            "url": "https://github.com/1broseidon/cymbal/releases/download/v0.15.0/cymbal_v0.15.0_windows_x86_64.zip",
-            "sha256": "5fa159158f9ae51cc01495bb868f0ccc802245a576727924450fa7cbbc388063",
+            "version": "v0.19.0",
+            "url": "https://github.com/1broseidon/cymbal/releases/download/v0.19.0/cymbal_v0.19.0_windows_x86_64.zip",
+            "sha256": "88e80d38ccee503b6a2ef7addd687d068e671fa3eae42ab0ff8c4f8ac14ec7b5",
             "license": "MIT",
-            "licenseUrl": "https://github.com/1broseidon/cymbal/blob/v0.15.0/LICENSE",
+            "licenseUrl": "https://github.com/1broseidon/cymbal/blob/v0.19.0/LICENSE",
             "requiredFiles": ["cymbal.exe"]
         },
         {

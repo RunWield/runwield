@@ -2,26 +2,26 @@
     "helpers": [
         {
             "name": "cymbal",
-            "version": "v0.15.0",
+            "version": "v0.19.0",
             "target": "x86_64-unknown-linux-gnu",
-            "url": "https://github.com/1broseidon/cymbal/releases/download/v0.15.0/cymbal_v0.15.0_linux_x86_64.tar.gz",
-            "sha256": "9c7e178a5e5549948e14f2adb75935b218fa55d80add07da0c2a3cf7a258519d",
+            "url": "https://github.com/1broseidon/cymbal/releases/download/v0.19.0/cymbal_v0.19.0_linux_x86_64.tar.gz",
+            "sha256": "6399624c516cf19b1eca2101e0eb5847eb9552babffad83e69aa895f7418f7f0",
             "binary": "cymbal",
-            "binarySha256": "6672358c55512f1be6d4f2262cb9bc45fb223a8eb53e408dd0813d3c4fab8b89",
+            "binarySha256": "3cfb3176503be65171186958746f9921a66912c015f192c3d27d0cfb68ecd8d8",
             "license": "MIT",
-            "licenseUrl": "https://raw.githubusercontent.com/1broseidon/cymbal/v0.15.0/LICENSE",
+            "licenseUrl": "https://raw.githubusercontent.com/1broseidon/cymbal/v0.19.0/LICENSE",
             "licenseSha256": "8e65cefb5d48bee8c35a283c392b60f35ef1aea3dd55a1c9b8973baa2b15a96b"
         },
         {
             "name": "cymbal",
-            "version": "v0.15.0",
+            "version": "v0.19.0",
             "target": "aarch64-unknown-linux-gnu",
-            "url": "https://github.com/1broseidon/cymbal/releases/download/v0.15.0/cymbal_v0.15.0_linux_arm64.tar.gz",
-            "sha256": "2287a96134f2a517ac66b07a71df1273180b052342d613ab2a4d51d5320ff338",
+            "url": "https://github.com/1broseidon/cymbal/releases/download/v0.19.0/cymbal_v0.19.0_linux_arm64.tar.gz",
+            "sha256": "d5ee124e37c90f8d83d6a56cee50c0da079991bd32d7b47286a08f3ee3bdf85a",
             "binary": "cymbal",
-            "binarySha256": "1df3c47cd218b24b4aacf53a79c313000603fbab4228db6734c46aad4315786c",
+            "binarySha256": "5e94b91459e7e9f24c44736afd44a5e6206aaaa9c9d710b74541125e1e898071",
             "license": "MIT",
-            "licenseUrl": "https://raw.githubusercontent.com/1broseidon/cymbal/v0.15.0/LICENSE",
+            "licenseUrl": "https://raw.githubusercontent.com/1broseidon/cymbal/v0.19.0/LICENSE",
             "licenseSha256": "8e65cefb5d48bee8c35a283c392b60f35ef1aea3dd55a1c9b8973baa2b15a96b"
         },
         {

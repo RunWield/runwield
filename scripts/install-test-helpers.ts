@@ -62,7 +62,7 @@ export type InstallFixture = Awaited<ReturnType<typeof createFixture>>;
 
 export const VERSIONS = {
     runwield: "v9.9.9",
-    cymbal: "v0.14.0",
+    cymbal: "v0.19.0",
     ketch: "v0.13.0",
     snip: "v0.22.0",
 };
