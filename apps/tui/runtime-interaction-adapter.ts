@@ -69,12 +69,16 @@ export function createTuiInteractionAdapter(
             );
         },
         async requestInteraction(request, signal) {
+            // The interview tool result records the final answers, including any Other follow-up.
+            const isInterview = request._meta?.source === "user_interview";
             if (request.type === RuntimeInteractionTypes.SELECT || request.type === RuntimeInteractionTypes.APPROVAL) {
                 const value = await waitForPrompt(uiAPI, signal, () =>
                     uiAPI.promptSelect(
                         request.prompt,
                         request.options || [],
-                        request._meta?.presentation === "code_review_offer" ? { persistResult: false } : undefined,
+                        isInterview || request._meta?.presentation === "code_review_offer"
+                            ? { persistResult: false }
+                            : undefined,
                     ),
                 );
                 if (value === null) return { outcome: RuntimeInteractionOutcomes.CANCELED };
@@ -108,6 +112,7 @@ export function createTuiInteractionAdapter(
                         defaultValue: request.defaultValue,
                         placeholder: request.placeholder,
                         allowEmpty: request.allowEmpty,
+                        persistResult: !isInterview,
                     }),
                 );
                 if (value === null) return { outcome: RuntimeInteractionOutcomes.CANCELED };

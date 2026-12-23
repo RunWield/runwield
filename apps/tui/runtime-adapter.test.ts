@@ -219,6 +219,56 @@ test("Session replacement clears a pending interaction and a finished turn", asy
     });
 });
 
+test("TUI keeps each interview question with its labeled answer, without provisional answers", async () => {
+    await withAdapter(async ({ runtime, sessionId, emit, terminal, allText }) => {
+        const scopePrompt = "Which scope should we use?";
+        const commandPrompt = "Which command should we run?";
+        const steps = [
+            { prompt: scopePrompt, options: [{ value: "scoped", label: "Scoped change" }], input: "" },
+            { prompt: commandPrompt, options: [{ value: "other", label: "Other" }], input: "" },
+            { prompt: `Please specify your answer for: "${commandPrompt}"`, input: "bun run ci" },
+        ];
+        for (const { prompt, options, input } of steps) {
+            const pending = runtime.requestInteraction(sessionId, {
+                type: options ? "select" : "text",
+                prompt,
+                options,
+                _meta: { source: "user_interview" },
+            });
+            for (let attempt = 0; attempt < 200 && !allText().includes(prompt); attempt++) await tick();
+            assertStringIncludes(allText(), prompt);
+            if (input) terminal.typeText(input);
+            terminal.pressEnter();
+            assertEquals((await pending).value, options?.[0].value ?? input);
+        }
+        emit({
+            type: "tool_end",
+            toolCallId: "interview",
+            toolName: "user_interview",
+            title: "user_interview",
+            kind: "execute",
+            output: "interview_result_json:",
+            content: [],
+            details: {
+                status: "completed",
+                answers: [
+                    { prompt: scopePrompt, value: "scoped", valueLabel: "Scoped change" },
+                    { prompt: commandPrompt, value: "other", valueLabel: "Other", otherText: "bun run ci" },
+                ],
+            },
+            isError: false,
+            durationMs: 10,
+        });
+        assertEquals(
+            allText()
+                .split("\n")
+                .map((line) => line.trim())
+                .filter(Boolean),
+            [scopePrompt, "Answer: Scoped change", commandPrompt, "Answer: Other: bun run ci"],
+        );
+    });
+});
+
 test("real TUI renders semantic messages, tool results and safe failures without duplicate diagnostics", async () => {
     await withAdapter(({ emit, allText, uiAPI }) => {
         emit({ type: "user_message", text: "Inspect this change", images: [] });

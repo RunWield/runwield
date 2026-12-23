@@ -46,6 +46,21 @@ function collectRuntimeDisplayImages(event: ToolResult): RuntimeDisplayImage[] {
     return images;
 }
 
+function interviewSummary(details: ToolResult["details"]): string {
+    if (!details || Array.isArray(details) || !Array.isArray(details.answers)) return "";
+    return details.answers
+        .flatMap((answer) => {
+            if (!answer || typeof answer !== "object" || Array.isArray(answer) || typeof answer.prompt !== "string")
+                return [];
+            const { prompt, value, valueLabel, otherText } = answer;
+            if (typeof value !== "string" && typeof value !== "boolean") return [];
+            const selection = typeof valueLabel === "string" ? valueLabel : String(value);
+            const response = typeof otherText === "string" ? `Other: ${otherText}` : selection;
+            return [`${prompt}\nAnswer: ${response}`];
+        })
+        .join("\n\n");
+}
+
 export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
     const assistantMessages = new Map<string, AgentMessageAppender>();
     const thinkingMessages = new Map<string, ReturnType<NonNullable<UiAPI["appendThinkingStart"]>>>();
@@ -102,6 +117,11 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
                     break;
                 }
                 case RuntimeEventTypes.TOOL_END: {
+                    if (value.toolName === "user_interview") {
+                        const summary = interviewSummary(value.details);
+                        if (summary) uiAPI.appendSystemMessage(summary);
+                        break;
+                    }
                     const block = uiAPI.getActiveToolBlock?.(value.toolCallId);
                     const images = collectRuntimeDisplayImages(value);
                     if (
