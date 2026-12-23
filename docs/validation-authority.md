@@ -114,11 +114,11 @@ owner-scoped Workflow Tool Event to the live validation owner. That owner claims
 Mechanical Validation. The result is not a root Session Task Completion journal entry, so the root Agent Handler cannot
 claim or acknowledge it.
 
-If the process stops before dispatch, during the repair, or after an edit, RunWield does not infer completion from
-files or transcript text. The checkpoint identifies the same unfinished repair. A later validation owner resumes or
-recovers that repair and accepts only its matching completion. Rebinding a repair to another Session does not start a
-new counted operation. After a completed repair, the checkpoint identifies a check that is due, even if Plan validation
-still records the earlier failure.
+Before the first dispatch, RunWield checks that the candidate still matches the saved repair. If the candidate changed,
+RunWield checks the updated work instead of sending the old instructions. After dispatch, edits do not count as repair
+completion. RunWield resumes the repair and accepts only its matching completion. Rebinding a repair to another Session
+does not start a new counted operation. After a completed repair, the checkpoint identifies a check that is due, even if
+Plan validation still records the earlier failure.
 
 The full Verification Command runs automatically when a check is due. An exhausted failed check already ran, so it
 waits for a decision. If the work changes before an answer is applied, RunWield checks the new candidate. A stale answer

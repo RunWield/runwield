@@ -287,5 +287,4 @@ export {
     VALIDATION_STATUS_ORDER,
     ValidationInteractionTypes,
     readCiAttempts,
-    semanticReviewMode,
 } from "./validation-policy.ts";

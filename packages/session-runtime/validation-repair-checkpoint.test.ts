@@ -325,10 +325,7 @@ test("a new Session can recover a failed check without the previous repair conve
             return fauxAssistantMessage("I need more information to fix the failed check.");
         },
     ]);
-    assert.equal(
-        (await runtime.runValidation(next.sessionId, { planName: plan.name, trigger: "load_plan" }))?.kind,
-        "paused",
-    );
+    assert.equal((await runtime.runValidation(next.sessionId, { planName: plan.name }))?.kind, "paused");
     assert.match(repairInput, /RunWield validation found a problem/);
     assert(!repairInput.includes(earlierReply));
     const recovered = readValidationCheckpoint(await plans.get(plan.id));

@@ -49,6 +49,7 @@ interface ValidationRepair {
     operationId: string;
     sessionId?: string;
     baselineTree?: string;
+    dispatched?: true;
 }
 
 interface PublicationRepair {

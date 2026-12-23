@@ -55,9 +55,9 @@ export interface ValidationLoopArgs extends Pick<
     supportsValidationRepairHandoff?: boolean;
 }
 
-/** Identify the durable trigger and optional Task Completion that advances validation. */
+/** Continue validation with an optional Task Completion. */
 export type ContinueWorkflowValidationArgs = ValidationLoopArgs &
-    Pick<RuntimeValidationOptions, "trigger" | "taskCompletionId"> & { taskCompletionReport?: string };
+    Pick<RuntimeValidationOptions, "taskCompletionId"> & { taskCompletionReport?: string };
 
 /**
  * One phase for the Plan's current status.

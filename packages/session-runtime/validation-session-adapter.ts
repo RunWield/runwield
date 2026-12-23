@@ -241,6 +241,7 @@ async function runSavedRepairTurn(
     });
     if (resolved.kind !== "pending")
         throw new Error("message" in resolved ? resolved.message : "The repair segment cannot be resumed.");
+    await request.beforeDispatch?.();
     await runActiveAgentTurn({
         hostedSession,
         agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,

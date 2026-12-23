@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, getSystemMessageText } from "@earendil-works/pi-ai";
 import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -10,6 +10,8 @@ import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { planTriage } from "@runwield/workflow/state";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
+import type { ValidationHostResume } from "@runwield/workflow/host-contract";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
@@ -71,8 +73,9 @@ test("an interrupted semantic repair resumes its saved Plan and worktree in one 
                                 ],
                             }),
                         ),
-                    (context) => {
+                    async (context) => {
                         repairPrompts.push(JSON.stringify(context.messages));
+                        await writeFile(join(executionCwd, "implementation.txt"), "incomplete repair edit\n");
                         return fauxAssistantMessage(fauxText("The repair is still in progress."));
                     },
                 ]);
@@ -80,7 +83,6 @@ test("an interrupted semantic repair resumes its saved Plan and worktree in one 
                     planName: draft.name,
                     triageMeta: planTriage(await plans.get(draft.id)),
                     executionContext: execution,
-                    trigger: "load_plan" as const,
                 };
                 const paused = await handle.runtime.runValidation(handle.adoptedSessionId, validation);
                 assert.equal(paused?.kind, "paused", paused?.reason ?? "Expected validation to pause");
@@ -96,6 +98,12 @@ test("an interrupted semantic repair resumes its saved Plan and worktree in one 
                 );
 
                 handle = await fixture.restartRuntime(handle, "validation-after-restart");
+                const resumed = await handle.runtime.runValidation(handle.adoptedSessionId, validation);
+                assert.equal(resumed?.kind, "paused", JSON.stringify(resumed));
+                assert.equal(
+                    readValidationCheckpoint(await plans.get(draft.id))?.repair?.generation,
+                    saved.repair.generation,
+                );
                 let repairRead = "";
                 setModelResponseFactories([
                     (context) => {
@@ -125,10 +133,118 @@ test("an interrupted semantic repair resumes its saved Plan and worktree in one 
                     before.map(({ segmentId }) => segmentId),
                 );
                 assert.match(repairRead, /"toolName":"read"[^\n]*incomplete/);
-                assert.equal(await readFile(join(executionCwd, "implementation.txt"), "utf8"), "incomplete\n");
+                assert.equal(
+                    await readFile(join(executionCwd, "implementation.txt"), "utf8"),
+                    "incomplete repair edit\n",
+                );
             } finally {
                 await handle.close();
                 await fixture.cleanup();
+            }
+        },
+    );
+});
+
+test("CORE-REV-8: the native Reviewer gets full review instructions for an externally changed patch", async () => {
+    await withRuntimeCommandFixture(
+        "native-full-review-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            const { plans, planId, executionCwd, dispose } = await makePublicationOutcomeFixture(projectRoot);
+            const plan = await plans.get(planId);
+            setExactProjectCustomSetting("verification_command", "true", projectRoot);
+            setExactProjectCustomSetting("codereview", "always", projectRoot);
+            const writer = await plans.lock(planId, "seed the review limit");
+            const advance = (hostResume?: ValidationHostResume) =>
+                runValidationAttempt({
+                    projectRoot,
+                    planName: plan.name,
+                    writer,
+                    hostResume,
+                    runtime: { kind: "host" },
+                });
+            try {
+                let result = await advance();
+                for (let round = 1; round <= 3; round++) {
+                    const review = result.hostRequest;
+                    assert.equal(review?.kind, "reviewer");
+                    const rejected = await advance({
+                        kind: "reviewer",
+                        identity: review.identity,
+                        outcome: {
+                            approved: false,
+                            findings:
+                                round === 1
+                                    ? [{ title: "The feature is incomplete." }]
+                                    : [
+                                          {
+                                              id: "R1-1",
+                                              title: "The feature is incomplete.",
+                                              status: "fix_rejected",
+                                              rejectionReason: "No change.",
+                                          },
+                                      ],
+                        },
+                        coverage: [
+                            { scope: "full", path: "feature.txt", start: 0, end: Buffer.byteLength(review.fullDiff) },
+                        ],
+                    });
+                    const repair = rejected.hostRequest;
+                    assert.equal(repair?.kind, "repair", rejected.reason ?? "Expected repair");
+                    result = await advance({
+                        kind: "task_completed",
+                        identity: repair.identity,
+                        report: "Please recheck.",
+                    });
+                }
+                assert.equal(result.hostRequest?.kind, "decision");
+                assert.equal(result.hostRequest.identity.key, "semantic_limit");
+            } finally {
+                await plans.unlock(writer);
+            }
+
+            await writeFile(join(executionCwd, "feature.txt"), "externally updated feature\n");
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "native-full-review");
+            try {
+                let systemPrompt = "";
+                setModelResponseFactories([
+                    (context) => {
+                        systemPrompt = context.messages
+                            .filter((message) => message.role === "system")
+                            .map(getSystemMessageText)
+                            .join("\n");
+                        return fauxAssistantMessage(
+                            fauxToolCall("review_diff", { command: "show", path: "feature.txt" }),
+                        );
+                    },
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("review_complete", {
+                                approved: true,
+                                findings: [
+                                    { id: "R1-1", title: "The feature is incomplete.", status: "fix_confirmed" },
+                                ],
+                            }),
+                        ),
+                ]);
+                handle.runtime.setInteractionAdapter(handle.adoptedSessionId, {
+                    requestInteraction: (request) =>
+                        request.type === "select"
+                            ? { outcome: "selected", value: "continue" }
+                            : { outcome: "canceled" },
+                });
+                const result = await handle.runtime.runValidation(handle.adoptedSessionId, { planName: plan.name });
+                assert.match(
+                    systemPrompt,
+                    /Finding one issue does not finish the round/,
+                    result?.reason ?? "Expected the full review prompt",
+                );
+                assert.doesNotMatch(systemPrompt, /Do Not Re-Derive the Plan/);
+                assert.equal((await plans.get(planId)).validationCounts?.fullReviews, 4);
+            } finally {
+                await handle.close();
+                await fixture.cleanup();
+                await dispose();
             }
         },
     );
@@ -189,7 +305,6 @@ test("ordinary replies continue a named Quick Fix Plan repair and its completion
                     planName: draft.name,
                     triageMeta,
                     executionContext: execution,
-                    trigger: "load_plan",
                 });
                 assert.equal(paused?.kind, "paused", paused?.reason ?? "Expected validation to pause");
                 const pending = await checkpoint();
@@ -306,7 +421,6 @@ test("loading another Plan does not resume the Session's pending validation repa
                 const paused = await handle.runtime.runValidation(sessionId, {
                     planName: planA.name,
                     executionContext: state,
-                    trigger: "load_plan",
                 });
                 assert.equal(paused?.kind, "paused", paused?.reason ?? "Expected validation to pause");
                 const pending = readValidationCheckpoint(await plans.get(planA.id));
@@ -314,7 +428,6 @@ test("loading another Plan does not resume the Session's pending validation repa
 
                 const selected = await handle.runtime.runValidation(sessionId, {
                     planName: planB.name,
-                    trigger: "load_plan",
                 });
                 assert.equal(selected?.planName, planB.name);
                 assert.equal(selected.reason, `Leave ${planA.name} before validating ${planB.name} in this Session.`);
@@ -420,7 +533,7 @@ test("publication repair preserves staging through an unresolved report and reco
                     },
                 ]);
                 const planName = (await plans.get(planId)).name;
-                const resumed = await handle.runtime.runValidation(recoveryId, { planName, trigger: "load_plan" });
+                const resumed = await handle.runtime.runValidation(recoveryId, { planName });
                 assert.equal(resumed?.kind, "paused", JSON.stringify(resumed));
                 assert.equal(repairNotices, 3, "The recovery Session must show one repair notice.");
                 assert.match(recoveryInput, /Finish and stage the remaining resolutions/);

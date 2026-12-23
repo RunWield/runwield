@@ -9,7 +9,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { PlanWriter } from "@runwield/plan-store";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/workflow/state";
-import type { EpicContinuation, ValidationRepairHandoff, ValidationTrigger } from "@runwield/workflow/host-contract";
+import type { EpicContinuation, ValidationRepairHandoff } from "@runwield/workflow/host-contract";
 import type { PlanDecompositionApproval } from "@runwield/workflow/events";
 import type { ActiveExecutionWorkflow, TriageMeta } from "@runwield/workflow/state";
 import type { ImageAttachment } from "../image-attachment.ts";
@@ -76,7 +76,6 @@ export interface RuntimeValidationOptions {
     reviewerInput?: ReviewerInput;
     continuationPhase?: ValidationCheckpointPhase;
     validationCheckpoint?: ValidationCheckpoint;
-    trigger?: ValidationTrigger;
     taskCompletionId?: string;
     skipPendingSegmentResume?: boolean;
     /** The enclosing prompt owns Epic continuation after validation settles. */

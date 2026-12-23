@@ -31,11 +31,6 @@ export const PHASE_STATUS: Record<ValidationPhaseName, string> = {
 /** How many times an Agent may be sent at the same merge before the user is asked. */
 export const MAX_AGENT_MERGE_REPAIRS = 2;
 
-/** The first two semantic rounds discover defects; later rounds verify repairs. */
-export function semanticReviewMode(round: number): "discovery" | "verify" {
-    return round <= 2 ? "discovery" : "verify";
-}
-
 /** Read the saved CI repair count projected from Plan metadata. */
 export function readCiAttempts(meta: TriageMeta): number {
     return typeof meta.validationCiAttempts === "number" && meta.validationCiAttempts > 0

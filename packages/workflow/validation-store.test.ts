@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import {
     type ValidationHostResume,
     type WorkflowValidationResult,
 } from "./host-contract.ts";
+import { workflowMetrics } from "./metrics.ts";
 import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 import { readValidationHostRequest, runValidationAttempt } from "./validation-supervisor.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
@@ -674,6 +675,110 @@ test("CORE-VAL-5: one selection authorizes one extra repair and its check", asyn
     assert.equal(counts?.ciRuns, 7);
 });
 
+test("CORE-VAL-5: a candidate change after answer admission requires a fresh choice", async (t) => {
+    const { project, workspace, args } = await gitValidationFixture(t);
+    const { checks } = await countCheckRuns(project);
+    const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    let result = await advance();
+    for (let n = 0; n < 3; n++) result = await advance(finishRepair(request(result, "repair")));
+    const limit = request(result, "decision");
+    let reads = 0;
+    const updated = request(
+        await advance({
+            kind: "decision",
+            get identity() {
+                // The first read serializes the answer; admission reads it after checking the candidate.
+                if (++reads === 2) writeFileSync(join(workspace.path, "source.txt"), "edited during admission\n");
+                return limit.identity;
+            },
+            answer: { outcome: "selected", value: "continue" },
+        }),
+        "decision",
+    );
+    assert.notEqual(updated.identity.generation, limit.identity.generation);
+    assert.equal(await checks(), 5);
+    assert.match(request(await advance(choose(updated, "continue")), "repair").prompt, /FAILURE-5/);
+});
+
+for (const started of [2, 3]) {
+    const scenario = started === 2 ? "CORE-VAL-3" : "CORE-VAL-5";
+    test(`${scenario}: restart discards an unissued ${started === 2 ? "automatic" : "extra"} repair without counting it`, async (t) => {
+        const { root, project, plans, plan, workspace, args } = await gitValidationFixture(t);
+        setExactProjectCustomSetting("workflowMetrics", true, root);
+        const { checks } = await countCheckRuns(project);
+        const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+        let repair = request(await advance(), "repair");
+        for (let n = 1; n < started; n++) repair = request(await advance(finishRepair(repair)), "repair");
+        const step = (hostResume?: ValidationHostResume) =>
+            runValidationAttempt({ ...args, singleStep: true, hostResume });
+        if (started === 2) {
+            assert.equal((await step(finishRepair(repair))).continueValidation, true);
+            assert.equal((await step()).continueValidation, true); // Check after repair two fails.
+            assert.equal((await step()).continueValidation, true); // Save repair three without issuing it.
+        } else {
+            const limit = request(await advance(finishRepair(repair)), "decision");
+            assert.equal((await step(choose(limit, "continue"))).continueValidation, true);
+        }
+        assert.equal(await checks(), started + 1);
+        const beforeRestart = await plans.get(plan.id);
+        const journal = workflowMetrics.projects.journalPath(root);
+        const startedFacts = async () => {
+            const rows = await readFile(journal, "utf8");
+            return ["validation_repair_started", "repair_round"].map(
+                (event) => rows.split(`"event":"${event}"`).length - 1,
+            );
+        };
+        const factsBeforeRestart = await startedFacts();
+        await plans.unlock(args.writer);
+        await writeFile(join(workspace.path, "source.txt"), "edited before dispatch\n");
+        const writer = await openPlanStore(project).plans.lock(plan.id, "restarted before dispatch");
+        const resume = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, writer, hostResume });
+        const updated = await resume();
+        assert.equal(await checks(), started + 2);
+        const fresh =
+            started === 2
+                ? request(updated, "repair")
+                : request(await resume(choose(request(updated, "decision"), "continue")), "repair");
+        assert.match(fresh.prompt, new RegExp(`FAILURE-${started + 2}`));
+        assert.deepEqual(request(await resume(), "repair"), fresh);
+
+        assert.equal(beforeRestart.validationCounts?.ciRepairs, started);
+        const checkpoint: ValidationAttemptCheckpoint = JSON.parse(beforeRestart.validationCheckpoint ?? "{}");
+        assert.equal(
+            checkpoint.deliveryEvidence.filter(({ kind, outcome }) => kind === "ci-repair" && outcome === "Started")
+                .length,
+            started,
+        );
+        assert.deepEqual(factsBeforeRestart, [started, started]);
+        assert.equal((await plans.get(plan.id)).validationCounts?.ciRepairs, started + 1);
+        assert.deepEqual(await startedFacts(), [started + 1, started + 1]);
+    });
+}
+
+test("CORE-USAGE-9: a completed check survives loss of the Git target after the command", async (t) => {
+    const { root, git, plans, plan, args } = await gitValidationFixture(t);
+    setExactProjectCustomSetting("workflowMetrics", true, root);
+    await workflowValidationCommand.save(root, `git -C '${root}' branch -m main primary && exit 7`);
+    const paused = await runValidationAttempt(args);
+    assert.equal(paused.kind, "paused");
+    assert.match(paused.reason ?? "", /Review target is unavailable/);
+    const saved = await plans.get(plan.id);
+    assert.equal(saved.validationCounts?.ciRuns, 1);
+    const checkpoint: ValidationAttemptCheckpoint = JSON.parse(saved.validationCheckpoint ?? "{}");
+    const entry = checkpoint.deliveryEvidence.find(({ kind }) => kind === "ci");
+    assert.equal(entry?.outcome, "Exit 7");
+    assert.ok(entry?.detail);
+    const journalPath = workflowMetrics.projects.journalPath(root);
+    const checkFacts = async () =>
+        (await readFile(journalPath, "utf8")).match(/"event":"verification_command_completed"/g)?.length;
+    assert.equal(await checkFacts(), 1);
+    git(root, "branch", "main", "primary");
+    await workflowValidationCommand.save(root, "true");
+    request(await runValidationAttempt(args), "reviewer");
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRuns, 2);
+    assert.equal(await checkFacts(), 2);
+});
+
 test("CORE-REV-7: CI and AI keep independent allowances across extra cycles", async (t) => {
     const { project, store, plan, advance, writer } = await fixture(t, "false");
     const { pass, fail, checks } = await countCheckRuns(project);
@@ -793,6 +898,7 @@ test("CORE-REV-8: review scope and recurring issues follow accepted evidence", a
     await writeFile(join(workspace.path, "source.txt"), "both issues fail\n");
     const third = request(await advance(finishRepair(secondRepair)), "reviewer");
     assert.equal(third.requiredScope, "repair");
+    assert.equal(third.reviewMode, "verify");
     assert.match(third.repairDiff, /-fixed B only\n\+both issues fail/);
     const thirdRepair = request(
         await advance(verdict(third, { approved: false, findings: [reject("R1-1"), reject("R1-2")] })),
@@ -805,6 +911,8 @@ test("CORE-REV-8: review scope and recurring issues follow accepted evidence", a
     const currentLimit = request(await advance(), "decision");
     const finalReview = request(await advance(choose(currentLimit, "continue")), "reviewer");
     assert.equal(finalReview.requiredScope, "full");
+    assert.equal(finalReview.reviewMode, "discovery");
+    assert.equal(finalReview.identity.reviewMode, "discovery");
     const approval = verdict(finalReview, {
         approved: true,
         findings: [confirm("R1-1"), confirm("R1-2")],

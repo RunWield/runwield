@@ -52,7 +52,6 @@ import {
     extraValidationOperations,
     type ExtraValidationOperation,
     SEMANTIC_REVIEW_CYCLES,
-    semanticReviewMode,
 } from "./validation-policy.ts";
 import { buildValidationUserMessage } from "./validation-user-messages.ts";
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
@@ -489,6 +488,7 @@ async function runSteps(
         if (!checkpoint().pending) await attempt.save({ ...patch, pending: request });
         const expanded = await expandRequest(source(), args, checkpoint());
         if (!expanded) throw new ValidationHostRejected("The candidate changed. Run validation again.");
+        if (digest && response) assertResponse(expanded, response);
         return expanded;
     }
     function requestResult(request: ValidationHostRequest): WorkflowValidationResult {
@@ -539,32 +539,16 @@ async function runSteps(
                     generation,
                     trigger,
                     operationId: generation,
-                    baselineTree: checkpoint().tree,
+                    baselineTree: patch?.tree ?? checkpoint().tree,
                     sessionId: session?.runSavedRepairTurn ? session.segmentSessionId : undefined,
                 },
                 repairGeneration: generation,
                 repairCompletedOperationId: undefined,
                 ciFailure: undefined,
-                deliveryEvidence: [
-                    ...(patch?.deliveryEvidence ?? checkpoint().deliveryEvidence),
-                    evidence(
-                        trigger === "ci" ? "ci-repair" : trigger === "review" ? "ai-repair" : "human-revision",
-                        "Started",
-                    ),
-                ],
                 ...settled(),
             },
-            trigger === "human" ? measurements : [...measurements, trigger === "ci" ? "ciRepairs" : "aiRepairs"],
+            measurements,
         );
-        if (trigger !== "human") {
-            await observe({
-                event: "validation_repair_started",
-                category: "recovery",
-                operationId: generation,
-                phase: trigger === "ci" ? "mechanical" : "semantic",
-                outcome: "ongoing",
-            });
-        }
         await markRepairFailed(reason);
     }
 
@@ -676,6 +660,24 @@ async function runSteps(
     const spend = (operation: ExtraValidationOperation, operations = checkpoint().extraOperations) =>
         operations?.filter((remaining) => remaining !== operation);
 
+    async function recheckChangedCandidate() {
+        digest = undefined;
+        if (attempt.plan.state.status === PlanStatuses.REVIEWED)
+            await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
+        await attempt.save({
+            step: "ci",
+            pending: undefined,
+            repair: undefined,
+            repairGeneration: undefined,
+            tree: undefined,
+            afterHumanRepair: undefined,
+            reviewRepairTree: undefined,
+            codeReview: undefined,
+            ciFailure: undefined,
+            extraOperations: undefined,
+        });
+    }
+
     while (true) {
         await attempt.assertCurrent();
         const saved = checkpoint();
@@ -683,19 +685,10 @@ async function runSteps(
             saved.step === "record" || saved.publicationRepair || delivered(attempt.plan)
                 ? undefined
                 : await candidate(await getExecution());
-        if (current && saved.step !== "ci" && saved.step !== "repair" && !sameCandidate(current, saved)) {
-            if (attempt.plan.state.status === PlanStatuses.REVIEWED)
-                await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
-            await attempt.save({
-                step: "ci",
-                pending: undefined,
-                tree: undefined,
-                afterHumanRepair: undefined,
-                reviewRepairTree: undefined,
-                codeReview: undefined,
-                ciFailure: undefined,
-                extraOperations: undefined,
-            });
+        const repairInFlight = saved.repair?.dispatched || saved.pending?.kind === "repair";
+        const expected = saved.step === "repair" ? { ...saved, tree: saved.repair?.baselineTree } : saved;
+        if (current && saved.step !== "ci" && !repairInFlight && !sameCandidate(current, expected)) {
+            await recheckChangedCandidate();
             continue;
         }
 
@@ -780,8 +773,15 @@ async function runSteps(
                 }
                 const failed = ci.exitCode !== 0 || ci.timedOut;
                 const reason = failed ? getCiFailureReason(ci) : undefined;
+                // Record the completed run even if the candidate can no longer be inspected.
+                const snapshot = await candidate(await getExecution()).then(
+                    (captured) => ({ kind: "captured" as const, captured }),
+                    (error: Error) => ({ kind: "failed" as const, error }),
+                );
                 const unchanged =
-                    checkedCandidate && sameCandidate(await candidate(await getExecution()), checkedCandidate);
+                    snapshot.kind === "captured" &&
+                    checkedCandidate &&
+                    sameCandidate(snapshot.captured, checkedCandidate);
                 await attempt.save(
                     {
                         step: !unchanged ? "ci" : failed ? "ci_failed" : saved.afterHumanRepair ? "human" : "review",
@@ -805,6 +805,7 @@ async function runSteps(
                     operationId: runId,
                     outcome: ci.timedOut ? "timed_out" : failed ? "failed" : "succeeded",
                 });
+                if (snapshot.kind === "failed") throw snapshot.error;
                 if (!unchanged)
                     return pause(
                         "The execution worktree changed while the validation command ran. Run it again on the updated work.",
@@ -821,10 +822,7 @@ async function runSteps(
                     if (!failure) return pause("The saved CI failure is unavailable.");
                     await markRepairFailed(failure.reason);
                     if (ciRepairs() < CI_REPAIR_CYCLES || saved.extraOperations?.includes("ci_repair")) {
-                        await repair(failure.reason, "ci", {
-                            extraOperations:
-                                ciRepairs() < CI_REPAIR_CYCLES ? saved.extraOperations : spend("ci_repair"),
-                        });
+                        await repair(failure.reason, "ci");
                         break;
                     }
                 }
@@ -893,9 +891,7 @@ async function runSteps(
                 }
                 if (answer.value === "continue") {
                     if (failure) {
-                        await repair(failure.reason, "ci", {
-                            extraOperations: spend("ci_repair", extraValidationOperations),
-                        });
+                        await repair(failure.reason, "ci", { extraOperations: extraValidationOperations });
                     } else {
                         await attempt.save({
                             step: "review",
@@ -954,9 +950,9 @@ async function runSteps(
                     break;
                 }
                 const round = saved.rounds + 1;
-                const reviewMode = semanticReviewMode(round);
                 const requiredScope =
                     round > 2 && saved.reviewRepairTree && current?.tree !== saved.reviewRepairTree ? "repair" : "full";
+                const reviewMode = requiredScope === "repair" ? "verify" : "discovery";
                 const stored: ReviewerRequest = {
                     kind: "reviewer",
                     identity: {
@@ -1261,7 +1257,12 @@ async function runSteps(
                         await recordDecision();
                         break;
                     }
-                    await repair(feedback, "human", { humanReviewRounds }, reply.trim());
+                    await repair(
+                        feedback,
+                        "human",
+                        { humanReviewRounds, tree: updated.tree, head: updated.head, ancestor: updated.ancestor },
+                        reply.trim(),
+                    );
                     await recordDecision();
                     if (session.runSavedRepairTurn) break;
                     return stop(
@@ -1287,14 +1288,6 @@ async function runSteps(
                 await markRepairFailed(repair.reason);
                 const phase =
                     repair.trigger === "review" ? "semantic" : repair.trigger === "human" ? "delivery" : "mechanical";
-                await observe({
-                    event: "repair_round",
-                    category: "recovery",
-                    operationId: repair.operationId,
-                    roundId: repair.operationId,
-                    phase,
-                    outcome: "ongoing",
-                });
                 const active = session?.getActiveWorkflow();
                 const repairWorkflow = active && {
                     ...active,
@@ -1306,6 +1299,56 @@ async function runSteps(
                 const reportedCompletion =
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
+                const markDispatched = async (pending?: Extract<ValidationHostRequest, { kind: "repair" }>) => {
+                    if (repairInFlight) {
+                        if (pending && !saved.pending) await attempt.save({ pending });
+                        return;
+                    }
+                    if (!sameCandidate(await candidate(execution), expected)) {
+                        await recheckChangedCandidate();
+                        throw new Error("The work changed before repair started. Run validation on the updated work.");
+                    }
+                    const { trigger, operationId } = repair;
+                    await attempt.save(
+                        {
+                            repair: { ...repair, dispatched: true },
+                            pending,
+                            extraOperations:
+                                trigger === "ci" && ciRepairs() >= CI_REPAIR_CYCLES
+                                    ? spend("ci_repair")
+                                    : saved.extraOperations,
+                            deliveryEvidence: [
+                                ...saved.deliveryEvidence,
+                                evidence(
+                                    trigger === "ci"
+                                        ? "ci-repair"
+                                        : trigger === "review"
+                                          ? "ai-repair"
+                                          : "human-revision",
+                                    "Started",
+                                ),
+                            ],
+                        },
+                        trigger === "human" ? [] : [trigger === "ci" ? "ciRepairs" : "aiRepairs"],
+                    );
+                    if (trigger !== "human") {
+                        await observe({
+                            event: "validation_repair_started",
+                            category: "recovery",
+                            operationId,
+                            phase,
+                            outcome: "ongoing",
+                        });
+                    }
+                    await observe({
+                        event: "repair_round",
+                        category: "recovery",
+                        operationId,
+                        roundId: operationId,
+                        phase,
+                        outcome: "ongoing",
+                    });
+                };
                 if (!reportedCompletion && session) {
                     const request = {
                         userRequest: repair.prompt,
@@ -1313,7 +1356,7 @@ async function runSteps(
                         repairGeneration: repair.generation,
                     };
                     if (session.runSavedRepairTurn) {
-                        completed = await session.runSavedRepairTurn(request);
+                        completed = await session.runSavedRepairTurn({ ...request, beforeDispatch: markDispatched });
                         if (!completed) {
                             const context = { cwd: request.cwd, repairGeneration: request.repairGeneration };
                             const handoff: ValidationRepairHandoff =
@@ -1328,6 +1371,7 @@ async function runSteps(
                             };
                         }
                     } else {
+                        await markDispatched();
                         completed = await session.runIndependentRepairTurn({
                             ...request,
                             kind: "validation",
@@ -1338,14 +1382,19 @@ async function runSteps(
                         return pause(completed.blockerText || "The repair did not report completion.");
                     repairReport = completed.report;
                 } else if (!reportedCompletion) {
-                    const request = await awaitHost({
-                        kind: "repair",
-                        identity: { ...identity(), repairGeneration: repair.generation },
-                        role: "reviewer-feedback-engineer",
-                        repairGeneration: repair.generation,
+                    const request: Extract<ValidationHostRequest, { kind: "repair" }> = {
+                        ...(saved.pending?.kind === "repair"
+                            ? saved.pending
+                            : {
+                                  kind: "repair",
+                                  identity: { ...identity(), repairGeneration: repair.generation },
+                                  role: "reviewer-feedback-engineer",
+                                  repairGeneration: repair.generation,
+                                  prompt: repair.prompt,
+                              }),
                         cwd: execution.executionCwd,
-                        prompt: repair.prompt,
-                    });
+                    };
+                    await markDispatched(request);
                     if (!digest || response?.kind !== "task_completed") return requestResult(request);
                     if (!response.report.trim())
                         throw new ValidationHostRejected("Provide the completed repair report.");

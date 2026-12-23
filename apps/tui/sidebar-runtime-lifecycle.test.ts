@@ -235,7 +235,6 @@ test("runtime resumes saved Code Review from its name without stale Plan content
             planName: "resume-review",
             planContent: "",
             triageMeta: { status: "implemented" },
-            trigger: "session_resume",
         });
         assertEquals(result?.kind, "paused");
         assertEquals(reviews, 1);
