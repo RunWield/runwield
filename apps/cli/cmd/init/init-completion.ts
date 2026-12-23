@@ -1,5 +1,7 @@
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { join } from "node:path";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
+import type { ProjectId } from "@runwield/projects";
 import { getCwd } from "@runwield/resources/home";
 import { isInitDone } from "./init-state.ts";
 
@@ -16,8 +18,12 @@ export async function hasProjectInitArtifact(projectRoot = getCwd()): Promise<bo
     }
 }
 
-export async function isProjectInitComplete(projectRoot = getCwd()): Promise<boolean> {
-    return (await isInitDone(projectRoot)) && (await hasProjectInitArtifact(projectRoot));
+export async function isProjectInitComplete(projectId: ProjectId | undefined, primaryRoot: string): Promise<boolean> {
+    return (
+        (await isInitDone(projectId)) &&
+        (await hasProjectInitArtifact(primaryRoot)) &&
+        typeof getCustomSetting("worktree_setup_command", "project", primaryRoot) === "string"
+    );
 }
 
 export async function requireProjectInitArtifact(projectRoot = getCwd()): Promise<void> {

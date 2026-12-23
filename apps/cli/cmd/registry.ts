@@ -716,7 +716,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         usage: [`${bin("init")}`, `${bin("init --help")}`, "/init"],
         notes: [
             "Runs a one-time agent that explores the codebase and writes docs/domain-language.md.",
-            "Safe to run multiple times — subsequent runs in the same directory will warn and exit.",
+            "RunWield skips Init when this Project already has its glossary and setup command.",
             "This command is also available as /init inside the interactive TUI.",
         ],
         execute: async (argv, options) => {
@@ -730,7 +730,6 @@ export const commandRegistry: Record<string, CommandDefinition> = {
                       sessionPort: SYSTEM_INTERACTIVE_SESSION_PORT,
                       sessionRuntime: options.sessionRuntime,
                       sessionId: options.sessionId,
-                      projectRoot: options.sessionRuntime.getSessionSnapshot(options.sessionId)?.cwd,
                   })
                 : runInitCommand(argv, {
                       uiAPI: options?.uiAPI,

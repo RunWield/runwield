@@ -5,7 +5,7 @@ import { assertEquals, assertStringIncludes } from "../../test-support/assertion
 import { join } from "node:path";
 import { Container, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { getCwdInitState } from "../cli/cmd/init/init-state.ts";
+import { shouldShowSnipMissingWarning } from "../cli/cmd/init/init-state.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,
@@ -153,7 +153,8 @@ test("renderBootBanner persists and caps missing-Snip warnings in fixture init s
 
             const warningCount = renderMessages(harness.messageList).split("Snip is not installed").length - 1;
             assertEquals(warningCount, 3);
-            assertEquals((await getCwdInitState())?.snipMissingWarningCount, 3);
+            assertEquals(await shouldShowSnipMissingWarning(3), false);
+            assertEquals(await shouldShowSnipMissingWarning(4), true);
         } finally {
             runtime.closeSession(sessionId);
             harness.tui.stop();

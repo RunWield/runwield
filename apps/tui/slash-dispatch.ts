@@ -42,7 +42,7 @@ export interface SlashContext {
     tui: TuiAPI;
     sessionStartedAt: string;
     originalHandleInput(data: string): void;
-    initCommandAvailable: boolean;
+    isInitCommandAvailable(): Promise<boolean>;
     replaceRuntimeSession?(nextSessionId: string): void;
     notifyRunWieldEvent?(eventName: string, options?: NotificationOptions): Promise<void> | void;
     dispatchExpandedUserRequest?(text: string, images: ImageAttachment[]): Promise<void>;
@@ -82,7 +82,7 @@ export async function handleSlashCommand(ctx: SlashContext): Promise<boolean> {
     const registryModule = await import("../cli/cmd/registry.ts");
     const builtinCommand = registryModule.getSlashCommandDefinition(command);
 
-    if (builtinCommand?.name === "init" && !ctx.initCommandAvailable) {
+    if (builtinCommand?.name === "init" && !(await ctx.isInitCommandAvailable())) {
         await recordRejectedBuiltin(ctx, "init", "unavailable");
         ctx.uiAPI.appendSystemMessage(
             "The /init command is unavailable because RunWield is already initialized for this project.",

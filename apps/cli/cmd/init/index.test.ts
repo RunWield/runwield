@@ -1,15 +1,22 @@
 import process from "node:process";
-import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    readFile as fsReadFile,
+    rename,
+    stat as fsStat,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { createRuntimeCommandLinkedWorktree, withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { projects } from "@runwield/projects";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { getCwdInitState } from "./init-state.ts";
+import { getProjectInitState } from "./init-state.ts";
 import { runInitCommand } from "./index.ts";
 import type { InteractiveSessionPort } from "../../../tui/interactive-session-port.ts";
 
@@ -44,7 +51,8 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                 await runInitCommand([], { uiAPI: ui.uiAPI, sessionPort: UNEXPECTED_SESSION_PORT });
 
                 assertStringIncludes(ui.messages[0].message, "This Project is empty. Add files before running /init.");
-                assertEquals(await getCwdInitState(), undefined);
+                assertEquals(projects.identify(alternateRoot).id, undefined);
+                await assertRejects(() => fsStat(join(homeDir, ".wld/init-state.json")), Error, "ENOENT");
             });
 
             await test.test("CLI init extracts real assets before delegating missing-model setup", async () => {
@@ -56,12 +64,14 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                 __resetSettingsForTests();
                 let request: string | null = null;
                 let agentName = "";
+                let startupIntent: string | undefined;
 
                 await runInitCommand([], {
                     sessionPort: {
                         startInteractiveSession: (nextRequest, options) => {
                             request = nextRequest;
                             agentName = options.initialAgentName || "";
+                            startupIntent = options.startupIntent;
                             return Promise.resolve();
                         },
                     },
@@ -69,6 +79,7 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
 
                 assertEquals(request, "/init");
                 assertEquals(agentName, "router");
+                assertEquals(startupIntent, "init");
                 assert(
                     (
                         await fsStat(
@@ -84,7 +95,8 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                 );
                 assert((await fsStat(join(homeDir, ".wld", "bundled-skills", "write-tests", "SKILL.md"))).isFile());
                 assert((await fsStat(join(homeDir, ".wld", "bundled-model-presets", "codex.json"))).isFile());
-                assertEquals(await getCwdInitState(), undefined);
+                assertEquals(projects.identify(setupRoot).id, undefined);
+                await assertRejects(() => fsStat(join(homeDir, ".wld/init-state.json")), Error, "ENOENT");
 
                 await fsWriteFile(settingsPath, originalSettings);
                 __resetSettingsForTests();
@@ -113,7 +125,7 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                         sessionId: created.sessionId,
                         sessionPort: UNEXPECTED_SESSION_PORT,
                     });
-                    assertEquals((await getCwdInitState())?.initDone, false);
+                    assertEquals((await getProjectInitState(projects.identify(projectRoot).id))?.initDone, false);
                     assertEquals(ui.messages.length, 1);
                     assertStringIncludes(ui.messages.at(-1)?.message || "", "Initialization was not marked complete");
                 } finally {
@@ -122,9 +134,10 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
             });
 
             await test.test(
-                "init runs the real isolated Agent, verifies its artifact, and records completion",
+                "init from a linked worktree runs the real Agent at the primary root and records completion",
                 async () => {
-                    process.chdir(projectRoot);
+                    await createRuntimeCommandLinkedWorktree(projectRoot, alternateRoot);
+                    process.chdir(alternateRoot);
                     setModelMessages([
                         fauxAssistantMessage(
                             fauxToolCall("init_save_verification_command", {
@@ -142,7 +155,7 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                     ]);
                     const ui = createUi();
                     const runtime = createSessionRuntime();
-                    const created = await runtime.createSession({ cwd: projectRoot });
+                    const created = await runtime.createSession({ cwd: alternateRoot });
                     runtime.setInteractionAdapter(created.sessionId, {
                         supportsInteraction: () => true,
                         requestInteraction: () => ({ outcome: "selected", value: "yes" }),
@@ -159,8 +172,12 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                             sessionPort: UNEXPECTED_SESSION_PORT,
                         });
 
-                        const state = await getCwdInitState();
-                        assertEquals(state?.path, projectRoot);
+                        const state = await getProjectInitState(projects.identify(projectRoot).id);
+                        await assertRejects(
+                            () => fsStat(join(alternateRoot, "docs/domain-language.md")),
+                            Error,
+                            "ENOENT",
+                        );
                         assertEquals(state?.initOffered, true);
                         assertEquals(state?.initDone, true);
                         assertEquals(typeof state?.offeredAt, "string");
@@ -184,15 +201,33 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
             );
 
             await test.test("a second init reads the persisted guard and does not run another Agent", async () => {
-                process.chdir(projectRoot);
+                process.chdir(alternateRoot);
                 const ui = createUi();
                 await runInitCommand([], { uiAPI: ui.uiAPI, sessionPort: UNEXPECTED_SESSION_PORT });
 
                 assertEquals(ui.messages.length, 1);
                 assertStringIncludes(ui.messages[0].message, "Init has already been run");
                 assertStringIncludes(ui.messages[0].message, projectRoot);
-                assertEquals((await getCwdInitState())?.initDone, true);
+                assertEquals((await getProjectInitState(projects.identify(projectRoot).id))?.initDone, true);
             });
+
+            await test.test(
+                "init also honors the completion guard when admission restores a Project marker",
+                async () => {
+                    process.chdir(alternateRoot);
+                    const { id } = projects.identify(projectRoot);
+                    await rename(join(projectRoot, ".wld/project.json"), join(projectRoot, ".wld/project.json.backup"));
+                    assertEquals(projects.identify(alternateRoot).id, undefined);
+                    const ui = createUi();
+                    await runInitCommand([], {
+                        uiAPI: { ...ui.uiAPI, promptSelect: () => Promise.resolve("yes") },
+                        sessionPort: UNEXPECTED_SESSION_PORT,
+                    });
+                    assertEquals(ui.messages.length, 1);
+                    assertStringIncludes(ui.messages[0].message, "Init has already been run");
+                    assertEquals(projects.identify(alternateRoot).id, id);
+                },
+            );
         },
     );
 });

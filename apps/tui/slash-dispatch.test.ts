@@ -114,7 +114,7 @@ async function withSlashFixture(
             tui,
             sessionStartedAt: new Date().toISOString(),
             originalHandleInput: () => {},
-            initCommandAvailable: true,
+            isInitCommandAvailable: () => Promise.resolve(true),
             dispatchExpandedUserRequest: async (text, images) => {
                 await runtime.promptUserTurn(created.sessionId, {
                     initialRequest: text,
@@ -141,7 +141,7 @@ test("TUI picker cancellation and unavailable init persist truthful command life
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         assertEquals(await handleSlashCommand(context("/agent")), true);
         const unavailable = context("/init");
-        unavailable.initCommandAvailable = false;
+        unavailable.isInitCommandAvailable = () => Promise.resolve(false);
         assertEquals(await handleSlashCommand(unavailable), true);
         await workflowMetrics.recording.drain();
         const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
@@ -223,7 +223,7 @@ test("handleSlashCommand keeps /mcp reserved instead of dispatching a same-named
 test("handleSlashCommand keeps hidden init reserved instead of dispatching a same-named prompt template", async () => {
     await withSlashFixture({ initPromptTemplate: true }, async ({ context, messages, submittedRequests }) => {
         const slashContext = context("/init use fixture state");
-        slashContext.initCommandAvailable = false;
+        slashContext.isInitCommandAvailable = () => Promise.resolve(false);
 
         assertEquals(await handleSlashCommand(slashContext), true);
         assertEquals(messages, [

@@ -72,7 +72,7 @@ for (const columns of [60, 140]) {
                     sessionStartedAt: new Date().toISOString(),
                     isModelSetupRecoveryCommand: () => false,
                     shouldBlockForModelSetup: () => false,
-                    isInitCommandAvailable: () => false,
+                    isInitCommandAvailable: () => Promise.resolve(false),
                     replaceRuntimeSession: (id) => {
                         adapter.dispose();
                         runtime.closeSession(activeId);

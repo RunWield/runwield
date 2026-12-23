@@ -1,6 +1,6 @@
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { SessionRuntime as RuntimeContract } from "@runwield/session-runtime";
-import { projects } from "@runwield/projects";
+import { projects, type ProjectId } from "@runwield/projects";
 import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
 import { resolveSessionContinuation, SESSION_CHECKOUT_UNAVAILABLE } from "@runwield/session-runtime/services";
 import {
@@ -44,11 +44,7 @@ import {
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
 } from "@runwield/pi-ai/settings";
 import { modelPreferences, type ModelThinkingLevel } from "@runwield/pi-ai/model-presets";
-import {
-    isInitDone as isInitDoneFn,
-    isInitOffered as isInitOfferedFn,
-    recordInitOffered as recordInitOfferedFn,
-} from "../cli/cmd/init/init-state.ts";
+import { isInitOffered, recordInitOffered } from "../cli/cmd/init/init-state.ts";
 import { isProjectInitComplete } from "../cli/cmd/init/init-completion.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setActiveSessionModel } from "@runwield/session-runtime/model-selection";
@@ -71,6 +67,7 @@ import {
 import type { BrowserPort } from "@runwield/resources/browser";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
+import type { InteractiveSessionOptions } from "./interactive-session-port.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -96,7 +93,7 @@ export interface StartInteractiveSessionOptions {
     browser: BrowserPort;
     terminal?: TerminalPairPort;
     skipModelWelcome?: boolean;
-    startupIntent?: "onboard";
+    startupIntent?: InteractiveSessionOptions["startupIntent"];
     startupNotice?: string;
     configureUiAPI?: (uiAPI: UiAPI) => void;
     onLifecycleReady?: (handle: InteractiveLifecycleHandle) => void;
@@ -172,7 +169,8 @@ export async function startInteractiveSession(
     if (!(await confirmProjectDirectory(primaryRoot, false, options.startupNotice))) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
-    const opensLocalProject = !options.remoteSessionControl && !suppressAutomaticProjectOffers;
+    const explicitInitStartup = options.startupIntent === "init";
+    const opensLocalProject = !options.remoteSessionControl && !suppressAutomaticProjectOffers && !explicitInitStartup;
     const startupProject = opensLocalProject ? await admitProjectWithIdentityChoice(startupCwd) : undefined;
     if (startupProject === false) {
         throw new DirectoryStartupCanceled("Project startup canceled");
@@ -471,10 +469,19 @@ export async function startInteractiveSession(
             tui.requestRender();
         };
         refreshPromptTemplateCommandGroups();
-        const initStateClaimedDone = options.skipModelWelcome ? true : await isInitDoneFn();
-        let initDone = options.skipModelWelcome ? true : await isProjectInitComplete();
-        let initCommandAvailable = !initDone;
-        let startupInitDecisionHandled = false;
+        const getInitProjectId = () => {
+            const { cwd, managed } = runtimeSnapshot();
+            return (
+                managed?.projectId ??
+                (cwd === startupCwd && startupProject ? startupProject.id : projects.identify(cwd).id)
+            );
+        };
+        const checkInitComplete = () =>
+            isProjectInitComplete(getInitProjectId(), projects.primaryRoot(runtimeSnapshot().cwd));
+        let initCommandAvailable = !options.skipModelWelcome && !(await checkInitComplete());
+        let initOfferSessionId: string | undefined;
+        const canOfferInit = async (projectId: ProjectId | undefined) =>
+            initOfferSessionId !== sessionId && !(await isInitOffered(projectId));
         if (!suppressStartupHeader && !sessionStartedEmptyProjectDirectory) {
             await renderBootBanner({
                 uiAPI,
@@ -541,14 +548,14 @@ export async function startInteractiveSession(
         };
         if (
             !suppressAutomaticProjectOffers &&
-            !explicitOnboardingStartup &&
+            !options.startupIntent &&
             !sessionStartedEmptyProjectDirectory &&
-            !initDone &&
+            initCommandAvailable &&
             !modelWelcomeResult.noModel
         ) {
-            const alreadyOffered = await isInitOfferedFn();
-            if (!alreadyOffered || initStateClaimedDone) {
-                startupInitDecisionHandled = true;
+            const projectId = getInitProjectId();
+            if (await canOfferInit(projectId)) {
+                initOfferSessionId = sessionId;
                 const choice = await uiAPI.promptSelect("Would you like to run /init to bootstrap RunWield?", [
                     {
                         value: "yes",
@@ -556,10 +563,12 @@ export async function startInteractiveSession(
                     },
                     { value: "no", label: "No" },
                 ]);
+                // Startup dismissal has the same effect as No.
+                if (projectId) await recordInitOffered(projectId);
                 if (choice === "yes") {
                     await commandRegistry[COMMAND_NAMES.INIT].execute([], { uiAPI, sessionId, sessionRuntime });
-                    initCommandAvailable = !(await isProjectInitComplete());
-                } else await recordInitOfferedFn();
+                    initCommandAvailable = !(await checkInitComplete());
+                }
                 view.focusEditor();
                 view.requestRender();
             }
@@ -713,10 +722,10 @@ export async function startInteractiveSession(
                 });
             }
 
-            initDone = await isProjectInitComplete(projectRoot);
-            initCommandAvailable = !initDone;
-            if (initCommandAvailable && !startupInitDecisionHandled) {
-                startupInitDecisionHandled = true;
+            initCommandAvailable = !(await checkInitComplete());
+            const projectId = getInitProjectId();
+            if (initCommandAvailable && (await canOfferInit(projectId))) {
+                initOfferSessionId = sessionId;
                 const initChoice = await uiAPI.promptSelect(
                     "Run /init before the tutorial? Init is optional and records useful project context.",
                     [
@@ -724,18 +733,16 @@ export async function startInteractiveSession(
                         { value: "no", label: "Continue without Init" },
                     ],
                 );
+                if (projectId && (initChoice === "yes" || initChoice === "no")) await recordInitOffered(projectId);
                 if (initChoice === "yes") {
                     await commandRegistry[COMMAND_NAMES.INIT].execute([], { uiAPI, sessionId, sessionRuntime });
-                    initDone = await isProjectInitComplete(projectRoot);
-                    initCommandAvailable = !initDone;
+                    initCommandAvailable = !(await checkInitComplete());
                     if (initCommandAvailable) {
                         view.focusEditor();
                         view.requestRender();
                         return;
                     }
-                } else if (initChoice === "no") {
-                    await recordInitOfferedFn(projectRoot);
-                } else {
+                } else if (initChoice !== "no") {
                     view.focusEditor();
                     view.requestRender();
                     return;
@@ -757,7 +764,7 @@ export async function startInteractiveSession(
             sessionStartedAt,
             isModelSetupRecoveryCommand,
             shouldBlockForModelSetup,
-            isInitCommandAvailable: () => initCommandAvailable,
+            isInitCommandAvailable: async () => !(await checkInitComplete()),
             replaceRuntimeSession,
             markCtrlCPendingExit: footer.markCtrlCPendingExit,
             isCtrlCPendingExit: footer.isCtrlCPendingExit,
@@ -810,7 +817,7 @@ export async function startInteractiveSession(
         }
         const automaticOnboardingEligible =
             !suppressAutomaticProjectOffers &&
-            !explicitOnboardingStartup &&
+            !options.startupIntent &&
             sessionStartMode === "new" &&
             !initialUserRequest &&
             getCustomSetting(ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY, "global", runtimeSnapshot().cwd) !== true;

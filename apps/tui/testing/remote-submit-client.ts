@@ -7,6 +7,7 @@ import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host
 import { configureRemoteClipboardConnection } from "../clipboard.ts";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { recordInitOffered } from "../../cli/cmd/init/init-state.ts";
+import { projects } from "@runwield/projects";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { type InteractiveLifecycleHandle, startInteractiveSession } from "../chat-session.ts";
 import { initTUIWithPair, RunWieldTui, stopTUI } from "../tui.ts";
@@ -40,7 +41,7 @@ configureRemoteSettingsConnection(input.connection);
 const clearMcp = configureRemoteMcpConnection(input.connection);
 const clearClipboard = configureRemoteClipboardConnection(input.connection);
 const clearModels = await configureRemoteModelConnection(input.connection);
-await recordInitOffered();
+await recordInitOffered((await projects.open(input.cwd)).id);
 const terminal = new VirtualTerminal({ columns: 120, rows: 40 });
 initTUIWithPair({ terminal, tui: new RunWieldTui(terminal) });
 let lifecycle: InteractiveLifecycleHandle | undefined;

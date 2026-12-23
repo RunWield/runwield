@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { __resetSettingsForTests, ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY } from "@runwield/pi-ai/settings";
 import { getModelRuntime } from "@runwield/pi-ai/models";
 import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
+import { configureFixtureIdentity, git } from "../../../../test-support/git-test-fixture.ts";
 import { writeUpdateCheckCache } from "@runwield/resources/update-check";
 import { initRunWieldTheme } from "@runwield/terminal-theme";
 import {
@@ -29,6 +30,15 @@ export interface RuntimeCommandFixture {
     setModelResponse(text: string): void;
     setModelResponseFactory(response: FauxResponseFactory): void;
     setModelResponseFactories(responses: FauxResponseFactory[]): void;
+}
+
+export async function createRuntimeCommandLinkedWorktree(primaryRoot: string, linkedRoot: string): Promise<void> {
+    await git(primaryRoot, ["init", "-b", "main"]);
+    await configureFixtureIdentity(primaryRoot);
+    await fsWriteFile(join(primaryRoot, "README.md"), "# Fixture\n");
+    await git(primaryRoot, ["add", "README.md"]);
+    await git(primaryRoot, ["commit", "-m", "fixture base"]);
+    await git(primaryRoot, ["worktree", "add", "-b", "fixture-linked", linkedRoot]);
 }
 
 export type RuntimeModelMessage = ReturnType<typeof fauxAssistantMessage>;

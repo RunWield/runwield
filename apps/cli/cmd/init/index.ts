@@ -24,7 +24,6 @@ import {
     InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { printCommandHelp } from "../help/index.ts";
 import { recordInitDone, recordInitOffered } from "./init-state.ts";
 import { isProjectInitComplete, requireProjectInitArtifact } from "./init-completion.ts";
@@ -80,7 +79,9 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         return;
     }
 
-    const projectRoot = projects.primaryRoot(options.projectRoot ?? getCwd());
+    const session = options.sessionRuntime ? options.sessionRuntime.getSessionSnapshot(options.sessionId) : undefined;
+    const target = options.projectRoot ?? session?.cwd ?? getCwd();
+    const projectRoot = projects.primaryRoot(target);
 
     if (await isEmptyProjectDirectory(projectRoot)) {
         if (options.uiAPI) {
@@ -91,11 +92,7 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         return;
     }
 
-    // ── Init-state guard ──────────────────────────────────────────
-    if (
-        (await isProjectInitComplete(projectRoot)) &&
-        typeof getCustomSetting("worktree_setup_command", "project", projectRoot) === "string"
-    ) {
+    const warnInitComplete = () => {
         const msg =
             `[RunWield] Init has already been run for this project (${projectRoot}).\n` +
             `[RunWield] To re-run, delete or edit the entry in ~/.wld/init-state.json manually.`;
@@ -104,8 +101,10 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         } else {
             console.warn(msg);
         }
-        return;
-    }
+    };
+    const projectId =
+        (options.projectRoot === undefined ? session?.managed?.projectId : undefined) ?? projects.identify(target).id;
+    if (await isProjectInitComplete(projectId, projectRoot)) return warnInitComplete();
 
     // ── Extract bundled prompt assets before model resolution ──────
     // Fresh binary installs need real on-disk copies so external read tools can
@@ -118,6 +117,7 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
     if (!options.uiAPI && shouldLaunchTuiForModelSetup(getModelRegistry(), projectRoot)) {
         await options.sessionPort.startInteractiveSession(`/${COMMAND_NAMES.INIT}`, {
             initialAgentName: agentRegistry.ids.primary.ROUTER,
+            startupIntent: "init",
         });
         return;
     }
@@ -127,7 +127,9 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         else console.warn(INIT_DECLINED_MESSAGE);
         return;
     }
-    if (!(await admitProjectWithIdentityChoice(projectRoot))) return;
+    const project = await admitProjectWithIdentityChoice(projectRoot);
+    if (!project) return;
+    if (project.id !== projectId && (await isProjectInitComplete(project.id, projectRoot))) return warnInitComplete();
 
     // ── Load init subagent definition ──────
     // The registry maps this prompt to the canonical "init" runtime identifier
@@ -138,13 +140,13 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         ? options.sessionId
         : (await sessionRuntime.createSession({ cwd: projectRoot })).sessionId;
 
-    await recordInitOffered(projectRoot);
-    const verificationCommandOperation = createInitVerificationCommandOperation({ projectRoot });
-
     // Run the canonical hidden init agent, distinct from user-selectable Agents.
     try {
+        await recordInitOffered(project.id);
+        const verificationCommandOperation = createInitVerificationCommandOperation({ projectRoot });
         const result = await sessionRuntime.runIsolatedAgent(createdSessionId, {
             agentName: agentRegistry.ids.primary.INIT,
+            cwd: projectRoot,
             userRequest: "Initialize this project for RunWield. Follow the instructions in your system prompt.",
             subAgentDefinition: { id: agentRegistry.ids.isolated.INIT },
             customTools: [verificationCommandOperation.tool],
@@ -167,7 +169,7 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         }
         await requireProjectInitArtifact(projectRoot);
 
-        await recordInitDone(projectRoot);
+        await recordInitDone(project.id);
 
         if (options.uiAPI) {
             options.uiAPI.appendSystemMessage("✅ Init complete. docs/domain-language.md has been written.");
