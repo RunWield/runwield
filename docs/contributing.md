@@ -178,9 +178,13 @@ files and early successful exits fail the gate. Files containing only explicit s
 as passing. The report directory belongs to one invocation: old XML and `run.json` are removed before scheduling,
 including reports for files skipped by fail-fast. Remove obsolete empty test files from discovery and the Bun inventory.
 
-Use `--report-dir <directory>` for separate benchmark runs and `--timings-file <file>` for an explicit history. CI
-uploads these reports even on failure. Timing history starts slow files first from the first observation. Dependency
-caches can be reused; mutable RunWield state remains isolated per file. `bun run ci` collects
+By default, a run that names a test file or directory, or uses `--filter`, prints its own report directory under
+`.ci-cache/focused-tests/`. This directory contains the JUnit reports, `run.json`, and `timings.json`. These defaults
+leave the full-suite reports and timing history unchanged. Use `--report-dir <directory>` or `--timings-file <file>`
+to select a different location. CI uploads full-suite reports even on failure.
+
+Timing history starts slow files first from the first observation. Dependency caches can be reused; mutable RunWield
+state remains isolated per file. `bun run ci` collects
 all failures by default so an Agent can repair them together. Use `bun run ci --fail-fast` for quicker first-failure
 feedback: it stops scheduling new files after a failure and lets active files finish. Passing runs still execute every
 selected test; failures and unexecuted files never produce a green gate.

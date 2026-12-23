@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -23,6 +23,71 @@ async function runFixture(file: string, reports: string, extra: string[] = []) {
 
 const passingTest =
     'import {test} from "node:test"; import assert from "node:assert/strict"; test("actual assertion", () => assert.equal(2 + 2, 4));\n';
+
+test("focused runs keep separate reports and timing histories without replacing full-suite evidence", async () => {
+    const root = await mkdtemp(join(tmpdir(), "runner-reports-"));
+    const run = (command: string, ...args: string[]) =>
+        captureScriptProcess(command, {
+            args,
+            cwd: root,
+            env: { WLD_TEST_SANDBOX_HOME: "", WLD_TEST_SHARD: "" },
+            signal: AbortSignal.timeout(15_000),
+        });
+    const decoder = new TextDecoder();
+    try {
+        await mkdir(join(root, "scripts"));
+        await mkdir(join(root, "test-support"));
+        await Promise.all(
+            [
+                ".bun-version",
+                "scripts/bun-test-sandbox.ts",
+                "scripts/check-bun-runtime.ts",
+                "scripts/ci-files.ts",
+                "scripts/retain-test-evidence.ts",
+                "scripts/run-tests.ts",
+                "scripts/run-with-snip.ts",
+                "scripts/script-process.ts",
+                "scripts/test-timings.ts",
+                "test-support/temp-file.ts",
+            ].map((file) => copyFile(new URL(`../${file}`, import.meta.url), join(root, file))),
+        );
+        await writeFile(join(root, ".gitignore"), "/.ci-cache/\n");
+        await writeFile(join(root, "fixture.test.js"), passingTest);
+        const git = await run("git", "init", "--quiet");
+        assertEquals(git.code, 0, decoder.decode(git.stderr));
+        const full = await run(process.execPath, "scripts/run-tests.ts");
+        assertEquals(full.code, 0, decoder.decode(full.stdout) + decoder.decode(full.stderr));
+        const cache = join(root, ".ci-cache");
+        const fullPaths = [
+            join(cache, "tests-report", "fixture.test.js.xml"),
+            join(cache, "tests-report", "run.json"),
+            join(cache, "tests-timings.json"),
+        ];
+        const original = await Promise.all(fullPaths.map((path) => readFile(path, "utf8")));
+
+        const results = await Promise.all([
+            run(process.execPath, "scripts/run-tests.ts", "fixture.test.js"),
+            run(process.execPath, "scripts/run-tests.ts", "--filter", "actual assertion"),
+        ]);
+        for (const result of results) {
+            assertEquals(result.code, 0, decoder.decode(result.stdout) + decoder.decode(result.stderr));
+        }
+        assertEquals(await Promise.all(fullPaths.map((path) => readFile(path, "utf8"))), original);
+        const focusedRoot = join(cache, "focused-tests");
+        const dirs = await readdir(focusedRoot);
+        assertEquals(dirs.length, 2);
+        for (const dir of dirs) {
+            const reports = join(focusedRoot, dir);
+            assertStringIncludes(
+                await readFile(join(reports, "fixture.test.js.xml"), "utf8"),
+                'name="actual assertion"',
+            );
+            assertStringIncludes(await readFile(join(reports, "timings.json"), "utf8"), '"fixture.test.js"');
+        }
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
 
 test("zero-test files and successful early exits fail without fresh JUnit evidence", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-test-evidence-"));
@@ -82,7 +147,12 @@ test("fail-fast removes old reports for files that were never scheduled", async 
         assertEquals(passed.code, 0, passed.output);
         assertEquals(passed.reports.length, 2);
         await writeFile(first, "process.exit(0);\n");
-        const failed = await runFixture(root, reports, ["--fail-fast"]);
+        // Reuse the reports, but use file order so the failing file always runs first.
+        const failed = await runFixture(root, reports, [
+            "--fail-fast",
+            "--timings-file",
+            join(root, "fresh-timings.json"),
+        ]);
         assertEquals(failed.code, 1, failed.output);
         assertEquals(failed.summary.failed, 1);
         assertEquals(failed.summary.skipped, 1);

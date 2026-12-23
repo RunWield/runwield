@@ -477,12 +477,21 @@ export async function main(args = process.argv.slice(2)) {
     );
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
-    const suite = "tests";
-    const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const nested = Boolean(process.env["WLD_TEST_SANDBOX_HOME"]);
+    const reportsRoot = nested ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const focused = runnerArgs.length > 0 || filter !== undefined;
     const suffix = shard ? `-${shard.replace("/", "-of-")}` : "";
-    const reportDir = requestedReportDir || join(reportsRoot, `${suite}${suffix}-report`);
-    const timingsFile = requestedTimingsFile || join(reportsRoot, `${suite}${suffix}-timings.json`);
+    let reportDir = requestedReportDir ?? join(reportsRoot, `tests${suffix}-report`);
     try {
+        if (focused && !nested && !requestedReportDir) {
+            const focusedRoot = join(reportsRoot, "focused-tests");
+            await fsMkdir(focusedRoot, { recursive: true });
+            reportDir = await fsMkdtemp(join(focusedRoot, "run-"));
+            console.log(`Reports: ${reportDir}`);
+        }
+        const timingsFile =
+            requestedTimingsFile ??
+            (focused ? join(reportDir, "timings.json") : join(reportsRoot, `tests${suffix}-timings.json`));
         if (runnerArgs[0] === "--isolated") {
             const roots = runnerArgs.slice(1);
             if (roots.length === 0) throw new Error("--isolated requires at least one test file or directory.");
