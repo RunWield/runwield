@@ -15,6 +15,7 @@ import {
     type ValidationHostResume,
     type ValidationSessionPort,
     type ValidationRepairHandoff,
+    type ValidationTrigger,
     type WorkflowValidationResult,
 } from "./host-contract.ts";
 import { applyRoundFindings, claimReviewFixes, openItems, renderOpenItems } from "./review-ledger.ts";
@@ -88,6 +89,7 @@ export interface RunValidationAttemptArgs extends ValidationPlanReference {
     runtime: Runtime;
     taskCompletionId?: string;
     taskCompletionReport?: string;
+    trigger?: ValidationTrigger;
     hostResume?: ValidationHostResume;
     singleStep?: boolean;
 }
@@ -512,7 +514,10 @@ async function runSteps(
         const cwd = (await getExecution()).executionCwd;
         if (trigger === "ci" && checkpoint().repairs >= CI_REPAIR_CYCLES) {
             await markRepairFailed(reason);
-            return await stop(reason, "failed", review);
+            const nextStep = session
+                ? "Enter `retry` to check again and allow more repairs."
+                : `Fix the CI failure and retry validation.\n\n${reason}`;
+            return stop(`CI still fails after ${CI_REPAIR_CYCLES} automatic repairs. Your Plan is saved. ${nextStep}`);
         }
         const prompt = buildValidationRepairPrompt({
             executionCwd: cwd,
@@ -647,6 +652,9 @@ async function runSteps(
         if (reportedGeneration) return pause("The reported repair does not match the current validation checkpoint.");
         await attempt.save({ lastSettledOperationId: completionId });
     }
+
+    if (args.trigger === "session_resume" && checkpoint().step === "ci" && checkpoint().repairs >= CI_REPAIR_CYCLES)
+        await attempt.save({ repairs: 0 });
 
     for (let phase = 0; phase < MAX_PHASES_PER_CALL; phase++) {
         await attempt.assertCurrent();

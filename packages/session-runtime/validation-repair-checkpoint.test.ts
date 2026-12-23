@@ -11,7 +11,7 @@ import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/
 import { projectGit, projects } from "@runwield/projects";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
-import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
+import { readValidationCheckpoint, ValidationAttempt } from "@runwield/workflow/validation-attempt";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { HostedSession } from "./hosted-session.ts";
@@ -115,6 +115,55 @@ test("validation records the root completion before a command start can fail", a
     const replay = await runValidationAttempt({ ...ref, taskCompletionId, runtime });
     assert.equal(replay.recovery?.code, "task_completion_already_settled");
     assert.equal(calls, 1);
+});
+
+test("CI at the automatic repair limit shows a pause and an explicit retry can start repair", async (t) => {
+    const { project, plan, plans, writer } = await fixture(t);
+    await new ValidationAttempt(project, plan, writer, () => {}).save({ repairs: 3 });
+    await workflowValidationCommand.save(project.root, "printf 'compilation failed'; exit 1", "exact-project");
+    await plans.unlock(writer);
+    const faux = fauxProvider({ provider: "retry-ci-repair", tokensPerSecond: 0 });
+    const models = await getModelRuntime();
+    models.registerNativeProvider(faux.provider);
+    await models.setRuntimeApiKey("retry-ci-repair", "fixture-key");
+    const settings = getSettingsManager(project.root);
+    settings.setDefaultModelAndProvider("retry-ci-repair", faux.getModel().id);
+    await settings.flush();
+    const store = openLocalFileSessionStore();
+    const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+    t.after(async () => {
+        await runtime.closeAllSessions();
+        store.close();
+    });
+    const { sessionId } = await runtime.createSession({ cwd: project.root });
+
+    let pauseMessage = "";
+    t.after(
+        runtime.subscribeSessionEvents(sessionId, (event) => {
+            if (event.type === "system_status" && event.validationProgress?.outcome === "paused") {
+                pauseMessage = event.message;
+            }
+        }),
+    );
+    const paused = await runtime.runValidation(sessionId, { planName: plan.name });
+    assert.equal(paused?.kind, "paused");
+    assert.match(pauseMessage, /retry/i);
+    assert.equal(faux.state.callCount, 0);
+    const failed = await plans.get(plan.id);
+    assert.equal(failed.state.status, "implemented");
+    assert.equal(failed.state.validation.status, "failed");
+    assert.equal(readValidationCheckpoint(failed)?.step, "ci");
+
+    let repairInput = "";
+    faux.setResponses([
+        (context) => {
+            repairInput = JSON.stringify(context.messages);
+            return fauxAssistantMessage("I need more information to repair the check.");
+        },
+    ]);
+    assert.equal((await runtime.promptUserTurn(sessionId, { initialRequest: "retry" })).ok, true);
+    assert.match(repairInput, /compilation failed/);
+    assert.equal(readValidationCheckpoint(await plans.get(plan.id))?.step, "repair");
 });
 
 test("semantic repair opens one successor segment and pauses there without repeating the prompt", async (t) => {
