@@ -1354,7 +1354,14 @@ async function runSteps(
                         ...active,
                         validationRepairGeneration: repair.generation,
                     });
-                report("Repairing publication conflicts in the saved staging checkout.", "merge", "merge", "running");
+                // The saved repair segment carries the generation from the handoff.
+                if (active?.validationRepairGeneration !== repair.generation)
+                    report(
+                        "Repairing publication conflicts in the saved staging checkout.",
+                        "merge",
+                        "merge",
+                        "running",
+                    );
                 await observe({
                     event: "repair_round",
                     category: "recovery",

@@ -343,6 +343,11 @@ test("publication repair preserves staging through an unresolved report and reco
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
             const handle = fixture.openRuntime("test", "publication-repair");
             const sessionId = handle.adoptedSessionId;
+            const repairNotice = "Repairing publication conflicts in the saved staging checkout.";
+            const repairNotices: string[] = [];
+            const unsubscribe = handle.runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === "system_status" && event.message === repairNotice) repairNotices.push(event.message);
+            });
             try {
                 setModelResponseFactories([
                     () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" })),
@@ -358,6 +363,7 @@ test("publication repair preserves staging through an unresolved report and reco
                 const pending = readValidationCheckpoint(await plans.get(planId));
                 assert.equal(pending?.step, "publication_repair");
                 assert(pending.publicationRepair);
+                assert.deepEqual(repairNotices, [repairNotice]);
 
                 let modelInput = "";
                 setModelResponseFactories([
@@ -398,9 +404,14 @@ test("publication repair preserves staging through an unresolved report and reco
                     ["planning", "validation_repair", "validation_repair"],
                 );
 
+                assert.deepEqual(repairNotices, [repairNotice, repairNotice]);
                 await handle.runtime.closeSession(sessionId);
                 const recovery = await handle.runtime.createSession({ cwd: projectRoot });
                 const recoveryId = recovery.sessionId;
+                handle.runtime.subscribeSessionEvents(recoveryId, (event) => {
+                    if (event.type === "system_status" && event.message === repairNotice)
+                        repairNotices.push(event.message);
+                });
                 let recoveryInput = "";
                 setModelResponseFactories([
                     (context) => {
@@ -433,6 +444,7 @@ test("publication repair preserves staging through an unresolved report and reco
                     true,
                 );
                 assert.equal((await plans.get(planId)).state.publication.status, "published");
+                assert.deepEqual(repairNotices, [repairNotice, repairNotice, repairNotice]);
                 assert.equal(handle.runtime.getRuntimeActiveExecutionWorkflow(recoveryId), null);
                 assert.notEqual(
                     handle.runtime.getSessionSnapshot(recoveryId)?.activeAgent,
@@ -456,6 +468,7 @@ test("publication repair preserves staging through an unresolved report and reco
             } finally {
                 await handle.close();
                 await fixture.cleanup();
+                unsubscribe();
                 await git(projectRoot, ["worktree", "remove", "--force", stage]).catch(() => {});
                 await dispose();
             }
