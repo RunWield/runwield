@@ -15,10 +15,15 @@ interface PolicyUi {
 }
 
 interface PolicySetting {
-    key: "codereview" | "guidedReview" | "defaultProjectTrust" | "plans.autoMergeIntoTargetBranch";
+    key:
+        | "codereview"
+        | "guidedReview"
+        | "defaultProjectTrust"
+        | "plans.autoMergeIntoTargetBranch"
+        | "generateManualQaChecklist";
     title: string;
     current: string;
-    description: string;
+    description?: string;
     globalOnly?: boolean;
     choices: PolicyOption[];
 }
@@ -26,6 +31,7 @@ interface PolicySetting {
 /** Existing policy values only; Never is the user-facing label for stored `none`. */
 export function getPolicySettings(projectRoot: string): PolicySetting[] {
     const trust = getCustomSetting("defaultProjectTrust", "global", projectRoot);
+    const executionPreferences = workflowExecutionPreferences.read(projectRoot);
     return [
         {
             key: "codereview",
@@ -53,11 +59,20 @@ export function getPolicySettings(projectRoot: string): PolicySetting[] {
         {
             key: "plans.autoMergeIntoTargetBranch",
             title: "Auto-merge into target branch",
-            current: String(workflowExecutionPreferences.read(projectRoot).autoMergePlansIntoTargetBranch),
+            current: String(executionPreferences.autoMergePlansIntoTargetBranch),
             description: "Standalone Plans deliver to a Plan Branch when off; Epic children are unchanged",
             choices: [
                 { value: "false", label: "Off (default)", description: "Deliver to plan/<plan-name>" },
                 { value: "true", label: "On", description: "Merge into targetBranch (repository default when unset)" },
+            ],
+        },
+        {
+            key: "generateManualQaChecklist",
+            title: "Generate Manual QA checklist",
+            current: executionPreferences.generateManualQaChecklist ? "on" : "off",
+            choices: [
+                { value: "off", label: "Off (default)" },
+                { value: "on", label: "On" },
             ],
         },
         {
@@ -96,6 +111,11 @@ export async function editPolicySetting(policy: PolicySetting, projectRoot: stri
         await workflowExecutionPreferences.update(projectRoot, scope, {
             key: "autoMergePlansIntoTargetBranch",
             enabled: selection === "true",
+        });
+    } else if (policy.key === "generateManualQaChecklist") {
+        await workflowExecutionPreferences.update(projectRoot, scope, {
+            key: policy.key,
+            enabled: selection === "on",
         });
     } else {
         await setCustomSetting(policy.key, selection, scope, projectRoot);

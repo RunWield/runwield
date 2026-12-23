@@ -83,6 +83,7 @@ const RUNWIELD_CUSTOM_SETTING_KEYS = [
     "worktree_setup_command",
     "codereview",
     "guidedReview",
+    "generateManualQaChecklist",
     "cleanupMergedWorktrees",
     "workflowMetrics",
     "metricsExport",

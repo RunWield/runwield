@@ -108,8 +108,8 @@ work.
 - Use the interactive Slicer to discuss child feature boundaries.
 - Sequence child features and record sibling dependencies.
 - Materialize child `FEATURE` plan drafts under the Epic folder.
-- Store advisory per-child Manual QA sections in `docs/plans/<epic>/manual-qa.md`.
-- Keep Epic Manual QA artifacts out of Plan lifecycle state and Plan listings.
+- When enabled, save an advisory Manual QA checklist as an attachment after a child Plan finishes verified delivery.
+- Keep checklist generation and results separate from Plan lifecycle decisions.
 - Finalize decomposition only after explicit confirmation.
 - Load an Epic to resume decomposition or choose child feature work.
 - Warn about unverified child feature dependencies.
@@ -147,8 +147,8 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 - Send validation failures back through repair attempts.
 - Preserve the original execution owner during validation repairs.
 - Optionally use a Code Review gate during validation when configured.
-- Generate post-verification Manual QA checklist handoffs for standalone plans and durable advisory Epic artifacts for
-  Epic children.
+- Offer [Generate Manual QA checklist](user-documentation/settings.md#manual-qa-checklist), off by default, for
+  successful Quick Fixes and verified Plan delivery. Saved checklists stay available when generation is off.
 - Record validation, review, and merge outcomes in plan lifecycle metadata.
 - Review the common-ancestor-to-current-files change, including committed and uncommitted execution work.
 - Use browser diff annotations and Guided Review to inspect the implementation and send actionable feedback.
