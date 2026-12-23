@@ -10,6 +10,8 @@ import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
 import { ensurePlanBranch, repositoryDefaultBranch } from "./plan-branch.ts";
 import { readTargetTip, refreshPlanningCheckout } from "./checkout-refresh.ts";
+import { changedPlanAccepted, changedPlanPrompt, confirmChangedPlan } from "./plan-changed-text.ts";
+import { planTakeoverPrompt, takeoverConfirmed } from "./plan-takeover.ts";
 import { resolveExecutionDelivery } from "./plan-target.ts";
 
 export interface ExecutionStartOptions {
@@ -42,36 +44,26 @@ async function confirm(host: ExecutionPreparationHost | undefined, prompt: strin
     return response?.outcome === "selected" && response.value === "proceed";
 }
 
+async function confirmTakeover(host: ExecutionPreparationHost | undefined, planName: string, owner: string) {
+    const response = await host?.requestInteraction({ type: "select", ...planTakeoverPrompt(planName, owner) });
+    host?.assertLive();
+    return response?.outcome === "selected" && takeoverConfirmed(response.value);
+}
+
 async function reviewedPlan(plans: Plans, writer: PlanWriter, host?: ExecutionPreparationHost) {
-    let review = await plans.review(writer.id);
-    while (review.changed && host) {
-        const accepted = await confirm(
-            host,
-            `The Plan ${review.plan.name} changed after approval. Review the current Plan before deciding.\n\n${review.plan.body}`,
-            "Accept the changed Plan and continue",
-        );
-        const current = await plans.review(writer.id);
-        if (current.hash !== review.hash) {
-            review = current;
-            continue;
-        }
-        try {
-            const plan = await plans.decideDeviation(
-                writer.id,
-                review.hash,
-                accepted ? "Accepted by the user before execution." : null,
-                writer,
-            );
-            if (accepted) return plan;
-            break;
-        } catch (error) {
-            const latest = await plans.review(writer.id);
-            if (latest.hash === review.hash) throw error;
-            review = latest;
-        }
-    }
-    if (review.changed && host) throw new Error("Execution paused for the changed Plan.");
-    return review.plan;
+    if (!host) return (await plans.review(writer.id)).plan;
+    const plan = await confirmChangedPlan(plans, writer, async (current) => {
+        const { prompt, options } = changedPlanPrompt(current.name);
+        const response = await host.requestInteraction({
+            type: "select",
+            prompt: `${prompt}\n\n${current.body}`,
+            options,
+        });
+        host.assertLive();
+        return response.outcome === "selected" && changedPlanAccepted(response.value);
+    });
+    if (!plan) throw new Error("Execution paused for the changed Plan.");
+    return plan;
 }
 
 async function confirmInPlace(project: Project, host?: ExecutionPreparationHost) {
@@ -127,9 +119,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     return undefined;
                 },
             ))) ??
-        (await plans.lock(selected.id, "execution", (owner) =>
-            confirm(host, `Plan ${selected.name} is in use by ${owner}. Take over its writer?`, "Take over Plan"),
-        ));
+        (await plans.lock(selected.id, "execution", (owner) => confirmTakeover(host, selected.name, owner)));
     let started = false;
     try {
         const current = await plans.get(writer.id);

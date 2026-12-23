@@ -165,6 +165,11 @@ test("bundled shell Agents offer background work without extending workflow-only
         const definition = await agentRegistry.get(name);
         assert(definition.tools.includes("bash"), `${name} must retain shell authority`);
         assert(definition.tools.includes("background_task"), `${name} cannot run background shell work`);
+        assert(definition.systemPrompt.includes("end the turn normally"), `${name} lacks watcher turn guidance`);
+        assert(
+            definition.systemPrompt.includes("delivered result without polling"),
+            `${name} lacks watcher result guidance`,
+        );
     }
     for (const name of [AGENTS.PLAN_ENGINEER, AGENTS.FRONTEND_ENGINEER, AGENTS.RECORDER]) {
         const definition = await agentRegistry.get(name);
@@ -174,6 +179,13 @@ test("bundled shell Agents offer background work without extending workflow-only
         const definition = await agentRegistry.isolated.load(name);
         assertEquals(definition.tools.includes("background_task"), false, `${name} must not gain shell authority`);
     }
+});
+
+test("Engineer watcher guidance keeps the merge authorization boundary", async () => {
+    const { systemPrompt } = await agentRegistry.get(AGENTS.ENGINEER);
+    assert(systemPrompt.includes("gh pr checks <number> --watch --interval 15"));
+    assert(systemPrompt.includes("already authorized a merge"));
+    assert(systemPrompt.includes("recheck the latest PR head, checks for that head, and merge eligibility"));
 });
 
 test("Frontend Engineer autonomous base tools include task completion without pair checkpoint", async () => {

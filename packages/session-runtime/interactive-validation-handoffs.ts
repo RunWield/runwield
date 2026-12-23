@@ -23,6 +23,7 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createManualQaCompletedTool } from "./manual-qa-completed.ts";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -208,7 +209,7 @@ async function presentEpicChecklist(
 export async function runFeaturePostVerificationHandoffs(options: RunFeaturePostVerificationHandoffsOptions) {
     const { hostedSession, planName, planContent, projectRoot, pendingPublication, recordOnly, planId } = options;
     const manualQa = async () => {
-        if (recordOnly) return;
+        if (recordOnly || !workflowExecutionPreferences.read(projectRoot).generateManualQaChecklist) return;
         const project = projects.inspect(projectRoot);
         const plans = project && openPlanStore(project).plans;
         const plan = await plans?.get(planId ?? planName).catch(() => undefined);
@@ -515,24 +516,26 @@ export async function runMechanicalValidation(
                 planName: "quick-fix",
                 details: { passed: true, attempts: repairAttempts },
             });
-            progress = updateValidationProgress(progress, {
-                outcome: "running",
-                stage: "manual_qa",
-                message: "Preparing QUICK_FIX manual QA checklist.",
-            });
-            sessionValidationFeedback.emitStatus(
-                hostedSession,
-                buildValidationUserMessage({ kind: "quick_fix_qa" }),
-                "info",
-                progress,
-            );
-            await presentManualQaChecklist({
-                hostedSession,
-                name: manualQaName,
-                classification: "QUICK_FIX",
-                context: manualQaContext,
-                cwd: validationCwd,
-            });
+            if (workflowExecutionPreferences.read(workflow?.projectRoot ?? projectRoot).generateManualQaChecklist) {
+                progress = updateValidationProgress(progress, {
+                    outcome: "running",
+                    stage: "manual_qa",
+                    message: "Preparing QUICK_FIX manual QA checklist.",
+                });
+                sessionValidationFeedback.emitStatus(
+                    hostedSession,
+                    buildValidationUserMessage({ kind: "quick_fix_qa" }),
+                    "info",
+                    progress,
+                );
+                await presentManualQaChecklist({
+                    hostedSession,
+                    name: manualQaName,
+                    classification: "QUICK_FIX",
+                    context: manualQaContext,
+                    cwd: validationCwd,
+                });
+            }
             progress = completeValidationProgress(
                 progress,
                 true,

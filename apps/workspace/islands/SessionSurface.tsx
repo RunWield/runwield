@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { isProjectAvailable } from "../project-availability.ts";
 import type { ChangeEvent, ClipboardEvent, ReactNode, RefObject } from "react";
 import type {
@@ -2644,7 +2645,7 @@ export function SessionSurface({
             typeof persistedWorkflowContext.routingIntent === "string" ? persistedWorkflowContext.routingIntent : "",
         workflowStatus:
             workflowProgress?.overall?.state === "completed"
-                ? "verified"
+                ? PlanStatuses.VERIFIED
                 : typeof workflowProgress?.plan?.status === "string"
                   ? workflowProgress.plan.status
                   : "",

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { isInPlaceDelivery } from "./work-record-recording.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
@@ -490,8 +491,8 @@ async function runSteps(
         return { ...result, kind: "host_request", hostRequest: request };
     }
     async function markRepairFailed(reason: string) {
-        if (attempt.plan.state.status === "reviewed")
-            await attempt.advance({ type: "set_status", status: "implemented" });
+        if (attempt.plan.state.status === PlanStatuses.REVIEWED)
+            await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
         const prior = attempt.plan.state.validation;
         if (prior.status !== "failed" || prior.reason !== reason)
             await attempt.advance({
@@ -569,7 +570,7 @@ async function runSteps(
     }
 
     await attempt.assertCurrent();
-    if (attempt.plan.state.status === "verified" && checkpoint().step !== "record") {
+    if (attempt.plan.state.status === PlanStatuses.VERIFIED && checkpoint().step !== "record") {
         return {
             ...result,
             kind: "verified",
@@ -579,9 +580,9 @@ async function runSteps(
         };
     }
     if (
-        attempt.plan.state.status !== "implemented" &&
-        attempt.plan.state.status !== "reviewed" &&
-        attempt.plan.state.status !== "verified"
+        attempt.plan.state.status !== PlanStatuses.IMPLEMENTED &&
+        attempt.plan.state.status !== PlanStatuses.REVIEWED &&
+        attempt.plan.state.status !== PlanStatuses.VERIFIED
     )
         return pause(`Validation cannot run while the Plan is ${attempt.plan.state.status}.`);
 
@@ -655,8 +656,8 @@ async function runSteps(
                 ? undefined
                 : await candidate(await getExecution());
         if (current && saved.step !== "ci" && saved.step !== "repair" && !sameCandidate(current, saved)) {
-            if (attempt.plan.state.status === "reviewed")
-                await attempt.advance({ type: "set_status", status: "implemented" });
+            if (attempt.plan.state.status === PlanStatuses.REVIEWED)
+                await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
             await attempt.save({
                 step: "ci",
                 pending: undefined,
@@ -671,8 +672,8 @@ async function runSteps(
 
         switch (saved.step) {
             case "ci": {
-                if (attempt.plan.state.status === "reviewed")
-                    await attempt.advance({ type: "set_status", status: "implemented" });
+                if (attempt.plan.state.status === PlanStatuses.REVIEWED)
+                    await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
                 const cwd = (await getExecution()).executionCwd;
                 if (current?.tree && !current.diff.trim() && !isQuickFix())
                     return stop("The execution worktree has no implementation diff.", "failed");
@@ -982,8 +983,8 @@ async function runSteps(
             case "human": {
                 const offer = saved.step === "offer";
                 const execution = await getExecution();
-                if (attempt.plan.state.status === "implemented")
-                    await attempt.advance({ type: "set_status", status: "reviewed" });
+                if (attempt.plan.state.status === PlanStatuses.IMPLEMENTED)
+                    await attempt.advance({ type: "set_status", status: PlanStatuses.REVIEWED });
                 const pendingMessage = buildValidationUserMessage({
                     kind: "human_review_pending",
                     planName: attempt.plan.name,
@@ -1462,8 +1463,8 @@ async function runSteps(
                 break;
             }
             case "publish": {
-                if (attempt.plan.state.status === "implemented")
-                    await attempt.advance({ type: "set_status", status: "reviewed" });
+                if (attempt.plan.state.status === PlanStatuses.IMPLEMENTED)
+                    await attempt.advance({ type: "set_status", status: PlanStatuses.REVIEWED });
                 if (attempt.plan.state.validation.status !== "passed")
                     await attempt.advance({
                         type: "validation",
@@ -1552,7 +1553,7 @@ async function runSteps(
                 }
                 await attempt.assertCurrent();
                 if (!inPlace) {
-                    const alreadyVerified = attempt.plan.state.status === "verified";
+                    const alreadyVerified = attempt.plan.state.status === PlanStatuses.VERIFIED;
                     attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                     if (!alreadyVerified) await observePublication();
                 }

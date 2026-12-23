@@ -247,6 +247,12 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
                 deliveryCopies: true,
             });
             assertEquals(JSON.parse(await readFile(mountedPath, "utf8")).plans, undefined);
+            assertEquals(executionPreferences.read(project).generateManualQaChecklist, false);
+            await executionPreferences.update(project, "global", { key: "generateManualQaChecklist", enabled: true });
+            await executionPreferences.update(project, "project", { key: "generateManualQaChecklist", enabled: false });
+            assertEquals(executionPreferences.read(project).generateManualQaChecklist, false);
+            assertEquals(executionPreferences.read(otherProject).generateManualQaChecklist, true);
+            assertEquals(JSON.parse(await readFile(laptopPath, "utf8")).generateManualQaChecklist, true);
             const personalBeforeConsent = await readFile(laptopPath, "utf8");
             executionPreferences.rememberNonGitConsent(project, "quickFix");
             assertEquals(executionPreferences.hasNonGitConsent(project, "quickFix"), true);

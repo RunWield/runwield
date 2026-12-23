@@ -106,7 +106,7 @@ for (const signal of ["SIGINT", "SIGTERM", "EOF"] as const) {
 interface ScriptedReply {
     tool?: {
         name: string;
-        arguments: Record<string, string | boolean | { type: string; prompt: string }>;
+        arguments: Record<string, string | number | boolean | { type: string; prompt: string }>;
     };
     text?: string;
     pauseBeforeFinish?: Promise<void>;
@@ -449,6 +449,48 @@ test("ACP drains a Background Task and a result turn that asks a question after 
             await fixture.settled();
             ok(fixture.bodies[2]?.includes("detached background result"));
             ok(fixture.bodies[3]?.includes("Result answer"));
+        },
+    );
+});
+
+test("ACP input closure ends recurring schedules before pending work drains and keeps the one-shot result", async () => {
+    const release = Promise.withResolvers<void>();
+    await withAcpProcess(
+        [
+            { tool: { name: "background_task", arguments: { action: "timer", seconds: 1, repeat: true } } },
+            { tool: { name: "background_task", arguments: { action: "timer", seconds: 3 } } },
+            {
+                tool: { name: "background_task", arguments: { action: "timer", seconds: 1, repeat: true } },
+                pauseBeforeFinish: release.promise,
+            },
+            { text: "The original work finished during drain." },
+            { text: "The one-shot wake arrived during drain." },
+        ],
+        async (fixture) => {
+            try {
+                await fixture.beforeExit(fixture.prompt("/agent engineer"));
+                const original = fixture.prompt("Start the timers and finish the original work.");
+                void original.catch(() => {});
+                await fixture.beforeExit(
+                    (async () => {
+                        for (let attempt = 0; attempt < 500 && fixture.bodies.length < 3; attempt++) await delay(10);
+                        equal(fixture.bodies.length, 3, "The Agent did not reach the held timer start");
+                    })(),
+                );
+                // Let one recurring interval elapse while the third model reply is held.
+                await fixture.beforeExit(delay(1150));
+                fixture.disconnect();
+                await fixture.beforeExit(fixture.detached);
+                release.resolve();
+                await fixture.settled();
+                await rejects(original);
+                equal(fixture.bodies.length, 5);
+                ok(fixture.bodies[3]?.includes("Recurring timers are disabled while the host drains."));
+                ok(fixture.bodies[4]?.includes("(one_shot, 3s) fired."));
+                ok(!fixture.bodies.some((body) => body.includes("(recurring, 1s) fired.")));
+            } finally {
+                release.resolve();
+            }
         },
     );
 });

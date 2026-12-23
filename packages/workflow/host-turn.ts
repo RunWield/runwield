@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import {
     assertHostValidationLive,
@@ -33,7 +34,7 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
             assertHostValidationLive(options?.signal);
             const plan = await planFor(response?.identity.attemptId);
             const { runValidationAttempt } = await import("./validation-supervisor.ts");
-            if (plan.state.status === "verified" && readValidationCheckpoint(plan)?.step !== "record") {
+            if (plan.state.status === PlanStatuses.VERIFIED && readValidationCheckpoint(plan)?.step !== "record") {
                 return (
                     (await readSettledHostPublication(project!, plan)) ??
                     hostValidationPause("paused", "The saved publication could not be confirmed in this checkout.")

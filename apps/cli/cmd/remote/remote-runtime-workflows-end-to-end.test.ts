@@ -3,6 +3,7 @@ import { ok as assert } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals } from "../../../../test-support/assertions.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../../../../test-support/git-test-fixture.ts";
 import { assertRemoteStorageAbsent, withRemoteWorkflowFixture } from "./testing/remote-runtime-test-fixture.ts";
 import {
@@ -21,6 +22,7 @@ test("remote planning, forwarded browser review and Unix socket approval, isolat
         // Only the declared project runtime storage is excluded; all other paths and bytes are protected.
         const before = await snapshotProjectTree(f.projectRoot, [".wld"]);
         const upstream = await prepareDelivery(f);
+        await setCustomSetting("generateManualQaChecklist", true, "global", f.projectRoot);
         const client = await f.start();
         await client.read();
         const id = await planDelivery(f, client);

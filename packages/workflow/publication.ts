@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { captureWorktreeTree, type Project } from "@runwield/projects";
 import { executionGit } from "./execution-git.ts";
@@ -34,7 +35,7 @@ async function checkedPlan(project: Project, writer: PlanWriter, executionId: st
     if (plan.state.approvedHash !== expectedApprovalHash || approvalHash(plan.body) !== expectedApprovalHash)
         throw new Error("Confirm the changed Plan before publishing it.");
     if (!(
-        (plan.state.status === "reviewed" || plan.state.status === "verified") &&
+        (plan.state.status === PlanStatuses.REVIEWED || plan.state.status === PlanStatuses.VERIFIED) &&
         plan.state.validation.status === "passed"
     ))
         throw new Error("The Plan must pass validation and review before publication.");
@@ -227,7 +228,7 @@ export async function finishPlanPublication(
     expectedApprovalHash: string,
 ): Promise<Plan> {
     const { plans, plan } = await checkedPlan(project, writer, executionId, expectedApprovalHash);
-    if (plan.state.status === "verified") return plan;
+    if (plan.state.status === PlanStatuses.VERIFIED) return plan;
     if (!(await verifyPublication(project, plan.state.publication)))
         throw new Error("Confirm publication on the landing branch before verifying this Plan.");
     const verified = await plans.advance(writer, { type: "verify", at: new Date().toISOString() }, planRevision(plan));

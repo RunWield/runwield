@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { liveSession } from "../live/host.ts";
 import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
@@ -136,7 +137,7 @@ export class RuntimeReads {
     >();
     getSessionBackgroundTaskState(sessionId: string) {
         const tasks = this.services.sessionHost.getSession(sessionId)?.backgroundTasks;
-        return tasks ? { active: tasks.activeCount, pending: tasks.pendingCompletions().length } : null;
+        return tasks ? { active: tasks.activeCount, pending: tasks.pendingDeliveries().length } : null;
     }
     listSessions() {
         return this.services.sessionHost
@@ -234,7 +235,7 @@ export class RuntimeReads {
                   livePlanReview,
                   liveCodeReview,
                   liveReviewUrl: liveReview?.request?.reviewUrl || codeReviewUrl || undefined,
-                  ...(baseWorkflowContext.canRun === true || activeWorkflowMeta.status === "ready_for_work"
+                  ...(baseWorkflowContext.canRun === true || activeWorkflowMeta.status === PlanStatuses.READY_FOR_WORK
                       ? { canRun: true }
                       : {}),
                   ...(baseWorkflowContext.canResume === true || hasValidationCheckpoint ? { canResume: true } : {}),

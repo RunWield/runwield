@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import {
     reopenSavedPlanReview,
     resolveSavedPlanReview,
@@ -12,6 +13,7 @@ import { readSavedRepairSegment } from "../execution-workflow-recovery.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { executionRoles } from "@runwield/workflow/decisions";
+import { planningAgentFor } from "@runwield/workflow/routing";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest, buildReReviewRevisionRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
@@ -340,7 +342,7 @@ export class RuntimeWorkflows {
         const { submitPlanForReview } = await import("../plan-review-submission.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await savedPlans(session.cwd).get(planId);
-        const agentName = plan.type === "change" ? primaryAgentIds.PLANNER : primaryAgentIds.ARCHITECT;
+        const agentName = planningAgentFor(plan.type);
         const reviewed = await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "workflow_operation",
@@ -350,7 +352,11 @@ export class RuntimeWorkflows {
                 if (
                     selected.archived ||
                     planRevision(selected) !== planRevision(plan) ||
-                    !["approved", "ready_for_work", "ready_for_decomposition"].includes(selected.state.status)
+                    !new Set<string>([
+                        PlanStatuses.APPROVED,
+                        PlanStatuses.READY_FOR_WORK,
+                        PlanStatuses.READY_FOR_DECOMPOSITION,
+                    ]).has(selected.state.status)
                 ) {
                     throw new Error("Plan changed. Refresh before opening review.");
                 }
@@ -494,10 +500,12 @@ export class RuntimeWorkflows {
                 ) {
                     throw new Error("Plan identity changed. Refresh before continuing execution.");
                 }
-                const interrupted = ["in_progress", "failed"].includes(plan.state.status);
+                const interrupted = new Set<string>([PlanStatuses.IN_PROGRESS, PlanStatuses.FAILED]).has(
+                    plan.state.status,
+                );
                 const acceptedPreparation =
                     interrupted &&
-                    options.approvalEvidence?.status === "in_progress" &&
+                    options.approvalEvidence?.status === PlanStatuses.IN_PROGRESS &&
                     Boolean(options.approvalEvidence.reviewOperationId);
                 if (interrupted && reviewOperationId && !acceptedPreparation)
                     throw new Error("The accepted Plan changed before execution could start.");

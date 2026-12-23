@@ -1,4 +1,5 @@
 import { agentRegistry } from "@runwield/agents";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, planRevision, planTitle } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
@@ -7,6 +8,7 @@ import { getCwd } from "@runwield/resources/home";
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { planningAgentFor } from "@runwield/workflow/routing";
 import { planTriage } from "@runwield/workflow/state";
 import process from "node:process";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
@@ -97,7 +99,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                         intent,
                         projectRoot: project.root,
                         plan,
-                        agentName: plan.type === "change" ? agents.PLANNER : agents.ARCHITECT,
+                        agentName: planningAgentFor(plan.type),
                         uiAPI: ui,
                         session: {
                             managedRunwieldSessionId:
@@ -193,14 +195,14 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
             },
             reconcileEpicDelivery: async (plan, confirm) => {
                 const store = openPlanStore(project);
-                if (plan.state.status === "reviewed") {
+                if (plan.state.status === PlanStatuses.REVIEWED) {
                     const { confirmReviewedEpicDelivery } = await import("@runwield/workflow/epic-integration");
                     if (!(await confirmReviewedEpicDelivery(project.root, plan.id, confirm))) return plan;
                     plan = await store.plans.get(plan.id);
                     ui.appendSystemMessage(`Verified delivery for ${plan.name}.`, false, "RunWield");
                 }
                 if (
-                    plan.state.status === "verified" &&
+                    plan.state.status === PlanStatuses.VERIFIED &&
                     plan.state.publication.status === "published" &&
                     !(await store.workRecords.list(true)).some(({ planIds }) => planIds.includes(plan.id))
                 ) {

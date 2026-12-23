@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore } from "@runwield/plan-store";
 import { openRegisteredWorkspaceProject, readWorkspacePlan, type PlanReadAvailability } from "./plan-adapter.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
@@ -140,7 +141,7 @@ function toProgressStageState(id: string, state: string): ProgressStageState {
 }
 
 function progressFromSharedPresentation(evidence: PlanEvidence, facts: WorkflowProgressFact[], published: boolean) {
-    const status = published ? "verified" : text(evidence.attrs.status, "draft");
+    const status = published ? PlanStatuses.VERIFIED : text(evidence.attrs.status, PlanStatuses.DRAFT);
     const updatedAt = text(evidence.attrs.updatedAt) || text(evidence.attrs.verifiedAt) || null;
     const presentation = buildWorkflowPresentation({
         planName: evidence.planName,
@@ -239,11 +240,11 @@ export async function loadOwnerPlanProgress(
             executionAgent: typeof plan.settings.executionAgent === "string" ? plan.settings.executionAgent : undefined,
             updatedAt: state.completion?.at ?? state.closedAt ?? state.heldAt,
             validationPhase:
-                state.status === "implemented"
+                state.status === PlanStatuses.IMPLEMENTED
                     ? state.validation.status === "passed"
                         ? "semantic"
                         : "mechanical"
-                    : state.status === "reviewed"
+                    : state.status === PlanStatuses.REVIEWED
                       ? "delivery"
                       : undefined,
         },
@@ -258,7 +259,7 @@ export async function loadOwnerPlanProgress(
             failure: true,
             message: state.validation.reason,
         });
-    } else if (state.validation.status === "passed" && state.status === "implemented") {
+    } else if (state.validation.status === "passed" && state.status === PlanStatuses.IMPLEMENTED) {
         facts.push({ kind: "validation_checkpoint", phase: "semantic", state: "ready" });
     }
     if (state.publication.status !== "pending") {
@@ -285,7 +286,7 @@ export async function loadOwnerPlanProgress(
             planId: primary.planId,
             planName: primary.planName,
             title: planTitle(primary),
-            status: published ? "verified" : text(primary.attrs.status, "draft"),
+            status: published ? PlanStatuses.VERIFIED : text(primary.attrs.status, PlanStatuses.DRAFT),
             validationPhase: savedValidationPhase(primary.attrs),
             classification: text(primary.attrs.classification, "PLANNED_CHANGE"),
             executionAgent: text(primary.attrs.executionAgent) || null,

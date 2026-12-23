@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { TriageMeta } from "./state.ts";
 import type { ValidationPhaseName } from "./state.ts";
 
@@ -41,13 +42,13 @@ export const SEMANTIC_REVIEW_CYCLES = 3;
 export const MAX_PHASES_PER_CALL = 12;
 
 /** Plan statuses visited during validation in the order the loop passes through them. */
-export const VALIDATION_STATUS_ORDER = ["implemented", "validated_ci", "reviewed", "validated"];
+export const VALIDATION_STATUS_ORDER = [PlanStatuses.IMPLEMENTED, "validated_ci", PlanStatuses.REVIEWED, "validated"];
 
 /** The status a phase expects to find on the Plan it is about to run. */
 export const PHASE_STATUS: Record<ValidationPhaseName, string> = {
-    mechanical: "implemented",
+    mechanical: PlanStatuses.IMPLEMENTED,
     semantic: "validated_ci",
-    delivery: "reviewed",
+    delivery: PlanStatuses.REVIEWED,
 };
 
 /** How many times an Agent may be sent at the same merge before the user is asked. */

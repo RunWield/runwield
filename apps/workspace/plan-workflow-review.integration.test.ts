@@ -212,7 +212,7 @@ for (const variant of [
                             operationId: opened.operationId,
                             interactionId: interaction.interactionId,
                             requestId: "recover-plan-writer",
-                            response: { outcome: "selected", value: "proceed" },
+                            response: { outcome: "selected", value: "confirm" },
                         });
                     }
                     if (operation.status !== "running") break;

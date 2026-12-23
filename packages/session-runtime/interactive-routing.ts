@@ -257,7 +257,11 @@ export async function dispatchPostTriage({
     applyAutoSessionName(sessionManager, normalizedTriage, hostedSession);
 
     checkCanceled();
-    const decoratedRequest = workflowPrompts.postTriageRequest({ userRequest, triage: normalizedTriage });
+    const decoratedRequest = workflowPrompts.postTriageRequest({
+        userRequest,
+        triage: normalizedTriage,
+        origin: hostedSession.generatedTaskTurn ? "background_task_result" : undefined,
+    });
     await recordMetric({
         category: "routing",
         event: "dispatch_selected",

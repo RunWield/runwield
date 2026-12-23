@@ -520,7 +520,10 @@ describe("execution with the Plan Store", () => {
         const takeover = await startActiveExecutionWorkflow({
             project,
             planId: a.id,
-            host: executionHost(cwd, () => Promise.resolve(proceed)),
+            host: executionHost(cwd, ({ options }) => {
+                expect(options.map(({ label }) => label)).toEqual(["Cancel", "Take over Plan"]);
+                return Promise.resolve({ outcome: "selected", value: options[1].value });
+            }),
         });
         expect(takeover.executionId).toBe(first.executionId);
         await expect(attempt.acceptCompletion({})).rejects.toThrow("Plan lock lost");
@@ -538,7 +541,7 @@ describe("execution with the Plan Store", () => {
         const host = executionHost(cwd, async (request) => {
             prompts.push(request.prompt);
             if (prompts.length === 1) await writeFile(bodyPath, "# Second changed requirement");
-            return request.prompt.startsWith("The Plan") ? proceed : cancel;
+            return request.prompt.startsWith("The Plan") ? { outcome: "selected", value: "accept" } : cancel;
         });
         await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host, writer })).rejects.toThrow(
             "requires your confirmation",

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { SteerSessionResult } from "@runwield/session-runtime";
 import { listPromptTemplates, listSkills } from "@runwield/session-runtime/native-commands";
 import {
@@ -819,7 +820,7 @@ export class WorkspaceSessionContinuationService {
                 return;
             }
             if (event.type === "user_message" && event.origin === "background_task_result") {
-                currentOperationId = `background:${executionId}:${event.taskId}`;
+                currentOperationId = `background:${executionId}:${event.receiptId ?? event.taskId}`;
                 this.setOperation(currentOperationId, {
                     status: "running",
                     projectId: this.operations.get(operationId)?.projectId || "",
@@ -2209,7 +2210,11 @@ export class WorkspaceSessionContinuationService {
                 ? await this.waitForPlanReview(existing.operationId)
                 : operation;
         }
-        if (!["approved", "ready_for_work"].includes(String(options.triageMeta?.status))) {
+        if (
+            !new Set<string>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
+                String(options.triageMeta?.status),
+            )
+        ) {
             throw new Error("Plan review requires an approved Plan waiting for execution.");
         }
         const ready = Promise.withResolvers<void>();
@@ -2277,20 +2282,19 @@ export class WorkspaceSessionContinuationService {
             // primary Plan can still say ready_for_work after successful remote delivery.
             return await this.startPlanWorkflowOperation(options, false, requestHash);
         }
-        const review = ["approved", "ready_for_work"].includes(status);
+        const review = new Set<string>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(status);
         if (options.action === "review_plan" && !review) {
             throw new Error("Plan review requires an approved Plan waiting for execution. Refresh its progress.");
         }
         if (
             !review &&
             ![
-                "in_progress",
-                "failed",
-                "ready_for_decomposition",
-                "implemented",
-                "reviewed",
+                PlanStatuses.IN_PROGRESS,
+                PlanStatuses.FAILED,
+                PlanStatuses.READY_FOR_DECOMPOSITION,
+                PlanStatuses.IMPLEMENTED,
+                PlanStatuses.REVIEWED,
                 "validated_ci",
-                "reviewed",
                 "validated",
             ].includes(status)
         ) {
@@ -2354,12 +2358,12 @@ export class WorkspaceSessionContinuationService {
                 const triageMeta = planTriage(await plans.get(planId));
                 const result = review
                     ? await this.runtime.reviewSavedPlan(sessionId, planId)
-                    : status === "ready_for_decomposition"
+                    : status === PlanStatuses.READY_FOR_DECOMPOSITION
                       ? await this.runtime.runSlicerAgent(sessionId, {
                             planName: options.planName,
                             triageMeta,
                         })
-                      : ["in_progress", "failed"].includes(status)
+                      : new Set<string>([PlanStatuses.IN_PROGRESS, PlanStatuses.FAILED]).has(status)
                         ? await this.resumePlanExecution(sessionId, options, triageMeta)
                         : await this.runtime.runValidation(sessionId, {
                               planName: options.planName,

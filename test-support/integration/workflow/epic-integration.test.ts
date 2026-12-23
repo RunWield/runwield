@@ -452,6 +452,7 @@ for (const { family, automatic } of [
                     ]);
                     if (automatic) {
                         setExactProjectCustomSetting("codereview", "none", root);
+                        setExactProjectCustomSetting("generateManualQaChecklist", true, root);
                         await workflowExecutionPreferences.update(root, "project", {
                             key: "autoGenerateWorkRecords",
                             enabled: false,

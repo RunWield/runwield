@@ -39,7 +39,11 @@ type RuntimeAgentSettingsDependency = Pick<
 >;
 type RuntimeTurnsDependency = Pick<
     RuntimeTurns,
-    "awaitBackgroundSettlement" | "awaitSettlement" | "cancelSession" | "hasBackgroundWork"
+    | "awaitBackgroundSettlement"
+    | "awaitSettlement"
+    | "cancelSession"
+    | "hasBackgroundWork"
+    | "withdrawBackgroundSteering"
 >;
 
 interface ManagedSessionAdoptionOptions {
@@ -152,10 +156,12 @@ export class RuntimeLifecycle {
     async closeSessionWhenIdle(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { ok: true, closed: false };
+        const stoppedTasks = session.backgroundTasks.cancelAllAndSuppress();
         if (session.isTurnActive()) {
             this.turns.cancelSession(session.id);
             await this.turns.awaitSettlement(session.id);
         }
+        await stoppedTasks;
         await this.awaitManagedOperationSettlement(session.id);
         await this.events.awaitBusyOperationSettlement(session.id);
         return await this.closeSession(session.id);
@@ -171,8 +177,8 @@ export class RuntimeLifecycle {
                 } catch {
                     // Shutdown cleanup is best effort.
                 }
-                await this.closeSession(session.id);
             }
+            for (const session of sessions) await this.closeSession(session.id);
             return { ok: true, closed: sessions.length };
         } finally {
             this.services.sessionStoreOwner.closeOwned();
@@ -189,9 +195,16 @@ export class RuntimeLifecycle {
         }
     }
 
-    async closeAllSessionsAfterDrain() {
+    async closeAllSessionsAfterDrain(waitForTransport?: Promise<void>) {
         let closed = 0;
         try {
+            const stopped = this.services.sessionHost.stopRecurringTimersForDrain();
+            await Promise.all(
+                stopped.flatMap(({ session, taskIds }) =>
+                    taskIds.map((taskId) => this.turns.withdrawBackgroundSteering(session, taskId)),
+                ),
+            );
+            await waitForTransport;
             // A turn can replace its Session while the host is draining.
             for (let sessions = this.reads.listSessions(); sessions.length; sessions = this.reads.listSessions()) {
                 const results = await Promise.all(

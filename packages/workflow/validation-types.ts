@@ -2,6 +2,7 @@
  * @module workflow/validation-types
  * Inputs and results shared by the validation attempt and its phases. */
 
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type {
     ValidationInteractionRequestMetadata,
     ValidationPhaseInput,
@@ -20,7 +21,7 @@ export type ValidationPhaseResult = WorkflowValidationResult & {
     retainTaskCompletionClaim?: true;
 };
 
-export type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
+export type PlanStatus = typeof PlanStatuses.IMPLEMENTED | "validated_ci" | typeof PlanStatuses.REVIEWED | "validated";
 
 /** The live Code Review surface enriches the workflow's decision request. */
 export interface LiveValidationInteractionMetadata extends ValidationInteractionRequestMetadata {

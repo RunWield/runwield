@@ -503,6 +503,33 @@ or Project settings. The Project values take precedence. RunWield saves these ch
 generation preference with the publication attempt before preparing delivery artifacts. Later edits apply to new
 publications.
 
+## Manual QA checklist
+
+### `generateManualQaChecklist`
+
+Type: boolean. Default: `false`. Only `true` enables automatic checklist generation. A Project value overrides the
+global value, even if the Project value is `false`. If the Project key is absent, RunWield uses the global value.
+An invalid effective value leaves generation off.
+
+Start `wld` and open `/settings`. Choose **Generate Manual QA checklist**, then **All projects** or **This project**.
+For example, set **All projects** to **On**, then set **This project** to **Off (default)**. The settings files contain:
+
+```jsonc
+// ~/.wld/settings.json
+{ "generateManualQaChecklist": true }
+```
+
+```jsonc
+// <project>/.wld/settings.json
+{ "generateManualQaChecklist": false }
+```
+
+The Project with the override stays off. Other Projects without an override inherit On.
+
+When on, RunWield generates a checklist after a Quick Fix passes its checks or a Plan finishes verified delivery.
+For an Epic child, RunWield saves the checklist as an attachment. Turning generation off keeps saved checklists
+available. This setting does not change validation, Work Records, or conversational suggestions in Connect.
+
 ## Work Records
 
 ### Plan and Work Record retention

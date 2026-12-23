@@ -348,7 +348,8 @@ Only one client can change that Plan at a time, from the start of work until the
 
 **Acceptance:** A user opens the same Plan for work in a second client before the first save.
 Canceling takeover leaves the first client in control. Confirming takeover lets the new client continue
-from the last save. The first client can no longer overwrite changes. After a crash the user can take
+from the last save. Every takeover asks the same question and lists Cancel first. The first client can no longer
+overwrite changes. After a crash the user can take
 over immediately, without waiting or fixing files by hand.
 
 #### Plan identity and contents
@@ -408,7 +409,7 @@ and does not offer takeover, cascade, or discard. It reports which Plans moved o
 **Scope and maturity:** Current baseline.
 
 **Requirement: Review a saved Plan in one conversation.** Users can open and annotate a draft, approved, or ready
-Plan. They discuss Plans with Planner and Epics with Architect. Asking a question leaves the text and status
+Plan. They discuss Plans and Sequences with Planner and Epics with Architect. Asking a question leaves the text and status
 unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
 Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
@@ -417,7 +418,7 @@ writer or changing the Session. They use `write_plan` to save a draft quietly. O
 opens review. It saves supplied changes first, or reviews the existing Plan as saved. Cleanup does not open review or
 start execution.
 
-**Acceptance:** A Sequence has three drafts. Architect deletes the obsolete leaf by ID, then submits group review.
+**Acceptance:** A Sequence has three drafts. Planner deletes the obsolete leaf by ID, then submits group review.
 The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
 appear in the active list or the archive.
 
@@ -445,8 +446,10 @@ changed or taken over. A stale answer cannot approve part of the group or start 
 **Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
 keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
 
-**Requirement: Return work to planning.** Users can send a ready Plan back to Planner or a ready Epic outside
-a Sequence back to Architect. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
+**Requirement: Return work to planning.** Users can send a ready Plan or a held Sequence back to Planner, or a ready
+Epic back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
+execution, implemented Planned Changes that are not yet published, and started Planned Changes with no recorded
+worktree. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
 their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect.
 
 **Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
@@ -472,8 +475,8 @@ During review, users can compare an Agent’s latest revision with the immediate
 Approval ends that comparison. RunWield keeps the current Plan without a restorable version history.
 For a change made in an external editor, users review the current text without a comparison.
 
-If approved work changes materially, RunWield pauses for confirmation. Accepting records a Plan
-Deviation and makes the revised requirement the basis for future work. Declining stops work and
+If approved work changes materially, RunWield pauses for confirmation. `/load-plan` and execution ask the same question.
+Accepting records a Plan Deviation and makes the revised requirement the basis for future work. Declining stops work and
 preserves the current text, prior decision and unfinished work for recovery. Restarting cannot
 silently accept the change.
 
@@ -566,6 +569,13 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
   Within each status, Epics and Sequences come before Planned Changes. Each group sorts by title.
 - Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
   Project as it was.
+- The Plan menu lists the next useful step first, so Enter continues the Plan. Ways to review and inspect it come
+  next, then **Return to planning** and resetting the worktree. **Stop or finish this Plan** comes last and holds Hold,
+  User Verified, Close, and Archive. A lone choice appears directly in the menu. Drafts do not offer User Verified. An
+  unfinished worktree reset comes first because the user must confirm it before work can continue.
+- Inspecting a worktree, or canceling the child picker, the stop choices, or a question the menu asks, returns to the
+  Plan's menu with nothing changed. Resuming a held Plan asks first only when RunWield has a warning to show.
+- An Epic in progress lists its children before integration review until every child is complete or closed.
 - When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
   previous Project, even if the names match.
 - Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and
@@ -642,8 +652,9 @@ Users can see which children reached their chosen targets and which they verifie
 RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
 
 **Requirement: Browse an Epic and its children.** Users see the saved children in order, with their current
-status. The next-child shortcut skips completed work. If the order is unclear, users can still open individual
-children and RunWield explains why automatic continuation is paused.
+status. The first option in the child list opens the actions for the next incomplete child, skipping verified and closed
+children. If the order is unclear, users can still open individual children and RunWield explains why
+automatic continuation is paused.
 
 **Requirement: Prepare code when work starts.** Each child gets its own checkout at its target before Planner first
 reads code. Unoverridden Sequence children use the saved common target. First execution refreshes the child’s
@@ -679,8 +690,8 @@ unresolved findings visible. A change request in Code Review starts repair witho
 If only unstarted repair drafts block the Epic, users can retry integration review. A successful retry
 closes the drafts it checked and records why. Drafts edited during review stay open. New findings update
 the latest repair draft and preserve the author’s other edits. Started repairs must finish before retry.
-Users can merge the reviewed Epic branch or open a pull request. They can review all the children’s
-manual checks in the Epic’s [Manual QA checklist](#manual-qa-checklist).
+Users can merge the reviewed Epic branch or open a pull request. They can reopen the children's saved
+[Manual QA checklists](#manual-qa-checklist).
 
 **Requirement: Hold and resume.** **On hold** means paused and resumable. A held Plan keeps its previous stage and an
 optional reason. **Resume from hold** checks for relevant changes or missing work, then resumes, warns, or offers
@@ -754,8 +765,8 @@ branch changed unexpectedly, RunWield preserves the work and explains what I can
 repair report can finish that same work after restart.
 If RunWield cannot tell which work a report belongs to, the report and changes remain available and execution
 pauses for my decision. This also applies to named Quick Fix Plans. When Engineer stops a Quick Fix repair
-with a blocker, I can continue the repair and Mechanical Validation runs before RunWield generates the Manual
-QA checklist.
+with a blocker, I can continue the repair. Mechanical Validation runs before any optional
+[Manual QA checklist](#manual-qa-checklist) starts.
 
 **Recover automatically where possible.** RunWield fixes its own internal problems and resumes from the last
 completed step, preserving user content, approvals, and permissions. Opening saved progress leaves work as
@@ -780,8 +791,8 @@ and [Remote connection](#remote-connection).
 the configured Code Review, recording, and publication steps. Confirmed Git delivery earns Verified. When I
 approve work in a non-Git Project, the host records the work before verification completes in place. A restart
 preserves completed decisions and work through validation, Code Review, recording, publication, and cleanup.
-Connect uses the external host for repairs and Work Records and needs no RunWield model preset. Core provides
-its own Manual QA checklist. An external host can suggest manual checks in its conversation after delivery.
+Connect uses the external host for repairs and Work Records and needs no RunWield model preset. An external host can
+suggest manual checks in its conversation after delivery, independently of Core's [Manual QA checklist](#manual-qa-checklist).
 See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-verification-outcomes) and
 [Connect Preview acceptance](runwield-connect-prd.md#preview-acceptance) for availability.
 
@@ -925,19 +936,28 @@ worktree is removed. Add `--json` to print the saved JSON. A report failure does
 Core can suggest manual checks today. Automated Tester execution and QA Environment Profiles remain deferred.
 [Automated QA proposal](automated-qa-prd.md)
 
-**Give the owner concrete manual checks.** Core shows a short unchecked checklist after a Quick Fix passes
-Mechanical Validation. For a standalone Planned Change, the checklist appears during publication preparation,
-after automated validation and any Code Review decision. It uses the Plan's manual checks first and can suggest
-one to six actions based on the change. I can reopen the checklist from the saved Session.
+**Give the owner concrete manual checks.** Automatic generation is off by default. In
+[/settings](../user-documentation/settings.md#manual-qa-checklist), I can turn on **Generate Manual QA checklist**
+for all Projects or for this Project. An explicit Project choice takes precedence. When on, Core shows a short
+unchecked checklist after a Quick Fix passes Mechanical Validation or a standalone Plan finishes verified delivery.
+The checklist uses the Plan's manual checks first when available. I can reopen a saved checklist from the Session
+with generation off.
 
-**Keep Epic checks together.** Each child contributes a section to the Epic's Manual QA checklist before
-delivery. If I have edited the checklist or checked an item, a retry keeps my changes and avoids duplicate
-sections. The checklist stays with the Epic through archive and restore.
+**Keep Epic checks together.** When generation is on, Core saves a checklist attachment for each delivered Epic child.
+A retry preserves the saved checklist, including any edits, and creates no duplicate. Saved checklists stay with the
+Epic through archive and restore. Turning generation off adds no new attachment and keeps saved attachments available.
 
-**Keep advice and validation results clear.** The checklist shows checks I can perform. I can deliver with
-items still unchecked. A standalone checklist failure shows a warning and keeps successful validation.
-An Epic checklist problem can pause publication for recovery while the implementation's validation result
-stays visible.
+**Keep advice and validation results clear.** The checklist suggests checks I can perform. Successful validation,
+verified delivery, Work Records and Epic continuation do not depend on generating or using a checklist. If generation
+fails, Core shows a warning and keeps the successful result.
+
+**Acceptance scenarios**
+
+- With no preference, a Quick Fix passes its checks and returns to Engineer. A standalone Plan or Epic child finishes
+  verified delivery. There is no QA turn. The Plan still gets its Delivery Report and any configured Work Record.
+- I turn generation on for all Projects and off for this Project. A delivered child here adds no checklist and the Epic
+  continues. A Project without an override inherits On and gets a checklist after verified delivery.
+- I turn generation off after receiving a checklist. I can still open the saved Session entry or Epic child attachment.
 
 #### Code Review gate
 
@@ -1052,13 +1072,19 @@ the applicable actions. I can continue, reset to the starting point, reopen for 
 resolve a merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays
 reviewed and I can retry publication.
 
-**Replan without losing the implementation.** Returning to Planner or reopening review keeps the current
-worktree, commits, staged changes, and untracked files. Approve & Run resumes with the newly approved Plan
-and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
+**Replan without losing the implementation.** For an implemented Plan, including a child, I can return
+the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review
+keeps the current worktree, commits, staged and unstaged changes, and untracked files. If the recorded worktree
+is missing or on another branch, RunWield stops before changing the Plan. Later turns, including after
+a restart, stay in that worktree. If no worktree was recorded, the
+confirmation says so and existing files stay as they are. Approve & Run resumes with the
+newly approved Plan and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
 was open. An explicit reset or abandonment ends that execution. A later approval leaves the abandoned
 execution and its saved work alone.
 
-**Confirm a reset before discarding work.** RunWield names the affected checkout and asks me to confirm.
+**Confirm a reset before discarding work.** I can reset an in-progress or implemented Plan, including a
+child, to its starting point and return it to draft for fresh approval. RunWield names the affected
+checkout and asks me to confirm.
 If the checkout changes before I confirm, RunWield asks again. A reset clears the prior execution's
 validation and publication status. If the reset stops partway through, the Plan shows the pending reset
 until I confirm a retry. The primary checkout, ignored files, and other worktrees stay intact.
@@ -2840,20 +2866,24 @@ after Session reopen and does not mark the Session or its enclosing workflow com
 
 #### Background tasks
 
-**Requirement: Run bounded background work.** An Agent with shell authority starts an independent command with
-`background_task`, checks its status, or cancels it by task ID while it keeps working. `delegate_agent` with
-`background: true` runs an isolated read-only Background Task; a background request for write delegation fails before
-launch. Background
-shell starts follow the Agent's [shell command limit](#agent-and-skill-customization). Each Session runs up to five
-tasks in its host process; a sixth start fails at once. Task IDs control only their own Session's tasks. Completed
-status includes the outcome, with short output inline and longer output in a local log. Tasks live in their host
-process and end with it.
+**Requirement: Run bounded background work.** An Agent with shell authority can start an independent command with
+`background_task`. Background shell starts follow the Agent's [shell command limit](#agent-and-skill-customization).
+`delegate_agent` with `background: true` runs an isolated read-only Background Task; a request for background write
+delegation fails before launch. `background_task` can also start a one-shot or recurring timer at a positive interval
+in whole seconds. A timer does not run a command. Up to five tasks can run per Session in its host process; a recurring
+timer holds one slot until cancelled. A task ID permits status and cancellation only in its owning Session. Timer status
+shows its schedule and state. Completed shell and delegate status includes short output inline or a link to the local log.
+Tasks do not survive host process exit.
 
-**Requirement: Receive task results without another user message.** A completed task sends its result to the parent
-Agent during its turn or starts a managed result turn when the Agent can accept one. The current specialist receives
-results after the starting turn settles. Task output is information for the Agent; questions, reviews, Pair
-checkpoints, Plan approval, and workflow completion keep their own authority. Normal turn settlement and browser tab
-closure keep tasks running. Stop and host shutdown cancel active tasks and their late results.
+**Requirement: Receive task results without another user message.** The current specialist receives a result or timer
+wake through steering during a turn or through a generated turn when the Agent is available. A one-shot timer fires
+once. A recurring timer first fires after one interval. While one wake is pending, later intervals add no wakes. After
+consumption, the next interval can send a new wake. Reading running status does not consume a wake. Cancelling a timer
+withdraws any undelivered wake; reading terminal status consumes the pending result. Results and wakes give information
+and do not answer questions or grant review, approval, or workflow authority. Replay shows delivered history without
+running tasks. Normal turn end and browser tab closure leave tasks running. Stop and host shutdown cancel tasks and
+suppress late delivery. [ACP Session access](runwield-acp-protocol-prd.md#acp-session-access) defines the recurring timer
+exception when the input to `wld acp` closes.
 
 **Requirement: Finish cleanly with running tasks.** The first eligible `task_completed` call while tasks run is
 rejected with the running task IDs and kinds and the explanation that the next eligible call cancels them. The Agent
@@ -2885,8 +2915,15 @@ a test result.
 - Given exhausted file descriptors, the supervisor restores the terminal and shows the open-file guidance and the
   continuation command.
 - Given a detached service that keeps stderr open, the command returns its own status.
-- Given a long command started with `background_task`, the Agent continues at once, status reports the outcome, and a
-  sixth task start fails.
+- Given a permitted shell watcher, the Agent starts it once, continues work or ends the turn normally, and reports
+  the final result without polling or a new user message.
+- Given five running tasks of any supported kind, a sixth start fails. A one-shot frees its slot when it fires; a
+  recurring timer frees its slot on cancellation.
+- Given a one-shot timer, the Agent gets one wake after the interval. Given a recurring timer with five intervals
+  elapsed while the Agent is unavailable, the Agent gets one pending wake and the next eligible interval delivers a
+  distinct wake. Status remains running and does not consume the pending wake.
+- Given a queued wake, cancellation prevents delivery even if the host is preparing a generated turn. Other task
+  results and queued user input remain available.
 - Given a read-only background delegate, it finishes and reports after the parent turn ends.
 - Given a task that finishes after the turn, the current specialist receives the result without a user message.
 - Given a pending question or review, task output waits for a safe turn and leaves the notification destination as it

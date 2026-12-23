@@ -107,6 +107,7 @@ test("task_completed warns once for running work and cancels it before publishin
         session.setEventSink({ emit: (event: ObservedCompletionEvent) => events.push(event) });
         try {
             const task = session.backgroundTasks.startShell({ command: "sleep 8", cwd: projectRoot });
+            const timer = session.backgroundTasks.startTimer(60, true);
             const first = await (
                 createTaskCompletedTool({ hostedSession: session, agentName: "engineer" })
                     .execute as CompletionTestExecute
@@ -115,7 +116,10 @@ test("task_completed warns once for running work and cancels it before publishin
             assertEquals(first.terminate, false);
             assertStringIncludes(first.content[0].text, task.task_id);
             assertStringIncludes(first.content[0].text, "shell");
+            assertStringIncludes(first.content[0].text, timer.task_id);
+            assertStringIncludes(first.content[0].text, "timer");
             assertEquals(session.backgroundTasks.status(task.task_id).state, "running");
+            assertEquals(session.backgroundTasks.status(timer.task_id).state, "running");
             assertEquals(session.consumePendingTaskCompletion(null), null);
             assertEquals(events, []);
             assertEquals((await readMetrics()).length, 0);
@@ -125,7 +129,8 @@ test("task_completed warns once for running work and cancels it before publishin
             )("retry", { message: "- Done." });
             assertEquals(second.details.outcome, "task_completed");
             assertEquals(session.backgroundTasks.activeCount, 0);
-            assertEquals(session.backgroundTasks.pendingCompletions(), []);
+            assertEquals(session.backgroundTasks.status(timer.task_id).state, "cancelled");
+            assertEquals(session.backgroundTasks.pendingDeliveries(), []);
             assertEquals(session.backgroundTasks.status(task.task_id).state, "cancelled");
             let startError = "";
             try {
@@ -211,7 +216,7 @@ test("a finished task after the first warning does not require another warning",
             createTaskCompletedTool({ hostedSession: session, agentName: "engineer" }).execute as CompletionTestExecute
         )("second", { message: "- Verified result." });
         assertEquals(second.details.outcome, "task_completed");
-        assertEquals(session.backgroundTasks.pendingCompletions(), []);
+        assertEquals(session.backgroundTasks.pendingDeliveries(), []);
     } finally {
         await session.dispose();
     }
@@ -255,7 +260,7 @@ test("completion does not suppress another Session's background result", async (
         assertEquals(finished.details.outcome, "task_completed");
         await second.backgroundTasks.wait(other.task_id);
         assertEquals(
-            second.backgroundTasks.pendingCompletions().map((task) => task.task_id),
+            second.backgroundTasks.pendingDeliveries().map((task) => task.task_id),
             [other.task_id],
         );
     } finally {
@@ -269,20 +274,21 @@ test("task_completed suppresses a finished undelivered result and allows new wor
     try {
         const task = session.backgroundTasks.startShell({ command: "printf 'finished'", cwd: TASK_PROJECT_ROOT });
         await session.backgroundTasks.wait(task.task_id);
-        assertEquals(session.backgroundTasks.pendingCompletions().length, 1);
+        const pending = session.backgroundTasks.pendingDeliveries();
+        assertEquals(pending.length, 1);
         const accepted = await (
             createTaskCompletedTool({ hostedSession: session, agentName: "engineer" }).execute as CompletionTestExecute
         )("accept", { message: "- Done." });
         assertEquals(accepted.details.outcome, "task_completed");
-        assertEquals(session.backgroundTasks.pendingCompletions(), []);
+        assertEquals(session.backgroundTasks.pendingDeliveries(), []);
         session.backgroundTasks.resumeDelivery();
         const next = session.backgroundTasks.startShell({ command: "printf 'new'", cwd: TASK_PROJECT_ROOT });
         await session.backgroundTasks.wait(next.task_id);
         assertEquals(
-            session.backgroundTasks.pendingCompletions().map((item) => item.task_id),
+            session.backgroundTasks.pendingDeliveries().map((item) => item.task_id),
             [next.task_id],
         );
-        assertEquals(session.backgroundTasks.canDeliver(task.task_id), false);
+        assertEquals(session.backgroundTasks.isPending(pending[0]), false);
     } finally {
         await session.dispose();
     }

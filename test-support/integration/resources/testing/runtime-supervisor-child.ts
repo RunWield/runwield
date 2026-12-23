@@ -1,12 +1,11 @@
 /** Real child-process failure scenarios. Never run inside the test runner. */
 import process from "node:process";
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { resizeImage } from "@earendil-works/pi-coding-agent";
 import { reportRuntimeTerminalState, superviseRuntime } from "@runwield/resources/runtime-supervisor";
 
 const mode = process.argv[2];
-if (process.platform === "linux" && ["abort", "image-exhaustion", "tty-image-exhaustion"].includes(mode)) {
+if (process.platform === "linux" && ["abort", "descriptor-abort", "tty-descriptor-abort"].includes(mode)) {
     // Piped core collectors can ignore RLIMIT_CORE. Change only this intentional crash process.
     const { dlopen } = await import("bun:ffi");
     const libc = dlopen("libc.so.6", {
@@ -22,8 +21,8 @@ if (process.platform === "linux" && ["abort", "image-exhaustion", "tty-image-exh
     }
     console.error("Native crash fixture:", process.pid, readFileSync("/proc/sys/kernel/core_pattern", "utf8").trim());
 }
-if (mode === "image-exhaustion" || mode === "supervisor-exhaustion" || mode === "tty-image-exhaustion") {
-    if (mode === "tty-image-exhaustion") {
+if (mode === "descriptor-abort" || mode === "supervisor-exhaustion" || mode === "tty-descriptor-abort") {
+    if (mode === "tty-descriptor-abort") {
         reportRuntimeTerminalState(true);
         process.stdin.setRawMode(true);
         process.stdout.write("\x1b[?1049h\x1b[?2004h\x1b[?25l");
@@ -31,16 +30,14 @@ if (mode === "image-exhaustion" || mode === "supervisor-exhaustion" || mode === 
     const descriptors: number[] = [];
     try {
         while (true) descriptors.push(openSync(process.platform === "win32" ? "NUL" : "/dev/null", "r"));
-    } catch {
-        // Hold the descriptors while Pi tries to start its real image worker.
-    }
-    try {
-        const png =
-            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==";
+    } catch (error) {
+        if (!(error instanceof Error) || !("code" in error) || error.code !== "EMFILE") throw error;
         if (mode === "supervisor-exhaustion") {
             process.exitCode = await superviseRuntime(process.execPath, ["--version"]);
         } else {
-            await resizeImage(Buffer.from(png, "base64"), "image/png", { maxWidth: 2, maxHeight: 2 });
+            // Exercise the supervisor's native-abort path even when workers can recover from EMFILE.
+            writeSync(2, `fatal error: ${error.message}\n`);
+            process.abort();
         }
     } finally {
         for (const descriptor of descriptors) closeSync(descriptor);

@@ -742,13 +742,13 @@ list. A read-only delegation may run as a Background Task; a write delegation ma
 ordinary Markdown writing is a separate docs-only capability, not delegated shell authority. _Avoid_: Context-free
 session, Task worker, workflow handoff
 
-**Background Task**: A Session-local, host-process-owned shell command or read-only Delegated Agent Session started
-without blocking the parent Agent. Its task ID permits status and cancellation in that same live Session owner. Core
-sends its finished result to the parent Agent through steering or a later generated turn, not as a user Steering Message
-or workflow Task Completion. Up to five may be active per Session in one process. A task may outlive a normal Agent turn
-but does not survive process exit or replay on Session resume. Accepted Task Completion suppresses pending and queued
-results; normal turn end does not. _Avoid_: Durable job, workflow Task Completion, user Steering Message, detached
-`bash` command, validation evidence from cancellation
+**Background Task**: A shell command, read-only Delegated Agent Session, or relative timer that does not block the
+parent Agent's turn. Its task ID permits status and cancellation in its owning live Session. Core sends a result or
+timer wake to the Agent through steering or a generated turn. A recurring timer holds one of the five Session slots and
+has at most one undelivered wake at a time. A wake gives the Agent information; it does not run a command or carry user
+authority. Normal turn end leaves tasks running. Accepted Task Completion suppresses pending and queued delivery.
+Tasks end with their host process and do not restart on history replay. _Avoid_: Durable job, persistent schedule,
+workflow Task Completion, user Steering Message, detached `bash` command, validation evidence from cancellation
 
 **Delegated Agent Role**: An optional specialization a parent selects on `delegate_agent`, composing a prompt overlay
 onto the base delegated prompt and declaring an authority ceiling that can reduce the requested delegation mode.
