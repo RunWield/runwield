@@ -4,8 +4,15 @@ import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as 
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { deepStrictEqual as assertEquals, match, rejects, throws } from "node:assert/strict";
-import { HostedSession } from "@runwield/session-runtime/host";
+import { deepStrictEqual as assertEquals, match, rejects, throws, ok as assert } from "node:assert/strict";
+import { HostedSession, SessionHost } from "@runwield/session-runtime/host";
+import { createBackgroundTaskTool } from "./native-tools/background-task.ts";
+
+function timerTool(session: HostedSession) {
+    const tool = createBackgroundTaskTool({ hostedSession: session, cwd: session.cwd, allowShellStart: false });
+    return (params: Parameters<typeof tool.execute>[1]) =>
+        tool.execute("timer", params, new AbortController().signal, () => {}, {} as never);
+}
 
 async function fixture() {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
@@ -39,6 +46,7 @@ test("shell start returns before exit and publishes a final result after its log
         });
         assertEquals(task.state, "running");
         const final = await f.tasks.wait(task.task_id);
+        assert(final.kind === "shell");
         assertEquals(final.state, "completed");
         assertEquals(final.exit_code, 0);
         assertEquals(final.byte_count, 11);
@@ -47,9 +55,9 @@ test("shell start returns before exit and publishes a final result after its log
         match(final.output ?? "", /done/);
         assertEquals(await fsReadFile(final.log_path, "utf8"), "ready\n");
         assertEquals(await fsReadFile(final.err_log_path, "utf8"), "done\n");
-        assertEquals(f.tasks.pendingCompletions().length, 1);
-        f.tasks.acknowledge(task.task_id);
-        assertEquals(f.tasks.pendingCompletions().length, 0);
+        assertEquals(f.tasks.pendingDeliveries().length, 1);
+        f.tasks.acknowledge(f.tasks.pendingDeliveries()[0]);
+        assertEquals(f.tasks.pendingDeliveries().length, 0);
     } finally {
         await f.cleanup();
     }
@@ -89,7 +97,7 @@ test("another host process has its own slots and cannot control this process's t
         await fsWriteFile(
             script,
             `
-import { HostedSession } from ${JSON.stringify(hostedSessionUrl)};
+import { HostedSession, SessionHost } from ${JSON.stringify(hostedSessionUrl)};
 import { argv } from "node:process";
 const [id, cwd, foreignId] = argv.slice(2);
 const session = new HostedSession({ id, cwd });
@@ -127,10 +135,12 @@ test("output at exactly 8192 UTF-8 bytes is inline and empty output is explicit"
                 cwd: f.cwd,
             }).task_id,
         );
+        assert(exact.kind === "shell");
         assertEquals(exact.byte_count, 8192);
         assertEquals(exact.output?.length, 8191);
         assertEquals(exact.output?.startsWith("é"), true);
         const empty = await f.tasks.wait(f.tasks.startShell({ command: await f.command(""), cwd: f.cwd }).task_id);
+        assert(empty.kind === "shell");
         assertEquals(empty.output, "(No output.)");
     } finally {
         await f.cleanup();
@@ -146,6 +156,7 @@ test("presented output removes terminal control bytes without changing its log",
                 cwd: f.cwd,
             }).task_id,
         );
+        assert(final.kind === "shell");
         assertEquals(final.output, "red\n");
         assertEquals(await fsReadFile(final.log_path, "utf8"), "\u001b[31mred\u001b[0m\n");
     } finally {
@@ -162,6 +173,7 @@ test("large UTF-8 output uses the complete log; a final unterminated line counts
                 cwd: f.cwd,
             }).task_id,
         );
+        assert(final.kind === "shell");
         assertEquals(final.byte_count, 8193);
         assertEquals(final.line_count, 1);
         assertEquals(final.output, undefined);
@@ -183,10 +195,136 @@ test("timeout and nonzero exit release slots", async () => {
         );
         assertEquals(timed.state, "timed_out");
         const failed = await f.tasks.wait(f.tasks.startShell({ command: "exit 7", cwd: f.cwd }).task_id);
+        assert(failed.kind === "shell");
         assertEquals(failed.state, "failed");
         assertEquals(failed.exit_code, 7);
         assertEquals(f.tasks.activeCount, 0);
     } finally {
+        await f.cleanup();
+    }
+});
+
+test("one-shot timers settle once, and cancel or terminal status can withdraw an undelivered wake", async (t) => {
+    const f = await fixture();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+        const call = timerTool(f.session);
+        const start = async () => {
+            const status = (await call({ action: "timer", seconds: 1 })).details;
+            assert(status?.kind === "timer");
+            assertEquals(status, {
+                task_id: status.task_id,
+                kind: "timer",
+                mode: "one_shot",
+                seconds: 1,
+                state: "running",
+            });
+            return status.task_id;
+        };
+        const cancelledEarly = await start();
+        const cancelledLate = await start();
+        const inspected = await start();
+        assertEquals((await call({ action: "cancel", task_id: cancelledEarly })).details?.state, "cancelled");
+        t.mock.timers.tick(999);
+        assertEquals(f.tasks.pendingDeliveries(), []);
+        t.mock.timers.tick(1);
+        t.mock.timers.tick(5000);
+        assertEquals(f.tasks.activeCount, 0);
+        assertEquals(
+            f.tasks.pendingDeliveries().map(({ task_id }) => task_id),
+            [cancelledLate, inspected],
+        );
+        assertEquals((await call({ action: "cancel", task_id: cancelledLate })).details?.state, "completed");
+        assertEquals(
+            f.tasks.pendingDeliveries().map(({ task_id }) => task_id),
+            [inspected],
+        );
+        assertEquals((await call({ action: "status", task_id: inspected })).details?.state, "completed");
+        assertEquals(f.tasks.pendingDeliveries(), []);
+    } finally {
+        t.mock.timers.reset();
+        await f.cleanup();
+    }
+});
+
+test("a recurring timer keeps one wake pending and an old receipt cannot consume the next wake", async (t) => {
+    const f = await fixture();
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    try {
+        const call = timerTool(f.session);
+        const status = (await call({ action: "timer", seconds: 1, repeat: true })).details;
+        assert(status?.kind === "timer");
+        assertEquals(status.mode, "recurring");
+        t.mock.timers.tick(999);
+        assertEquals(f.tasks.pendingDeliveries(), []);
+        t.mock.timers.tick(1);
+        const [first] = f.tasks.pendingDeliveries();
+        assert(first);
+        for (let interval = 0; interval < 4; interval++) t.mock.timers.tick(1000);
+        assertEquals((await call({ action: "status", task_id: status.task_id })).details, status);
+        assertEquals(f.tasks.pendingDeliveries(), [first]);
+        assert(f.tasks.acknowledge(first));
+        t.mock.timers.tick(999);
+        assertEquals(f.tasks.pendingDeliveries(), []);
+        t.mock.timers.tick(1);
+        const [second] = f.tasks.pendingDeliveries();
+        assert(second && first.receiptId !== second.receiptId);
+        assertEquals(f.tasks.acknowledge(first), false);
+        assertEquals(f.tasks.pendingDeliveries(), [second]);
+        assertEquals(f.tasks.activeCount, 1);
+        assertEquals((await call({ action: "cancel", task_id: status.task_id })).details?.state, "cancelled");
+        t.mock.timers.tick(1000);
+        assertEquals(f.tasks.activeCount, 0);
+        assertEquals(f.tasks.pendingDeliveries(), []);
+    } finally {
+        t.mock.timers.reset();
+        await f.cleanup();
+    }
+});
+
+test("timer starts share shell slots; rejected fields reserve none and cancellation frees a slot", async () => {
+    const f = await fixture();
+    try {
+        const call = timerTool(f.session);
+        for (const seconds of [0, -1, 0.5, NaN, Infinity, 2_147_484]) {
+            assertEquals((await call({ action: "timer", seconds })).details, null);
+        }
+        assertEquals((await call({ action: "timer", seconds: 60, command: "echo forbidden" })).details, null);
+        assertEquals(f.tasks.activeCount, 0);
+        const shell = await f.command("await new Promise(r => setTimeout(r, 20000));");
+        f.tasks.startShell({ command: shell, cwd: f.cwd });
+        const recurring = (await call({ action: "timer", seconds: 60, repeat: true })).details;
+        assert(recurring);
+        for (let index = 0; index < 3; index++) {
+            assertEquals((await call({ action: "timer", seconds: 60 })).details?.state, "running");
+        }
+        const refused = await call({ action: "timer", seconds: 60 });
+        match(JSON.stringify(refused.content), /maximum is 5/);
+        assertEquals(f.tasks.activeCount, 5);
+        await call({ action: "cancel", task_id: recurring.task_id });
+        assertEquals((await call({ action: "timer", seconds: 60 })).details?.state, "running");
+        assertEquals(f.tasks.activeCount, 5);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("a Session created during host drain can start a one-shot but cannot start a recurring timer", async () => {
+    const f = await fixture();
+    const host = new SessionHost();
+    try {
+        host.adoptSession(f.session);
+        const started = (await timerTool(f.session)({ action: "timer", seconds: 60, repeat: true })).details;
+        assert(started);
+        host.stopRecurringTimersForDrain();
+        assertEquals(f.tasks.status(started.task_id).state, "cancelled");
+        const replacement = host.createSession({ cwd: f.cwd });
+        const call = timerTool(replacement);
+        const denied = await call({ action: "timer", seconds: 60, repeat: true });
+        match(JSON.stringify(denied.content), /disabled while the host drains/);
+        assertEquals((await call({ action: "timer", seconds: 60 })).details?.state, "running");
+    } finally {
+        await host.dispose();
         await f.cleanup();
     }
 });

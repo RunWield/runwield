@@ -59,6 +59,7 @@ export interface HostedSessionMetadata {
 export class SessionHost {
     readonly #idFactory: () => string;
     readonly #sessions = new Map<string, HostedSession>();
+    #draining = false;
 
     /** Create an empty registry for in-process sessions. */
     constructor(options: SessionHostOptions = {}) {
@@ -76,8 +77,17 @@ export class SessionHost {
     adoptSession(session: HostedSession): HostedSession {
         if (!(session instanceof HostedSession)) throw new Error("SessionHost can only adopt HostedSession instances");
         if (this.#sessions.has(session.id)) throw new Error(`HostedSession "${session.id}" already exists`);
+        if (this.#draining) session.backgroundTasks.stopRecurringTimers();
         this.#sessions.set(session.id, session);
         return session;
+    }
+
+    stopRecurringTimersForDrain() {
+        this.#draining = true;
+        return [...this.#sessions.values()].map((session) => ({
+            session,
+            taskIds: session.backgroundTasks.stopRecurringTimers(),
+        }));
     }
 
     /** Find a live session by host ID. */

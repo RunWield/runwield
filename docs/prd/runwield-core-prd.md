@@ -2857,20 +2857,24 @@ after Session reopen and does not mark the Session or its enclosing workflow com
 
 #### Background tasks
 
-**Requirement: Run bounded background work.** An Agent with shell authority starts an independent command with
-`background_task`, checks its status, or cancels it by task ID while it keeps working. `delegate_agent` with
-`background: true` runs an isolated read-only Background Task; a background request for write delegation fails before
-launch. Background
-shell starts follow the Agent's [shell command limit](#agent-and-skill-customization). Each Session runs up to five
-tasks in its host process; a sixth start fails at once. Task IDs control only their own Session's tasks. Completed
-status includes the outcome, with short output inline and longer output in a local log. Tasks live in their host
-process and end with it.
+**Requirement: Run bounded background work.** An Agent with shell authority can start an independent command with
+`background_task`. Background shell starts follow the Agent's [shell command limit](#agent-and-skill-customization).
+`delegate_agent` with `background: true` runs an isolated read-only Background Task; a request for background write
+delegation fails before launch. `background_task` can also start a one-shot or recurring timer at a positive interval
+in whole seconds. A timer does not run a command. Up to five tasks can run per Session in its host process; a recurring
+timer holds one slot until cancelled. A task ID permits status and cancellation only in its owning Session. Timer status
+shows its schedule and state. Completed shell and delegate status includes short output inline or a link to the local log.
+Tasks do not survive host process exit.
 
-**Requirement: Receive task results without another user message.** A completed task sends its result to the parent
-Agent during its turn or starts a managed result turn when the Agent can accept one. The current specialist receives
-results after the starting turn settles. Task output is information for the Agent; questions, reviews, Pair
-checkpoints, Plan approval, and workflow completion keep their own authority. Normal turn settlement and browser tab
-closure keep tasks running. Stop and host shutdown cancel active tasks and their late results.
+**Requirement: Receive task results without another user message.** The current specialist receives a result or timer
+wake through steering during a turn or through a generated turn when the Agent is available. A one-shot timer fires
+once. A recurring timer first fires after one interval. While one wake is pending, later intervals add no wakes. After
+consumption, the next interval can send a new wake. Reading running status does not consume a wake. Cancelling a timer
+withdraws any undelivered wake; reading terminal status consumes the pending result. Results and wakes give information
+and do not answer questions or grant review, approval, or workflow authority. Replay shows delivered history without
+running tasks. Normal turn end and browser tab closure leave tasks running. Stop and host shutdown cancel tasks and
+suppress late delivery. [ACP Session access](runwield-acp-protocol-prd.md#acp-session-access) defines the recurring timer
+exception when the input to `wld acp` closes.
 
 **Requirement: Finish cleanly with running tasks.** The first eligible `task_completed` call while tasks run is
 rejected with the running task IDs and kinds and the explanation that the next eligible call cancels them. The Agent
@@ -2902,8 +2906,15 @@ a test result.
 - Given exhausted file descriptors, the supervisor restores the terminal and shows the open-file guidance and the
   continuation command.
 - Given a detached service that keeps stderr open, the command returns its own status.
-- Given a long command started with `background_task`, the Agent continues at once, status reports the outcome, and a
-  sixth task start fails.
+- Given a permitted shell watcher, the Agent starts it once, continues work or ends the turn normally, and reports
+  the final result without polling or a new user message.
+- Given five running tasks of any supported kind, a sixth start fails. A one-shot frees its slot when it fires; a
+  recurring timer frees its slot on cancellation.
+- Given a one-shot timer, the Agent gets one wake after the interval. Given a recurring timer with five intervals
+  elapsed while the Agent is unavailable, the Agent gets one pending wake and the next eligible interval delivers a
+  distinct wake. Status remains running and does not consume the pending wake.
+- Given a queued wake, cancellation prevents delivery even if the host is preparing a generated turn. Other task
+  results and queued user input remain available.
 - Given a read-only background delegate, it finishes and reports after the parent turn ends.
 - Given a task that finishes after the turn, the current specialist receives the result without a user message.
 - Given a pending question or review, task output waits for a safe turn and leaves the notification destination as it

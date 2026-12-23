@@ -241,7 +241,7 @@ function isExcluded(file: string, excludedPaths: string[]) {
 }
 
 /**
- * Read the pinned Bun reporter's summary and require recorded test cases.
+ * Read the Bun reporter's summary and require recorded test cases.
  * Assertions may be zero for node:assert tests, so they are not a completion signal.
  */
 function readBunTestReport(xml: string) {

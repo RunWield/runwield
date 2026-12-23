@@ -10,6 +10,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
+import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 
 test("Workspace retains the background task owner while an independent continuation runs", async () => {
     await withRuntimeCommandFixture(
@@ -262,6 +263,120 @@ test("Workspace's next Planner operation reads from the saved planning checkout"
                 await service.close();
                 service.store.close();
                 await fixture.cleanup();
+            }
+        },
+    );
+});
+
+test("two idle wakes from one timer keep separate Workspace operation histories after the tab disconnects", async (t) => {
+    await withRuntimeCommandFixture(
+        "workspace-recurring-owner-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
+            t.mock.timers.enable({ apis: ["setInterval"] });
+            try {
+                let taskId = "";
+                setModelResponseFactories([
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("background_task", { action: "timer", seconds: 1, repeat: true }),
+                        ),
+                    () => fauxAssistantMessage(fauxText("Timer set.")),
+                    () => fauxAssistantMessage(fauxText("First timer check.")),
+                    () => fauxAssistantMessage(fauxToolCall("background_task", { action: "cancel", task_id: taskId })),
+                    () => fauxAssistantMessage(fauxText("Second timer check. Timer stopped.")),
+                ]);
+                const initial = await service.startContinuation({
+                    projectId: fixture.project.projectId,
+                    runwieldSessionId: fixture.session.runwieldSessionId,
+                    requestId: "recurring-owner",
+                    text: "Run two periodic checks.",
+                });
+                const tab = service.subscribeOperation(initial.operationId, () => {});
+                const completed = async (operationId: string) => {
+                    for (let attempt = 0; attempt < 400; attempt++) {
+                        const snapshot = service.getOperation(operationId);
+                        if (snapshot.status === "completed") return snapshot;
+                        await Bun.sleep(10);
+                    }
+                    throw new Error(`Workspace operation ${operationId} did not complete`);
+                };
+                await completed(initial.operationId);
+                tab();
+                const owner = service.runtime
+                    .listSessions()
+                    .find((entry) => entry.managed?.runwieldSessionId === fixture.session.runwieldSessionId);
+                assert(owner);
+                const history = await service.timeline(fixture.session.runwieldSessionId);
+                const task = JSON.stringify(history.events).match(/"task_id"\s*:\s*"([0-9a-f-]+)"/);
+                assert(task);
+                taskId = task[1];
+                const wakes: Array<{
+                    operationId: string;
+                    receiptId: string;
+                    history: SessionRuntimeEvent[];
+                    unsubscribe(): void;
+                }> = [];
+                const { id: ownerId } = owner;
+                const unsubscribe = service.runtime.subscribeSessionEvents(ownerId, (event) => {
+                    if (
+                        event.type !== "user_message" ||
+                        event.origin !== "background_task_result" ||
+                        event.taskId !== taskId ||
+                        !event.receiptId
+                    )
+                        return;
+                    const { receiptId } = event;
+                    const operationId = `background:${ownerId}:${receiptId}`;
+                    let lastLiveHistory: SessionRuntimeEvent[] = [];
+                    const stop = service.subscribeOperation(operationId, (snapshot) => {
+                        if (snapshot.status === "running") lastLiveHistory = [...snapshot.events];
+                    });
+                    wakes.push({
+                        operationId,
+                        receiptId,
+                        get history() {
+                            return lastLiveHistory;
+                        },
+                        unsubscribe: stop,
+                    });
+                });
+                const nextWake = async (index: number) => {
+                    t.mock.timers.tick(1000);
+                    for (let attempt = 0; attempt < 300 && !wakes[index]; attempt++) await Bun.sleep(10);
+                    const wake = wakes[index];
+                    assert(wake, "Workspace received no timer wake");
+                    await completed(wake.operationId);
+                    return wake;
+                };
+                try {
+                    const first = await nextWake(0);
+                    assert(JSON.stringify(first.history).includes("First timer check."));
+                    const second = await nextWake(1);
+                    assert(JSON.stringify(second.history).includes("Second timer check. Timer stopped."));
+                    assert(!JSON.stringify(second.history).includes("First timer check."));
+                    assert(first.operationId !== second.operationId);
+                    assertEquals(service.getOperation(first.operationId).status, "completed");
+                    // Finished operations release their live payloads; the saved timeline must keep both wakes and replies.
+                    const saved = JSON.stringify((await service.timeline(fixture.session.runwieldSessionId)).events);
+                    for (const evidence of [
+                        first.receiptId,
+                        second.receiptId,
+                        "First timer check.",
+                        "Second timer check. Timer stopped.",
+                    ]) {
+                        assert(saved.includes(evidence), `Workspace history lost ${evidence}`);
+                    }
+                } finally {
+                    unsubscribe();
+                    for (const wake of wakes) wake.unsubscribe();
+                }
+            } finally {
+                await service.close();
+                service.store.close();
+                await fixture.cleanup();
+                t.mock.timers.reset();
             }
         },
     );

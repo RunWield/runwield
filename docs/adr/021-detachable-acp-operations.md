@@ -8,8 +8,11 @@ status: accepted
 
 **Closing an ACP transport detaches the client and leaves the execution running.** `wld acp` removes the disconnected
 client's update delivery, response gates, and question presenters. The execution process keeps its turns, pending
-questions, Background Tasks, and task-result turns alive. An idle host exits. A detached host exits when its work
-settles. Explicit `session/cancel`, `session/close`, and process shutdown still stop work.
+questions, finite Background Tasks (including one-shot timers), and work already underway alive. Closing input to
+`wld acp` stops recurring timers and discards undelivered recurring wakes before drain. The host refuses new recurring
+timers during drain, including in replacement Sessions. Closing a browser tab or losing a secondary observer does not
+trigger this cutoff. An idle host exits. A detached host exits when its work settles. Explicit `session/cancel`,
+`session/close`, and process shutdown still stop work.
 
 **Saved history and live attachment have different targets.** [ADR-014](014-file-authoritative-session-bundles.md)
 defines the stable saved Session. `session/list` exposes that saved history and each reachable live operation as

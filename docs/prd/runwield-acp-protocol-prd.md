@@ -102,9 +102,9 @@ loading, text and resource-link prompts, cancellation, closing, history replay, 
 links, advertised slash commands, and structured questions. ACP executes all shared slash commands except `/copy`,
 `/theme`, `/quit`, `/exit`, `/new`, `/resume`, and `/login`. A bare `/agent` opens Agent selection and is never routed
 as a model request. Compatibility documentation must clearly state the capabilities actually available. A Background
-Task may finish after an ACP prompt response has ended: the same live ACP Session emits subsequent result-turn updates
+Task may finish or a timer may fire after an ACP prompt response has ended: the same live ACP Session emits later updates
 without a second client prompt or another response to the original request. Task limits and process-local ownership
-follow [Core Session continuity](runwield-core-prd.md#session-continuity); loading after process exit restores saved
+follow [Core Background tasks](runwield-core-prd.md#background-tasks); loading after process exit restores saved
 history, not a running task.
 
 **Requirement: Distinguish saved history from live work.** `session/list` returns saved-history entries and separate
@@ -115,8 +115,11 @@ remain usable. Use `session/new` with `_meta.runwield.persistedSessionId` for an
 ID, including on the same connection. Saved-history opens use normal MCP setup and do not wait for other agents.
 
 **Requirement: Detach on connection loss and reconnect to the chosen execution.** An ACP disconnect removes that
-client's updates and question presentation. The execution keeps running, including pending questions, Background Tasks,
-and their result turns. An idle host exits; a detached host exits after its work settles. Several clients can attach
+client's updates and question presentation. The execution keeps its pending questions, shell watchers, read-only
+background delegates, one-shot timers, and work already underway. When input to the owning `wld acp` process closes,
+the host cancels recurring timers and discards undelivered recurring wakes before waiting for work to settle. The
+host rejects new recurring timers during drain, including in replacement Sessions. Loss of a secondary observer does
+not start drain. An idle host exits; a detached host exits after its work settles. Several clients can attach
 without taking exclusive control. Use `session/resume` with the selected live ID to receive current state, pending
 questions, new updates, and the final outcome. RunWield also accepts that live ID in `session/load` as a live attachment
 without saved-history replay. Both preserve the running Agent, model, thinking level, and MCP tools. A live attachment
@@ -201,6 +204,9 @@ defining another lifecycle.
 - Given an ACP Agent starts a Background Task, when its original `session/prompt` ends before the task, the client
   receives the later result as updates in that same live Session without sending another prompt. Reopening the Session
   in a new process restores delivered history but does not restart the task.
+- Given a recurring timer and a one-shot timer, closing input to their `wld acp` host stops recurring wakes, including
+  undelivered wakes. The one-shot result still reaches the Agent, and the process exits when finite work settles.
+  An Agent still working during drain cannot start a new recurring timer.
 - Given slash commands or agent turns executed via ACP with `workflowMetrics` enabled, RunWield records ordered command
   and execution observations under the primary project without sending metrics payload bytes over the ACP client
   protocol.

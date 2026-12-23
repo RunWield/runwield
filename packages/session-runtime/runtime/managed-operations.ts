@@ -374,8 +374,12 @@ export class RuntimeManagedOperations {
                 this.events.emitSessionEvent(sessionId, {
                     type: RuntimeEventTypes.USER_MESSAGE,
                     turnId: acceptedTurnId,
-                    ...(options.generatedTaskId
-                        ? { origin: "background_task_result", taskId: options.generatedTaskId }
+                    ...(options.generatedTask
+                        ? {
+                              origin: "background_task_result",
+                              taskId: options.generatedTask.task_id,
+                              receiptId: options.generatedTask.receiptId,
+                          }
                         : {}),
                     text: options.initialRequest,
                     images: options.initialImages || [],
@@ -601,8 +605,12 @@ export class RuntimeManagedOperations {
                 this.events.emitSessionEvent(sessionId, {
                     type: RuntimeEventTypes.USER_MESSAGE,
                     turnId: acceptedTurnId,
-                    ...(options.generatedTaskId
-                        ? { origin: "background_task_result", taskId: options.generatedTaskId }
+                    ...(options.generatedTask
+                        ? {
+                              origin: "background_task_result",
+                              taskId: options.generatedTask.task_id,
+                              receiptId: options.generatedTask.receiptId,
+                          }
                         : {}),
                     text: options.initialRequest,
                     images: options.initialImages || [],

@@ -34,6 +34,10 @@ export function createBackgroundTaskTool(options: {
                     });
                     return { content: [{ type: "text" as const, text: JSON.stringify(status) }], details: status };
                 }
+                if (request.action === "timer") {
+                    const status = options.hostedSession.backgroundTasks.startTimer(request.seconds, request.repeat);
+                    return { content: [{ type: "text" as const, text: JSON.stringify(status) }], details: status };
+                }
                 const status =
                     request.action === "cancel"
                         ? await options.hostedSession.backgroundTasks.cancel(request.taskId)

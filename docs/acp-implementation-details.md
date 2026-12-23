@@ -45,8 +45,9 @@ when the operation accepts steering. An accepted steering prompt returns `end_tu
 to acknowledge admission; it does not claim the live operation finished. The `_session/steering` extension provides
 an explicit `injected` result instead.
 
-A detached CLI process drains its work, including Background Tasks and their result turns, then exits. An idle host
-closes normally. Missed tokens are not replayed. A reconnecting client gets a text status with
+When input to `wld acp` closes, the host cancels recurring timers, discards their undelivered wakes, and rejects new
+recurring timers. The host then drains finite Background Tasks, including one-shots, and other work before exit. A
+secondary observer can disconnect without starting drain. An idle host closes normally. Missed tokens are not replayed. A reconnecting client gets a text status with
 `_meta.runwield.type: "live_operation_outcome"` on settlement, not a response to another connection's request ID.
 A restart that kills or signals the execution process cannot reconnect to that work. See
 [ADR-021](adr/021-detachable-acp-operations.md).
