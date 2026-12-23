@@ -2,7 +2,7 @@ import type { ValidationCheckResults } from "@runwield/workflow/state";
 import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
-import { emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
+import { emitHostedSessionRuntimeEvent, requestHostedSessionInteraction } from "@runwield/session-runtime/host";
 import {
     type NotificationSurface,
     type RuntimeEventDraft,
@@ -19,13 +19,19 @@ import {
 } from "./runtime-adapter.ts";
 import { withSessionViewFixture, type SessionViewFixture } from "./testing/session-view-fixture.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
+import { initTUIWithPair, RunWieldTui, stopTUI } from "./tui.ts";
+import { VirtualTerminal } from "./testing/virtual-terminal.ts";
+import { readTerminalStatusReports, withTerminalStatusEnvironment } from "./testing/terminal-status-environment.ts";
 
 interface AdapterFixture
-    extends ReturnType<typeof createUiApiFixture>, Pick<SessionViewFixture, "runtime" | "sessionId" | "session"> {
+    extends
+        ReturnType<typeof createUiApiFixture>,
+        Pick<SessionViewFixture, "runtime" | "sessionId" | "session" | "host"> {
     adapter: TuiRuntimeAdapterRegistration;
     options: TuiRuntimeAdapterOptions;
     notifications: string[];
     completions: string[];
+    readStatusReports: () => string[];
     emit: (event: RuntimeEventDraft) => boolean;
     panel: () => string;
 }
@@ -36,11 +42,12 @@ async function withAdapter(
     check: AdapterCheck,
     context: WorkflowContext | null = { routingIntent: "PLANNED_CHANGE", complexity: "LOW" },
 ) {
-    await withSessionViewFixture(async ({ runtime, sessionId, session }) => {
+    await withSessionViewFixture(async ({ runtime, sessionId, session, host }) => {
         session.replaceWorkflowContext(context);
         const ui = createUiApiFixture();
         const notifications: string[] = [];
         const completions: string[] = [];
+        const terminal = new VirtualTerminal();
         const options: TuiRuntimeAdapterOptions = {
             runtime,
             sessionId,
@@ -49,24 +56,33 @@ async function withAdapter(
             notifyRunWieldEvent: (reason) => notifications.push(reason),
             onSessionComplete: (id) => completions.push(id),
         };
-        const adapter = attachTuiRuntimeAdapter(options);
-        try {
-            await check({
-                ...ui,
-                runtime,
-                sessionId,
-                session,
-                adapter,
-                options,
-                notifications,
-                completions,
-                emit: (event) => emitHostedSessionRuntimeEvent(session, event),
-                panel: () => stripAnsi(ui.validation.render(120).join("\n")),
-            });
-        } finally {
-            adapter.dispose();
-            ui.close();
-        }
+        await withTerminalStatusEnvironment(async () => {
+            try {
+                initTUIWithPair({ terminal, tui: new RunWieldTui(terminal) });
+                const adapter = attachTuiRuntimeAdapter(options);
+                try {
+                    await check({
+                        ...ui,
+                        runtime,
+                        sessionId,
+                        session,
+                        host,
+                        adapter,
+                        options,
+                        notifications,
+                        completions,
+                        readStatusReports: () => readTerminalStatusReports(terminal.writes),
+                        emit: (event) => emitHostedSessionRuntimeEvent(session, event),
+                        panel: () => stripAnsi(ui.validation.render(120).join("\n")),
+                    });
+                } finally {
+                    adapter.dispose();
+                }
+            } finally {
+                ui.close();
+                stopTUI();
+            }
+        });
     });
 }
 const checks: ValidationCheckResults = {
@@ -85,6 +101,123 @@ const progress = (outcome: RuntimeValidationProgress["outcome"] = "running"): Ru
     checks: { ...checks, merge: outcome === "failed" ? "failed" : "passed" },
 });
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("CORE-TUI-STATUS-1: real runtime events report Agent activity and clear resolved or canceled requests", async () => {
+    await withAdapter(({ emit, readStatusReports }) => {
+        emit({ type: "agent_changed", agentName: "planner", displayName: "Planner" });
+        emit({ type: "busy_changed", busy: true });
+        emit({
+            type: "interaction_requested",
+            interactionId: "review",
+            interactionType: "plan_review",
+            prompt: "Review?",
+        });
+        emit({
+            type: "interaction_requested",
+            interactionId: "question",
+            interactionType: "text",
+            prompt: "Continue?",
+        });
+        emit({ type: "interaction_canceled", interactionId: "question" });
+        emit({ type: "interaction_resolved", interactionId: "review" });
+        emit({ type: "busy_changed", busy: false });
+        assertEquals(readStatusReports(), [
+            "\x1b]7501;state=idle:app=runwield\x1b\\",
+            "\x1b]7501;state=working:app=runwield:msg=UGxhbm5lciBpcyB3b3JraW5n\x1b\\",
+            "\x1b]7501;state=blocked:app=runwield:kind=permission:msg=UmV2aWV3Pw==\x1b\\",
+            "\x1b]7501;state=blocked:app=runwield:kind=question:msg=Q29udGludWU/\x1b\\",
+            "\x1b]7501;state=blocked:app=runwield:kind=permission:msg=UmV2aWV3Pw==\x1b\\",
+            "\x1b]7501;state=working:app=runwield:msg=UGxhbm5lciBpcyB3b3JraW5n\x1b\\",
+            "\x1b]7501;state=done:app=runwield:msg=UGxhbm5lciBmaW5pc2hlZA==\x1b\\",
+        ]);
+    });
+});
+
+test("attaching to pending requests reports blocked before any busy status", async () => {
+    await withAdapter(async ({ adapter, runtime, host, session: original, options, readStatusReports }) => {
+        adapter.dispose();
+        const { sessionId } = await runtime.createSession({
+            cwd: original.cwd,
+            deferPersistenceUntilFirstMessage: true,
+        });
+        const session = host.requireSession(sessionId);
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: () => new Promise(() => {}),
+        });
+        session.beginTurn("active-turn");
+        const review = new AbortController();
+        const question = new AbortController();
+        const reviewResult = requestHostedSessionInteraction(
+            session,
+            { id: "review", type: "plan_review", prompt: "Review?" },
+            review.signal,
+        );
+        const questionResult = requestHostedSessionInteraction(
+            session,
+            { id: "question", type: "text", prompt: "Continue?" },
+            question.signal,
+        );
+        const start = readStatusReports().length;
+        try {
+            const attached = attachTuiRuntimeAdapter({ ...options, sessionId });
+            try {
+                assertEquals(readStatusReports().slice(start), [
+                    "\x1b]7501;state=blocked:app=runwield:kind=question:msg=Q29udGludWU/\x1b\\",
+                ]);
+                question.abort();
+                assertEquals((await questionResult).outcome, "canceled");
+                assertEquals(
+                    readStatusReports().at(-1),
+                    "\x1b]7501;state=blocked:app=runwield:kind=permission:msg=UmV2aWV3Pw==\x1b\\",
+                );
+                review.abort();
+                assertEquals((await reviewResult).outcome, "canceled");
+                assertEquals(
+                    readStatusReports().at(-1),
+                    "\x1b]7501;state=working:app=runwield:msg=UnVuV2llbGQgaXMgd29ya2luZw==\x1b\\",
+                );
+            } finally {
+                attached.dispose();
+            }
+        } finally {
+            question.abort();
+            review.abort();
+            await Promise.all([reviewResult, questionResult]);
+            session.endTurn("active-turn");
+        }
+    });
+});
+
+test("CORE-TUI-STATUS-2: replaying a past busy period leaves the resumed Session idle", async () => {
+    await withAdapter(({ emit, readStatusReports }) => {
+        emit({ type: "agent_changed", agentName: "planner", displayName: "Planner", _meta: { replay: true } });
+        emit({ type: "busy_changed", busy: true, _meta: { replay: true } });
+        emit({ type: "busy_changed", busy: false, _meta: { replay: true } });
+        assertEquals(readStatusReports(), [
+            "\x1b]7501;state=idle:app=runwield\x1b\\",
+            "\x1b]7501;state=working:app=runwield:msg=UGxhbm5lciBpcyB3b3JraW5n\x1b\\",
+            "\x1b]7501;state=idle:app=runwield\x1b\\",
+        ]);
+    });
+});
+
+test("Session replacement clears a pending interaction and a finished turn", async () => {
+    await withAdapter(async ({ emit, runtime, sessionId, session, readStatusReports }) => {
+        const next = await runtime.createSession({ cwd: session.cwd });
+        emit({ type: "busy_changed", busy: true });
+        emit({ type: "busy_changed", busy: false });
+        emit({ type: "interaction_requested", interactionId: "review", interactionType: "plan_review" });
+        assertEquals(readStatusReports().at(-1), "\x1b]7501;state=blocked:app=runwield:kind=permission\x1b\\");
+        emit({
+            type: "session_replaced",
+            reason: "prompt_template",
+            templateName: "follow-up",
+            oldSessionId: sessionId,
+            newSessionId: next.sessionId,
+        });
+        assertEquals(readStatusReports().at(-1), "\x1b]7501;state=idle:app=runwield\x1b\\");
+    });
+});
 
 test("real TUI renders semantic messages, tool results and safe failures without duplicate diagnostics", async () => {
     await withAdapter(({ emit, allText, uiAPI }) => {

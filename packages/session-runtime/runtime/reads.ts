@@ -191,7 +191,8 @@ export class RuntimeReads {
             (managedDormant ? managed?.workflowContext : null) ||
             deriveWorkflowContextFromExecutionWorkflow(activeExecutionWorkflow) ||
             null;
-        const activeInteractions = [...session.getActiveInteractions().values()];
+        const interactions = session.getActiveInteractions();
+        const activeInteractions = [...interactions.values()];
         const liveQuestion = activeInteractions.some(
             (record) =>
                 record.request && record.request.type !== "plan_review" && record.request.type !== "code_review",
@@ -312,6 +313,9 @@ export class RuntimeReads {
             },
             thinkingLevel: pendingManagedIntent.thinkingLevel || managedThinkingLevel || session.getThinkingLevel(),
             busy: session.isTurnActive() || this.events.isBusy(session.id),
+            pendingInteractions: Array.from(interactions).flatMap(([id, { request }]) =>
+                request ? [{ id, type: request.type, prompt: request.prompt }] : [],
+            ),
             livePlanReview,
             ...(livePlanReview && liveReview?.request?.reviewUrl
                 ? { livePlanReviewUrl: liveReview.request.reviewUrl }

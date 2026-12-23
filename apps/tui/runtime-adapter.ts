@@ -6,10 +6,12 @@ import { createTuiDisplayConsumer } from "./runtime-display.ts";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { agentRegistry } from "@runwield/agents";
+import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 import { setTerminalTitleForName } from "./terminal-title.ts";
 import { presentTutorialEvent } from "./tutorial-guidance.ts";
+import { getTuiProgramStatus } from "./tui.ts";
 
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type {
@@ -59,6 +61,15 @@ export function formatQueuedMessageText(message: RuntimeQueuedMessage): string {
     return `${message.text}\n\n${markers}`;
 }
 
+function statusAgentName(name: string, projectRoot?: string): string {
+    if (!name) return "";
+    try {
+        return agentRegistry.displayName(name, projectRoot);
+    } catch {
+        return name;
+    }
+}
+
 export function attachTuiRuntimeAdapter({
     runtime,
     sessionId,
@@ -86,6 +97,14 @@ export function attachTuiRuntimeAdapter({
     let currentRootAgentName = initialSnapshot?.activeAgent
         ? agentRegistry.normalizeName(String(initialSnapshot.activeAgent))
         : "";
+    const projectRoot = initialSnapshot?.cwd;
+    const programStatus = getTuiProgramStatus();
+    programStatus?.reset({
+        agentName: statusAgentName(currentRootAgentName, projectRoot),
+        busy: initialSnapshot?.busy,
+        pendingInteractions: initialSnapshot?.pendingInteractions,
+        enabled: getMergedCustomSetting("terminalStatus", projectRoot) !== false,
+    });
     let currentRoutingIntent = initialSnapshot?.workflowContext?.routingIntent || null;
     let validationSessionActive = false;
     let terminalValidationPanelVisible = false;
@@ -134,6 +153,7 @@ export function attachTuiRuntimeAdapter({
         }
         switch (event.type) {
             case RuntimeEventTypes.SESSION_REPLACED:
+                programStatus?.reset();
                 onSessionReplaced?.({ oldSessionId: event.oldSessionId, newSessionId: event.newSessionId });
                 break;
             case RuntimeEventTypes.USER_MESSAGE:
@@ -243,6 +263,7 @@ export function attachTuiRuntimeAdapter({
                 if (event.message) uiAPI.appendSystemMessage(event.message, false, "RunWield");
                 break;
             case RuntimeEventTypes.BUSY_CHANGED:
+                programStatus?.setBusy(event.busy, event._meta?.replay);
                 uiAPI.setBusy?.(event.busy);
                 break;
             case RuntimeEventTypes.AGENT_CHANGED: {
@@ -262,6 +283,7 @@ export function attachTuiRuntimeAdapter({
                 } else if (!currentRootAgentName && nextRootAgentName && !event.rootHandoff) {
                     currentRootAgentName = nextRootAgentName;
                 }
+                programStatus?.setAgentName(event.displayName || statusAgentName(nextRootAgentName, projectRoot));
                 uiAPI.setAgentBusyLines?.(
                     Array.isArray(event.busyLines) && event.busyLines.length > 0 ? event.busyLines : undefined,
                 );
@@ -288,11 +310,21 @@ export function attachTuiRuntimeAdapter({
             case RuntimeEventTypes.TURN_END:
                 display.consume(event);
                 break;
-            case RuntimeEventTypes.MODEL_CHANGED:
-            case RuntimeEventTypes.THINKING_LEVEL_CHANGED:
+            case RuntimeEventTypes.COMMAND_CATALOG_CHANGED:
+                // A successful /reload publishes the refreshed command catalog.
+                programStatus?.setEnabled(getMergedCustomSetting("terminalStatus", projectRoot) !== false);
+                break;
             case RuntimeEventTypes.INTERACTION_REQUESTED:
+                programStatus?.addInteraction(event.interactionId, event.interactionType, event.prompt);
+                uiAPI.requestRender();
+                break;
             case RuntimeEventTypes.INTERACTION_RESOLVED:
             case RuntimeEventTypes.INTERACTION_CANCELED:
+                programStatus?.removeInteraction(event.interactionId);
+                uiAPI.requestRender();
+                break;
+            case RuntimeEventTypes.MODEL_CHANGED:
+            case RuntimeEventTypes.THINKING_LEVEL_CHANGED:
                 uiAPI.requestRender();
                 break;
             case RuntimeEventTypes.WORKFLOW_CONTEXT_CHANGED:

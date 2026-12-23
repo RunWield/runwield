@@ -27,6 +27,7 @@ import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
+import { withTerminalStatusEnvironment } from "./testing/terminal-status-environment.ts";
 import { recordInitOffered } from "../cli/cmd/init/init-state.ts";
 import { ONBOARDING_TUTORIAL_REQUEST, ONBOARDING_WARNING } from "./onboarding-content.ts";
 import { setActiveSessionModel as setActiveModel } from "@runwield/session-runtime/model-selection";
@@ -105,6 +106,26 @@ test("setActiveModel rejects a missing real Runtime session", async () => {
             Error,
             "missing runtime session",
         );
+    });
+});
+
+test("interactive chat reports its Session status through the active terminal", async () => {
+    await withRuntimeCommandFixture("chat-session-terminal-status-", async ({ projectRoot }) => {
+        process.chdir(projectRoot);
+        await withTerminalStatusEnvironment(async () => {
+            const terminal = new VirtualTerminal({ columns: 100, rows: 30 });
+            const composition = await createInteractiveTuiComposition(null, {
+                browser: NO_OPEN_BROWSER_PORT,
+                terminal,
+                skipModelWelcome: true,
+            });
+            try {
+                assertStringIncludes(terminal.writes, "\x1b]7501;state=idle:app=runwield\x1b\\");
+            } finally {
+                await composition.dispose();
+            }
+            assertStringIncludes(terminal.writes, "\x1b]7501;state=clear\x1b\\");
+        });
     });
 });
 

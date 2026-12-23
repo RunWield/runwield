@@ -91,6 +91,7 @@ const RUNWIELD_CUSTOM_SETTING_KEYS = [
     "workRecords",
     "plans",
     "notifications",
+    "terminalStatus",
     "mascot",
     "nonGitExecutionConsent",
     "enableExternalSkills",

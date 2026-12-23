@@ -82,6 +82,11 @@
             "$ref": "#/$defs/notifications",
             "description": "Terminal bell and desktop attention notifications for agent stops, plan review, user interview prompts, and /compact completion."
         },
+        "terminalStatus": {
+            "type": "boolean",
+            "default": true,
+            "description": "Report Agent activity to the terminal with OSC 7501. Set false to stop the reports."
+        },
         "imageGeneration": {
             "$ref": "#/$defs/imageGeneration",
             "description": "Image model used by the create_image tool. Supports openrouter/, opencode/, codex-cli/ (alias openai-codex/), and agy-cli/ models."
