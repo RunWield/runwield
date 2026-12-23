@@ -178,6 +178,18 @@ saved Plan name. When a Prompt Template or Skill starts work in an unnamed Sessi
 - Given an unnamed Session, invoking a Prompt Template or Skill sets its Session Name. A Skill alias uses the Skill's
   declared name. An existing Session Name stays unchanged.
 
+**Requirement: Report Agent activity to the terminal.** The TUI reports the current Session's status through OSC 7501.
+Terminals such as Rex can show when the Agent is working, needs input, or has finished. The terminal controls how the
+status appears.
+
+**Acceptance scenarios:**
+
+- CORE-TUI-STATUS-1: When the Agent starts work, the terminal receives `working` with the Agent's display name. A Plan
+  review reports `blocked` with `kind=permission`, and an Agent question reports `blocked` with `kind=question`.
+  The terminal receives `done` after the live turn finishes.
+- CORE-TUI-STATUS-2: Attaching to a resumed idle Session leaves the terminal showing `idle`.
+- CORE-TUI-STATUS-3: With `terminalStatus` set to `false`, the TUI sends no activity reports.
+
 **Requirement: Copy selected TUI text on macOS.** Selecting text in the fullscreen TUI copies it through the native
 clipboard command, shared with `/copy`. RunWield reports copy failure when the command fails. Copying does not depend
 on the terminal accepting OSC 52 clipboard writes.
