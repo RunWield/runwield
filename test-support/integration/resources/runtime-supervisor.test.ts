@@ -13,6 +13,8 @@ import { rm } from "node:fs/promises";
 
 const supervisor = fileURLToPath(new URL("../../../packages/resources/runtime-supervisor.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./testing/runtime-supervisor-child.ts", import.meta.url));
+const workerExhaustion =
+    /failed to create the event loop|ran out of file descriptors|Worker initialization failure: EMFILE/;
 
 function runtimeEnvironment() {
     // The isolated runner enables Bun's orphan watchdog. These fixtures own
@@ -190,7 +192,7 @@ test("supervisor preserves failed runtime output while a service keeps stderr op
 });
 
 test(
-    "supervisor restores a real terminal after image-worker descriptor exhaustion",
+    "supervisor restores a real terminal after worker descriptor exhaustion",
     {
         skip: process.platform === "win32" ? "POSIX PTY fixture" : false,
         timeout: 10_000,
@@ -219,7 +221,7 @@ test(
                 "--eval",
                 `
         import { superviseRuntime } from ${JSON.stringify(supervisor)};
-        const code = await superviseRuntime("/bin/sh", ${JSON.stringify(["-c", 'ulimit -c 0; ulimit -n 64; exec "$@"', "sh", process.execPath, fixture, "tty-image-exhaustion"])});
+        const code = await superviseRuntime("/bin/sh", ${JSON.stringify(["-c", 'ulimit -c 0; ulimit -n 64; exec "$@"', "sh", process.execPath, fixture, "tty-worker-exhaustion"])});
         const hold = setInterval(() => {}, 1000);
         const released = new Promise((resolve) => process.once("SIGTERM", resolve));
         console.log("SUPERVISOR_READY");
@@ -246,7 +248,7 @@ test(
             assert.equal(terminal.localFlags & ~pendingInput, before.local & ~pendingInput);
             assert.ok(output.includes("\x1b[?2004l\x1b[?1049l\x1b[?25h"));
             const restoredOutput = output.slice(output.indexOf("\x1b[?1049l"));
-            assert.match(restoredOutput, /failed to create the event loop|ran out of file descriptors/);
+            assert.match(restoredOutput, workerExhaustion);
             assert.match(restoredOutput, /RunWield reached the open-file limit/);
             child.kill("SIGTERM");
             assert.ok((await child.exited) > 0, "the launcher must report descriptor exhaustion as a failure");
@@ -267,16 +269,16 @@ test("supervisor explains catchable resource failures without replaying a comman
 });
 
 test(
-    "supervisor survives real Pi image-worker descriptor exhaustion and explains recovery",
+    "supervisor survives real worker descriptor exhaustion and explains recovery",
     {
         skip: process.platform === "win32" ? "POSIX descriptor limit fixture" : false,
     },
     () => {
-        const result = run("image-exhaustion", true);
+        const result = run("worker-exhaustion", true);
         assert.equal(result.error, undefined, result.stderr);
         assert.equal(result.signal, null, "the supervisor itself must not abort");
         assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /failed to create the event loop|ran out of file descriptors/);
+        assert.match(result.stderr, workerExhaustion);
         assert.match(result.stderr, /RunWield reached the open-file limit/);
         assert.match(result.stderr, /wld --continue/);
         assert.equal(result.stdout, "");

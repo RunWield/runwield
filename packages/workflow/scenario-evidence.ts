@@ -35,7 +35,7 @@ interface CollectScenarioEvidenceInput {
     runStartedAt?: number;
 }
 
-const declaration = /^ {0,3}(?:[-*+]\s+)?\*\*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+)\*\*(?=[:\s]|$)/;
+const declaration = /^ {0,3}(?:[-*+]\s+)?\*\*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+)\*\*/;
 const markdownPath = /\.(?:md|markdown|mdx|mdown|mkd|mkdn|mdwn|rmd)$/i;
 
 function* outsideFences(lines: Iterable<string>): Iterable<string> {
@@ -98,7 +98,7 @@ async function searchCommit(cwd: string, commit: string, patterns: readonly stri
             "--no-heading",
             "--no-color",
             "--fixed-strings",
-            "-I",
+            "--text",
             ...patterns.flatMap((pattern) => ["-e", pattern]),
             commit,
             "--",
@@ -106,8 +106,6 @@ async function searchCommit(cwd: string, commit: string, patterns: readonly stri
         ],
         {
             cwd,
-            // Read attributes from the same tree, even for paths too long for the checkout filesystem.
-            env: { ...process.env, GIT_ATTR_SOURCE: commit },
             stdout: "pipe",
             stderr: "pipe",
         },

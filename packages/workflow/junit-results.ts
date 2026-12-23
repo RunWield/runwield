@@ -27,8 +27,24 @@ const entities = new Map([
     ["apos", "'"],
 ]);
 
-// XML 1.0 permits these character ranges in both source text and references.
+// XML 1.0 defines its own name and whitespace classes. JavaScript's \w and \s do not match them.
+const nameStart = String.raw`:A-Z_a-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{effff}`;
+const xmlName = String.raw`[${nameStart}][${nameStart}.0-9\u00b7\u0300-\u036f\u203f-\u2040-]*`;
+const xmlSpace = String.raw`[ \t\n\r]`;
+const xmlEquals = `${xmlSpace}*=${xmlSpace}*`;
 const invalidXmlCharacter = new RegExp(String.raw`[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]`, "u");
+const xmlDeclaration = new RegExp(
+    String.raw`^<\?xml${xmlSpace}+version${xmlEquals}(["'])1\.0\1` +
+        String.raw`(?:${xmlSpace}+encoding${xmlEquals}(["'])[A-Za-z][A-Za-z0-9._-]*\2)?` +
+        String.raw`(?:${xmlSpace}+standalone${xmlEquals}(["'])(?:yes|no)\3)?${xmlSpace}*\?>$`,
+);
+const xmlAttribute = new RegExp(String.raw`${xmlSpace}+(?:(${xmlName})${xmlEquals}(?:"([^"<]*)"|'([^'<]*)')|$)`, "uy");
+// Consume every token in order so log text and CDATA cannot be mistaken for test cases.
+const xmlToken = new RegExp(
+    String.raw`<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<\?(${xmlName})(?:${xmlSpace}[^]*?)?\?>` +
+        String.raw`|</(${xmlName})${xmlSpace}*>|<(${xmlName})(?=${xmlSpace}|[/>])((?:[^<>'"]|"[^"<]*"|'[^'<]*')*)>|([^<]+)`,
+    "uy",
+);
 
 function decode(value: string): string {
     return value.replace(/&(?:([a-z]+|#[0-9]+|#x[0-9a-fA-F]+);)?/g, (_, reference?: string) => {
@@ -49,31 +65,28 @@ function decode(value: string): string {
 
 function readAttributes(text: string): Map<string, string> {
     const attributes = new Map<string, string>();
-    const attribute = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/gy;
-    let cursor = 0;
-    while (cursor < text.length) {
-        const match = attribute.exec(text);
-        if (!match || attributes.has(match[1])) throw new Error("Invalid XML attributes.");
-        attributes.set(match[1], decode(match[2] ?? match[3]));
-        cursor = attribute.lastIndex;
+    xmlAttribute.lastIndex = 0;
+    while (xmlAttribute.lastIndex < text.length) {
+        const match = xmlAttribute.exec(text);
+        if (!match) throw new Error("Invalid XML attributes.");
+        const [, name, doubleQuoted, singleQuoted] = match;
+        if (name === undefined) break;
+        if (attributes.has(name)) throw new Error(`Duplicate XML attribute: ${name}.`);
+        attributes.set(name, decode((doubleQuoted ?? singleQuoted).replace(/\r\n|[\t\n\r]/g, " ")));
     }
     return attributes;
 }
 
 function parseJUnit(xml: string): JUnitTestCase[] {
     if (invalidXmlCharacter.test(xml)) throw new Error("Invalid character in XML.");
-    // Keep XML syntax here. In particular, markup in a failure message or log is not a test case.
-    const token =
-        /<!--[^]*?-->|<\?[^]*?\?>|<!\[CDATA\[[^]*?\]\]>|<\/([\w:.-]+)\s*>|<([\w:.-]+)((?:[^<>'"]|"[^"<]*"|'[^'<]*')*)>|([^<]+)/gy;
     const cases: JUnitTestCase[] = [];
     const stack: Element[] = [];
     let root = false;
-    let cursor = 0;
-    while (cursor < xml.length) {
-        const match = token.exec(xml);
-        if (!match) throw new Error("Invalid XML markup.");
-        cursor = token.lastIndex;
-        const [raw, closing, opening, attributes, text] = match;
+    xmlToken.lastIndex = 0;
+    while (xmlToken.lastIndex < xml.length) {
+        const match = xmlToken.exec(xml);
+        if (!match) throw new Error("Invalid or unsupported XML markup.");
+        const [raw, instruction, closing, opening, attributes, text] = match;
         const parent = stack.at(-1);
         if (closing) {
             if (stack.pop()?.name !== closing) throw new Error(`Unexpected XML closing tag: ${closing}.`);
@@ -85,7 +98,7 @@ function parseJUnit(xml: string): JUnitTestCase[] {
                 root = true;
             }
             const selfClosing = attributes.endsWith("/");
-            const values = readAttributes((selfClosing ? attributes.slice(0, -1) : attributes).trimEnd());
+            const values = readAttributes(selfClosing ? attributes.slice(0, -1) : attributes);
             const element: Element = { name: opening };
             if (opening === "testcase") {
                 const name = values.get("name");
@@ -100,9 +113,14 @@ function parseJUnit(xml: string): JUnitTestCase[] {
             }
             if (!selfClosing) stack.push(element);
         } else if (text !== undefined) {
-            if (!parent && text.trim()) throw new Error("Unexpected text outside JUnit root.");
+            if (!parent && /[^ \t\n\r]/.test(text)) throw new Error("Unexpected text outside JUnit root.");
             if (text.includes("]]>")) throw new Error("Unexpected ]]> in XML text.");
             decode(text);
+        } else if (
+            instruction?.toLowerCase() === "xml" &&
+            (xmlToken.lastIndex !== raw.length || !xmlDeclaration.test(raw))
+        ) {
+            throw new Error("Invalid or unsupported XML declaration.");
         } else if (raw.startsWith("<!--")) {
             const content = raw.slice(4, -3);
             if (content.includes("--") || content.endsWith("-")) throw new Error("Invalid XML comment.");
@@ -117,6 +135,7 @@ function parseJUnit(xml: string): JUnitTestCase[] {
 /** Read JUnit files and report unreadable or invalid files without losing other results. */
 export async function readJUnitResults(paths: readonly string[], runStartedAt = -Infinity): Promise<JUnitResults> {
     const results: JUnitResults = { testCases: [], errors: [], filesRead: 0, staleFiles: 0 };
+    const utf8 = new TextDecoder("utf-8", { fatal: true });
     async function readPath(path: string): Promise<void> {
         try {
             const info = await stat(path);
@@ -134,7 +153,7 @@ export async function readJUnitResults(paths: readonly string[], runStartedAt = 
                 results.staleFiles++;
                 return;
             }
-            const cases = parseJUnit(await readFile(path, "utf8"));
+            const cases = parseJUnit(utf8.decode(await readFile(path)));
             for (const testCase of cases) results.testCases.push(testCase);
             results.filesRead++;
         } catch (error) {

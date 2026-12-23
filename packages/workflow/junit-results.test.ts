@@ -47,6 +47,41 @@ test("reads nested JUnit files and reports malformed reports without taking part
     assert.ok(result.errors[0].includes(broken));
 });
 
+for (const [kind, markup] of [
+    ["attribute", '<testcase name="CORE-VAL-1" 1="bad" />'],
+    ["element", '<testcase name="CORE-VAL-1"><1bad /></testcase>'],
+]) {
+    test(`R1-11: rejects JUnit evidence with a digit at the start of an XML ${kind} name`, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "runwield-junit-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const path = join(root, "invalid-name.xml");
+        await writeFile(path, `<testsuite>${markup}</testsuite>`);
+        const result = await readJUnitResults([path]);
+        assert.deepEqual(result.testCases, []);
+        assert.equal(result.filesRead, 0);
+        assert.equal(result.errors.length, 1);
+        assert.ok(result.errors[0].includes(path));
+    });
+}
+
+for (const [kind, xml] of [
+    ["a digit-led processing instruction target", '<?1bad?><testsuite><testcase name="CORE-VAL-1"/></testsuite>'],
+    ["a nonbreaking space before an attribute", '<testsuite><testcase\u00a0name="CORE-VAL-1"/></testsuite>'],
+]) {
+    test(`R1-11: rejects fresh JUnit evidence with ${kind}`, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "runwield-junit-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const path = join(root, "invalid.xml");
+        await writeFile(path, xml);
+        const result = await readJUnitResults([path], 0);
+        assert.deepEqual(result.testCases, []);
+        assert.equal(result.filesRead, 0);
+        assert.equal(result.staleFiles, 0);
+        assert.equal(result.errors.length, 1);
+        assert.ok(result.errors[0].includes(path));
+    });
+}
+
 test("rejects a JUnit report with a literal CDATA terminator in ordinary log text", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "runwield-junit-"));
     t.after(() => rm(root, { recursive: true, force: true }));

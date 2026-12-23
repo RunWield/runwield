@@ -142,6 +142,30 @@ test("a longer scenario ID does not match a shorter claim in tests or tracked fi
     assert.deepEqual([junit.rows, tracked.rows], [expected, expected]);
 });
 
+test("R1-9: finds tracked tags and declarations in files marked -diff", async (t) => {
+    const repo = await checkout(t, {
+        ".gitattributes": "spec.ts -diff\nsecond.md -diff\n",
+        "spec.ts": "test('CORE-VAL-2: example');\n",
+        "first.md": "- **CORE-VAL-2** First declaration.\n",
+        "second.md": "- **CORE-VAL-2** Second declaration.\n",
+    });
+    const evidence = await collectScenarioEvidence({ ...repo, claimed: ["CORE-VAL-2"] });
+    assert.deepEqual(evidence.rows, [{ id: "CORE-VAL-2", result: "tagged; suite passed", matches: ["spec.ts"] }]);
+    assert.deepEqual(evidence.duplicateDeclarations, [{ id: "CORE-VAL-2", paths: ["first.md", "second.md"] }]);
+});
+
+test("R1-10: punctuation after a leading bold ID does not hide the claim or declaration", async (t) => {
+    const bullet = "- **CORE-VAL-1**—Given a passing test";
+    const claimed = claimedScenarios(`## Verification Plan\n### Scenarios\n${bullet}`);
+    assert.deepEqual(claimed, ["CORE-VAL-1"]);
+    const repo = await checkout(t, {
+        "first.md": `${bullet}\n`,
+        "second.md": "**CORE-VAL-1**: Second declaration.\n",
+    });
+    const evidence = await collectScenarioEvidence({ ...repo, claimed });
+    assert.deepEqual(evidence.duplicateDeclarations, [{ id: "CORE-VAL-1", paths: ["first.md", "second.md"] }]);
+});
+
 test("fenced examples in tracked Markdown do not declare a scenario", async (t) => {
     const repo = await checkout(t, {
         "primary.md": "- **CORE-VAL-3** A declaration.\n",
