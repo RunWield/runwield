@@ -22,6 +22,63 @@ export type PlanSettings = Record<string, string | number | boolean | string[] |
     tickets?: string | PlanTicket[];
 };
 
+export interface ReviewIssueCounts {
+    newIssues: number;
+    stillFailing: number;
+    reopened: number;
+    findings: number;
+    recurring: number;
+}
+
+export interface ReviewRoundCounts extends ReviewIssueCounts {
+    id: string;
+    round: number;
+    scope: "full" | "repair";
+}
+
+export interface ValidationCounts extends ReviewIssueCounts {
+    ciRuns: number;
+    ciRepairs: number;
+    fullReviews: number;
+    shortReviews: number;
+    aiRepairs: number;
+    reviewRounds: ReviewRoundCounts[];
+}
+
+export type ValidationMeasurement = "ciRuns" | "ciRepairs" | "aiRepairs" | ReviewRoundCounts;
+
+export function addValidationMeasurements(
+    previous: ValidationCounts | undefined,
+    measurements: readonly ValidationMeasurement[],
+): ValidationCounts {
+    const counts = previous
+        ? { ...previous, reviewRounds: [...previous.reviewRounds] }
+        : {
+              ciRuns: 0,
+              ciRepairs: 0,
+              fullReviews: 0,
+              shortReviews: 0,
+              aiRepairs: 0,
+              newIssues: 0,
+              stillFailing: 0,
+              reopened: 0,
+              findings: 0,
+              recurring: 0,
+              reviewRounds: [],
+          };
+    for (const measurement of measurements) {
+        if (typeof measurement === "string") {
+            counts[measurement]++;
+        } else {
+            counts[measurement.scope === "full" ? "fullReviews" : "shortReviews"]++;
+            counts.reviewRounds.push(measurement);
+            for (const key of ["newIssues", "stillFailing", "reopened", "findings", "recurring"] as const)
+                counts[key] += measurement[key];
+        }
+    }
+    return counts;
+}
+
 export interface Plan extends Entry {
     kind: "plan";
     body: string;
@@ -30,6 +87,7 @@ export interface Plan extends Entry {
     settings: PlanSettings;
     state: PlanState;
     validationCheckpoint?: string;
+    validationCounts?: ValidationCounts;
     manualQaAttachment?: string;
     deliveryReportAttachment?: string;
     archivedAt?: string;

@@ -441,6 +441,7 @@ export type ValidationInteractionRequest<
     _meta?: Metadata;
     type: ValidationInteractionType;
     options?: ValidationInteractionOption[];
+    allowEmpty?: boolean;
 };
 
 /** Review attachments may carry image bytes or a reference to the saved image. */

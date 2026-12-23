@@ -32,6 +32,9 @@ for (const kind of [
     "execution_finished",
     "tool_call_finished",
     "validation_attempt",
+    "verification_command_completed",
+    "validation_repair_started",
+    "validation_review_accepted",
     "repair_round_finished",
     "publication_confirmed",
     "workflow_abandoned",
@@ -79,6 +82,7 @@ test("legacy and non-exportable rows produce no export observation", async () =>
         "tool_exposure",
         "command_finished",
         "response_latency",
+        "review_call_rejected",
     ]) {
         assertEquals(await workflowMetrics.export.buildObservation({ ...row, event }, "root", identity), null);
     }

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { executePlanAction, loadPlanActionEvidence, preparePlanWorktreeReset } from "./plan-actions.ts";
 import { parseDeliveryReport } from "./delivery-report.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import {
@@ -221,7 +222,7 @@ test("validation tells the user to restore a missing local target and resumes th
     assert.deepEqual(request(await runValidationAttempt(args), "repair").identity, repair.identity);
 });
 
-test("confirmed delivery records failed and passing CI, the repair, and both review outcomes", async (t) => {
+test("CORE-VAL-6: publication and archive preserve matching Plan and Delivery Report counts", async (t) => {
     const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);
     await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
     setExactProjectCustomSetting("codereview", "ask", root);
@@ -267,6 +268,20 @@ test("confirmed delivery records failed and passing CI, the repair, and both rev
     assert.equal(row("Code Review")?.outcome, "Skipped");
     assert.equal(row("Work Record")?.outcome, "Disabled");
     assert.equal(report.deliveredCommit, git(root, "rev-parse", "main"));
+    const verified = await plans.get(plan.id);
+    assert.equal(verified.validationCheckpoint, undefined);
+    assert.deepEqual(report.validationCounts, verified.validationCounts);
+    assert.match(row("AI Code Review")?.detail ?? "", /1 full, 0 short; 0 AI repairs started/);
+    assert.match(
+        row("AI review rounds")?.detail ?? "",
+        /#1 full: 0 findings \(0 new, 0 still failing, 0 reopened\), 0 recurring/,
+    );
+    await plans.unlock(args.writer);
+    await plans.archive(plan.id);
+    assert.deepEqual((await openPlanStore(project).plans.get(plan.id)).validationCounts, verified.validationCounts);
+    await plans.restore(plan.id);
+    assert.deepEqual((await plans.get(plan.id)).validationCounts, verified.validationCounts);
+    assert.equal(await plans.deliveryReport(plan.id), json);
 });
 
 test("resuming just after CI preserves the first run in the report", async (t) => {
@@ -348,11 +363,15 @@ test("the report shows when Code Review takes over from AI review", async (t) =>
     assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
     const json = await store.plans.deliveryReport(plan.id);
     assert.ok(json);
-    const review = parseDeliveryReport(json).rows.find(({ label }) => label === "AI Code Review");
+    const report = parseDeliveryReport(json);
+    const review = report.rows.find(({ label }) => label === "AI Code Review");
     assert.equal(review?.outcome, "Handed to user");
+    assert.deepEqual(report.validationCounts, (await store.plans.get(plan.id)).validationCounts);
+    assert.match(review.detail, /3 full, 0 short; 3 AI repairs started/);
+    assert.match(review.detail, /3 findings \(1 new, 2 still failing, 0 reopened\), 2 recurring/);
 });
 
-test("a report storage failure leaves confirmed delivery verified", async (t) => {
+test("CORE-VAL-6: a report storage failure leaves confirmed delivery and counts intact", async (t) => {
     const { root, project, plans, plan, args, git } = await gitValidationFixture(t);
     await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
     await workflowValidationCommand.save(root, "true");
@@ -371,6 +390,10 @@ test("a report storage failure leaves confirmed delivery verified", async (t) =>
     assert.equal(result.reason, "Delivery Report unavailable.");
     assert.equal((await plans.get(plan.id)).state.status, "verified");
     assert.equal(await plans.deliveryReport(plan.id), undefined);
+    const saved = await plans.get(plan.id);
+    assert.equal(saved.validationCheckpoint, undefined);
+    assert.equal(saved.validationCounts?.ciRuns, 1);
+    assert.equal(saved.validationCounts?.fullReviews, 1);
     assert.equal(git(root, "show", "main:source.txt"), "after");
 });
 
@@ -516,3 +539,363 @@ test("ordinary validation cannot publish a reviewed Epic", async (t) => {
     assert.match(result.reason ?? "", /Epic integration review/);
     assert.deepEqual(await plans.checkWriter(writer), reviewed);
 });
+
+function finishRepair(repair: Extract<ValidationHostRequest, { kind: "repair" }>): ValidationHostResume {
+    return { kind: "task_completed", identity: repair.identity, report: "Updated the implementation." };
+}
+
+function choose(decision: Extract<ValidationHostRequest, { kind: "decision" }>, value: string): ValidationHostResume {
+    return { kind: "decision", identity: decision.identity, answer: { outcome: "selected", value } };
+}
+
+function verdict(
+    review: Extract<ValidationHostRequest, { kind: "reviewer" }>,
+    outcome: NonNullable<Extract<ValidationHostResume, { kind: "reviewer" }>["outcome"]>,
+): ValidationHostResume {
+    const diff = review.requiredScope === "full" ? review.fullDiff : review.repairDiff;
+    return {
+        kind: "reviewer",
+        identity: review.identity,
+        outcome,
+        coverage: diff
+            ? [{ scope: review.requiredScope, path: "source.txt", start: 0, end: Buffer.byteLength(diff) }]
+            : [],
+    };
+}
+
+async function countCheckRuns(project: { path: string; root: string }) {
+    const path = join(project.path, "runs.txt");
+    const pass = join(project.path, "pass");
+    await writeFile(path, "");
+    await workflowValidationCommand.save(
+        project.root,
+        `echo run >> '${path}'; echo FAILURE-$(wc -l < '${path}' | tr -d ' '); test -f '${pass}'`,
+    );
+    return {
+        pass: () => writeFile(pass, "pass"),
+        fail: () => rm(pass, { force: true }),
+        checks: async () => (await readFile(path, "utf8")).trim().split("\n").filter(Boolean).length,
+    };
+}
+
+for (const passing of [false, true]) {
+    test(`CORE-VAL-3: checks repair three before asking for repair four (${passing ? "pass" : "failure"} after restart)`, async (t) => {
+        const { project, store, plan, ref, writer, advance } = await fixture(t, "false");
+        const { pass, checks } = await countCheckRuns(project);
+        let repair = request(await advance(), "repair");
+        for (let n = 1; n < 3; n++) repair = request(await advance(finishRepair(repair)), "repair");
+        const due = await runValidationAttempt({
+            ...ref,
+            writer,
+            singleStep: true,
+            runtime: { kind: "host" },
+            hostResume: finishRepair(repair),
+        });
+        assert.equal(due.continueValidation, true);
+        assert.equal(await checks(), 3);
+        assert.equal((await store.plans.get(plan.id)).state.validation.status, "failed");
+        await store.plans.unlock(writer);
+        const reopened = openPlanStore(project).plans;
+        const nextWriter = await reopened.lock(plan.id, "restarted host");
+        if (passing) await pass();
+        const result = await advance(undefined, nextWriter);
+        if (passing) request(result, "reviewer");
+        else assert.equal(request(result, "decision").identity.key, "ci_limit");
+        const counts = (await reopened.get(plan.id)).validationCounts;
+        assert.equal(counts?.ciRuns, 4);
+        assert.equal(counts?.ciRepairs, 3);
+        assert.equal(await checks(), 4);
+    });
+}
+
+test("CORE-VAL-5: one selection authorizes one extra repair and its check", async (t) => {
+    const { root, project, plans, plan, workspace, args } = await gitValidationFixture(t);
+    const { checks } = await countCheckRuns(project);
+    let advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    let result = await advance();
+    for (let n = 1; n <= 3; n++) result = await advance(finishRepair(request(result, "repair")));
+    const first = request(result, "decision");
+    assert.equal(first.identity.key, "ci_limit");
+    assert.deepEqual(
+        first.interaction.options?.map(({ value }) => value),
+        ["continue", "engineer_follow_up", "stop"],
+    );
+    assert.equal((await advance(choose(first, "invalid"))).kind, "paused");
+    assert.equal(
+        (await advance({ kind: "decision", identity: first.identity, answer: { outcome: "canceled" } })).kind,
+        "paused",
+    );
+    const followUp = request(await advance(choose(first, "engineer_follow_up")), "decision");
+    assert.equal(followUp.interaction.type, "text");
+    assert.equal(
+        (await advance({ kind: "decision", identity: followUp.identity, answer: { outcome: "text", value: "  " } }))
+            .kind,
+        "paused",
+    );
+    assert.equal(await checks(), 4);
+    const beforeRestart = request(await advance(), "decision");
+    await plans.unlock(args.writer);
+    const restartedWriter = await openPlanStore(project).plans.lock(plan.id, "restarted host");
+    advance = (hostResume) => runValidationAttempt({ ...args, writer: restartedWriter, hostResume });
+    assert.deepEqual(request(await advance(), "decision"), beforeRestart);
+    const continueValidation = choose(beforeRestart, "continue");
+    const repair = request(await advance(continueValidation), "repair");
+    assert.match(repair.prompt, /FAILURE-4/);
+    assert.doesNotMatch(repair.prompt, /FAILURE-3/);
+    assert.match(repair.prompt, /Run ID: .+\nCandidate: /);
+    assert.deepEqual(request(await advance(continueValidation), "repair"), repair);
+    assert.equal(await checks(), 4);
+    const second = request(await advance(finishRepair(repair)), "decision");
+    assert.equal(await checks(), 5);
+    assert.notEqual(second.identity.generation, beforeRestart.identity.generation);
+    assert.equal((await advance(continueValidation)).kind, "failed");
+
+    await writeFile(join(workspace.path, "source.txt"), "edited while waiting\n");
+    assert.equal((await advance(choose(second, "continue"))).kind, "failed");
+    assert.equal(await checks(), 5);
+    const updated = request(await advance(), "decision");
+    assert.equal(await checks(), 6);
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRepairs, 4);
+    const textStep = request(await advance(choose(updated, "engineer_follow_up")), "decision");
+    const answer = {
+        kind: "decision" as const,
+        identity: textStep.identity,
+        answer: { outcome: "text" as const, value: "Investigate the latest failure." },
+    };
+    const guided = request(await advance(answer), "repair");
+    assert.match(guided.prompt, /FAILURE-6/);
+    assert.doesNotMatch(guided.prompt, /FAILURE-5/);
+    assert.match(guided.prompt, /Investigate the latest failure/);
+    assert.deepEqual(request(await advance(answer), "repair"), guided);
+    request(await advance(finishRepair(guided)), "decision");
+    assert.equal(await checks(), 7);
+    const counts = (await openPlanStore(await projects.open(root)).plans.get(plan.id)).validationCounts;
+    assert.equal(counts?.ciRepairs, 5);
+    assert.equal(counts?.ciRuns, 7);
+});
+
+test("CORE-REV-7: CI and AI keep independent allowances across extra cycles", async (t) => {
+    const { project, store, plan, advance, writer } = await fixture(t, "false");
+    const { pass, fail, checks } = await countCheckRuns(project);
+    const reject = (round: number) => ({
+        approved: false,
+        findings:
+            round === 1
+                ? [{ title: "Missing requested behavior" }]
+                : [
+                      {
+                          id: "R1-1",
+                          title: "Missing requested behavior",
+                          status: "fix_rejected" as const,
+                          rejectionReason: "Still missing",
+                      },
+                  ],
+    });
+    let result = await advance();
+    for (let n = 1; n <= 3; n++) result = await advance(finishRepair(request(result, "repair")));
+    const ciLimit = request(result, "decision");
+    const extraCi = request(await advance(choose(ciLimit, "continue")), "repair");
+    await pass();
+    result = await advance(finishRepair(extraCi));
+    for (let n = 1; n <= 3; n++) {
+        assert.equal(request(result, "reviewer").identity.semanticRound, n);
+        const repair = request(await advance(verdict(request(result, "reviewer"), reject(n))), "repair");
+        result = await advance(finishRepair(repair));
+    }
+    const roundFour = request(result, "reviewer");
+    const extraAi = request(await advance(verdict(roundFour, reject(4))), "repair");
+    await fail();
+    const bothExhausted = request(await advance(finishRepair(extraAi)), "decision");
+    assert.equal(bothExhausted.identity.key, "ci_limit");
+    const nextCi = request(await advance(choose(bothExhausted, "continue")), "repair");
+    await store.plans.unlock(writer);
+    const restarted = await openPlanStore(project).plans.lock(plan.id, "restarted extra cycle");
+    assert.deepEqual(request(await advance(undefined, restarted), "repair"), nextCi);
+    await pass();
+    const nextReview = request(await advance(finishRepair(nextCi), restarted), "reviewer");
+    const nextAi = request(await advance(verdict(nextReview, reject(5)), restarted), "repair");
+    const semanticLimit = request(await advance(finishRepair(nextAi), restarted), "decision");
+    assert.equal(semanticLimit.identity.key, "semantic_limit");
+    assert.equal(await checks(), 11);
+    const counts = (await store.plans.get(plan.id)).validationCounts;
+    assert.equal(counts?.ciRepairs, 5);
+    assert.equal(counts?.fullReviews, 5);
+    assert.equal(counts?.aiRepairs, 5);
+});
+
+test("CORE-REV-7: exhausting AI review leaves three automatic CI repairs", async (t) => {
+    const { project, plan, store, advance } = await fixture(t, "true");
+    const command = await countCheckRuns(project);
+    await command.pass();
+    let result = await advance();
+    for (let n = 1; n <= 3; n++) {
+        const review = request(result, "reviewer");
+        const repair = request(
+            await advance(verdict(review, { approved: false, feedback: "Needs revision." })),
+            "repair",
+        );
+        result = await advance(finishRepair(repair));
+    }
+    const aiLimit = request(result, "decision");
+    assert.equal(aiLimit.identity.key, "semantic_limit");
+    const text = request(await advance(choose(aiLimit, "engineer_follow_up")), "decision");
+    const guided = request(
+        await advance({
+            kind: "decision",
+            identity: text.identity,
+            answer: { outcome: "text", value: "Check the documented behavior." },
+        }),
+        "repair",
+    );
+    await command.fail();
+    result = await advance(finishRepair(guided));
+    for (let n = 1; n <= 3; n++) result = await advance(finishRepair(request(result, "repair")));
+    assert.equal(request(result, "decision").identity.key, "ci_limit");
+    const counts = (await store.plans.get(plan.id)).validationCounts;
+    assert.equal(counts?.ciRepairs, 3);
+    assert.equal(counts?.aiRepairs, 4);
+    assert.equal(counts?.fullReviews, 3);
+    assert.equal(await command.checks(), 8);
+});
+
+test("CORE-REV-8: review scope and recurring issues follow accepted evidence", async (t) => {
+    const { root, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowValidationCommand.save(root, "true");
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    const reject = (id: string) => ({
+        id,
+        title: `Issue ${id}`,
+        status: "fix_rejected" as const,
+        rejectionReason: "Still fails.",
+    });
+    const confirm = (id: string) => ({ id, title: `Issue ${id}`, status: "fix_confirmed" as const });
+    const first = request(await advance(), "reviewer");
+    assert.equal(first.requiredScope, "full");
+    const initial = verdict(first, { approved: false, findings: [{ title: "Issue A" }, { title: "Issue B" }] });
+    const repair = request(await advance(initial), "repair");
+    assert.deepEqual(request(await advance(initial), "repair"), repair);
+    await writeFile(join(workspace.path, "source.txt"), "fixed B only\n");
+    const second = request(await advance(finishRepair(repair)), "reviewer");
+    assert.equal(second.requiredScope, "full");
+    const invalid = verdict(second, { approved: true, findings: [confirm("R1-2")] });
+    assert.equal((await advance(invalid)).kind, "failed");
+    assert.equal((await plans.get(plan.id)).validationCounts?.reviewRounds.length, 1);
+    const secondRepair = request(
+        await advance(
+            verdict(second, {
+                approved: false,
+                findings: [reject("R1-1"), confirm("R1-2")],
+            }),
+        ),
+        "repair",
+    );
+    await writeFile(join(workspace.path, "source.txt"), "both issues fail\n");
+    const third = request(await advance(finishRepair(secondRepair)), "reviewer");
+    assert.equal(third.requiredScope, "repair");
+    assert.match(third.repairDiff, /-fixed B only\n\+both issues fail/);
+    const thirdRepair = request(
+        await advance(verdict(third, { approved: false, findings: [reject("R1-1"), reject("R1-2")] })),
+        "repair",
+    );
+    const limit = request(await advance(finishRepair(thirdRepair)), "decision");
+    assert.equal(limit.identity.key, "semantic_limit");
+    await writeFile(join(workspace.path, "source.txt"), "both issues fixed\n");
+    assert.equal((await advance(choose(limit, "continue"))).kind, "failed");
+    const currentLimit = request(await advance(), "decision");
+    const finalReview = request(await advance(choose(currentLimit, "continue")), "reviewer");
+    assert.equal(finalReview.requiredScope, "full");
+    const approval = verdict(finalReview, {
+        approved: true,
+        findings: [confirm("R1-1"), confirm("R1-2")],
+        advisories: [{ title: "Optional improvement", detail: "Rename for clarity." }],
+    });
+    assert.equal((await advance(approval)).kind, "verified");
+    assert.equal((await advance(approval)).kind, "verified");
+    const counts = (await plans.get(plan.id)).validationCounts;
+    assert.ok(counts);
+    assert.deepEqual(
+        counts.reviewRounds.map(({ id, ...round }) => [id, round]),
+        [
+            [
+                first.identity.generation,
+                { round: 1, scope: "full", newIssues: 2, stillFailing: 0, reopened: 0, findings: 2, recurring: 0 },
+            ],
+            [
+                second.identity.generation,
+                { round: 2, scope: "full", newIssues: 0, stillFailing: 1, reopened: 0, findings: 1, recurring: 1 },
+            ],
+            [
+                third.identity.generation,
+                { round: 3, scope: "repair", newIssues: 0, stillFailing: 1, reopened: 1, findings: 2, recurring: 2 },
+            ],
+            [
+                finalReview.identity.generation,
+                { round: 4, scope: "full", newIssues: 0, stillFailing: 0, reopened: 0, findings: 0, recurring: 0 },
+            ],
+        ],
+    );
+    assert.deepEqual(
+        [
+            counts.fullReviews,
+            counts.shortReviews,
+            counts.newIssues,
+            counts.stillFailing,
+            counts.reopened,
+            counts.findings,
+            counts.recurring,
+        ],
+        [3, 1, 2, 2, 1, 5, 3],
+    );
+});
+
+for (const interrupted of [false, true]) {
+    test(`CORE-VAL-6: retained work keeps validation totals until destructive reset finishes (${interrupted ? "interrupted" : "complete"})`, async (t) => {
+        const { root, project, plans, plan, workspace, args, git } = await gitValidationFixture(t);
+        await workflowValidationCommand.save(root, "false");
+        request(await runValidationAttempt(args), "repair");
+        const before = await plans.get(plan.id);
+        assert.equal(before.validationCounts?.ciRepairs, 1);
+        const draft = await plans.advance(args.writer, { type: "return_to_planning" }, planRevision(before));
+        assert.equal(draft.state.status, "draft");
+        assert.equal(draft.validationCheckpoint, undefined);
+        assert.deepEqual(draft.validationCounts, before.validationCounts);
+        const approved = await plans.approve(plan.id, approvalHash(draft.body), args.writer);
+        assert.deepEqual(approved.validationCounts, before.validationCounts);
+        await plans.start(args.writer, planRevision(approved), approved.state.execution);
+        await plans.advance(args.writer, { type: "implement", commit: git(workspace.path, "rev-parse", "HEAD") });
+        const current = await plans.get(plan.id);
+        assert.equal(current.state.status, "implemented");
+        const reopened = openPlanStore(project).plans;
+        if (interrupted) {
+            await assert.rejects(
+                reopened.resetExecution(args.writer, planRevision(current), () =>
+                    Promise.resolve(() => Promise.reject(new Error("Fixture Git reset interrupted."))),
+                ),
+                /Fixture Git reset interrupted/,
+            );
+            const pending = await reopened.get(plan.id);
+            assert.equal(pending.state.executionResetPending, true);
+            assert.deepEqual(pending.validationCounts, before.validationCounts);
+            assert.equal(await readFile(join(workspace.path, "source.txt"), "utf8"), "after\n");
+        } else {
+            await plans.unlock(args.writer);
+            const observed = await loadPlanActionEvidence(root, plan.id);
+            assert.equal(observed.kind, "success");
+            const confirmed = await preparePlanWorktreeReset(project, current);
+            const result = await executePlanAction(root, {
+                planId: plan.id,
+                action: "reset_worktree",
+                expectedRevision: observed.evidence.revision,
+                expectedStatus: observed.evidence.status,
+                expectedWorktree: observed.evidence.worktree,
+                confirmedWorktreeRevision: confirmed.revision,
+            });
+            assert.equal(result.kind, "success", result.message);
+            const reset = await reopened.get(plan.id);
+            assert.equal(reset.state.status, "draft");
+            assert.equal(reset.validationCounts, undefined);
+            assert.equal(await readFile(join(workspace.path, "source.txt"), "utf8"), "before\n");
+        }
+    });
+}

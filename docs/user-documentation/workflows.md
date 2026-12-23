@@ -44,9 +44,10 @@ before handing control back to Engineer. The setting is off by default.
    In Pair mode (terminal only), Engineer stops at checkpoints so you can approve each step, ask for changes, switch
    to autonomous, or stop.
 4. **RunWield validates it:**
-    - Your verification command runs. Failures go to a fresh Engineer Session to fix, up to three rounds.
-    - An AI reviewer compares the change with the Plan. Its findings are fixed and checked again, for a limited number of
-      rounds.
+    - Your Verification Command runs. RunWield can start up to three CI repairs automatically per Plan. The full check
+      runs after each repair, including the third. If CI still fails, RunWield asks before another repair.
+    - AI review checks the change against the Plan. Each Plan gets three automatic AI reviews and their repairs,
+      separate from CI repairs. RunWield asks before doing more. See [Plan recovery](#plan-recovery).
     - If you turned on [`codereview`](settings.md#codereview), you review the code yourself before it's merged.
 5. **RunWield delivers it** to the recorded landing branch, confirms delivery, and marks the Plan verified. By default,
    standalone Plans land on `plan/<plan-name>`; you then merge that branch or open a PR to the intended target. To deliver
@@ -136,7 +137,9 @@ wld plans doctor                   # check Plans, dependencies, and worktrees
 
 After confirmed publication, the TUI and Workspace show the Delivery Report. Use `wld plans report <plan> --json`
 to print the saved JSON. The report stays with the Plan after RunWield removes the execution worktree and when you
-rename or archive the Plan. Older Plans can have no saved report.
+rename or archive the Plan. The report shows CI runs and repairs, full and short AI reviews, AI repairs, and the new,
+still failing, and reopened blocking findings. Logs and review outcomes stay with the report. Counts do not depend on
+Usage recording. Older Plans can have no saved report.
 
 Edit `body.md` directly in your editor. Find the file under `~/.wld/projects/<projectId>/plans/<name>/`.
 RunWield manages the accompanying `<plan-id>.json`. Children live in the parent's `children/` folder. Use the
@@ -157,6 +160,20 @@ Run `wld load-plan <name-or-id>` to inspect an interrupted attempt or continue v
 another Plan or child while this one is open. If a client crashed, confirm takeover to release its lock.
 The earlier client will no longer be able to save. Use `wld plans doctor --repair` to restore a missing Project
 marker when the saved Project can be identified.
+
+If validation already paused at a repair or review limit, **Continue validation and publication** shows the saved
+choice before running any checks or starting an Agent:
+
+- **Continue validation** allows one extra CI repair, one extra AI review, and its repair when their automatic
+  allowances are spent. Engineer receives the latest saved failure before CI runs again.
+- **Send follow-up to Engineer** asks what to try. Engineer receives your instructions with the latest failure or open
+  Review Issues. RunWield checks the requested repair when it completes.
+- **Come back later** or Escape keeps the decision for the next time. A blank follow-up or a typed message does not
+  approve another cycle.
+
+At the AI review limit, **Open code review** is available after CI passes. A Session restart or reapproval with retained
+work does not restore either automatic allowance. A completed destructive worktree reset that returns the Plan to draft
+clears its counts. Reset and deletion do not erase previously collected Usage observations.
 
 A failed push can leave validation complete and publication unfinished. An unchanged candidate can reuse
 completed checks. If you edit the code, RunWield checks the changed work before publishing it.

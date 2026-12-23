@@ -4,6 +4,7 @@ import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { AgentTurnOutcome } from "@runwield/workflow/host-contract";
 import { renderOpenItems } from "@runwield/workflow/state";
+import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import type { HostedSession } from "./hosted-session.ts";
 import { readRequestAttemptEntries } from "./request-attempts.ts";
 
@@ -94,12 +95,12 @@ async function continueLast(
             project && workflow?.planName
                 ? await openPlanStore(project).plans.get(workflow.triageMeta.planId ?? workflow.planName)
                 : null;
-        const review = workflow?.triageMeta.validationCheckpoint?.reviewState;
+        const checkpoint = plan ? readValidationCheckpoint(plan) : undefined;
         prompt = [
             "Continue the interrupted validation repair in this checkout. Inspect the current files before editing.",
             plan?.body || "",
-            review ? renderOpenItems(review.reviewLedger) : "",
-            review?.lastRepairReport || workflow?.lastRepairReport || "",
+            checkpoint ? renderOpenItems(checkpoint.ledger) : "",
+            checkpoint?.lastRepairReport || workflow?.lastRepairReport || "",
             plan?.state.validation.status === "failed" ? plan.state.validation.reason : "",
             "User follow-up:",
             userRequest,

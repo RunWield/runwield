@@ -2,6 +2,16 @@ import { legacyMetricKey } from "../../legacy-metric-key.ts";
 import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { setSystemTime } from "bun:test";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { approvalHash } from "@runwield/plan-store";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { executePlanAction, loadPlanActionEvidence, preparePlanWorktreeReset } from "@runwield/workflow/plan-actions";
+import type { ValidationHostResume } from "@runwield/workflow/host-contract";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
+import { runJourneyPublication } from "./testing/usage-export-journey-workflows.ts";
 import { getCwd } from "@runwield/resources/home";
 import { bunRunArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
@@ -1449,3 +1459,169 @@ for (const clearWhileDisabled of [false, true]) {
         });
     });
 }
+
+test("CORE-USAGE-9: validation metrics aggregate once and outlive Plan reset and deletion", async () => {
+    await withRuntimeCommandFixture("validation-usage-", async ({ projectRoot: root, setModelMessages }) => {
+        setSystemTime(new Date("2026-11-01T16:00:00Z"));
+        const native = await makePublicationOutcomeFixture(root);
+        const { project, plans } = native;
+        try {
+            await workflowMetrics.journal.setRecording(true);
+            await runJourneyPublication(root, native, (...messages) => {
+                // Send an invalid approval after the diff read, then submit the valid verdict.
+                messages.splice(
+                    3,
+                    0,
+                    fauxAssistantMessage(
+                        fauxToolCall("review_complete", {
+                            approved: true,
+                            findings: [{ title: "PRIVATE-REJECTED-FINDING" }],
+                        }),
+                    ),
+                );
+                setModelMessages(messages);
+            });
+            const nativeCounts = (await plans.get(native.planId)).validationCounts;
+            assertEquals([nativeCounts?.ciRuns, nativeCounts?.ciRepairs, nativeCounts?.fullReviews], [2, 1, 1]);
+            const draft = await plans.write({ name: "host", body: "# Host Plan\n\nPRIVATE-PLAN-BODY" });
+            await plans.approve(draft.id, approvalHash(draft.body));
+            const workflow = await openCheckoutWorkflow({ cwd: root, planName: draft.name, planId: draft.id });
+            const attempt = await workflow.startOrResume();
+            const cwd = attempt.state.executionCwd;
+            assert(cwd);
+            const path = join(cwd, "feature.txt");
+            await fsWriteFile(path, "PRIVATE-PATCH-CONTENT\n");
+            await attempt.acceptCompletion({ executionReport: "First implementation." });
+            await attempt.release();
+            const writer = await plans.lock(draft.id, "test host");
+            await workflowValidationCommand.save(cwd, "printf PRIVATE-VERIFICATION-LOG", "exact-project");
+            const advance = async (hostResume?: ValidationHostResume) =>
+                (
+                    await runValidationAttempt({
+                        projectRoot: root,
+                        planName: draft.name,
+                        writer,
+                        runtime: { kind: "host" },
+                        hostResume,
+                    })
+                ).hostRequest;
+            let review = await advance();
+            const refuse = (id: string) => ({
+                id,
+                title: "PRIVATE-FINDING",
+                status: "fix_rejected" as const,
+                rejectionReason: "Did not pass.",
+            });
+            const outcomes = [
+                [{ title: "PRIVATE-FINDING" }, { title: "Second issue" }],
+                [refuse("R1-1"), { id: "R1-2", title: "Second issue", status: "fix_confirmed" as const }],
+                [refuse("R1-1"), refuse("R1-2")],
+            ];
+            for (const [index, findings] of outcomes.entries()) {
+                assert(review?.kind === "reviewer");
+                const scope = review.requiredScope;
+                assertEquals(scope, index === 2 ? "repair" : "full");
+                const reply = {
+                    kind: "reviewer" as const,
+                    identity: review.identity,
+                    outcome: { approved: false, findings },
+                    coverage: [
+                        {
+                            scope,
+                            path: "feature.txt",
+                            start: 0,
+                            end: Buffer.byteLength(scope === "full" ? review.fullDiff : review.repairDiff),
+                        },
+                    ],
+                };
+                assertEquals(await advance({ ...reply, coverage: [] }), undefined);
+                const repair = await advance(reply);
+                assert(repair?.kind === "repair");
+                assertEquals(await advance(reply), repair);
+                await fsWriteFile(path, `PRIVATE-PATCH-CONTENT revision ${index + 1}\n`);
+                if (index === 2) {
+                    setSystemTime(new Date("2026-11-02T16:00:00Z"));
+                    await workflowMetrics.journal.setRecording(false);
+                }
+                review = await advance({
+                    kind: "task_completed",
+                    identity: repair.identity,
+                    report: "PRIVATE-REPAIR-REPORT",
+                });
+            }
+            const counts = (await plans.get(draft.id)).validationCounts;
+            assertEquals([counts?.ciRuns, counts?.fullReviews, counts?.shortReviews, counts?.aiRepairs], [4, 2, 1, 3]);
+            assert(review?.kind === "decision" && review.identity.key === "semantic_limit");
+            setSystemTime(new Date("2026-11-03T16:00:00Z"));
+            await workflowMetrics.journal.setRecording(true);
+            const human = await advance({
+                kind: "decision",
+                identity: review.identity,
+                answer: { outcome: "selected", value: "code_review" },
+            });
+            assert(human?.kind === "decision");
+            const humanRepair = await advance({
+                kind: "decision",
+                identity: human.identity,
+                answer: { outcome: "selected", message: "PRIVATE-REVIEW-FEEDBACK" },
+            });
+            assert(humanRepair?.kind === "repair");
+            assertEquals((await plans.get(draft.id)).validationCounts, counts);
+            const reporter = new UsageReporter();
+            const query = () => reporter.query([root], period, zone);
+            const report = query();
+            assertEquals(report.totals.validationWork, {
+                ciRuns: 5,
+                ciRepairs: 1,
+                fullReviews: 3,
+                shortReviews: 1,
+                aiRepairs: 3,
+                newIssues: 2,
+                stillFailing: 2,
+                reopened: 1,
+                findings: 5,
+                recurring: 3,
+            });
+            assertEquals(report.totals.repairRounds, 5); // Includes the Code Review revision.
+            const byPlan = report.projects[0].validationByPlan;
+            assertEquals(byPlan.length, 2);
+            assertEquals(byPlan.find(({ planId }) => planId === native.planId)?.totals.fullReviews, 1);
+            const host = byPlan.find(({ planId }) => planId === draft.id);
+            assertEquals(host?.totals.ciRuns, 3); // No observation for the check while recording was off.
+            assertEquals(
+                host?.reviewRounds.map(({ findings, recurring }) => [findings, recurring]),
+                [
+                    [2, 0],
+                    [1, 1],
+                    [2, 2],
+                ],
+            );
+            assert(report.coverage.gapDays.disabled > 0);
+            const rows = await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8");
+            assert(rows.includes("review_call_rejected"));
+            assert(!rows.includes("PRIVATE-"));
+            assert(!rows.includes("validation-logs"));
+
+            const before = await plans.get(draft.id);
+            await plans.unlock(writer);
+            const observed = await loadPlanActionEvidence(root, draft.id);
+            assert(observed.kind === "success");
+            const reset = await executePlanAction(root, {
+                planId: draft.id,
+                action: "reset_worktree",
+                expectedStatus: observed.evidence.status,
+                expectedRevision: observed.evidence.revision,
+                expectedWorktree: observed.evidence.worktree,
+                confirmedWorktreeRevision: (await preparePlanWorktreeReset(project, before)).revision,
+            });
+            assert(reset.kind === "success", reset.message);
+            assertEquals((await plans.get(draft.id)).validationCounts, undefined);
+            assertEquals(query().totals.validationWork, report.totals.validationWork);
+            await plans.delete(draft.id, { discardUnpublished: true });
+            assertEquals(query().projects[0].validationByPlan, byPlan);
+        } finally {
+            setSystemTime();
+            await native.dispose();
+        }
+    });
+});

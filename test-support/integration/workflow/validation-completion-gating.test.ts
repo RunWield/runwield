@@ -1,7 +1,6 @@
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -125,7 +124,7 @@ test("PLANNED_CHANGE CI repair parks when Engineer does not call task_completed"
     assertEquals(run.result.kind, "paused");
     assertStringIncludes(run.result.reason || "", "has not reported completion");
     assertEquals(run.plan.state.status, "implemented");
-    assertEquals(readValidationCheckpoint(run.plan)?.repairs, 1);
+    assertEquals(run.plan.validationCounts?.ciRepairs, 1);
     assertEquals(run.plan.state.validation.status, "failed");
     const prompt = run.prompts[0];
     assertStringIncludes(prompt, run.projectRoot);

@@ -200,7 +200,6 @@ export async function continueWorkflowValidation(
             writer,
             taskCompletionId: args.taskCompletionId,
             taskCompletionReport: args.taskCompletionReport,
-            trigger: args.trigger,
             runtime: {
                 kind: "core",
                 session: { assertLive: () => args.hostedSession.getManagedOperationCapability?.()?.assertLive() },

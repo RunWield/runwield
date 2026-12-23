@@ -6,19 +6,20 @@ Lifecycle, close Review Issues, move a target branch, or authorize cleanup.
 
 ## Authority matrix
 
-| Fact                                                         | Durable owner                                                                                                                                             | Read/resume rule                                                                                                          |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Plan definition and lifecycle status                         | Primary Plan before execution; execution-worktree Plan after activation                                                                                   | Locate the live attempt in the registry and read that document. Never compare its runtime metadata with another copy.     |
-| Human planning policy and history                            | Plan document: identity, classification, execution policy, intended `targetBranch`, relationships, holds, Plan Deviations, archive and verification notes | Preserve the body and human fields. Derive summaries from Context.                                                        |
-| Validation attempt, next phase, counters, and repair receipt | `.wld/internal/controller/plans/<planId>.json`                                                                                                            | Reload the controller record and claim with its revision; a Plan revision is not a checkpoint revision.                   |
-| Review Issues and semantic repair generation                 | Controller `validationCheckpoint.reviewState` and repair fields                                                                                           | Resume the same ledger and consume the matching repair completion once.                                                   |
-| Human code-review decision                                   | Controller human-review fields                                                                                                                            | Reload the decision; a closed browser is not approval.                                                                    |
-| Worktree identity, path, branch, target and baseline         | `.wld/internal/worktrees.json` and Git                                                                                                                    | The registry is the owner, not a value to compare against Plan YAML. Verify actual Git facts before a destructive action. |
-| Mechanical repair result                                     | Structured isolated Agent result                                                                                                                          | Rerun CI after completion; after process loss rerun checks, never replay an Agent turn.                                   |
-| Publication phase and target movement                        | Registry publication record and local/remote Git refs                                                                                                     | Reconcile idempotent effects from Git; retain the attempt until publication and cleanup are proven.                       |
-| Completed implementation stamp                               | Committed Plan `validatedCommit` and `deliveryBranch` (legacy fallback: `targetBranch`); Git ancestry                                                     | Completion remains recognizable without controller records. Non-Git completion uses Plan status.                          |
-| Intermediate delivery evidence and workflow timestamps       | Controller record; implementation and delivery commits in Git                                                                                             | Runtime receipts do not become Plan Front Matter.                                                                         |
-| Interrupted lifecycle transition                             | Controller/Plan transition journal                                                                                                                        | Restore only writes owned by the transition. Include controller state when proving rollback or restart safety.            |
+| Fact                                                                           | Durable owner                                                                                                                                             | Read/resume rule                                                                                                                       |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan definition and lifecycle status                                           | Saved Plan in the personal Project store                                                                                                                  | Read the saved Plan by ID. Resolve its checkout separately.                                                                            |
+| Human planning policy and history                                              | Plan document: identity, classification, execution policy, intended `targetBranch`, relationships, holds, Plan Deviations, archive and verification notes | Preserve the body and human fields. Derive summaries from Context.                                                                     |
+| Next operation, saved decisions, remaining permission, and completion receipts | Saved Plan `validationCheckpoint`                                                                                                                         | Reopen with the current writer and revision; check the execution, approval, candidate, and request identity before applying an answer. |
+| Cumulative validation counts and numeric review rounds                         | Saved Plan `validationCounts`                                                                                                                             | Update in the same revision-checked write as the transition that records the operation. Removing a checkpoint does not clear counts.   |
+| Review Issues and semantic repair generation                                   | Temporary ledger and repair fields in the Validation Checkpoint                                                                                           | Consume matching repair completion once. A new ledger does not match old issues by title.                                              |
+| Code Review decision                                                           | Validation Checkpoint, and Delivery Report after delivery                                                                                                 | Reload the saved decision. Closing a browser does not approve.                                                                         |
+| Worktree identity, path, branch, target and baseline                           | `.wld/internal/worktrees.json` and Git                                                                                                                    | The registry is the owner, not a value to compare against Plan YAML. Verify actual Git facts before a destructive action.              |
+| Mechanical repair result                                                       | Structured isolated Agent result                                                                                                                          | Rerun CI after completion; after process loss rerun checks, never replay an Agent turn.                                                |
+| Publication phase and target movement                                          | Registry publication record and local/remote Git refs                                                                                                     | Reconcile idempotent effects from Git; retain the attempt until publication and cleanup are proven.                                    |
+| Completed implementation stamp                                                 | Committed Plan `validatedCommit` and `deliveryBranch` (legacy fallback: `targetBranch`); Git ancestry                                                     | Completion remains recognizable without controller records. Non-Git completion uses Plan status.                                       |
+| Intermediate delivery evidence and workflow timestamps                         | Validation Checkpoint; implementation and delivery commits in Git                                                                                         | Runtime receipts do not become Plan Front Matter.                                                                                      |
+| Interrupted lifecycle transition                                               | Controller/Plan transition journal                                                                                                                        | Restore only writes owned by the transition. Include controller state when proving rollback or restart safety.                         |
 
 The Plan's `targetBranch` records the source and intended onward destination; `deliveryBranch` records the actual
 landing. A publication attempt's own `targetBranch` names that actual landing. Use the recorded delivery branch when
@@ -50,10 +51,9 @@ deterministically.
 
 ### Continuation without a Session
 
-`continueHostTurnValidation` uses the same supervisor, engine, and validation gates as Core Sessions. It returns one
-reviewer, repair, or decision request instead of waiting in-process. It stops at `awaiting_delivery` when the Plan is
-`reviewed`; it does not run human review or publication. This shared entry point does not supply the Attached validation
-journey.
+The host continuation and Core Sessions use the same Validation Checkpoint, supervisor, and delivery gates. Without
+a Session, the supervisor returns one reviewer, repair, decision, or Recorder request instead of waiting in process.
+Loading an Implemented Plan selects the Plan. The supervisor reads the checkpoint to decide what happens next.
 
 A reviewer request binds the attempt, validation generation, semantic round, review mode, correction count, and hash of
 both the full and repair diffs. The engine checks this identity against the current Git diff before accepting an
@@ -63,18 +63,20 @@ user choices are saved in the Validation Checkpoint. Each new decision wait has 
 apply to a new wait with the same prompt.
 
 Repair completion records a matching repair generation before validation resumes. A fresh process can consume a saved
-receipt and run CI; repeating a settled completion runs no checks and writes no new evidence. If CI fails after the
-automatic repair limit, validation pauses at CI. Entering `retry` in the Session runs CI again and allows a fresh set
-of automatic repairs. Without an explicit Session retry, the repair limit stays in effect. Operational retry waits
-return a pause instead of sleeping.
+completion and run the full Verification Command. Replaying it starts no extra check and adds no counts. When that
+command fails after the third automatic repair, the checkpoint saves the failure, its available log and candidate, and
+a pending decision. The next call presents that decision before CI or Agent activity. **Continue validation** authorizes
+one extra CI repair, one extra AI review, and its repair beyond the independent automatic allowances. **Send follow-up
+to Engineer** authorizes only the requested repair and its check. **Come back later**, cancel, and blank instructions
+preserve a resumable decision. Ordinary chat cannot grant permission. After CI passes, Code Review can take over at
+the AI review limit. Continuing again replaces the remaining permission; it never adds more to an earlier choice.
 
 Attached status checks the same durable operation holder and settlement evidence as operation admission. An unsettled
 holder projects `validation_running` before any pending host action, with its operation ID, start time, and the latest
 available checkpoint phase. Inspection never clears the holder, advances validation, or treats elapsed time as proof
 of interruption. A settled or dead holder permits the existing recovery path and original operation-ID replay.
 
-At the repair limit, RunWield saves the latest CI failure and keeps the checkout. A new repair receives the failure
-from the new CI run. Repair completion still runs the full configured command before review and publication.
+At the repair limit, RunWield saves the latest CI failure and keeps the checkout. A new repair receives the latest saved failure and any user instructions. Repair completion still runs the full configured command before review and publication.
 
 Run `bun scripts/connect-codex-validation-acceptance.ts` to qualify the installed Codex plugin through native MCP in a
 disposable repository. Add `--core <compiled executable>` to qualify a frozen compiled candidate without replacing the
@@ -100,7 +102,7 @@ Agent turns remain paused regardless of the wording of their messages. Canceling
 Engineer repair invalidates prior validation before dispatch, so fresh CI must pass before review or publication. After
 the third CI repair, CI runs once more; a failure pauses before a fourth repair, while success continues normally.
 
-Recoverable stale-write conflicts reload the Plan and controller record and retry within a bounded attempt. Other errors
+Recoverable stale-write conflicts reload the Plan and Validation Checkpoint and retry within a bounded attempt. Other errors
 pause without discarding the accepted completion receipt. Detailed diagnostics go to
 `~/.wld/debug/validation-errors.jsonl`, not the terminal. After restart, Engineer follow-up rebuilds context from the
 saved Plan, repair report and Review Issues.
@@ -112,32 +114,42 @@ owner-scoped Workflow Tool Event to the live validation owner. That owner claims
 Mechanical Validation. The result is not a root Session Task Completion journal entry, so the root Agent Handler cannot
 claim or acknowledge it.
 
-If the process stops before dispatch, during the repair, or after the repair edits files but before the result is
-handled, RunWield does not replay the Agent turn and does not infer success from transcript text. A later validation
-invocation claims the durable checkpoint, reads the current Plan and worktree, and reruns Mechanical Validation. Fresh
-checks decide whether the workflow advances or a new bounded repair turn is needed.
+If the process stops before dispatch, during the repair, or after an edit, RunWield does not infer completion from
+files or transcript text. The checkpoint identifies the same unfinished repair. A later validation owner resumes or
+recovers that repair and accepts only its matching completion. Rebinding a repair to another Session does not start a
+new counted operation. After a completed repair, the checkpoint identifies a check that is due, even if Plan validation
+still records the earlier failure.
 
-A repair turn that returns without `task_completed` leaves the checkpoint paused at Mechanical Validation. A retry
-starts from the saved Plan state and reruns checks; it does not wait for a root completion event.
+The full Verification Command runs automatically when a check is due. An exhausted failed check already ran, so it
+waits for a decision. If the work changes before an answer is applied, RunWield checks the new candidate. A stale answer
+cannot dispatch the old repair or restore automatic allowances.
 
-A checkpoint can only carry validation forward. When the Plan status already records that a phase passed, the phase that
-the status names runs next, even if a checkpoint that never settled still points at an earlier phase. RunWield does not
-undo the recorded status to run those checks again.
+## Counts and reports
+
+The Plan saves each completed Verification Command, started CI or AI repair, and accepted AI review with the
+checkpoint transition that records the operation. The required diff scope determines whether a review is full or short.
+The temporary ledger classifies blockers from accepted evidence by issue ID: new, still failing, or reopened.
+Confirmed fixes and advisories do not add to either findings or recurrences.
+
+The counts survive checkpoint removal, retained-work replanning, and publication. A reset in progress preserves the
+counts. Only a successful destructive reset to draft clears them. Deleting the Plan removes its metadata. The saved
+Delivery Report presents the same counts and log references after worktree removal. Usage measures the same operations
+when collection is enabled, independently of the Plan counts. It does not backfill a missed observation, gate delivery,
+or remove observations when a Plan is reset or deleted.
 
 ## Recovery invariant
 
-After process loss, RunWield reads the execution Plan for every registered live attempt, the controller's validation
-checkpoint, worktree registry publication record, local and remote Git facts, Review Issue state, and non-publication
+After process loss, RunWield reads the execution Plan for every registered live attempt, the saved Plan's Validation
+Checkpoint, worktree registry publication record, local and remote Git facts, Review Issue state, and non-publication
 lifecycle journals. Those sources must produce one safe next action. If they conflict and no recorded proof establishes
 the newer state, RunWield preserves the candidate and fails closed with concrete recovery actions. It never asks an
 Agent to edit Front Matter, the worktree registry, a Review Issue, a phase counter, Delivery Evidence, or a lifecycle
 journal. Publication never uses a lifecycle journal: its one mutable authority is the compare-and-swap publication
 record, reconciled against Git.
 
-Runtime state is imported once from older Plan files when no controller record exists. Once execution has an attempt,
-only its execution copy can seed that import. Later Plan edits and ordinary document saves cannot overwrite controller
-state. All new Plan writes omit runtime fields. The primary checkout can be dirty, missing its Plan, or contain a stale
-Plan without changing which document an active attempt reads.
+The saved Project owns Plan metadata. The primary checkout can be dirty, missing a Markdown copy, or contain a stale
+copy without changing the saved approval or Validation Checkpoint. A Plan's checkout record identifies which files the
+supervisor checks.
 
 ## Relationship to focused validation Plans
 

@@ -114,7 +114,7 @@ records workflow activity, model tokens, measured or estimated costs, timing, or
 conversation content or a provider invoice. It belongs to one primary Project history and collection epoch. It may link
 to a Session and, when observed, a Plan; it does not replace Session Transcript or Plan Association authority. Missing
 measurements are unavailable, not zero. See
-[Core usage measurement and export](prd/runwield-core-prd.md#usage-measurement-and-export). _Avoid_: Transcript, billing
+[Core usage measurement and export](prd/runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage). _Avoid_: Transcript, billing
 charge, invoice, complete activity history
 
 **Metrics exporter**: An optional, destination-specific package entry point that receives approved Core observations.
@@ -506,8 +506,9 @@ Verified plan, archived plan, on-hold plan
 Revisions happen only when the Plan must change. _Avoid_: Feedback loop, approval cycle
 
 **Semantic Review**: The internal state-machine term for the automated Reviewer check during Workflow Validation. It
-compares the approved Plan with the full proposed branch patch from the recorded target/execution common ancestor to the
-current execution-worktree files. TUI and Workspace progress copy calls this **AI review**. **Run AI Review** in
+compares the approved Plan with the proposed branch patch. A **full AI review** reads the required full patch from the
+recorded target/execution common ancestor to the current files. A **short AI review** reads the required repair diff and
+accounts for open Review Issues. Scope, not round number, distinguishes the two. TUI and Workspace call this **AI review**. **Run AI Review** in
 Standalone Code Review is not Semantic Review. _Avoid_: Code Review, Forge
 review, automated tests
 
@@ -535,6 +536,10 @@ approved Plan requirement. It must be repaired, or resolved by a user-confirmed 
 requirement, before approval. If later evidence proves the finding was attributed to unchanged target context,
 independent review can confirm it as already satisfied without a file edit; its identity remains stable. _Avoid_: Review
 Advisory, style note, suggestion
+
+**Recurring Review Issue**: A blocking issue that fails again in an accepted review. It is **still failing** if it was
+open before the round, or **reopened** if the ledger showed a confirmed fix. Count each ID once per round. A confirmed
+fix and a Review Advisory are not recurring findings.
 
 **Review Advisory**: A non-blocking Semantic Review finding that explains an ambiguity in the approved Plan without
 preventing implementation approval. _Avoid_: Review Issue, warning, waived defect
@@ -827,10 +832,16 @@ request. Only the user transitions control. _Avoid_: Surprise return, silent rer
 reloads the primary Plan, worktree record, and Git facts before each run. _Avoid_: Agent self-check, final summary
 
 **Validation Checkpoint**: A small, versioned Plan field that owns the current validation attempt, next step, repair
-generation, consume-once completion receipt, and attempt-scoped Review Issue state that Plan Status alone cannot
-express. Plan Status still selects the validation phase. Session workflow state only projects the checkpoint. It is
-cleared when validation ends, review reopens, or the implementation attempt is replaced. _Avoid_: Second status, Session
-state
+generation, consume-once completion receipt, temporary Review Issue Ledger, and any saved user decision and its remaining
+permission. It distinguishes a check due after repair from a check that already failed. Session workflow state projects
+the checkpoint. It is cleared when validation ends, review reopens, or the implementation attempt is replaced.
+_Avoid_: Second status, Session state
+
+**Validation Counts**: Plan metadata that records completed Verification Command runs, started CI and AI repairs,
+accepted full and short AI reviews, and numeric counts for each accepted round. Findings sum new, still failing, and
+reopened issues; recurrences sum still failing and reopened issues. Counts and spent automatic allowances stay with
+retained work after the Validation Checkpoint is cleared. Only deletion or a finished destructive reset to draft removes
+them. Optional Usage observations are independent. _Avoid_: Review Issue Ledger, Session counter, metrics journal
 
 **Session-Independent Validation Engine**: Workflow Validation sequencing, convergence policy, and gate predicates run
 on the shared engine (`packages/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI

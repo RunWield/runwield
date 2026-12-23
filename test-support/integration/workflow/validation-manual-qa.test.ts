@@ -239,7 +239,7 @@ for (const enabled of [false, true]) {
             await plans.saveValidationCheckpoint(
                 writer,
                 JSON.stringify({
-                    version: 1,
+                    version: 2,
                     attemptId: reviewed.state.executionId,
                     approval: reviewed.state.approvedHash,
                     generation: crypto.randomUUID(),
@@ -248,8 +248,8 @@ for (const enabled of [false, true]) {
                     expectedStatus: "reviewed",
                     updatedAt: new Date().toISOString(),
                     rounds: 1,
-                    repairs: 0,
                     ledger: { items: [], sequence: 0 },
+                    deliveryEvidence: [],
                 }),
                 planRevision(reviewed),
             );

@@ -845,9 +845,8 @@ preference changes. The same menu exposes the existing global-only Default proje
 `never`); changing it does not invent an additional execution permission gate.
 
 This setting governs the gate that runs _after_ semantic approval. It does not suppress the code review offered when
-automatic semantic rounds run out: if you choose to open code review there, it opens even under `none`, because nothing
-else has approved the change and the alternative is stranding the work. Approving from that path merges back without
-semantic approval, and RunWield records that distinction.
+the automatic AI review allowance runs out after CI passes. If you choose **Open code review** there, it opens even
+under `none`. Approval can proceed to publication without AI review approval. The Delivery Report records the takeover.
 
 From either path, code review chat lets you ask questions or request edits. The Reviewer-Feedback Engineer receives
 your conversation, annotations, and images in a fresh session. For Git projects, RunWield compares the reviewed patch

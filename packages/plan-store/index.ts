@@ -12,9 +12,25 @@ import {
     PlanStatuses,
 } from "@runwield/plan-lifecycle";
 import { openRegistry, projectGit, type Project } from "@runwield/projects";
-import type { Entry, DocumentKind, Plan, PlanType, PlanSettings, PlanWriter, StorageAdapter } from "./adapter.ts";
+import type {
+    Entry,
+    DocumentKind,
+    Plan,
+    PlanType,
+    PlanSettings,
+    PlanWriter,
+    StorageAdapter,
+    ValidationMeasurement,
+} from "./adapter.ts";
 import { records } from "./work-records.ts";
-import { availableName, resolve, withPlanLocks, planRevision, planBodyHash } from "./adapter.ts";
+import {
+    addValidationMeasurements,
+    availableName,
+    resolve,
+    withPlanLocks,
+    planRevision,
+    planBodyHash,
+} from "./adapter.ts";
 import { filesystemStorage } from "./filesystem.ts";
 import { management } from "./management.ts";
 
@@ -28,6 +44,10 @@ export type {
     PlanWriter,
     StorageAdapter,
     StoredDocument,
+    ReviewIssueCounts,
+    ReviewRoundCounts,
+    ValidationCounts,
+    ValidationMeasurement,
     WorkRecord,
 } from "./adapter.ts";
 export { planRevision, planBodyHash, planTitle } from "./adapter.ts";
@@ -351,6 +371,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             event.type === "begin_execution_reset"
         )
             delete next.validationCheckpoint;
+        if (event.type === "finish_execution_reset" && state.status === PlanStatuses.DRAFT)
+            delete next.validationCounts;
         return next;
     }
     async function apply(plan: Plan, event: PlanEvent) {
@@ -517,12 +539,19 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             }
         });
     }
-    function saveValidationCheckpoint(writer: PlanWriter, checkpoint: string | undefined, expectedRevision: string) {
+    function saveValidationCheckpoint(
+        writer: PlanWriter,
+        checkpoint: string | undefined,
+        expectedRevision: string,
+        measurements: readonly ValidationMeasurement[] = [],
+    ) {
         return mutate(writer.id, writer, async (plan) => {
             checkRevision(plan, expectedRevision);
             if (plan.state.approvedHash !== approvalHash(plan.body))
                 throw new Error("Confirm the changed Plan before proceeding.");
             const next = { ...plan, validationCheckpoint: checkpoint };
+            if (measurements.length)
+                next.validationCounts = addValidationMeasurements(plan.validationCounts, measurements);
             await storage.save(next, plan);
             return next;
         });

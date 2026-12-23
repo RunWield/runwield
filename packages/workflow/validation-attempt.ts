@@ -7,13 +7,15 @@ import {
     type Plan,
     type PlanWriter,
     type ProgressEvent,
+    type ValidationMeasurement,
 } from "@runwield/plan-store";
 import { projects, type Project } from "@runwield/projects";
 import type { DeliveryEvidenceEntry } from "./delivery-report.ts";
 import type { PublicationRepairEvidence } from "./isolated-publication.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
 import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
-import type { ValidationCheckpoint } from "./validation-checkpoint.ts";
+import type { ExtraValidationOperation } from "./validation-policy.ts";
+import { VALIDATION_CHECKPOINT_VERSION, type ValidationCheckpoint } from "./validation-checkpoint.ts";
 
 export interface ValidationPlanReference {
     projectRoot: string;
@@ -26,9 +28,10 @@ export interface ValidationPlanReference {
 
 export type ValidationStep =
     | "ci"
+    | "ci_failed"
     | "review"
     | "semantic_limit"
-    | "semantic_follow_up"
+    | "validation_follow_up"
     | "offer"
     | "human"
     | "repair"
@@ -42,7 +45,8 @@ interface ValidationRepair {
     reason: string;
     prompt: string;
     generation: string;
-    trigger?: ValidationRepairTrigger;
+    trigger: ValidationRepairTrigger;
+    operationId: string;
     sessionId?: string;
     baselineTree?: string;
 }
@@ -70,7 +74,8 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     humanReviewRounds?: number;
     reviewRepairTree?: string;
     afterHumanRepair?: boolean;
-    repairs: number;
+    ciFailure?: { reason: string; runId: string; logPath?: string };
+    extraOperations?: readonly ExtraValidationOperation[];
     ledger: ReviewLedger;
     deliveryEvidence: DeliveryEvidenceEntry[];
     codeReview?: {
@@ -101,14 +106,18 @@ export async function readValidationPlan(ref: ValidationPlanReference): Promise<
 export function readValidationCheckpoint(plan: Plan): ValidationAttemptCheckpoint | undefined {
     if (!plan.validationCheckpoint) return undefined;
     const saved: ValidationAttemptCheckpoint = JSON.parse(plan.validationCheckpoint);
-    if (saved.version !== 1 || saved.attemptId !== plan.state.executionId || saved.approval !== plan.state.approvedHash)
+    if (
+        saved.version !== VALIDATION_CHECKPOINT_VERSION ||
+        saved.attemptId !== plan.state.executionId ||
+        saved.approval !== plan.state.approvedHash
+    )
         return undefined;
-    return { ...saved, deliveryEvidence: saved.deliveryEvidence ?? [] };
+    return saved;
 }
 
 function freshCheckpoint(plan: Plan, executionId: string, approval: string): ValidationAttemptCheckpoint {
     return {
-        version: 1,
+        version: VALIDATION_CHECKPOINT_VERSION,
         attemptId: executionId,
         generation: randomUUID(),
         approval,
@@ -118,7 +127,6 @@ function freshCheckpoint(plan: Plan, executionId: string, approval: string): Val
         nextPhase: "mechanical",
         updatedAt: new Date().toISOString(),
         rounds: 0,
-        repairs: 0,
         ledger: { items: [], sequence: 0 },
         deliveryEvidence: [],
     };
@@ -165,7 +173,10 @@ export class ValidationAttempt {
         }
     }
 
-    async save(patch: Partial<ValidationAttemptCheckpoint>): Promise<void> {
+    async save(
+        patch: Partial<ValidationAttemptCheckpoint>,
+        measurements: readonly ValidationMeasurement[] = [],
+    ): Promise<void> {
         await this.assertCurrent();
         const next = { ...this.checkpoint, ...patch };
         next.state =
@@ -175,9 +186,9 @@ export class ValidationAttempt {
                   ? "paused"
                   : "ready";
         next.nextPhase =
-            next.step === "ci" || next.step === "repair"
+            next.step === "ci" || next.ciFailure || next.step === "repair"
                 ? "mechanical"
-                : next.step === "review" || next.step === "semantic_limit" || next.step === "semantic_follow_up"
+                : next.step === "review" || next.step === "semantic_limit" || next.step === "validation_follow_up"
                   ? "semantic"
                   : "delivery";
         next.expectedStatus = this.plan.state.status;
@@ -186,6 +197,7 @@ export class ValidationAttempt {
             this.writer,
             JSON.stringify(next),
             planRevision(this.plan),
+            measurements,
         );
         this.checkpoint = next;
     }
