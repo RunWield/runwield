@@ -171,6 +171,9 @@ export function parseDeliveryReport(json: string): DeliveryReport {
                     (row) =>
                         typeof row?.id !== "string" ||
                         typeof row.result !== "string" ||
+                        (row.sources !== undefined &&
+                            (!Array.isArray(row.sources) ||
+                                row.sources.some((source) => typeof source !== "string"))) ||
                         !Array.isArray(row.matches) ||
                         row.matches.some(
                             (match) =>
@@ -203,12 +206,33 @@ export function formatScenarioMatch(match: ScenarioEvidenceRow["matches"][number
     return `${singleLine(name)} (${match.status})`;
 }
 
-function scenarioSummary({
+export function formatScenarioTable(rows: ScenarioEvidenceRow[]): string {
+    const cell = (value: string) => singleLine(value).replaceAll("|", "\\|");
+    return [
+        "Scenario ID | Result | Matching tests or files | Sources",
+        "--- | --- | --- | ---",
+        ...rows.map(({ id, result, matches, sources }) =>
+            [id, result, matches.map(formatScenarioMatch).join(", ") || "—", sources?.join(", ") || "—"]
+                .map(cell)
+                .join(" | "),
+        ),
+    ].join("\n");
+}
+
+export function scenarioSummary({
     rows,
     resultsSource,
     duplicateDeclarations,
     diagnostics,
 }: ScenarioEvidence): DeliveryReportRow {
+    if (!rows.length) {
+        return {
+            label: "Scenarios",
+            outcome: "None claimed",
+            detail: "No scenario IDs were claimed.",
+            tone: "neutral",
+        };
+    }
     const counts = new Map<ScenarioEvidenceRow["result"], number>();
     for (const { result } of rows) counts.set(result, (counts.get(result) ?? 0) + 1);
     const sourceDetail = {
@@ -427,16 +451,7 @@ export function formatDeliveryReportText(
                         : ""
                 }`,
         ),
-        ...(report.scenarios?.length
-            ? [
-                  "Scenario ID | Result | Matching tests or files",
-                  ...report.scenarios.map(({ id, result, matches }) =>
-                      [singleLine(id), singleLine(result), matches.map(formatScenarioMatch).join(", ") || "—"].join(
-                          " | ",
-                      ),
-                  ),
-              ]
-            : []),
+        ...(report.scenarios?.length ? [formatScenarioTable(report.scenarios)] : []),
         `Settings: ${report.settings}`,
     ].join("\n");
 }

@@ -569,8 +569,9 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (plan.manualQaAttachment)
             return new TextDecoder().decode(await attachment(plan.id, plan.manualQaAttachment));
     }
-    function saveDeliveryReport(writer: PlanWriter, json: string): Promise<Plan> {
+    function saveDeliveryReport(writer: PlanWriter, json: string, expectedRevision?: string): Promise<Plan> {
         return mutate(writer.id, writer, async (plan) => {
+            checkRevision(plan, expectedRevision);
             const bytes = new TextEncoder().encode(json);
             const digest = createHash("sha256").update(bytes).digest("hex");
             await storage.putAttachment(plan, digest, bytes);

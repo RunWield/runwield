@@ -185,7 +185,11 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                 await activateForPlan(id, planTitle(plan.body, plan.name));
                 const result = await runtime.runEpicIntegrationGate(id, { epicPlanName: plan.id });
                 if (result.kind === "passed")
-                    ui.appendSystemMessage(`Integration review passed for ${plan.name}.`, false, "RunWield");
+                    ui.appendSystemMessage(
+                        `Open the Integration Gate Report with wld plans report ${plan.name}.`,
+                        false,
+                        "RunWield",
+                    );
                 if (result.kind === "findings" && result.repairChild.kind === "plan")
                     ui.appendSystemMessage(
                         `Integration review found issues. Open ${result.repairChild.childPlanName} to address them.`,

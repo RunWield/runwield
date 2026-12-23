@@ -248,13 +248,19 @@ export type RuntimeToolEndEvent = RuntimeEventBase &
     RuntimeToolIdentity &
     ToolResult & { type: "tool_end"; isError: boolean; durationMs: number | null };
 
-/** Publish a status message with its severity and optional validation progress. */
+export interface RuntimeStatusArtifactLink {
+    artifactId: string;
+    title: string;
+}
+
+/** Publish a status message with its severity and optional link or validation progress. */
 export type RuntimeSystemStatusEvent = RuntimeEventBase & {
     type: "system_status";
     messageId: string;
     message: string;
     level: "info" | "success" | "warning" | "error";
     header?: string;
+    artifactLink?: RuntimeStatusArtifactLink;
     validationProgress?: RuntimeValidationProgress;
 };
 
@@ -844,6 +850,10 @@ function assertSessionRuntimeEvent(event: SessionRuntimeEvent): SessionRuntimeEv
                 event.type,
                 "level is invalid",
             );
+            if (value.artifactLink !== undefined) {
+                requireString("artifactLink.artifactId", value.artifactLink?.artifactId);
+                requireString("artifactLink.title", value.artifactLink?.title);
+            }
             if (value.validationProgress !== undefined) {
                 validateRuntimeValidationProgress(value.validationProgress, event.type);
             }

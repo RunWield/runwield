@@ -75,6 +75,23 @@ export async function runEpicGateInSession(
     const gate = await runHostedEpicIntegrationGate({ hostedSession: session, projectRoot, epicPlanName });
     if (gate.kind === "not_ready" || gate.kind === "paused") {
         emitSystemStatus(session, gate.reason, { level: "warning", header: "RunWield" });
+    } else {
+        const { id, name } = gate.epic;
+        const artifact = session.getManagedOperationCapability()?.registerArtifact({
+            kind: "report",
+            path: `delivery/${id}`,
+            title: "Integration Gate Report",
+            registeredBy: "epic-integration",
+        });
+        const message =
+            gate.kind === "passed"
+                ? `Integration review passed for ${name}.`
+                : `The Integration Gate found issues for ${name}.`;
+        emitSystemStatus(session, artifact ? message : `${message} Open the report with wld plans report ${name}.`, {
+            level: gate.kind === "passed" ? "success" : "warning",
+            header: "RunWield",
+            ...(artifact && { artifactLink: { artifactId: artifact.artifactId, title: artifact.title } }),
+        });
     }
     return gate;
 }

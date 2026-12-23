@@ -96,16 +96,18 @@ export function DeliveryReportCard({ report, sessionPath, onRetryWorkRecord }: D
                             <th scope="col">Scenario ID</th>
                             <th scope="col">Result</th>
                             <th scope="col">Matching tests or files</th>
+                            <th scope="col">Sources</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {report.scenarios.map(({ id, result, matches }) => (
+                        {report.scenarios.map(({ id, result, matches, sources }) => (
                             <tr key={id}>
                                 <th scope="row">
                                     <code>{id}</code>
                                 </th>
                                 <td>{result}</td>
                                 <td>{matches.map(formatScenarioMatch).join(", ") || "—"}</td>
+                                <td>{sources?.join(", ") || "—"}</td>
                             </tr>
                         ))}
                     </tbody>

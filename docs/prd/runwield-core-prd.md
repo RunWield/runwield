@@ -636,6 +636,8 @@ See [dependencies](#dependencies-and-concurrent-execution) and
 
 ### Epic decomposition and hold
 
+**Scenario ID prefix:** `CORE-EPIC`.
+
 **Scope and maturity:** Current baseline. Automatic Epic publication is target scope in
 [Epic Branch Publication Workflow](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/epic-branch-publication-workflow.md).
 
@@ -685,10 +687,22 @@ on the Epic for the final review. Readers can see which child each note or confi
 
 **Requirement: An Epic finishes through its integration gate.** Once all included children are Verified
 or User Verified, RunWield checks the combined code against the approved Epic. It runs the Project’s checks, an integration
-review of the whole diff, and Code Review according to the user’s settings. A setup failure pauses review without
-creating a repair child. A pass marks the Epic reviewed for that commit. Integration review treats confirmed
-child deviations as user-approved replacements. The report names the affected Epic outcome and source child.
-Reviewers flag defects and missing work against the revised requirements.
+review of the whole diff, and Code Review according to the user’s settings. A setup failure pauses the gate without
+saving a report or creating a repair child. A pass marks the Epic reviewed for that commit.
+
+The gate builds a scenario table at the Epic branch head. Each row shows the result, matching tests or files, and every
+source that claims the ID: the Epic or an included child. The Integration Reviewer uses an Epic claim with `no tagged test`
+as a place to look, like an Integration Note. A missing tag alone does not block review. The reviewer reports a finding
+if the Epic outcome is missing or broken, or if a tagged test does not exercise its scenario. Later rounds verify prior
+findings and check the repair for regressions without another scenario sweep.
+
+Each run that reaches integration review saves an Integration Gate Report on the Epic. The report names the checked
+commit and shows Project checks, the integration review round and result, Code Review, and the scenario table. A new
+report replaces the previous one. After a pass, the Session shows a message with a link to the report. Users can also
+run `wld plans report <epic>`.
+
+Integration review treats confirmed child deviations as user-approved replacements. The report names the affected Epic
+outcome and source child. Reviewers flag defects and missing work against the revised requirements.
 
 Users can follow each finding from the first review through repair. Later reviews explain which
 findings remain open and whether the changes introduced regressions. A new commit on the Epic branch
@@ -725,6 +739,12 @@ siblings active. Listings show held work separately from active and finished wor
 - After a child ships, the next child on the same target starts with those changes.
 - A user retries integration review. If the review finds more problems, RunWield updates the existing
   repair draft and keeps the user’s other edits. If the review passes, the Epic shows the reviewed commit.
+- **CORE-EPIC-1** Given an Epic whose children claim scenarios, when the Integration Gate runs, then the Epic report
+  lists each claimed scenario’s result at the Epic head commit with every source that claims it.
+- **CORE-EPIC-2** Given an Epic scenario with no tagged test, when the Integration Reviewer reviews, then the gate does
+  not block for that reason alone.
+- **CORE-EPIC-3** Given a gate pass, when the run ends, then the user sees the pass message and can open the Integration
+  Gate Report.
 - A child’s accepted deviation changes an Epic outcome. The integration report explains the change and
   names the child. The reviewer checks the revised requirement.
 - A user puts a child on hold, then pauses and resumes the parent. The child stays on hold.

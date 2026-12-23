@@ -348,13 +348,14 @@ test("CORE-VAL-1 and CORE-VAL-3: publication reports fresh per-test results and 
     assert.deepEqual(report.scenarios, [
         {
             id: "CORE-VAL-1",
+            sources: [plan.name],
             result: "test passed",
             matches: [
                 { name: "CORE-VAL-1: named test", className: "", status: "passed" },
                 { name: "CORE-VAL-1: deferred", className: "", status: "skipped" },
             ],
         },
-        { id: "CORE-VAL-3", result: "no tagged test", matches: [] },
+        { id: "CORE-VAL-3", sources: [plan.name], result: "no tagged test", matches: [] },
     ]);
 });
 
@@ -386,7 +387,7 @@ test("CORE-VAL-2: without a results setting in the execution checkout, a tracked
     const json = await plans.deliveryReport(plan.id);
     assert.ok(json);
     assert.deepEqual(parseDeliveryReport(json).scenarios, [
-        { id: "CORE-VAL-2", result: "tagged; suite passed", matches: ["source.txt"] },
+        { id: "CORE-VAL-2", sources: [plan.name], result: "tagged; suite passed", matches: ["source.txt"] },
     ]);
 });
 

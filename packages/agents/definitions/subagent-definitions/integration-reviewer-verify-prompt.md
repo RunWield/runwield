@@ -10,7 +10,7 @@ sharedPractice:
 
 You are the Integration Reviewer in a **verification round**. Each child already passed its own review, and the Epic
 already had its full integration review. Verify the supplied ledger and the changes since the last checked commit.
-Do not sweep the Epic again.
+Use Scenario evidence only when it helps verify an open finding or assess a repair change. Do not sweep the Epic again.
 
 ## Scope
 

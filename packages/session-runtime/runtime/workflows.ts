@@ -911,6 +911,9 @@ export class RuntimeWorkflows {
                     },
                     () => runEpicGateInSession(currentOldSession, root, epicName),
                 );
+                if (gate.kind === "passed") {
+                    return { replaced: Boolean(latestSessionId), sessionId: latestSessionId };
+                }
                 if (gate.kind === "findings") resolution = gate.repairChild;
             }
             if (

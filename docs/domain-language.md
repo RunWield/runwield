@@ -793,7 +793,10 @@ delivery. _Avoid_: Integration requirements, deferred findings
 
 **Integration Gate**: The check that finishes an Epic with an **Epic Branch** once every included child is delivered to
 it. It runs the project's checks, an integration review of the whole Epic diff, and Code Review per the `codereview`
-setting, on the exact branch head. A pass makes the Epic `reviewed` for that commit. One full review opens a persistent
+setting, on the exact branch head. It gives the Integration Reviewer one scenario table with results at that commit
+and the Epic or child Plans that claim each ID. A run that reaches review saves the table and check outcomes in an
+**Integration Gate Report** on the Epic. A pass makes the Epic `reviewed` for that commit and links to the report in
+the Session. `wld plans report <epic>` opens the latest report. One full review opens a persistent
 finding ledger; later reviews verify stable finding IDs and check the repair delta for regressions. Findings create draft
 repair children before round three. From round three onward, the user chooses another repair, Code Review takeover
 (only with passing project checks), or stop. Human takeover approval is not AI approval. Existing integration repair

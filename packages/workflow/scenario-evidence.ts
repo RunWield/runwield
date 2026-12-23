@@ -2,13 +2,21 @@ import { isAbsolute, resolve } from "node:path";
 import { assertContainedPath } from "@runwield/resources/fs";
 import { readJUnitResults, type JUnitTestCase } from "./junit-results.ts";
 
+export interface ScenarioClaim {
+    id: string;
+    source: string;
+}
+
 export interface ScenarioEvidenceRow {
     id: string;
+    /** Reports saved before claim sources were recorded can omit this list. */
+    sources?: string[];
     result:
         | "test passed"
         | "test failed"
         | "test skipped"
         | "tagged; suite passed"
+        | "tagged; no test result"
         | "tagged; not in results"
         | "no tagged test";
     matches: (string | JUnitTestCase)[];
@@ -30,7 +38,8 @@ interface CollectScenarioEvidenceInput {
     cwd: string;
     /** No commit is available for a non-Git Project. */
     commit?: string;
-    claimed: readonly string[];
+    claimed: readonly ScenarioClaim[];
+    suitePassed: boolean;
     resultsPath?: string;
     runStartedAt?: number;
 }
@@ -67,8 +76,8 @@ function* outsideFences(lines: Iterable<string>): Iterable<string> {
     }
 }
 
-export function claimedScenarios(planBody: string): string[] {
-    const ids: string[] = [];
+export function claimedScenarios(planBody: string, source: string): ScenarioClaim[] {
+    const claims: ScenarioClaim[] = [];
     let inVerification = false;
     let inScenarios = false;
     for (const line of outsideFences(planBody.split(/\r?\n/))) {
@@ -80,10 +89,10 @@ export function claimedScenarios(planBody: string): string[] {
             inScenarios = inVerification && heading[2] === "Scenarios";
         } else if (inScenarios && /^ {0,3}[-*+]\s/.test(line)) {
             const id = declaration.exec(line)?.[1];
-            if (id) ids.push(id);
+            if (id) claims.push({ id, source });
         }
     }
-    return ids;
+    return claims;
 }
 
 async function searchCommit(cwd: string, commit: string, patterns: readonly string[], paths: readonly string[] = []) {
@@ -202,10 +211,17 @@ async function readCurrentResults({ cwd, resultsPath, runStartedAt }: CollectSce
 
 export async function collectScenarioEvidence(input: CollectScenarioEvidenceInput): Promise<ScenarioEvidence> {
     const { cwd, commit, claimed } = input;
+    if (!claimed.length) return { rows: [], duplicateDeclarations: [], resultsSource: "none" };
     const { testCases, errors, filesRead, staleFiles } = await readCurrentResults(input);
     const resultsSource = filesRead ? "junit" : staleFiles ? "stale" : "none";
-    const ids = [...new Set(claimed)];
-    const files = commit && ids.length ? await searchCommit(cwd, commit, ids) : new Map<string, string[]>();
+    const sourcesById = new Map<string, Set<string>>();
+    for (const { id, source } of claimed) {
+        const sources = sourcesById.get(id);
+        if (sources) sources.add(source);
+        else sourcesById.set(id, new Set([source]));
+    }
+    const ids = [...sourcesById.keys()];
+    const files = commit ? await searchCommit(cwd, commit, ids) : new Map<string, string[]>();
     const markdownPaths = [...files.keys()].filter((file) => markdownPath.test(file));
     // A line without an ID can end a list item's fence, so read every line of these Markdown files.
     const markdown = commit ? readMarkdown(cwd, commit, markdownPaths) : [];
@@ -220,7 +236,8 @@ export async function collectScenarioEvidence(input: CollectScenarioEvidenceInpu
     }
     const rows: ScenarioEvidenceRow[] = [];
     const duplicateDeclarations: DuplicateDeclaration[] = [];
-    for (const id of ids) {
+    for (const [id, claimedBy] of sourcesById) {
+        const sources = [...claimedBy];
         const literal = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const matches = new RegExp(`(?<![\\p{L}\\p{N}-])${literal}(?![\\p{L}\\p{N}]|-[A-Z\\p{N}])`, "u");
         const cases = testCases.filter((test) => matches.test(test.name) || matches.test(test.className));
@@ -232,7 +249,7 @@ export async function collectScenarioEvidence(input: CollectScenarioEvidenceInpu
                 : cases.every((test) => test.status === "skipped")
                   ? "test skipped"
                   : "test passed";
-            rows.push({ id, result, matches: cases });
+            rows.push({ id, result, matches: cases, sources });
             continue;
         }
         const tagged = [...files]
@@ -242,8 +259,10 @@ export async function collectScenarioEvidence(input: CollectScenarioEvidenceInpu
             ? "no tagged test"
             : resultsSource === "junit"
               ? "tagged; not in results"
-              : "tagged; suite passed";
-        rows.push({ id, result, matches: tagged });
+              : input.suitePassed
+                ? "tagged; suite passed"
+                : "tagged; no test result";
+        rows.push({ id, result, matches: tagged, sources });
     }
     return { rows, duplicateDeclarations, resultsSource, ...(errors.length ? { diagnostics: errors } : {}) };
 }

@@ -777,12 +777,13 @@ async function runSteps(
                     return stop(
                         "The execution worktree changed while the validation command ran. Run it again on the updated work.",
                     );
-                const claimed = claimedScenarios(attempt.plan.body);
+                const claimed = claimedScenarios(attempt.plan.body, attempt.plan.name);
                 const scenarioEvidence = claimed.length
                     ? await collectScenarioEvidence({
                           cwd,
                           commit: checkedCandidate.head,
                           claimed,
+                          suitePassed: true,
                           resultsPath: workflowValidationCommand.resultsPath(cwd),
                           runStartedAt: ci.runStartedAt,
                       })

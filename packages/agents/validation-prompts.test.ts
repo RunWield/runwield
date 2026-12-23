@@ -228,11 +228,23 @@ test("bundled reviewer-feedback engineer stops in prose on an unreachable findin
     assertStringIncludes(prompt, "When every supplied item is settled, get one accepted `task_completed` call");
 });
 
+test("CORE-EPIC-2: integration review treats an untagged Epic claim as a lead, not a finding", async () => {
+    const discovery = await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER);
+    const prompt = discovery.systemPrompt.replace(/\s+/g, " ");
+    assertStringIncludes(prompt, "`no tagged test` as a place to look, like an Integration Note.");
+    assertStringIncludes(prompt, "Report a finding only if the Epic outcome is missing or broken.");
+    assertStringIncludes(prompt, "Report a finding if a tagged test does not exercise its scenario");
+});
+
 test("Epic verification loads the integration prompt with shared review practice and a read-only ceiling", async () => {
     const discovery = await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER);
     const verify = await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER, { reviewerMode: "verify" });
     assertStringIncludes(discovery.systemPrompt, "one full review");
     assertStringIncludes(verify.systemPrompt, "Do not sweep the Epic again");
+    assertStringIncludes(
+        verify.systemPrompt,
+        "Use Scenario evidence only when it helps verify an open finding or assess a repair change.",
+    );
     assertStringIncludes(verify.systemPrompt, 'scope: "repair"');
     assertStringIncludes(verify.systemPrompt, 'origin: "repair_regression"');
     assertStringIncludes(verify.systemPrompt, "Every open ID must");

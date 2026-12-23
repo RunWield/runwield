@@ -1,5 +1,5 @@
 /** Shared conversation renderer. It consumes live or replay events, never a Runtime. */
-import { deliveryReportText } from "./delivery-report-text.ts";
+import { deliveryReportText, sessionArtifactLink } from "./delivery-report-text.ts";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { AgentMessageAppender, UiAPI } from "./api.ts";
@@ -149,8 +149,13 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
                     break;
                 case RuntimeEventTypes.SYSTEM_STATUS: {
                     const report = value.validationProgress?.deliveryReport;
+                    const link = value.artifactLink;
                     uiAPI.appendSystemMessage(
-                        report ? deliveryReportText(report, sessionId) : value.message,
+                        report
+                            ? deliveryReportText(report, sessionId)
+                            : link
+                              ? `${value.message} ${sessionArtifactLink(link.title, link.artifactId, sessionId)}`
+                              : value.message,
                         value.level === "error",
                         value.header,
                         undefined,
