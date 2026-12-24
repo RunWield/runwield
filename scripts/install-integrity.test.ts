@@ -4,7 +4,14 @@ import { readFile as fsReadFile, rm as fsRm, stat as fsStat } from "node:fs/prom
 import { assertEquals, assertRejects, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 
-import { createFixture, readCurlLog, runInstaller, runInstallerInPseudoTty } from "./install-test-helpers.ts";
+import {
+    createFixture,
+    readCurlLog,
+    runInstaller,
+    runInstallerInPseudoTty,
+    VERSIONS,
+    writeExecutable,
+} from "./install-test-helpers.ts";
 
 test("install.sh delegates missing Mnemoteca installs to the official installer", async (t) => {
     await t.test("sandbox database variable present", async () => {
@@ -15,7 +22,7 @@ test("install.sh delegates missing Mnemoteca installs to the official installer"
             });
             assertEquals(result.code, 0, `${result.stdout}\n${result.stderr}`);
             const curlLog = await readCurlLog(fixture.curlLog);
-            assertEquals(curlLog.split("raw.githubusercontent.com/RunWield/mnemoteca/main/install.sh").length - 1, 1);
+            assertEquals(curlLog.split(`raw.githubusercontent.com/RunWield/mnemoteca/${VERSIONS.mnemoteca}/install.sh`).length - 1, 1);
             const installerLog = await fsReadFile(fixture.mnemotecaInstallerLog, "utf8");
             assertStringIncludes(installerLog, "repo=RunWield/mnemoteca");
             assertStringIncludes(installerLog, `install_dir=${bashFixturePath(fixture.installDir)}`);
@@ -33,7 +40,7 @@ test("install.sh delegates missing Mnemoteca installs to the official installer"
             const result = await runInstaller(fixture, { unsetEnv: ["MNEMOTECA_DB_PATH"] });
             assertEquals(result.code, 0, `${result.stdout}\n${result.stderr}`);
             const curlLog = await readCurlLog(fixture.curlLog);
-            assertEquals(curlLog.split("raw.githubusercontent.com/RunWield/mnemoteca/main/install.sh").length - 1, 1);
+            assertEquals(curlLog.split(`raw.githubusercontent.com/RunWield/mnemoteca/${VERSIONS.mnemoteca}/install.sh`).length - 1, 1);
             const installerLog = await fsReadFile(fixture.mnemotecaInstallerLog, "utf8");
             assertStringIncludes(installerLog, "db_path=unset");
         } finally {
@@ -102,12 +109,16 @@ test("install.sh rejects missing or corrupt checksum coverage for archive helper
         }
     });
 
-    await t.test("corrupt checksum", async () => {
+    await t.test("corrupt checksum keeps existing Cymbal unchanged", async () => {
         const fixture = await createFixture({ badChecksumFor: "cymbal" });
         try {
+            const cymbalPath = join(fixture.installDir, "cymbal");
+            const installed = "#!/usr/bin/env bash\necho cymbal v0.17.0\n";
+            await writeExecutable(cymbalPath, installed);
             const result = await runInstaller(fixture);
             assertEquals(result.code, 1);
             assertStringIncludes(result.stderr, "Checksum verification failed for cymbal");
+            assertEquals(await fsReadFile(cymbalPath, "utf8"), installed);
         } finally {
             await fsRm(fixture.root, { recursive: true });
         }

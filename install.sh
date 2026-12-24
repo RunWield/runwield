@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Use the helper versions selected for packaging and release checks.
+MNEMOTECA_VERSION="v0.4.0"
+CYMBAL_VERSION="v0.19.0"
+KETCH_VERSION="v0.16.2"
+AGENT_BROWSER_VERSION="0.37.1"
+SNIP_VERSION="v0.24.1"
+
 REPO="${WLD_REPO:-gandazgul/runwield}"
 MNEMOTECA_REPO="${WLD_MNEMOTECA_REPO:-RunWield/mnemoteca}"
-MNEMOTECA_INSTALLER_URL="${WLD_MNEMOTECA_INSTALLER_URL:-https://raw.githubusercontent.com/${MNEMOTECA_REPO}/main/install.sh}"
+MNEMOTECA_INSTALLER_URL="${WLD_MNEMOTECA_INSTALLER_URL:-https://raw.githubusercontent.com/${MNEMOTECA_REPO}/${MNEMOTECA_VERSION}/install.sh}"
 CYMBAL_REPO="${WLD_CYMBAL_REPO:-1broseidon/cymbal}"
 KETCH_REPO="${WLD_KETCH_REPO:-1broseidon/ketch}"
 SNIP_REPO="${WLD_SNIP_REPO:-edouard-claude/snip}"
@@ -335,19 +342,30 @@ print_path_message() {
   echo "[wld installer] Then run: wld --help"
 }
 
-helper_existing_path() {
-  local name="$1"
-  local found
-  found="$(command -v "$name" 2>/dev/null || true)"
-  if [[ -n "$found" ]]; then
-    echo "$found"
+install_or_preserve_helper() {
+  local installer="$1" name="$2" target="${INSTALL_DIR}/$2" external=""
+  shift
+
+  if [[ -L "$target" ]]; then
+    if [[ ! -f "$target" || ! -x "$target" ]]; then
+      echo "[wld installer] Cannot use ${name}: ${target} does not link to an executable file." >&2
+      return 1
+    fi
+    external="$target"
+  elif [[ ! -e "$target" ]]; then
+    external="$(command -v "$name" 2>/dev/null || true)"
+  elif [[ ! -f "$target" ]]; then
+    echo "[wld installer] Cannot install ${name}: ${target} is not a regular file." >&2
+    return 1
+  fi
+
+  if [[ -n "$external" ]]; then
+    PRESERVED_HELPERS+=("${name}:${external}")
+    echo "[wld installer] Preserving existing ${name}: ${external}"
     return 0
   fi
-  if [[ -x "${INSTALL_DIR}/${name}" ]]; then
-    echo "${INSTALL_DIR}/${name}"
-    return 0
-  fi
-  return 1
+
+  "$installer" "$@"
 }
 
 download() {
@@ -376,13 +394,7 @@ find_executable() {
 }
 
 install_mnemoteca() {
-  local existing work_dir installer_path
-
-  if existing="$(helper_existing_path mnemoteca)"; then
-    PRESERVED_HELPERS+=("mnemoteca:${existing}")
-    echo "[wld installer] Preserving existing mnemoteca: ${existing}"
-    return 0
-  fi
+  local name="$1" work_dir installer_path
 
   work_dir="${TMP_DIR}/mnemoteca-installer"
   mkdir -p "$work_dir"
@@ -395,32 +407,26 @@ install_mnemoteca() {
   fi
   chmod 700 "$installer_path"
 
-  if ! INSTALL_DIR="$INSTALL_DIR" MNEMOTECA_REPO="$MNEMOTECA_REPO" "$installer_path"; then
+  if ! INSTALL_DIR="$INSTALL_DIR" MNEMOTECA_REPO="$MNEMOTECA_REPO" VERSION="$MNEMOTECA_VERSION" "$installer_path"; then
     echo "[wld installer] Mnemoteca installer failed." >&2
     return 1
   fi
-  if [[ ! -x "${INSTALL_DIR}/mnemoteca" ]]; then
-    echo "[wld installer] Mnemoteca installer completed but did not produce executable '${INSTALL_DIR}/mnemoteca'." >&2
+  if [[ ! -x "${INSTALL_DIR}/${name}" ]]; then
+    echo "[wld installer] Mnemoteca installer completed but did not produce executable '${INSTALL_DIR}/${name}'." >&2
     return 1
   fi
 
-  INSTALLED_HELPERS+=("mnemoteca:${INSTALL_DIR}/mnemoteca")
-  echo "[wld installer] Installed mnemoteca to ${INSTALL_DIR}/mnemoteca"
+  INSTALLED_HELPERS+=("${name}:${INSTALL_DIR}/${name}")
+  echo "[wld installer] Installed ${name} to ${INSTALL_DIR}/${name}"
 }
 
 install_helper() {
   local name="$1"
   local repo="$2"
-  local required="$3"
-  local existing version asset base_url work_dir checksums source_path verify_status
+  local version="$3"
+  local required="$4"
+  local asset base_url work_dir source_path verify_status
 
-  if existing="$(helper_existing_path "$name")"; then
-    PRESERVED_HELPERS+=("${name}:${existing}")
-    echo "[wld installer] Preserving existing ${name}: ${existing}"
-    return 0
-  fi
-
-  version="$(latest_tag_for_repo "$repo")"
   asset="$(helper_asset_name "$name" "$version")"
   base_url="https://github.com/${repo}/releases/download/${version}"
   work_dir="${TMP_DIR}/${name}"
@@ -460,20 +466,16 @@ install_helper() {
     [[ "$required" == "required" ]] && return 1 || return 2
   fi
 
-  install -m 755 "$source_path" "${INSTALL_DIR}/${name}"
+  if ! install -m 755 "$source_path" "${INSTALL_DIR}/${name}"; then
+    echo "[wld installer] Failed to install ${name} to ${INSTALL_DIR}/${name}." >&2
+    return 1
+  fi
   INSTALLED_HELPERS+=("${name}:${INSTALL_DIR}/${name}")
   echo "[wld installer] Installed ${name} to ${INSTALL_DIR}/${name}"
 }
 
 install_agent_browser() {
-  local name="agent-browser"
-  local existing npm_prefix npm_bin wrapper_path
-
-  if existing="$(helper_existing_path "$name")"; then
-    PRESERVED_HELPERS+=("${name}:${existing}")
-    echo "[wld installer] Preserving existing ${name}: ${existing}"
-    return 0
-  fi
+  local name="$1" npm_prefix npm_bin wrapper_path
 
   if ! command -v npm >/dev/null 2>&1; then
     echo "[wld installer] Missing npm, which is required to install agent-browser." >&2
@@ -486,7 +488,7 @@ install_agent_browser() {
   mkdir -p "$npm_prefix"
 
   echo "[wld installer] Installing agent-browser with npm ..."
-  if ! npm install --global --prefix "$npm_prefix" agent-browser; then
+  if ! npm install --global --prefix "$npm_prefix" "agent-browser@${AGENT_BROWSER_VERSION}"; then
     echo "[wld installer] Failed to install agent-browser with npm." >&2
     return 1
   fi
@@ -496,11 +498,15 @@ install_agent_browser() {
     return 1
   fi
 
-  cat >"$wrapper_path" <<EOF
+  if ! cat >"$wrapper_path" <<EOF
 #!/usr/bin/env bash
 exec "${npm_bin}" "\$@"
 EOF
-  chmod 755 "$wrapper_path"
+  then
+    echo "[wld installer] Failed to write ${wrapper_path}." >&2
+    return 1
+  fi
+  chmod 755 "$wrapper_path" || return 1
   INSTALLED_HELPERS+=("${name}:${wrapper_path}")
   echo "[wld installer] Installed agent-browser to ${wrapper_path}"
 }
@@ -559,23 +565,23 @@ fi
 install -m 755 "${TMP_DIR}/wld" "${INSTALL_DIR}/wld"
 echo "[wld installer] Installed wld to ${INSTALL_DIR}/wld"
 
-if ! install_mnemoteca; then
+if ! install_or_preserve_helper install_mnemoteca mnemoteca; then
   echo "[wld installer] Required helper Mnemoteca could not be installed. Rerun this installer after fixing the error above." >&2
   exit 1
 fi
-if ! install_helper cymbal "$CYMBAL_REPO" required; then
+if ! install_or_preserve_helper install_helper cymbal "$CYMBAL_REPO" "$CYMBAL_VERSION" required; then
   echo "[wld installer] Required helper Cymbal could not be installed. Rerun this installer after fixing the error above." >&2
   exit 1
 fi
-if ! install_helper ketch "$KETCH_REPO" required; then
+if ! install_or_preserve_helper install_helper ketch "$KETCH_REPO" "$KETCH_VERSION" required; then
   echo "[wld installer] Required helper Ketch could not be installed. Rerun this installer after fixing the error above." >&2
   exit 1
 fi
-if ! install_agent_browser; then
+if ! install_or_preserve_helper install_agent_browser agent-browser; then
   echo "[wld installer] Required helper agent-browser could not be installed. Rerun this installer after fixing the error above." >&2
   exit 1
 fi
-if ! install_helper snip "$SNIP_REPO" optional; then
+if ! install_or_preserve_helper install_helper snip "$SNIP_REPO" "$SNIP_VERSION" optional; then
   echo "[wld installer] Warning: optional helper Snip could not be installed. RunWield will work, but command output compression/filter integration may be unavailable." >&2
 fi
 

@@ -2477,6 +2477,10 @@ or incorrect notice while recovery preserves already published bytes.
 - Given a Homebrew-owned `wld`, `wld update` prints `brew upgrade gandazgul/tap/wld`; given a WinGet-owned `wld`, it
   prints `winget upgrade --id Gandazgul.RunWield --exact`.
 - Given a standalone Unix install, `wld update` uses the tag-pinned shell installer.
+- CORE-INSTALL-1: Given existing helper files in the shell install directory, rerunning the installer replaces them
+  with the versions pinned in `install.sh`, even if newer upstream releases exist.
+- CORE-INSTALL-2: Given a helper symlink in the shell install directory, or a helper available only on `PATH`, the
+  installer keeps the existing helper unchanged.
 - Given a loose Windows executable, `wld update` gives Windows package guidance.
 - Given missing helpers in a package install, RunWield tells the user to repair the package.
 - Given a new Homebrew install, Ketch comes from Homebrew Core.

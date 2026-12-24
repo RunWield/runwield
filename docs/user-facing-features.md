@@ -312,10 +312,11 @@ Run locally and adapt the harness to your Project.
 
 ### Installation and startup
 
-- Install the standalone `wld` binary and missing runtime helpers on macOS or Linux with the release installer.
-- Install required [Mnemoteca]/Cymbal/agent-browser and optional Snip into the shared `WLD_INSTALL_DIR` when they are
-  not already present.
-- Preserve existing helper binaries already found on `PATH` or in `WLD_INSTALL_DIR`.
+- Install the standalone `wld` binary on macOS or Linux with the release installer.
+- Install [Mnemoteca], Cymbal, Ketch, agent-browser, and optional Snip in `WLD_INSTALL_DIR` at the versions pinned in
+  `install.sh`. Rerunning the installer replaces existing local copies with those versions.
+- Keep executable helper symlinks in `WLD_INSTALL_DIR`. If a helper has no entry in that directory, use an existing
+  copy on `PATH` without updating it.
 - Choose a custom install directory with `WLD_INSTALL_DIR`.
 - Run from source with Bun for contributor workflows.
 - Compile a standalone binary from source.
