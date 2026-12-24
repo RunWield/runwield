@@ -1,4 +1,6 @@
 import { execPath, platform } from "node:process";
+import { projects } from "@runwield/projects";
+import { getHomeDir } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -58,6 +60,37 @@ test("shell start returns before exit and publishes a final result after its log
         assertEquals(f.tasks.pendingDeliveries().length, 1);
         f.tasks.acknowledge(f.tasks.pendingDeliveries()[0]);
         assertEquals(f.tasks.pendingDeliveries().length, 0);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("a saved local Session writes background output under its stable Session ID", async () => {
+    const f = await fixture();
+    try {
+        const project = projects.openSync(f.cwd);
+        const runwieldSessionId = crypto.randomUUID();
+        f.session.setManagedMetadata({
+            projectId: project.id,
+            runwieldSessionId,
+            piSessionId: crypto.randomUUID(),
+            transcriptPath: join(project.path, "sessions", "execution.jsonl"),
+            name: null,
+            activeAgent: null,
+            workflowContext: null,
+        });
+        const task = f.tasks.startShell({
+            command: await f.command('process.stdout.write("result"); process.stderr.write("diagnostic");'),
+            cwd: f.cwd,
+        });
+        const final = await f.tasks.wait(task.task_id);
+        assert(final.kind === "shell");
+        assertEquals(final.state, "completed");
+        const logs = join(getHomeDir(), ".wld", "projects", project.id, "sessions", runwieldSessionId, "logs");
+        assertEquals(final.log_path, join(logs, `${task.task_id}.out.log`));
+        assertEquals(final.err_log_path, join(logs, `${task.task_id}.err.log`));
+        assertEquals(await fsReadFile(final.log_path, "utf8"), "result");
+        assertEquals(await fsReadFile(final.err_log_path, "utf8"), "diagnostic");
     } finally {
         await f.cleanup();
     }

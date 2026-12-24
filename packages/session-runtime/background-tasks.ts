@@ -1,8 +1,10 @@
 import { mkdir as fsMkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { parseProjectId, projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { remoteBackgroundTaskLogDirectory } from "@runwield/resources/remote-background-task-logs";
 import { spawnForegroundShell } from "@runwield/resources/process";
+import { projectSessionDirectory } from "./persistence/file-session-storage.ts";
 import { extractAssistantOutput } from "./session-agent-output.ts";
 import type { DelegatedAgentSessionOptions } from "./delegated-agent.ts";
 import type { HostedSession } from "./hosted-session.ts";
@@ -195,16 +197,22 @@ export class BackgroundTasks {
         return crypto.randomUUID();
     }
 
-    private reserveProcess(kind: ProcessTaskKind): ProcessTaskRecord {
-        const taskId = this.reserveId();
+    private logDirectory(): string {
         const managed = this.session.getManagedMetadata();
         const projectId = managed?.projectId ?? "local";
-        const directory = join(
-            remoteBackgroundTaskLogDirectory() ?? join(getHomeDir(), ".wld", "sessions"),
-            pathPart(projectId),
-            pathPart(managed?.runwieldSessionId ?? this.session.id),
-        );
-        const base = join(directory, taskId);
+        const sessionId = pathPart(managed?.runwieldSessionId ?? this.session.id);
+        const remoteDirectory = remoteBackgroundTaskLogDirectory();
+        if (remoteDirectory) return join(remoteDirectory, pathPart(projectId), sessionId);
+
+        const savedId = parseProjectId(projectId);
+        const project = savedId && projects.byIdSync(savedId);
+        if (project) return join(projectSessionDirectory(project), sessionId, "logs");
+        return join(getHomeDir(), ".wld", "sessions", pathPart(projectId), sessionId);
+    }
+
+    private reserveProcess(kind: ProcessTaskKind): ProcessTaskRecord {
+        const taskId = this.reserveId();
+        const base = join(this.logDirectory(), taskId);
         const record: ProcessTaskRecord = {
             status: {
                 task_id: taskId,

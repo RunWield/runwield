@@ -3000,7 +3000,9 @@ delegation fails before launch. `background_task` can also start a one-shot or r
 in whole seconds. A timer does not run a command. Up to five tasks can run per Session in its host process; a recurring
 timer holds one slot until cancelled. A task ID permits status and cancellation only in its owning Session. Timer status
 shows its schedule and state. Completed shell and delegate status includes short output inline or a link to the local log.
-Tasks do not survive host process exit.
+For a saved local Session, new logs live under `~/.wld/projects/<project-id>/sessions/<session-id>/logs/`.
+The folder uses the stable Session ID across transcript segments. SSH task logs stay in temporary storage on the
+execution host. Tasks do not survive host process exit.
 
 **Requirement: Receive task results without another user message.** The current specialist receives a result or timer
 wake through steering during a turn or through a generated turn when the Agent is available. A one-shot timer fires
@@ -3044,6 +3046,8 @@ a test result.
 - Given a detached service that keeps stderr open, the command returns its own status.
 - Given a permitted shell watcher, the Agent starts it once, continues work or ends the turn normally, and reports
   the final result without polling or a new user message.
+- Given a saved local Session, its background command writes stdout and stderr logs under the Project's stable
+  Session ID, separate from the current transcript segment.
 - Given five running tasks of any supported kind, a sixth start fails. A one-shot frees its slot when it fires; a
   recurring timer frees its slot on cancellation.
 - Given a one-shot timer, the Agent gets one wake after the interval. Given a recurring timer with five intervals
