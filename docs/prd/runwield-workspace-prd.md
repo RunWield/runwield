@@ -936,6 +936,8 @@ owner can instead connect to a particular running agent to follow progress, stee
 [Plan lifecycle](runwield-core-prd.md#plan-lifecycle), and
 [execution, validation, and recovery](runwield-core-prd.md#execution-validation-and-recovery).
 
+**Scenario ID prefix:** `WS-PLAN`.
+
 **Requirement: Review the current Plan and keep explicit execution choices.** From Workspace, the owner reviews, gives
 feedback, approves for later, or approves and runs the current Plan:
 
@@ -1070,7 +1072,8 @@ live updates; waiting for a reply or refreshed review has no fixed send deadline
 - confirmed publication or deliberate abandonment, with the applicable Work Record.
 
 Plan home and the Session Workflow sidebar show the same presentation: ordered stages with the active step marked, the
-blocker, the next action, and the proven working Session link when one exists. Step descriptions explain the work,
+blocker, the next action, and the proven working Session link when one exists. Sessions can link to Plan home.
+Plan home never links back to itself as a workflow action. Step descriptions explain the work,
 proven results, waiting user actions, and available errors; Publication describes the confirmed phase and any recorded
 failure. Code Review follows AI review, then Publication. Ready-for-work
 Plans show Planning as complete and Execution as next. Plan home uses the shared navigation sidebar and title header,
@@ -1078,6 +1081,13 @@ with Contents starting collapsed and Contents and Workflow controls on one row.
 
 **Requirement: Continue Plans from Workspace.** Plan home finds its working Session from saved Plan associations.
 Actions follow the current workflow and Session state:
+
+- an idle draft offers **Resume planning** and **Review Plan**, even without a working Session. Resume planning opens a
+  conversation with Architect for an Epic or Planner for a Sequence or Planned Change. The Agent asks before editing.
+  Review Plan opens the saved Plan without starting an Agent turn. An Epic review shows the parent; a Sequence review
+  shows the ordered family. Opening either action does not approve, split, or execute the Plan;
+- a draft Epic or Sequence with children offers **Open a child Plan** between the two actions. Children appear in saved
+  order. Opening a child stays in the same Project and does not change Plan or workflow state;
 
 - interrupted execution continues in its existing worktree and transcript segment and proceeds into validation;
 - paused validation resumes at its saved phase in the existing worktree, as `/load-plan` does, with pause reasons
@@ -1092,7 +1102,9 @@ Actions follow the current workflow and Session state:
 
 Each action is an observable operation with its questions, review links, cancellation, progress, and errors shown beside
 it, including on mobile. A repeated delivery of the same request starts one operation. Live questions and reviews belong
-to the Plan that owns them. Workflow recovery follows [Core workflow
+to the Plan that owns them and take priority over starting new draft work. A changed revision, an unrelated Session, or
+an unfinished worktree reset cannot start the requested action. Workspace asks before taking over a Plan writer.
+Workflow recovery follows [Core workflow
 completion](runwield-core-prd.md#workflow-completion-and-automatic-recovery).
 
 **Requirement: Delivery evidence in the Session.** After confirmed delivery, the Session shows a compact evidence card
@@ -1204,6 +1216,19 @@ Workspace preserves the draft and shows the current review.
   **Human verification: Not recorded**, `codereview` Never explains its stored `none` policy, and a failed Work Record
   can be retried without new execution or publication.
 - Given an internal failure, the workflow stays active while RunWield repairs it, outside Recently Finished.
+- **WS-PLAN-1:** Given an idle draft with no working Session, Plan home offers draft actions after progress loads. A
+  finished Plan without a Session has no action card. Sessions still link to Plan home. Live review and question links
+  take priority over draft actions.
+- **WS-PLAN-2:** Given an imported Epic or fresh Sequence or Planned Change, Resume planning opens its associated Session
+  with Architect or Planner and asks before editing. A safe idle Session can be reused. Retrying the same request does
+  not create another Session or turn.
+- **WS-PLAN-3:** Given an idle draft, Review Plan opens the current saved text at its revision, without a model turn or
+  approval. A stale answer cannot approve. An explicit later decision follows Core's approval rules.
+- **WS-PLAN-4:** Given a draft Epic or Sequence with children, the picker shows saved order. Cancel stays on the parent;
+  choosing a child opens its Plan home without a workflow operation. Childless drafts have no picker.
+- **WS-PLAN-5:** Given stale input, a conflicting Session, a declined takeover or a missing worktree, Workspace starts no
+  unauthorized work and keeps the saved Plan. A refused action or missing destination shows a recovery message next to
+  the action. Accepted actions open the returned Session or live review.
 
 ### Durable knowledge search
 

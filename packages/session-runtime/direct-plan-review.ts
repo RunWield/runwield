@@ -59,6 +59,8 @@ export interface DirectReviewOptions {
     agentName: string;
     activatePlanningAgent?: boolean;
     deferExecution?: boolean;
+    expectedDraftRevision?: string;
+    onPlanningReady?: () => void;
     uiAPI: DirectReviewPresentation;
     session: DirectReviewSession;
 }
@@ -111,11 +113,26 @@ export async function reviewLoadedPlanDirectly({
     deferExecution = false,
     uiAPI,
     session,
+    expectedDraftRevision,
+    onPlanningReady,
 }: DirectReviewOptions): Promise<DirectPlanReviewResult> {
     const project = projects.inspect(projectRoot);
     if (!project) throw new Error("No saved Project for this folder.");
     const { plans } = openPlanStore(project);
     const plan = await plans.get(selected.id);
+    function checkDraftRevision(current: Plan) {
+        if (expectedDraftRevision === undefined) return;
+        if (current.state.executionResetPending) throw new Error("Finish the saved worktree reset before continuing.");
+        if (
+            current.archived ||
+            current.state.status !== PlanStatuses.DRAFT ||
+            current.state.completion ||
+            planRevision(current) !== expectedDraftRevision
+        ) {
+            throw new Error("The saved draft changed. Refresh the Plan and try again.");
+        }
+    }
+    checkDraftRevision(plan);
     const eligibility = getDirectPlanReviewEligibility(plan);
     if (!eligibility.eligible) throw new Error(eligibility.message);
     const retained = session.getDraftWriter?.(project.id, plan.id);
@@ -135,6 +152,7 @@ export async function reviewLoadedPlanDirectly({
                 confirm,
                 async (writer, retain) => {
                     const current = await plans.checkWriter(writer);
+                    checkDraftRevision(current);
                     if (
                         intent === "replan" &&
                         (current.state.execution?.mode !== "worktree" ||
@@ -158,6 +176,7 @@ export async function reviewLoadedPlanDirectly({
                         draft.state.execution?.mode === "worktree" && draft.state.execution.implementationCommit
                             ? "Review the implementation in this worktree and preserve all existing work. "
                             : "";
+                    onPlanningReady?.();
                     return await session.runPlanningAgent({
                         agentName,
                         ...(worktree && { cwd: worktree }),
@@ -173,7 +192,7 @@ export async function reviewLoadedPlanDirectly({
             if (outcome.outcome === "no_call") return { keepPlanAgentActive: true };
             return await finishPlanning(outcome, plans, session, uiAPI, deferExecution);
         } catch (error) {
-            if (!(error instanceof PlanInUse)) throw error;
+            if (!(error instanceof PlanInUse) || expectedDraftRevision !== undefined) throw error;
             uiAPI.appendSystemMessage(error.message, false, "RunWield");
             return { keepPlanAgentActive: false };
         }
@@ -190,6 +209,7 @@ export async function reviewLoadedPlanDirectly({
             async (writer, retain) => {
                 const decision = await withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
                     const current = await plans.checkWriter(writer);
+                    checkDraftRevision(current);
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
                     await session.activateForPlan?.(planTitle(current.body, current.name));
                     if (activatePlanningAgent) await session.switchAgent(agentName);
@@ -282,7 +302,7 @@ export async function reviewLoadedPlanDirectly({
             retained,
         );
     } catch (error) {
-        if (!(error instanceof PlanInUse)) throw error;
+        if (!(error instanceof PlanInUse) || expectedDraftRevision !== undefined) throw error;
         uiAPI.appendSystemMessage(error.message, false, "RunWield");
     }
     if (!outcome) return { keepPlanAgentActive: false, ...(!answered && { reviewUnanswered: true }) };

@@ -45,7 +45,12 @@ import {
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
 import { loadOwnerPlanProgress } from "../server/owner-plan-progress.ts";
 import { loadOwnerDashboard, loadOwnerSidebar, subscribeOwnerDashboard } from "../server/owner-dashboard.ts";
-import { listOwnerProjects, requireOwnerProjectRoot, serializeOwnerProject } from "../server/owner-projects.ts";
+import {
+    listOwnerProjects,
+    requireOwnerProjectRoot,
+    serializeOwnerProject,
+    sessionBelongsToOwnerProject,
+} from "../server/owner-projects.ts";
 import { ownerSecurityHeaders } from "../server/owner-origin.ts";
 import { reviewFileContentApi } from "@runwield/browser-review/routes/api/review-file-handlers";
 
@@ -639,9 +644,17 @@ export async function associatedPlanSession(store: OwnerCoordinationStore, proje
 export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSessionState, ProjectPlanParams>) {
     try {
         const url = new URL(ctx.req.url);
+        const requestedSessionId = url.searchParams.get("session");
+        const { projectId, planId } = ctx.params;
+        const requestedSession = requestedSessionId ? ctx.state.store.getSessionById(requestedSessionId) : null;
         const runwieldSessionId =
-            url.searchParams.get("session") ||
-            (await associatedPlanSession(ctx.state.store, ctx.params.projectId, ctx.params.planId));
+            requestedSession &&
+            sessionBelongsToOwnerProject(ctx.state.store, requestedSession, projectId) &&
+            ctx.state.store
+                .listSessionPlanAssociations(requestedSession.runwieldSessionId, projectId)
+                .some((entry) => entry.planId === planId)
+                ? requestedSession.runwieldSessionId
+                : await associatedPlanSession(ctx.state.store, projectId, planId);
         const progress = await loadOwnerPlanProgress(ctx.state.store, {
             projectId: ctx.params.projectId,
             planId: ctx.params.planId,
@@ -649,11 +662,11 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
         });
         let live: LivePlanInteraction | null = null;
         let effectiveSessionId = runwieldSessionId;
+        let activeOperationId = "";
         for (const [operationId, operation] of ctx.state.sessionContinuation.operations?.entries?.() || []) {
             if (operation.projectId !== ctx.params.projectId) continue;
-            if (runwieldSessionId && operation.runwieldSessionId !== runwieldSessionId) continue;
-            if (operation.status !== "running" || !operation.liveInteraction?.interactionId) continue;
-            const request = operation.liveInteraction.request || {};
+            if (operation.status !== "running") continue;
+            const request = operation.liveInteraction?.request || {};
             const planReview = request.planReview && typeof request.planReview === "object" ? request.planReview : null;
             const codeReview = request.codeReview && typeof request.codeReview === "object" ? request.codeReview : null;
             // Preserve the legacy lookup and error handling for operations without a stable Session ID.
@@ -673,7 +686,9 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
                 info?.planAssociations?.at(-1)?.planId ||
                 associations.at(-1)?.planId;
             if (currentPlanId !== ctx.params.planId) continue;
+            activeOperationId = operationId;
             effectiveSessionId = operation.runwieldSessionId || effectiveSessionId;
+            if (!operation.liveInteraction?.interactionId) continue;
             live = { operationId, interactionId: operation.liveInteraction.interactionId, request };
             break;
         }
@@ -681,7 +696,7 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
             ? `/projects/${encodeURIComponent(ctx.params.projectId)}/sessions/${encodeURIComponent(effectiveSessionId)}`
             : "";
         const continuable = Boolean(
-            !live &&
+            !activeOperationId &&
             (effectiveSessionId ||
                 new Set<string>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK, PlanStatuses.ON_HOLD]).has(
                     progress.plan.status,
@@ -714,7 +729,7 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
             sessionHref,
             interactionHref:
                 live && sessionHref && live.request?.type !== "plan_review" && live.request?.type !== "code_review"
-                    ? `${sessionHref}#interaction-${encodeURIComponent(live.interactionId)}`
+                    ? `${sessionHref}?operation=${encodeURIComponent(live.operationId)}#interaction-${encodeURIComponent(live.interactionId)}`
                     : "",
             reviewHref: live?.request?.reviewUrl || "",
             reviewKind:
@@ -727,7 +742,20 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
                 : `/api/owner/projects/${encodeURIComponent(ctx.params.projectId)}/plans/${encodeURIComponent(
                       ctx.params.planId,
                   )}/workflow`,
-            expectedRevision: evidence?.kind === "success" ? evidence.evidence.revision : null,
+            expectedRevision: evidence?.kind === "success" ? evidence.evidence.revision : progress.expectedRevision,
+            draftActions:
+                progress.draftActions && !activeOperationId && progress.session?.projectionState !== "degraded",
+            draftBlocker:
+                progress.draftBlocker ||
+                (progress.session?.projectionState === "degraded"
+                    ? "The saved Session could not be read. Open the Session or refresh Plan progress."
+                    : null),
+            draftSessionId:
+                runwieldSessionId &&
+                ctx.state.store.listSessionPlanAssociations(runwieldSessionId, projectId).at(-1)?.planId === planId
+                    ? runwieldSessionId
+                    : undefined,
+            sessionState: activeOperationId ? "active" : "",
             canRecover,
             canResume: continuable,
             canRun: false,

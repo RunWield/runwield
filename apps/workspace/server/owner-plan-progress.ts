@@ -1,6 +1,11 @@
 import { PlanStatuses } from "@runwield/plan-lifecycle";
-import { openPlanStore } from "@runwield/plan-store";
-import { openRegisteredWorkspaceProject, readWorkspacePlan, type PlanReadAvailability } from "./plan-adapter.ts";
+import { openPlanStore, planRevision } from "@runwield/plan-store";
+import {
+    draftPlanActionBlocker,
+    openRegisteredWorkspaceProject,
+    readWorkspacePlan,
+    type PlanReadAvailability,
+} from "./plan-adapter.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 
 import { readSavedTranscriptSegments } from "@runwield/session-runtime/transcript";
@@ -104,6 +109,10 @@ export type OwnerPlanProgress = {
     canRecover?: boolean;
     canResume?: boolean;
     canRun?: boolean;
+    draftActions?: boolean;
+    draftBlocker?: string | null;
+    expectedRevision?: string | null;
+    sessionState?: string;
 };
 
 function text(value: JsonValue | undefined, fallback = "") {
@@ -226,6 +235,7 @@ export async function loadOwnerPlanProgress(
     const project = openRegisteredWorkspaceProject(options.projectId, store.projects);
     const plan = await readWorkspacePlan(openPlanStore(project), options.planId);
     const { state } = plan;
+    const draftBlocker = state.status === PlanStatuses.DRAFT ? draftPlanActionBlocker(plan) : null;
     const published = state.completion?.kind === "runwield";
     const primary: PlanEvidence = {
         planId: plan.id,
@@ -307,5 +317,8 @@ export async function loadOwnerPlanProgress(
         progressFacts: derived.progressFacts,
         session,
         degraded: null,
+        draftActions: state.status === PlanStatuses.DRAFT && !draftBlocker,
+        draftBlocker,
+        expectedRevision: planRevision(plan),
     };
 }

@@ -55,9 +55,8 @@ function buildPresentation(payload, progress) {
                 : typeof payload.workflow?.degradedMessage === "string"
                   ? payload.workflow.degradedMessage
                   : "",
-        hasWorkingSession: Boolean(
-            valueFromProgress(payload, progress, "sessionHref") || progress?.session?.runwieldSessionId,
-        ),
+        hasWorkingSession: Boolean(valueFromProgress(payload, progress, "sessionHref")),
+        sessionState: progress?.sessionState,
         hasLiveQuestion: Boolean(valueFromProgress(payload, progress, "interactionHref")),
         hasPlanReview: valueFromProgress(payload, progress, "reviewKind") === "plan",
         hasCodeReview: valueFromProgress(payload, progress, "reviewKind") === "code",
@@ -118,7 +117,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
             setDocumentLoading(false);
         }
     }
-    const [progress, setProgress] = useState(payload.workflow || null);
+    const [progress, setProgress] = useState(null);
     useEffect(() => {
         if (!payload.progressApiUrl) return;
         let cancelled = false;
@@ -131,7 +130,11 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                 if (!cancelled) setProgress(next);
             } catch (error) {
                 if (!cancelled) {
-                    setProgress((current) => ({ ...current, degraded: { message: error.message || String(error) } }));
+                    setProgress((current) => ({
+                        ...current,
+                        degraded: { message: error.message || String(error) },
+                        refreshFailed: true,
+                    }));
                 }
             } finally {
                 inFlight = false;
@@ -152,22 +155,20 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
             planId: payload.planId,
             action: action.kind,
         };
-        const workflowUrl = progress?.planWorkflowUrl || payload.planWorkflowUrl;
-        if (["run", "resume", "recover", "review_plan", "resume_from_hold"].includes(action.kind) && workflowUrl) {
-            const result = await submitWorkflowAction(workflowUrl, actionPayload);
-            if (result.canceled) return "Plan remains on hold.";
-            if (action.kind === "resume_from_hold") {
-                setProgress(await ownerFetch(payload.progressApiUrl, { method: "GET" }));
-                return result.result?.message || "Plan resumed from hold.";
-            }
-            if (result.reviewUrl) {
-                location.assign(result.reviewUrl);
-                return;
-            }
+        const draft = action.kind === "resume_planning" || action.kind === "review_draft";
+        const workflowUrl = draft ? payload.draftWorkflowUrl : valueFromProgress(payload, progress, "planWorkflowUrl");
+        if (!workflowUrl) throw new Error("This action is unavailable. Refresh the Plan and try again.");
+        if (draft && progress?.draftSessionId) actionPayload.runwieldSessionId = progress.draftSessionId;
+        const result = await submitWorkflowAction(workflowUrl, actionPayload);
+        if (result.canceled) return "Plan remains on hold.";
+        if (action.kind === "resume_from_hold") {
+            setProgress(await ownerFetch(payload.progressApiUrl, { method: "GET" }));
+            return result.result?.message || "Plan resumed from hold.";
         }
-        if (progress?.sessionHref || payload.sessionHref) {
-            location.assign(progress?.sessionHref || payload.sessionHref);
-        }
+        const destination =
+            result.reviewUrl || result.sessionUrl || (!draft && action.kind !== "review_plan" && progress?.sessionHref);
+        if (!destination) throw new Error("No working Session or review was returned. Refresh the Plan and try again.");
+        location.assign(destination);
     }
 
     const artifactPayload = useMemo(
@@ -193,6 +194,25 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
         [payload, progress, document],
     );
     const workflow = useMemo(() => buildPresentation(payload, progress), [payload, progress]);
+    const status = progress?.plan?.status || payload.status;
+    const draft =
+        status === PlanStatuses.DRAFT &&
+        progress?.draftActions &&
+        !progress.degraded &&
+        !progress.sessionState &&
+        !["answer_agent", "review_plan", "review_code"].includes(workflow.action?.kind);
+    const guidance = progress?.refreshFailed
+        ? "Plan progress could not be refreshed. Reload this page and try again."
+        : progress?.draftBlocker ||
+          (!draft &&
+              workflow.action?.kind === "open_plan" &&
+              progress?.overall?.state !== "completed" &&
+              ![PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED, PlanStatuses.CLOSED_WITHOUT_VERIFICATION].includes(
+                  status,
+              ) &&
+              !workflow.blocker &&
+              progress?.plan &&
+              "No working Session is available for this Plan. Refresh to check for changes.");
 
     return (
         <ArtifactReadSurface
@@ -274,6 +294,20 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                     presentation={workflow}
                     embedded
                     payload={{ ...payload, ...(progress || {}) }}
+                    planHome={{
+                        status:
+                            status === payload.status && payload.statusLabel
+                                ? payload.statusLabel
+                                : status && status[0].toUpperCase() + status.slice(1).replaceAll("_", " "),
+                        guidance,
+                        draft: draft
+                            ? {
+                                  agent: payload.type === "epic" ? "Architect" : "Planner",
+                                  children: payload.children || [],
+                                  run: runAction,
+                              }
+                            : undefined,
+                    }}
                     onAction={runAction}
                 />
             }

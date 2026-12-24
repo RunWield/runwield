@@ -1,10 +1,16 @@
 ---
 import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
 import WorkspaceLayout from "../../../../layouts/WorkspaceLayout.astro";
+import { getAstroOwnerWorkspaceStore } from "../../../../server/astro-owner-data.ts";
 import SessionSurface from "../../../../islands/SessionSurface.tsx";
 
 const projectId = Astro.params.projectId ?? "";
 const runwieldSessionId = Astro.params.runwieldSessionId ?? "";
+const requestedOperationId = Astro.url.searchParams.get("operation");
+const receipt = requestedOperationId ? getAstroOwnerWorkspaceStore()?.getOperationReceipt(requestedOperationId) : null;
+const initialOperationId = receipt?.projectId === projectId && receipt.runwieldSessionId === runwieldSessionId
+    ? receipt.operationId
+    : "";
 let searchReturnHref = "";
 try {
     const candidate = new URL(Astro.url.searchParams.get("return") || "", Astro.url.origin);
@@ -19,6 +25,7 @@ try {
     <SessionSurface
         projectId={projectId}
         runwieldSessionId={runwieldSessionId}
+        initialOperationId={initialOperationId}
         returnHref={searchReturnHref}
         mode="detail"
         client:only="react"

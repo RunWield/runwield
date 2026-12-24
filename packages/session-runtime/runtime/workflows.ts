@@ -4,6 +4,7 @@ import {
     resolveSavedPlanReview,
     startReopenedPlanExecution,
     type ReopenPlanReviewResult,
+    type SavedDraftAction,
 } from "./saved-plan-review.ts";
 import { projects } from "@runwield/projects";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
@@ -332,6 +333,43 @@ export class RuntimeWorkflows {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.runPlanAction: session not found");
         return await executePlanAction(session.cwd, request);
+    }
+
+    async continueSavedDraft(
+        sessionId: string,
+        runtime: import("../session-runtime.ts").SessionRuntime,
+        planId: string,
+        action: SavedDraftAction,
+    ) {
+        const session = this.services.sessionHost.requireSession(sessionId);
+        if (
+            session.isTurnActive() ||
+            this.managedOperations.hasOperation(sessionId) ||
+            session.getActiveInteractions().size
+        )
+            throw new Error("This Session is busy. Open the Session or try again when it is idle.");
+        if (this.services.ownerProcessKind === "workspace") session.localInputSurface = "workspace";
+        const plan = await savedPlans(session.cwd).get(planId);
+        const result = await this.runWorkflowOperation(
+            session,
+            "continueSavedDraft",
+            {},
+            () =>
+                reopenSavedPlanReview(
+                    runtime,
+                    session,
+                    {
+                        planId: plan.id,
+                        planName: plan.name,
+                        planningAgentName: planningAgentFor(plan.type),
+                    },
+                    action,
+                ),
+            false,
+        );
+        if (result.executionToStart) await startReopenedPlanExecution(runtime, session, result.executionToStart);
+        if (result.kind !== "complete" && result.kind !== "unanswered") throw new Error(result.message);
+        return result;
     }
 
     /** Deliberately open a saved Plan for a new review through the usual review tool. */

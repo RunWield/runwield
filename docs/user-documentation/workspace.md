@@ -128,6 +128,21 @@ Choose **Start another agent** to return to independent input. Your next send st
 stopping the agent you were following. If Workspace already knows another agent is working, the composer shows a
 warning and still sends your message. The agents do not share live changes.
 
+## Continue a saved draft
+
+Open **All Plans** for your Project and select a draft. Open **Workflow** on the Plan page to see the next action.
+
+- **Resume planning** opens a Session with Architect for an Epic or Planner for a Sequence or Planned Change. The Agent
+  reads the saved draft and asks what you want to change before editing.
+- **Open a child Plan** appears for an Epic or Sequence with children. Choose a child to open its Plan page in the same
+  Project, or cancel to stay on the parent.
+- **Review Plan** opens the saved text for review. An Epic opens its parent document. A Sequence opens its ordered family.
+  Opening review does not approve or run work. Use the review controls to make a decision.
+
+A draft does not need an existing Session. Workspace opens the working Session or live review after you choose an
+action. If another Session owns the Plan writer, answer the confirmation in the working Session. Cancel to leave the
+other writer in place. If the Plan changed since the page loaded, refresh before trying again.
+
 ## Stop and start again
 
 Press **Ctrl+C** in the Workspace server terminal to stop it. Start it again with the same `wld workspace serve` command
