@@ -119,6 +119,9 @@ export function EpicCard({ epic, url, draggableCard = false }: ProjectCardProps)
                 <span>
                     {progress.verified} RunWield / {progress.userVerified || 0} user / {progress.total} complete
                 </span>
+                {label === "Sequence" && progress.userVerified > 0 && progress.remaining === 0 ? (
+                    <span>All children complete</span>
+                ) : null}
                 {progress.active ? <span>{progress.active} active</span> : null}
                 {implemented ? <span>{implemented} implemented</span> : null}
                 {progress.remaining ? <span>{progress.remaining} remaining</span> : null}

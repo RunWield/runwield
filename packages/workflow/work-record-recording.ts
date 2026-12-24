@@ -71,6 +71,7 @@ export function isInPlaceDelivery(plan: Plan) {
 }
 
 function completionMode(plan: Plan): WorkRecord["completionMode"] {
+    if (plan.state.completion?.kind === "sequence") return undefined;
     return plan.state.status === PlanStatuses.VERIFIED || plan.state.status === PlanStatuses.USER_VERIFIED
         ? plan.state.status
         : undefined;
@@ -182,6 +183,8 @@ export function openWorkRecordRecording(
             const { plans, workRecords } = opened;
             const plan = await plans.get(planRef);
             planName = plan.name;
+            if (plan.state.completion?.kind === "sequence")
+                return skip(planName, "the child Plans own their Work Records");
             const mode = completionMode(plan);
             if (!mode && !(action === "delivery" && isInPlaceDelivery(plan)))
                 return skip(planName, "the Plan has not been verified");

@@ -11,7 +11,8 @@ export type PlanPublication =
     | { status: "published"; landingBranch: string; commit: string; remote?: { name: string; ref: string } }
     | { status: "in_place" };
 
-export type PlanCompletion = { kind: "runwield"; at: string } | { kind: "user"; at: string; note: string };
+export type PlanCompletion =
+    { kind: "runwield"; at: string } | { kind: "user"; at: string; note: string } | { kind: "sequence"; at: string };
 
 export interface PlanDeviation {
     previousHash: string;
@@ -248,6 +249,15 @@ export function assertPlanningWrite(state: PlanState) {
         ? "Use a Plan Deviation or pair checkpoint to change active work."
         : "Use Reset status to draft before editing.";
     throw new Error(`Cannot edit a Plan in ${state.status}. ${next}`);
+}
+
+export function completeSequence(state: PlanState, body: string, at: string): PlanState {
+    if (
+        (state.status !== PlanStatuses.APPROVED && state.status !== PlanStatuses.READY_FOR_WORK) ||
+        state.approvedHash !== approvalHash(body)
+    )
+        return state;
+    return { ...state, status: PlanStatuses.VERIFIED, completion: { kind: "sequence", at } };
 }
 
 export function transition(state: PlanState, event: PlanEvent): PlanState {

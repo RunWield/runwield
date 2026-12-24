@@ -1,5 +1,5 @@
 import { agentRegistry } from "@runwield/agents";
-import { canTransition, isClosed, PlanStatuses, resetReturnsToDraft } from "@runwield/plan-lifecycle";
+import { canTransition, isClosed, isComplete, PlanStatuses, resetReturnsToDraft } from "@runwield/plan-lifecycle";
 import {
     canResetPlanExecution,
     openPlanStore,
@@ -471,6 +471,12 @@ export async function runSavedPlanMenu(
                 details.push(`Published ${state.publication.commit} to ${state.publication.landingBranch}.`);
             }
         }
+        if (
+            plan.type === "sequence" &&
+            children.some(({ status }) => status === PlanStatuses.USER_VERIFIED) &&
+            children.every(({ status }) => status !== null && isComplete(status))
+        )
+            details.push("All children complete");
         const description = details.filter(Boolean).join("\n");
         // Coming back to the same menu does not repeat its description.
         if (description !== described) ui.appendSystemMessage(description, false, "RunWield");

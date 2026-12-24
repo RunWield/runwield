@@ -101,6 +101,81 @@ async function fixture() {
     return projects.open(await mkdtemp(join(tmpdir(), "store-")));
 }
 
+async function verifySequenceChild(plans: ReturnType<typeof openPlanStore>["plans"], child: Plan) {
+    const writer = await plans.lock(child.id, "Execution Session");
+    await plans.approve(child.id, approvalHash(child.body), writer);
+    await plans.start(writer);
+    await plans.advance(writer, { type: "implement" });
+    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+    await plans.advance(writer, { type: "publication", outcome: { status: "in_place" } });
+    await plans.advance(writer, { type: "verify", at: "2026-12-20T12:00:00Z" });
+    await plans.unlock(writer);
+}
+
+test("CORE-PLAN-SEQ-1: the last RunWield Verified child completes the Sequence without parent validation or publication", async () => {
+    const project = await fixture();
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "sequence", body: "Sequence", type: "sequence" });
+    const first = await plans.write({ name: "first", body: "First", parentId: parent.id });
+    const last = await plans.write({ name: "last", body: "Last", parentId: parent.id });
+    await plans.approve(parent.id, approvalHash(parent.body));
+    await verifySequenceChild(plans, first);
+    expect((await plans.get(parent.id)).state.status).toBe("approved");
+
+    await verifySequenceChild(plans, last);
+    // Inspect the save before a Plan Store read can reconcile it.
+    const storage = filesystemStorage(project);
+    expect(await storage.read(parent)).toMatchObject({
+        state: {
+            status: "verified",
+            completion: { kind: "sequence" },
+            validation: { status: "pending" },
+            publication: { status: "pending" },
+        },
+    });
+    await expect(plans.write({ name: "extra", body: "Extra", parentId: parent.id })).rejects.toThrow("Verified");
+});
+
+test("CORE-PLAN-SEQ-2: listing reconciles an already-finished Sequence once its writer releases it", async () => {
+    const project = await fixture();
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "sequence", body: "Sequence", type: "sequence" });
+    const child = await plans.write({ name: "child", body: "Child", parentId: parent.id });
+    const writer = await plans.lock(parent.id, "Review Session");
+    await plans.approve(parent.id, approvalHash(parent.body), writer);
+    await verifySequenceChild(plans, child);
+    expect((await plans.get(parent.id)).state.status).toBe("approved");
+    await plans.unlock(writer);
+
+    const reopened = openPlanStore(project).plans;
+    expect((await reopened.summaries()).find(({ id }) => id === parent.id)?.status).toBe("verified");
+    const saved = await filesystemStorage(project).read(parent);
+    if (saved.kind !== "plan") throw new Error("Expected a Plan");
+    expect(saved).toMatchObject({ state: { status: "verified", completion: { kind: "sequence" } } });
+    expect(await reopened.getById(parent.id)).toEqual(saved);
+});
+
+test("CORE-PLAN-SEQ-3: User Verification and closure without verification do not make the parent Verified", async () => {
+    const { plans } = openPlanStore(await fixture());
+    for (const status of ["user_verified", "closed_without_verification"] as const) {
+        const parent = await plans.write({ name: status, body: "Sequence", type: "sequence" });
+        const first = await plans.write({ name: "first", body: "First", parentId: parent.id });
+        const last = await plans.write({ name: "last", body: "Last", parentId: parent.id });
+        await plans.approve(parent.id, approvalHash(parent.body));
+        const writer = await plans.lock(last.id, "Child Session");
+        await plans.advance(
+            writer,
+            status === "user_verified"
+                ? { type: "user_verify", at: "2026-12-20T12:00:00Z", note: "Checked separately." }
+                : { type: "set_status", status, reason: "Work not done." },
+        );
+        await plans.unlock(writer);
+        await verifySequenceChild(plans, first);
+        expect((await plans.get(parent.id)).state).toMatchObject({ status: "approved", completion: null });
+    }
+});
+
 test("a Sequence reply checks all revisions and writers and holds every lock through all edits", async () => {
     const project = await fixture();
     try {

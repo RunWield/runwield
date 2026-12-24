@@ -3,6 +3,7 @@ import {
     approvalHash,
     assertPlanningWrite,
     canResetExecution,
+    completeSequence,
     initialState,
     transition,
     type PlanEvent,
@@ -19,6 +20,7 @@ import type {
     PlanType,
     PlanSettings,
     PlanWriter,
+    PlanSummary,
     StorageAdapter,
     ValidationMeasurement,
 } from "./adapter.ts";
@@ -142,8 +144,38 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (document.kind !== "plan") throw new Error("Expected a Plan");
         return document;
     }
-    const get = async (ref: string, options?: ReadPlanOptions) => readPlan(await find(ref), options?.refreshTitle);
-    const getById = async (id: string) => readPlan(await find(id, true));
+    function allChildrenVerified(entries: PlanSummary[], id: string) {
+        const children = entries.filter(({ parentId }) => parentId === id);
+        return children.length > 0 && children.every(({ status }) => status === PlanStatuses.VERIFIED);
+    }
+    async function reconcileSequence(plan: Plan, entries?: PlanSummary[]): Promise<Plan> {
+        if (
+            plan.archived ||
+            plan.type !== "sequence" ||
+            (plan.state.status !== PlanStatuses.APPROVED && plan.state.status !== PlanStatuses.READY_FOR_WORK) ||
+            !allChildrenVerified(entries ?? (await storage.listPlanSummaries(false)), plan.id)
+        )
+            return plan;
+
+        // The catalog lock stabilizes membership. Verified children cannot return to an open status.
+        return storage.runExclusive("catalog", () =>
+            storage.runExclusive(plan.id, async () => {
+                const currentEntries = await storage.listPlanSummaries(false);
+                const parent = currentEntries.find(({ id }) => id === plan.id);
+                if (!parent || parent.type !== "sequence") return plan;
+                const current = await readPlan(parent);
+                if ((await storage.writer(plan.id)) || !allChildrenVerified(currentEntries, plan.id)) return current;
+                const state = completeSequence(current.state, current.body, new Date().toISOString());
+                if (state === current.state) return current;
+                const next = { ...current, state };
+                await storage.save(next, current);
+                return next;
+            }),
+        );
+    }
+    const get = async (ref: string, options?: ReadPlanOptions) =>
+        reconcileSequence(await readPlan(await find(ref), options?.refreshTitle));
+    const getById = async (id: string) => reconcileSequence(await readPlan(await find(id, true)));
     async function assertWriter(id: string, writer?: PlanWriter) {
         const held = await storage.writer(id);
         if (writer && (writer.id !== id || held?.token !== writer.token)) throw new Error("Plan lock lost");
@@ -276,6 +308,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         const parent = await readPlan(resolve(entries, parentId, true));
         if (parent.type === "change" || parent.parentId || type !== "change")
             throw new Error("A child change needs an Epic or Sequence parent.");
+        if (parent.type === "sequence" && parent.state.status === PlanStatuses.VERIFIED)
+            throw new Error("Cannot add a child to a Verified Sequence.");
     }
 
     function insert(input: NewPlan, sourceKey?: string, archived = false, planningCwd?: string) {
@@ -492,7 +526,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
     async function startEvent(plan: Plan, expected?: string, execution?: PlanExecution): Promise<PlanEvent> {
         checkRevision(plan, expected);
-        if (plan.parentId && (await get(plan.parentId)).state.status === PlanStatuses.ON_HOLD)
+        if (plan.parentId && (await readPlan(await find(plan.parentId, true))).state.status === PlanStatuses.ON_HOLD)
             throw new Error("Resume the parent Plan before starting a child.");
         return {
             type: "start",
@@ -556,8 +590,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return next;
         });
     }
-    function advance(writer: PlanWriter, event: ProgressEvent, expectedRevision?: string) {
-        return mutate(writer.id, writer, (plan) => {
+    async function advance(writer: PlanWriter, event: ProgressEvent, expectedRevision?: string) {
+        const next = await mutate(writer.id, writer, (plan) => {
             checkRevision(plan, expectedRevision);
             const recovery =
                 event.type === "reset_to_draft" ||
@@ -569,6 +603,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 throw new Error("Confirm the changed Plan before proceeding.");
             return apply(plan, event);
         });
+        if (event.type === "verify" && next.parentId) await getById(next.parentId);
+        return next;
     }
     function attach(ref: string, bytes: Uint8Array, writer?: PlanWriter) {
         const content = Uint8Array.from(bytes);
@@ -615,10 +651,24 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (plan.deliveryReportAttachment)
             return new TextDecoder().decode(await attachment(plan.id, plan.deliveryReportAttachment));
     }
-    const listings = (archived = false) => list("plan", archived);
+    async function summaries(archived = false) {
+        const entries = await storage.listPlanSummaries(archived);
+        if (archived) return entries;
+        for (const entry of entries) {
+            if (
+                entry.type === "sequence" &&
+                (entry.status === PlanStatuses.APPROVED || entry.status === PlanStatuses.READY_FOR_WORK) &&
+                allChildrenVerified(entries, entry.id)
+            ) {
+                const plan = await reconcileSequence(await readPlan(entry), entries);
+                entry.status = plan.state.status;
+            }
+        }
+        return entries;
+    }
     const plans = {
-        list: listings,
-        summaries: (archived = false) => storage.listPlanSummaries(archived),
+        list: (archived = false) => list("plan", archived),
+        summaries,
         get,
         getById,
         readContext,
