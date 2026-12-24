@@ -144,8 +144,14 @@ test("Homebrew validates both channels but publishes only qualified Stable depen
     assertStringIncludes(script(check), "--test-only");
     assertStringIncludes(publish.if || "", "needs.metadata.outputs.kind == 'stable'");
     assertStringIncludes(publish.if || "", "needs.release.result == 'success'");
+    const expectedMacosRunsOn =
+        '${{ inputs.macos_runner == \'github-hosted\' && fromJSON(\'["macos-latest"]\') || fromJSON(\'["self-hosted", "macOS", "ARM64", "runwield-release"]\') }}';
+    assertEquals(
+        jobs["native-package-check"]["runs-on"],
+        '${{ matrix.runner == \'macos-arm64\' && (inputs.macos_runner == \'github-hosted\' && fromJSON(\'["macos-latest"]\') || fromJSON(\'["self-hosted", "macOS", "ARM64", "runwield-release"]\')) || matrix.runner }}',
+    );
     for (const job of [check, publish]) {
-        assertEquals(job["runs-on"], "macos-latest");
+        assertEquals(job["runs-on"], expectedMacosRunsOn);
         assertEquals(job["timeout-minutes"], 30);
         const commands = script(job);
         assertEquals(commands.includes("--mnemoteca-tag"), false);

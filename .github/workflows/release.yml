@@ -16,7 +16,7 @@ on:
                 type: boolean
                 default: false
             macos_runner:
-                description: Runner pool for macOS source and package qualification
+                description: Runner pool for macOS ARM64 release jobs
                 required: false
                 default: self-hosted
                 type: choice
@@ -631,7 +631,7 @@ jobs:
     native-package-check:
         if: ${{ !cancelled() && needs.assets.result == 'success' }}
         needs: [metadata, assets]
-        runs-on: ${{ matrix.runner }}
+        runs-on: ${{ matrix.runner == 'macos-arm64' && (inputs.macos_runner == 'github-hosted' && fromJSON('["macos-latest"]') || fromJSON('["self-hosted", "macOS", "ARM64", "runwield-release"]')) || matrix.runner }}
         timeout-minutes: 10
         strategy:
             fail-fast: false
@@ -643,7 +643,7 @@ jobs:
                     - runner: ubuntu-24.04-arm
                       asset: linux-arm64
                       target: aarch64-unknown-linux-gnu
-                    - runner: macos-latest
+                    - runner: macos-arm64
                       asset: darwin-arm64
                       target: aarch64-apple-darwin
                     - runner: macos-15-intel
@@ -715,7 +715,7 @@ jobs:
 
     homebrew-check:
         if: ${{ !cancelled() && needs.metadata.outputs.qualification_only != 'true' && needs.assets.result == 'success' }}
-        runs-on: macos-latest
+        runs-on: ${{ inputs.macos_runner == 'github-hosted' && fromJSON('["macos-latest"]') || fromJSON('["self-hosted", "macOS", "ARM64", "runwield-release"]') }}
         timeout-minutes: 30
         needs: [metadata, assets]
         steps:
@@ -833,7 +833,7 @@ jobs:
                   files: release-upload/*
 
     homebrew-package:
-        runs-on: macos-latest
+        runs-on: ${{ inputs.macos_runner == 'github-hosted' && fromJSON('["macos-latest"]') || fromJSON('["self-hosted", "macOS", "ARM64", "runwield-release"]') }}
         timeout-minutes: 30
         if: ${{ !cancelled() && needs.metadata.outputs.qualification_only != 'true' && needs.release.result == 'success' && needs.metadata.outputs.kind == 'stable' }}
         needs:

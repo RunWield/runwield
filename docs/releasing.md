@@ -301,13 +301,13 @@ forward-ported to `main` under the release policy above.
 
 ### On-demand macOS release runner
 
-By default, `release-unix.yml` runs the single macOS `source` job and `package` job on `[self-hosted, macOS, ARM64, runwield-release]`. No runner daemon runs at idle:
+By default, `release.yml` runs all macOS ARM64 jobs (`unix-checks` `source` and `package`, `native-package-check` `darwin-arm64`, `homebrew-check`, and Stable `homebrew-package`) on `[self-hosted, macOS, ARM64, runwield-release]`. No runner daemon runs at idle:
 
 ```bash
 bun run release:mac-runner
 ```
 
-This command mints one-time GitHub runner registration tokens via `gh`, sends each token over SSH stdin to `~/runwield-runner/run-ephemeral.sh` on the Mac Studio (`10.1.1.6`), boots an ephemeral Tart VM (`runwield-macos-base`, 8 CPUs, 16 GB RAM) isolated from the LAN by Softnet (`--net-softnet`), executes one job (`--ephemeral`), shuts down, and deletes the clone. Pass `--parallel` to run `package` and `source` concurrently (at most 2 VMs). Enable passwordless Softnet privilege setup once on the host:
+This command mints one-time GitHub runner registration tokens via `gh`, sends each token over SSH stdin to `~/runwield-runner/run-ephemeral.sh` on the Mac Studio (`10.1.1.6`), boots an ephemeral Tart VM (`runwield-macos-base`, 8 CPUs, 16 GB RAM) isolated from the LAN by Softnet (`--net-softnet`), executes one job (`--ephemeral`), shuts down, and deletes the clone. It defaults to 4 slots (Candidate `release.yml`); pass `--count 5` for Stable `release.yml` or `--count 2` for `release-unix.yml`. Pass `--parallel` to run up to 2 VMs concurrently across all requested slots. Enable passwordless Softnet privilege setup once on the host:
 
 ```bash
 sudo chown root:wheel "$(realpath "$(which softnet)")"
@@ -320,7 +320,7 @@ To run a no-tag end-to-end smoke test of the Mac Studio runner from `main`:
 
 ```bash
 gh workflow run release-unix.yml --ref main
-bun run release:mac-runner
+bun run release:mac-runner --count 2
 ```
 
 ## GitHub workflow ownership
