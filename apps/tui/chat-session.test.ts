@@ -1,9 +1,11 @@
 import { getTUI } from "./tui.ts";
 import type { UiAPI } from "./api.ts";
 import { readdirSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
+import { join } from "node:path";
+import { projects } from "@runwield/projects";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { parse as parseJsonc } from "@runwield/parsing/jsonc";
@@ -22,13 +24,16 @@ import {
     getSettingsManager,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
 } from "@runwield/pi-ai/settings";
-import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
+import {
+    createRuntimeCommandLinkedWorktree,
+    withRuntimeCommandFixture,
+} from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { withTerminalStatusEnvironment } from "./testing/terminal-status-environment.ts";
-import { recordInitOffered } from "../cli/cmd/init/init-state.ts";
+import { getProjectInitState, recordInitDone, recordInitOffered } from "../cli/cmd/init/init-state.ts";
 import { ONBOARDING_TUTORIAL_REQUEST, ONBOARDING_WARNING } from "./onboarding-content.ts";
 import { setActiveSessionModel as setActiveModel } from "@runwield/session-runtime/model-selection";
 import { persistThinkingLevel } from "./chat-session.ts";
@@ -372,7 +377,7 @@ test("automatic onboarding Skip persists globally and creates no managed Session
         async ({ projectRoot, alternateRoot }) => {
             await fsWriteFile(`${projectRoot}/README.md`, "project\n");
             await fsWriteFile(`${alternateRoot}/README.md`, "alternate\n");
-            await recordInitOffered(projectRoot);
+            await recordInitOffered((await projects.open(projectRoot)).id);
             process.chdir(projectRoot);
             const prompts: string[] = [];
             const first = await createInteractiveTuiComposition(null, {
@@ -400,7 +405,7 @@ test("automatic onboarding Skip persists globally and creates no managed Session
                 await first.dispose();
             }
 
-            await recordInitOffered(alternateRoot);
+            await recordInitOffered((await projects.open(alternateRoot)).id);
             process.chdir(alternateRoot);
             let offeredAgain = false;
             const second = await createInteractiveTuiComposition(null, {
@@ -429,7 +434,7 @@ test("automatic onboarding Start submits one real Planner turn after consent", a
         "chat-session-onboarding-start-",
         async ({ projectRoot, setModelResponse }) => {
             await fsWriteFile(`${projectRoot}/README.md`, "project\n");
-            await recordInitOffered(projectRoot);
+            await recordInitOffered((await projects.open(projectRoot)).id);
             process.chdir(projectRoot);
             setModelResponse("Choose one of these small changes.");
             const submitted: string[] = [];
@@ -472,7 +477,7 @@ test("automatic onboarding Start in an Empty Project Directory submits one real 
     await withRuntimeCommandFixture(
         "chat-session-onboarding-empty-start-",
         async ({ projectRoot, setModelResponse }) => {
-            await recordInitOffered(projectRoot);
+            await recordInitOffered((await projects.open(projectRoot)).id);
             process.chdir(projectRoot);
             setModelResponse("Choose one of these small starter projects.");
             const submitted: string[] = [];
@@ -504,6 +509,231 @@ test("automatic onboarding Start in an Empty Project Directory submits one real 
         },
         { offerTutorial: true },
     );
+});
+
+const STARTUP_INIT_OFFER = "Would you like to run /init";
+const TUTORIAL_INIT_OFFER = "Run /init before the tutorial";
+const INIT_FILE_CONSENT = "Init will create or update these project files";
+
+async function initTerminal(cwd: string, choose: (title: string) => string | null, startupIntent?: "onboard" | "init") {
+    process.chdir(cwd); // The Runtime Command fixture holds the process-global lock.
+    const terminal = new VirtualTerminal({ columns: 120, rows: 40 });
+    const prompts: string[] = [];
+    const submitted: string[] = [];
+    const composition = await createInteractiveTuiComposition(startupIntent === "init" ? "/init" : null, {
+        browser: NO_OPEN_BROWSER_PORT,
+        terminal,
+        startupIntent,
+        onSessionReady: (sessionId, runtime) => {
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === "user_message") submitted.push(event.text);
+            });
+        },
+        configureUiAPI: (uiAPI) => {
+            driveSelect(uiAPI, (title) => {
+                prompts.push(title);
+                return Promise.resolve(choose(title));
+            });
+        },
+    });
+    return {
+        composition,
+        terminal,
+        prompts,
+        submitted,
+        async submit(command: string) {
+            terminal.typeText(command);
+            terminal.pressEnter();
+            await composition.waitForIdle();
+            await terminal.flush();
+        },
+    };
+}
+
+test("R1-1: truncated Init state does not prevent chat startup in an identified Project", async () => {
+    await withRuntimeCommandFixture("chat-session-invalid-init-state-", async ({ homeDir, projectRoot }) => {
+        await writeFile(join(projectRoot, "README.md"), "# Fixture\n");
+        await projects.open(projectRoot);
+        await writeFile(join(homeDir, ".wld/init-state.json"), '{"project:');
+
+        const chat = await initTerminal(projectRoot, () => "no");
+        try {
+            await chat.submit("/help model");
+            assertStringIncludes(chat.terminal.getScreenText(), "Usage (model):");
+        } finally {
+            await chat.composition.dispose();
+        }
+    });
+});
+
+test("R2-3: explicit onboarding reaches consent and can skip when Init state cannot be read", async () => {
+    await withRuntimeCommandFixture("chat-session-unreadable-init-state-", async ({ homeDir, projectRoot }) => {
+        await writeFile(join(projectRoot, "README.md"), "# Fixture\n");
+        await projects.open(projectRoot);
+        const statePath = join(homeDir, ".wld/init-state.json");
+        await mkdir(statePath);
+
+        const chat = await initTerminal(projectRoot, () => "skip", "onboard");
+        try {
+            assertEquals(chat.prompts.length, 1);
+            assertStringIncludes(chat.prompts[0], ONBOARDING_WARNING);
+            assertEquals(chat.submitted, []);
+            await chat.submit("/help model");
+            assertStringIncludes(chat.terminal.getScreenText(), "Usage (model):");
+            assert((await fsStat(statePath)).isDirectory());
+        } finally {
+            await chat.composition.dispose();
+        }
+    });
+});
+
+test("CORE-INIT-3: declining Init in a worktree suppresses startup and Tutorial Init for the Project", async () => {
+    for (const firstOffer of ["startup", "onboard"] as const) {
+        await withRuntimeCommandFixture("chat-session-shared-init-offer-", async (fixture) => {
+            const { projectRoot, alternateRoot, setModelResponse } = fixture;
+            await createRuntimeCommandLinkedWorktree(projectRoot, alternateRoot);
+            const nested = join(alternateRoot, "nested");
+            await mkdir(nested);
+            setModelResponse("Choose a small change in this Project.");
+            const first = await initTerminal(
+                nested,
+                (title) => (title.includes(ONBOARDING_WARNING) ? "start" : "no"),
+                firstOffer === "onboard" ? "onboard" : undefined,
+            );
+            try {
+                await first.composition.waitForIdle();
+                if (firstOffer === "startup") {
+                    assertEquals(first.prompts.length, 1);
+                    assertStringIncludes(first.prompts[0], STARTUP_INIT_OFFER);
+                    assertEquals(first.submitted, []);
+                } else {
+                    assertEquals(first.prompts.length, 2);
+                    assertStringIncludes(first.prompts[0], ONBOARDING_WARNING);
+                    assertStringIncludes(first.prompts[1], TUTORIAL_INIT_OFFER);
+                    assertEquals(first.submitted, [ONBOARDING_TUTORIAL_REQUEST]);
+                    assertStringIncludes(first.terminal.getScreenText(), "Choose a small change in this Project.");
+                    setModelResponse("Choose a small change in this Project.");
+                }
+            } finally {
+                await first.composition.dispose();
+            }
+
+            const fresh = await initTerminal(projectRoot, (title) =>
+                title.includes(ONBOARDING_WARNING) ? "start" : "no",
+            );
+            try {
+                assertEquals(fresh.prompts, []);
+                assertEquals(fresh.submitted, []);
+                await fresh.submit("/onboard");
+                assertEquals(fresh.prompts.length, 1);
+                assertStringIncludes(fresh.prompts[0], ONBOARDING_WARNING);
+                assertEquals(fresh.submitted, [ONBOARDING_TUTORIAL_REQUEST]);
+                assertStringIncludes(fresh.terminal.getScreenText(), "Choose a small change in this Project.");
+            } finally {
+                await fresh.composition.dispose();
+            }
+        });
+    }
+});
+
+test("CORE-INIT-5: completed Init is shared and a missing glossary allows manual recovery only", async () => {
+    await withRuntimeCommandFixture("chat-session-init-recovery-", async (fixture) => {
+        const { projectRoot, alternateRoot, setModelResponseFactory } = fixture;
+        await createRuntimeCommandLinkedWorktree(projectRoot, alternateRoot);
+        const { id } = await projects.open(projectRoot);
+        const glossary = "docs/domain-language.md";
+        const settings = join(projectRoot, ".wld/settings.json");
+        await mkdir(join(projectRoot, "docs"));
+        await writeFile(join(projectRoot, glossary), "# Project glossary\n");
+        await setCustomSetting("worktree_setup_command", "", "project", projectRoot);
+        await recordInitDone(id);
+        const recorded = await getProjectInitState(id);
+        const savedSettings = readFileSync(settings, "utf8");
+        let modelCalls = 0;
+        setModelResponseFactory(() => {
+            modelCalls++;
+            return fauxAssistantMessage(fauxText("Unexpected Init"));
+        });
+        await assertRejects(() => fsStat(join(alternateRoot, glossary)), Error, "ENOENT");
+
+        const completed = await initTerminal(alternateRoot, () => "no");
+        try {
+            await completed.submit("/init");
+            assertEquals(completed.prompts, []);
+            assertStringIncludes(completed.terminal.getScreenText(), "already initialized");
+
+            await unlink(join(projectRoot, glossary));
+            await completed.submit("/init");
+            assertEquals(completed.prompts.length, 1);
+            assertStringIncludes(completed.prompts[0], INIT_FILE_CONSENT);
+        } finally {
+            await completed.composition.dispose();
+        }
+
+        const recovery = await initTerminal(alternateRoot, () => "no");
+        try {
+            assertEquals(recovery.prompts, []);
+            await recovery.submit("/init");
+            assertEquals(recovery.prompts.length, 1);
+            assertStringIncludes(recovery.prompts[0], INIT_FILE_CONSENT);
+            assertStringIncludes(recovery.terminal.getScreenText(), "Run /init if you");
+            assertEquals(modelCalls, 0);
+            assertEquals(await getProjectInitState(id), recorded);
+            assertEquals(readFileSync(settings, "utf8"), savedSettings);
+            for (const root of [projectRoot, alternateRoot]) {
+                await assertRejects(() => fsStat(join(root, glossary)), Error, "ENOENT");
+                await assertRejects(() => fsStat(join(root, ".gitignore")), Error, "ENOENT");
+            }
+            await assertRejects(() => fsStat(join(alternateRoot, ".wld/settings.json")), Error, "ENOENT");
+        } finally {
+            await recovery.composition.dispose();
+        }
+    });
+});
+
+test("CORE-INIT-6: refusing file consent after accepting the offer leaves Init available without another offer", async () => {
+    await withRuntimeCommandFixture("chat-session-init-refusal-", async ({ projectRoot, alternateRoot }) => {
+        await createRuntimeCommandLinkedWorktree(projectRoot, alternateRoot);
+        const { id } = await projects.open(projectRoot);
+        const first = await initTerminal(projectRoot, (title) => (title.includes(STARTUP_INIT_OFFER) ? "yes" : "no"));
+        try {
+            assertEquals(first.prompts.length, 2);
+            assertStringIncludes(first.prompts[0], STARTUP_INIT_OFFER);
+            assertStringIncludes(first.prompts[1], INIT_FILE_CONSENT);
+            const state = await getProjectInitState(id);
+            assertEquals(state?.initOffered, true);
+            assertEquals(state?.initDone, false);
+            assertEquals(first.composition.runtime.getSessionSnapshot(first.composition.sessionId)?.managed, null);
+        } finally {
+            await first.composition.dispose();
+        }
+
+        const fresh = await initTerminal(alternateRoot, () => "no");
+        try {
+            assertEquals(fresh.prompts, []);
+            await fresh.submit("/init");
+            assertEquals(fresh.prompts.length, 1);
+            assertStringIncludes(fresh.prompts[0], INIT_FILE_CONSENT);
+        } finally {
+            await fresh.composition.dispose();
+        }
+    });
+});
+
+test("CLI Init's model setup handoff does not admit a Project before file consent", async () => {
+    await withRuntimeCommandFixture("chat-session-explicit-init-", async ({ projectRoot }) => {
+        await writeFile(join(projectRoot, "README.md"), "# Fixture\n");
+        const init = await initTerminal(projectRoot, () => "no", "init");
+        try {
+            await init.composition.waitForIdle();
+            assertEquals(init.prompts.length, 1);
+            assertStringIncludes(init.prompts[0], INIT_FILE_CONSENT);
+            assertEquals(projects.identify(projectRoot).id, undefined);
+            assertEquals(init.composition.runtime.getSessionSnapshot(init.composition.sessionId)?.managed, null);
+        } finally {
+            await init.composition.dispose();
+        }
+    });
 });
 
 test("cancelled tutorial Init choice returns to input without discovery", async () => {
@@ -651,8 +881,8 @@ test("continued home suppresses automatic offers without persisting decisions an
         async ({ homeDir }) => {
             process.chdir(homeDir);
             const before = getCustomSetting(ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY, "global", homeDir);
-            const { isInitOffered } = await import("../cli/cmd/init/init-state.ts");
-            const offeredBefore = await isInitOffered();
+            const projectIdBefore = projects.identify(homeDir).id;
+            const initBefore = await getProjectInitState(projectIdBefore);
             const terminal = new VirtualTerminal({ columns: 100, rows: 30 });
             const prompts: string[] = [];
             let ready = false;
@@ -677,7 +907,8 @@ test("continued home suppresses automatic offers without persisting decisions an
             try {
                 await composition.waitForIdle(10_000);
                 assertEquals(prompts, []);
-                assertEquals(await isInitOffered(), offeredBefore);
+                assertEquals(projects.identify(homeDir).id, projectIdBefore);
+                assertEquals(await getProjectInitState(projectIdBefore), initBefore);
                 assertEquals(
                     getCustomSetting(ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY, "global", homeDir),
                     before,
@@ -797,7 +1028,6 @@ for (const explicit of [true, false]) {
         await withRuntimeCommandFixture("segment-root-consent-", async ({ homeDir, projectRoot }) => {
             const { openFileSessionStore } = await import("@runwield/session-runtime/persistence/file-store");
             const { getRunWieldSessionDir } = await import("@runwield/session-runtime/persistence/host");
-            const { join } = await import("node:path");
             const runtime = createSessionRuntime();
             let id = "";
             try {

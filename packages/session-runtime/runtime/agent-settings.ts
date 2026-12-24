@@ -297,6 +297,7 @@ export class RuntimeAgentSettings {
         options: {
             agentName: string;
             userRequest: string;
+            cwd?: string;
             subAgentDefinition?: {
                 id: import("@runwield/agents").SubAgentDefinitionId;
                 options?: import("@runwield/agents").LoadSubAgentDefinitionOptions;
@@ -330,6 +331,7 @@ export class RuntimeAgentSettings {
                         ...(capability ? { managedOperationCapability: capability } : {}),
                         agentName: options.agentName,
                         userRequest: options.userRequest,
+                        cwd: options.cwd,
                         images: options.images || [],
                         toolNames: options.toolNames,
                         customTools: options.customTools,

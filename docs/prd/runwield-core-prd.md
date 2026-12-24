@@ -1748,6 +1748,29 @@ for truncated content. Failed code queries report failure; a successful empty qu
 Future code-intelligence work addresses demonstrated gaps in finding code, understanding dependencies, and assessing
 change impact.
 
+#### Init offers (ID prefix: CORE-INIT)
+
+**Requirement: Offer Init once per Project.** Startup and the Tutorial share the same Init decision. RunWield records
+an answer for the Project ID, so the decision applies in all checkouts and subfolders of that Project. Successful
+Init also ends automatic offers. RunWield leaves old directory-based Init decisions in place and ignores them. An
+existing Project can receive one new offer.
+
+An answer to the offer does not grant permission to write files or mark Init complete. If the primary checkout has no
+nonempty glossary or still needs a setup command, the user can run `/init` or `wld init` without another automatic
+offer. If no Project ID is available, RunWield can ask in the current Session without creating a Project to save the
+answer.
+
+**Acceptance scenarios:**
+
+- **CORE-INIT-3:** Given an eligible Project, when I decline Init at startup or in the Tutorial, then neither asks
+  again in another Session, subfolder, or linked worktree of that Project.
+- **CORE-INIT-4:** Given an old path record or a different Project at the same path, when I open a Project with a new
+  ID, then it inherits neither offer nor completion. The original ID keeps its decisions across locations.
+- **CORE-INIT-5:** Given successful Init, when I open a worktree, then RunWield recognizes completion using the primary
+  checkout’s glossary. If that glossary is missing or empty, I can run Init explicitly without another automatic offer.
+- **CORE-INIT-6:** Given I accept the Init offer but refuse permission to write files, when I reopen the Project, then
+  Init remains incomplete and available explicitly without another offer.
+
 ### Tutorial
 
 **Scope and maturity:** Current TUI baseline. Workspace-native Tutorial controls are deferred.
@@ -1760,8 +1783,8 @@ project change, uses the configured model, needs Plan Review, and keeps normal c
 Skip are explicit choices. The offer and Skip use no model and save no Session, Plan, or file; a separately accepted
 Init writes its own files. Skip or cancellation turns off automatic offers for this user in all projects. `/onboard`
 and interactive `wld onboard` stay available and show the same consent first; non-interactive `wld onboard` exits
-without work. An Empty Project Directory receives the
-same offer after model setup.
+without work. An Empty Project Directory receives the same offer after model setup. After Start, the optional Init
+step follows the shared [Init offer rule](#init-offers-id-prefix-core-init) before Tutorial discovery.
 
 **Requirement: Teach through a real workflow.** After Start, Planner inspects a bounded area and suggests up to three
 small changes; in an Empty Project Directory, up to three small starter projects. The selected change uses the normal

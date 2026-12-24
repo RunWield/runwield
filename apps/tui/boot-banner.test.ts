@@ -5,7 +5,7 @@ import { assertEquals, assertStringIncludes } from "../../test-support/assertion
 import { join } from "node:path";
 import { Container, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { getCwdInitState } from "../cli/cmd/init/init-state.ts";
+import { shouldShowSnipMissingWarning } from "../cli/cmd/init/init-state.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,
@@ -132,9 +132,37 @@ test("renderBootBanner reports an empty prompt-template registry", async () => {
     });
 });
 
-test("renderBootBanner persists and caps missing-Snip warnings in fixture init state", async () => {
-    await withRuntimeCommandFixture("boot-banner-snip-", async ({ projectRoot }) => {
+test("R2-3: the banner still renders when Snip is missing and Init state cannot be read", async () => {
+    await withRuntimeCommandFixture("boot-banner-unreadable-init-state-", async ({ homeDir, projectRoot }) => {
+        await fsMkdir(join(homeDir, ".wld/init-state.json"));
+        const { runtime, sessionId } = await createRuntimeSession(projectRoot);
+        const harness = makeBannerHarness();
+        try {
+            await renderBootBanner({
+                ...harness,
+                sessionRuntime: runtime,
+                sessionId,
+                projectRoot,
+                invokablePromptTemplates: [],
+                blockedPromptTemplates: [],
+                chatPromptAgentName: "operator",
+                runtimeTools: { hasSnipBinary: () => Promise.resolve(false) },
+            });
+            const output = renderMessages(harness.messageList);
+            assertStringIncludes(output, "Theme:");
+            assertStringIncludes(output, "Snip is not installed");
+            assertStringIncludes(output, "Could not read Init state");
+        } finally {
+            runtime.closeSession(sessionId);
+            harness.tui.stop();
+        }
+    });
+});
+
+test("R1-1: the banner persists and caps missing-Snip warnings after invalid Init state", async () => {
+    await withRuntimeCommandFixture("boot-banner-snip-", async ({ homeDir, projectRoot }) => {
         process.chdir(projectRoot);
+        await fsWriteFile(join(homeDir, ".wld/init-state.json"), "[]");
         const { runtime, sessionId } = await createRuntimeSession(projectRoot);
         const harness = makeBannerHarness();
         try {
@@ -153,7 +181,8 @@ test("renderBootBanner persists and caps missing-Snip warnings in fixture init s
 
             const warningCount = renderMessages(harness.messageList).split("Snip is not installed").length - 1;
             assertEquals(warningCount, 3);
-            assertEquals((await getCwdInitState())?.snipMissingWarningCount, 3);
+            assertEquals(await shouldShowSnipMissingWarning(3), false);
+            assertEquals(await shouldShowSnipMissingWarning(4), true);
         } finally {
             runtime.closeSession(sessionId);
             harness.tui.stop();

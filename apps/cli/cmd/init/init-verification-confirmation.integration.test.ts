@@ -1,4 +1,6 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
+import { projects } from "@runwield/projects";
+import { getHomeDir } from "@runwield/resources/home";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
@@ -8,7 +10,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { getCwdInitState, recordInitDone } from "./init-state.ts";
+import { getProjectInitState, recordInitDone } from "./init-state.ts";
 import { runInitCommand } from "./index.ts";
 import type { InteractiveSessionPort } from "../../../tui/interactive-session-port.ts";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
@@ -133,7 +135,7 @@ test("init confirms verification and setup and saves both through the existing t
                     worktree_setup_command: "bun run install:locked",
                 });
                 assertEquals(await fsReadFile(settingsPath, "utf8"), originalGlobalSettings);
-                assertEquals((await getCwdInitState())?.initDone, true);
+                assertEquals((await getProjectInitState(projects.identify(projectRoot).id))?.initDone, true);
                 assertEquals(ui.messages, [
                     {
                         message: "✅ Init complete. docs/domain-language.md has been written.",
@@ -197,7 +199,7 @@ test("init saves an Other verification command after user free text", async () =
                 (await readJsonFile(join(projectRoot, ".wld", "settings.json"))).verification_command,
                 "pnpm test",
             );
-            assertEquals((await getCwdInitState())?.initDone, true);
+            assertEquals((await getProjectInitState(projects.identify(projectRoot).id))?.initDone, true);
         } finally {
             runtime.closeSession(created.sessionId);
         }
@@ -248,7 +250,7 @@ test("init cancellation leaves verification unset and init incomplete", async ()
             });
 
             await assertRejects(() => fsStat(join(projectRoot, ".wld", "settings.json")), Error, "ENOENT");
-            assertEquals((await getCwdInitState())?.initDone, false);
+            assertEquals((await getProjectInitState(projects.identify(projectRoot).id))?.initDone, false);
             assertStringIncludes(ui.messages[0].message, "without saving a confirmed verification command");
             assertEquals(ui.messages[0].error, true);
         } finally {
@@ -303,7 +305,8 @@ for (const outcome of ["no", "canceled", "unsupported"] as const) {
                     await assertRejects(() => fsStat(join(projectRoot, path)), Error, "ENOENT");
                 }
                 assertEquals(modelCalls, 0);
-                assertEquals(await getCwdInitState(projectRoot), undefined);
+                assertEquals(projects.identify(projectRoot).id, undefined);
+                await assertRejects(() => fsStat(join(getHomeDir(), ".wld/init-state.json")), Error, "ENOENT");
                 assertStringIncludes(ui.messages[0].message, "Init cannot proceed");
                 assertStringIncludes(ui.messages[0].message, "Run /init if you change your mind");
                 assertEquals(await fsReadFile(join(projectRoot, "README.md"), "utf8"), "Existing project\n");
@@ -324,7 +327,7 @@ for (const legacyInit of [false, true]) {
                 join(projectRoot, "docs/domain-language.md"),
                 "# Domain Language\n\nCurrent terminology.\n",
             );
-            if (legacyInit) await recordInitDone(projectRoot);
+            if (legacyInit) await recordInitDone((await projects.open(projectRoot)).id);
             setModelMessages([
                 fauxAssistantMessage(fauxToolCall("init_save_verification_command", { command: "bun run ci" })),
                 fauxAssistantMessage(fauxText("Setup still needs confirmation.")),
@@ -352,7 +355,8 @@ for (const legacyInit of [false, true]) {
                     (await readJsonFile(join(projectRoot, ".wld/settings.json"))).worktree_setup_command,
                     undefined,
                 );
-                if (!legacyInit) assertEquals((await getCwdInitState())?.initDone, false);
+                if (!legacyInit)
+                    assertEquals((await getProjectInitState(projects.identify(projectRoot).id))?.initDone, false);
                 setModelMessages([
                     fauxAssistantMessage(fauxToolCall("init_save_verification_command", { command: "bun run ci" })),
                     fauxAssistantMessage(fauxToolCall("init_save_verification_command", { setupCommand: "" })),
@@ -360,7 +364,7 @@ for (const legacyInit of [false, true]) {
                 ]);
                 await runInitCommand([], options);
                 assertEquals((await readJsonFile(join(projectRoot, ".wld/settings.json"))).worktree_setup_command, "");
-                assertEquals((await getCwdInitState())?.initDone, true);
+                assertEquals((await getProjectInitState(projects.identify(projectRoot).id))?.initDone, true);
                 assertStringIncludes(ui.messages.at(-1)?.message || "", "Init complete");
             } finally {
                 runtime.closeSession(created.sessionId);

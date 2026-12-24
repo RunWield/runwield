@@ -14,6 +14,8 @@ import {
 } from "@runwield/session-runtime/services";
 import { createGenerationGuard } from "./generation-guard.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
+import { projects } from "@runwield/projects";
+import { recordInitDone } from "../cli/cmd/init/init-state.ts";
 import { handleSlashCommand, type SlashContext } from "./slash-dispatch.ts";
 
 interface SlashFixture {
@@ -114,7 +116,6 @@ async function withSlashFixture(
             tui,
             sessionStartedAt: new Date().toISOString(),
             originalHandleInput: () => {},
-            initCommandAvailable: true,
             dispatchExpandedUserRequest: async (text, images) => {
                 await runtime.promptUserTurn(created.sessionId, {
                     initialRequest: text,
@@ -136,13 +137,20 @@ async function withSlashFixture(
     });
 }
 
-test("TUI picker cancellation and unavailable init persist truthful command lifecycles", async () => {
+async function recordCompletedInit(projectRoot: string): Promise<void> {
+    const { id } = await projects.open(projectRoot);
+    await fsMkdir(join(projectRoot, "docs"), { recursive: true });
+    await fsWriteFile(join(projectRoot, "docs/domain-language.md"), "# Project glossary\n");
+    await setCustomSetting("worktree_setup_command", "", "project", projectRoot);
+    await recordInitDone(id);
+}
+
+test("R1-2: TUI picker cancellation and unavailable Init persist truthful command lifecycles", async () => {
     await withSlashFixture({}, async ({ context }, projectRoot) => {
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         assertEquals(await handleSlashCommand(context("/agent")), true);
-        const unavailable = context("/init");
-        unavailable.initCommandAvailable = false;
-        assertEquals(await handleSlashCommand(unavailable), true);
+        await recordCompletedInit(projectRoot);
+        assertEquals(await handleSlashCommand(context("/init")), true);
         await workflowMetrics.recording.drain();
         const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
@@ -220,17 +228,19 @@ test("handleSlashCommand keeps /mcp reserved instead of dispatching a same-named
     });
 });
 
-test("handleSlashCommand keeps hidden init reserved instead of dispatching a same-named prompt template", async () => {
-    await withSlashFixture({ initPromptTemplate: true }, async ({ context, messages, submittedRequests }) => {
-        const slashContext = context("/init use fixture state");
-        slashContext.initCommandAvailable = false;
+test("R1-2: completed Init stays reserved when a prompt template has the same name", async () => {
+    await withSlashFixture(
+        { initPromptTemplate: true },
+        async ({ context, messages, submittedRequests }, projectRoot) => {
+            await recordCompletedInit(projectRoot);
 
-        assertEquals(await handleSlashCommand(slashContext), true);
-        assertEquals(messages, [
-            "The /init command is unavailable because RunWield is already initialized for this project.",
-        ]);
-        assertEquals(submittedRequests, []);
-    });
+            assertEquals(await handleSlashCommand(context("/init use fixture state")), true);
+            assertEquals(messages, [
+                "The /init command is unavailable because RunWield is already initialized for this project.",
+            ]);
+            assertEquals(submittedRequests, []);
+        },
+    );
 });
 
 test("handleSlashCommand shows expanded prompt template text from the Core runtime", async () => {
