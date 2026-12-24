@@ -12,8 +12,8 @@ before workflow changes. Current source also adds Ideator and Guide; other Routi
 
 Core's [Compatibility Matrix](../../packages/connect/compatibility.ts) lists these tested versions:
 
-| Claude Code | Adapter contract | Live acceptance source                                                                             |
-| ----------- | ---------------- | -------------------------------------------------------------------------------------------------- |
+| Claude Code | Adapter contract | Live acceptance source                                                                                     |
+| ----------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
 | 2.1.303     | 1                | [16-step acceptance result](../../test-support/connect/claude/acceptance/results/claude-code-2.1.303.json) |
 
 The result identifies the tested Core commit, source digest, plugin version, and limits. It covers installation, Plan
@@ -67,8 +67,8 @@ through [RunWield/plugins](https://github.com/RunWield/plugins). The marketplace
 Restart Claude Code if it requests a restart to load the plugin. Claude uses `/wld:request` to start work;
 `$wld:run` is Codex syntax.
 
-For source development, add `/absolute/path/to/runwield` as the marketplace and install `runwield@runwield`.
-That upstream package retains `/runwield:` commands; the distribution exporter supplies the public `/wld:` namespace.
+For source development, add `/absolute/path/to/runwield` as the marketplace and install `wld@runwield`.
+That upstream package uses the same `/wld:` commands as the distributed package.
 Use a compatible Core build from the same checkout when testing unpublished behavior.
 
 If migrating from `connect@runwield`, uninstall it, update the marketplace, and install `wld@runwield`.
@@ -105,12 +105,12 @@ These references are supplied at run time. Connect does not bundle Skill files o
 The source plugin provides dedicated commands that skip Router and create no delivery workflow:
 
 ```text
-/runwield:ideator Help me explore a simpler onboarding experience.
-/runwield:guide Explain how this project's validation works.
+/wld:ideator Help me explore a simpler onboarding experience.
+/wld:guide Explain how this project's validation works.
 ```
 
-The distributed namespace remains `/wld:`; use the matching command only in a package that includes these additions.
-You can also use `/runwield:request` (distributed `/wld:request`) for an idea or question. Router maps `IDEATION` to
+Use the matching command only in a package that includes these additions.
+You can also use `/wld:request` for an idea or question. Router maps `IDEATION` to
 Ideator and `INQUIRY` to Guide, then closes only the routing record. Claude fetches the selected role's current
 instructions and addresses your original request. An “instructions loaded” message alone is not the answer.
 
@@ -127,7 +127,7 @@ do not restore these discussions; a newer question does not displace older open 
   or image work requires an already available capability that performs the requested function. No new tool bridge is
   added; unavailable capabilities must be disclosed, not reported as successful writes or image creation.
 
-Only an explicit request to plan starts a fresh normal `/runwield:request` with the agreed task and relevant artifact
+Only an explicit request to plan starts a fresh normal `/wld:request` with the agreed task and relevant artifact
 paths, not your transcript. Router, Core's `start_planning`, Plan review, and execution gates remain in place. Neither
 role automatically starts implementation, commits, or publication. Core-only `/agent` and `artifact_written` directions,
 including those in loaded document formats, are replaced by this conversation flow and actual Connect entrypoints.

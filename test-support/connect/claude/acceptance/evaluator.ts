@@ -933,7 +933,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
                   limits: [
                       "Claude Code FEATURE Preview only",
                       "MCP_TOOL_TIMEOUT=600000",
-                      "No /runwield:init",
+                      "No /wld:init",
                       "No hooks or tool restrictions",
                       "Role boundaries are instructions, not enforcement",
                       "Headless permissions bypassed only in the throwaway world",

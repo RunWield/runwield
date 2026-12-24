@@ -1,6 +1,6 @@
 # Ideator and Guide conversations
 
-Use this procedure for `$runwield:ideator`, `$runwield:guide`, and `run` results with
+Use this procedure for `$wld:ideator`, `$wld:guide`, and `run` results with
 `workflow.nextAction.kind: "role_handoff"`. Keep the original user request in host context. A routed entry selects
 `workflow.nextAction.role`; a dedicated entry selects its named role. Require `ideator` or `guide`.
 
@@ -56,7 +56,7 @@ rejections, show Core's explanation and update guidance; continue quietly on non
 
 ## Explicit planning handoff
 
-Only an explicit user request to plan starts a fresh normal `$runwield:run` request with the agreed task and relevant
+Only an explicit user request to plan starts a fresh normal `$wld:run` request with the agreed task and relevant
 artifact references, not the host transcript. Keep Router, `start_planning`, Plan review, and execution gates. A saved
 PRD, Markdown explanation, or conversational answer does not start planning, implementation, or a commit. Do not submit
 an Ideator or Guide outcome as a Plan.

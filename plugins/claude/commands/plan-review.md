@@ -43,7 +43,7 @@ With no parent Plan ID, resume the existing workflow.
    revision/action change or timeout; repeat with the returned revision if still pending. Do not use shell sleep or fetch
    full status.
 3. For a `triage` action, fetch `get_instructions` with the workflow and action IDs, use `context.requestText` as the
-   user's request, follow the Router instructions, and call `triage_report`. Continue with the `/runwield:request` flow
+   user's request, follow the Router instructions, and call `triage_report`. Continue with the `/wld:request` flow
    from its returned action; do not activate another request.
    For a `plan` action, fetch its current instructions with `get_instructions` using `workflowId` and `actionId`, then
    follow the Planner instructions and returned `context` (feedback, image paths, project setup, and note). Use
@@ -53,12 +53,12 @@ With no parent Plan ID, resume the existing workflow.
    action ID and current workflow revision.
 4. For `plan_saved` with a Sequence, report the group saved and tell the user how to reopen the parent ID. For an
    individual `plan_saved` Plan, report that it is Ready For Work, saved for later, and stop. Tell the user
-   `/runwield:implement` starts it. For `plan_ready`, immediately call `start_execution` with the current workflow ID and revision, a new operation ID,
-   and `payload: {}`. Then follow the Implementation flow in `/runwield:request`: ask any plain-text consent question,
+   `/wld:implement` starts it. For `plan_ready`, immediately call `start_execution` with the current workflow ID and revision, a new operation ID,
+   and `payload: {}`. Then follow the Implementation flow in `/wld:request`: ask any plain-text consent question,
    disclose the execution directory and branch, dispatch a fresh host subagent without host worktree isolation, and
    submit its bullet report as `task_completed.message` from this conversation. After a decline, stop; do not restart.
-5. For `implementation`, restore the worker with `/runwield:implement`. For `implemented`, `validation`, `validation_running`, or
-   `validation_recovery`, follow `/runwield:validate`. Publication remains pending after validation. An absent workflow
+5. For `implementation`, restore the worker with `/wld:implement`. For `implemented`, `validation`, `validation_running`, or
+   `validation_recovery`, follow `/wld:validate`. Publication remains pending after validation. An absent workflow
    does not create a new request.
 
 ## Review chat
