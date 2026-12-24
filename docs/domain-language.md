@@ -812,7 +812,8 @@ newest draft after any required round-limit decision. The automatic gate still w
 **Sequence**: A PROJECT Plan with `type: sequence` whose brief context and complete child Plans are authored by Planner
 and reviewed together. Approve & Run starts the selected child. Each child has its own checkout, validation, and
 delivery, and uses the common target unless it has an override. A Sequence can retain its planning checkout but has
-no aggregate validation, release branch, or **Integration Gate**. _Avoid_: Epic, separate chain
+no aggregate validation, release branch, or **Integration Gate**. Its Verified status records that all current
+children were RunWield Verified, with no separate parent validation or publication. _Avoid_: Epic, separate chain
 manifest
 
 **Child PLANNED_CHANGE Plan**: An executable PLANNED_CHANGE Plan linked to a PROJECT container by its parent Plan ID.

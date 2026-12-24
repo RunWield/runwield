@@ -61,6 +61,11 @@ A dependency refers to the other Plan's ID. Both verification outcomes satisfy a
 parent progress. Passing validation alone leaves dependents blocked. A new Plan with the same name cannot
 take the place of a missing dependency.
 
+An approved, active Sequence with at least one child becomes `verified` when every current child is RunWield Verified.
+The Sequence does not run validation or publish separately. If all children are complete and at least one is User
+Verified, RunWield shows **All children complete** without changing the Sequence to `verified`. A child closed without
+verification blocks both outcomes.
+
 ## Work, review, and delivery
 
 One client can write a particular Plan at a time. Other clients can read it and work on unrelated Plans or

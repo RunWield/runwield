@@ -448,6 +448,16 @@ and does not dispatch.
 Review feedback still waiting at approval goes to the next Agent. See
 [Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
 
+**Requirement: Complete a Sequence from its child results.** An approved, active Sequence becomes RunWield Verified
+when it has at least one child and every current child is RunWield Verified. The parent does not run validation,
+publish, or create a separate Work Record. If any child is User Verified and all children are complete, show
+**All children complete** without awarding the parent RunWield Verification. Closing a child without verification
+counts toward neither result.
+
+**Acceptance (CORE-PLAN-SEQ-1, CORE-PLAN-SEQ-2, CORE-PLAN-SEQ-3):** Verifying the last child saves the parent's Verified
+status. Opening or listing an already-finished Sequence saves the same result without rerunning a child. A Sequence
+with a User Verified child or a child closed without verification does not become RunWield Verified.
+
 **Requirement: Show delivery before approval.** Next to the approval controls, show the intended Git target and
 whether RunWield merges the finished work there or leaves a Plan Branch for the user to merge. Show the selected
 child’s policy in a Sequence. Non-Git work does not show a branch or a merge promise. Opening a review does not
