@@ -240,6 +240,15 @@ export class SessionRuntime implements SessionRuntimeContract {
     runPlanAction(...args: Parameters<RuntimeWorkflows["runPlanAction"]>) {
         return this.#workflows.runPlanAction(...args);
     }
+    /** Run a direct planning or review intent against a confirmed saved draft. */
+    continueSavedDraft(
+        sessionId: string,
+        planId: string,
+        action: Parameters<RuntimeWorkflows["continueSavedDraft"]>[3],
+    ) {
+        this.#ownPlanReviewRuntime(sessionId);
+        return this.#workflows.continueSavedDraft(sessionId, this, planId, action);
+    }
     /** Open a saved Plan for review in its Session. */
     reviewSavedPlan(...args: Parameters<RuntimeWorkflows["reviewSavedPlan"]>) {
         this.#ownPlanReviewRuntime(args[0]);

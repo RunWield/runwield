@@ -713,6 +713,14 @@ function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
 
 type WorkspaceStore = ReturnType<typeof openPlanStore>;
 
+export function draftPlanActionBlocker(plan: Plan) {
+    if (plan.archived || plan.state.status !== PlanStatuses.DRAFT || plan.state.completion)
+        return "This Plan is no longer an active draft. Refresh its progress.";
+    if (plan.state.executionResetPending)
+        return "Finish the saved worktree reset before continuing planning or opening review.";
+    return null;
+}
+
 export async function readWorkspacePlan(store: WorkspaceStore, planId: string) {
     const plan = await store.plans.get(planId);
     if (plan.id !== planId || plan.archived) throw new Error("Plan not found.");

@@ -2064,10 +2064,10 @@ async function withNewSessionSurface(run, fetchResponse = defaultNewSessionRespo
             addEventListener() {}
         };
         globalThis.fetch = (url, options = {}) => Promise.resolve().then(() => fetchResponse(String(url), options));
-        const mount = async (projectId = "project-a", mode = "new") => {
+        const mount = async (projectId = "project-a", mode = "new", detailProps = {}) => {
             if (renderer) await act(() => renderer.unmount());
             await act(() => {
-                renderer = create(createElement(SessionSurface, { projectId, mode }));
+                renderer = create(createElement(SessionSurface, { projectId, mode, ...detailProps }));
             });
         };
         const choice = () => renderer.root.findAllByProps({ id: "new-session-project" })[0];
@@ -2928,4 +2928,57 @@ test("New Session honors loaded mascot options without flashing while loading", 
             (url) => (url.includes("session-options") ? options.promise : defaultNewSessionResponse(url)),
         );
     }
+});
+
+test("WS-PLAN-5: a takeover link shows its live question over a stored operation", async () => {
+    const projectId = "project-a";
+    const runwieldSessionId = "takeover-session";
+    const initialOperationId = "takeover-operation";
+    const stored = JSON.stringify({ operationId: "previous-operation" });
+    const streams = [];
+    await withNewSessionSurface(
+        async (surface) => {
+            const { mount, act, composer } = surface;
+            const key = sessionRequestKey(projectId, runwieldSessionId);
+            globalThis.EventSource = class {
+                constructor(url) {
+                    this.url = url;
+                    streams.push(this);
+                }
+                close() {}
+            };
+            await saveSessionDraft(key, stored);
+            await saveSessionDraft(sessionDraftKey(projectId, runwieldSessionId), "Keep this unsent text");
+            await mount(projectId, "detail", { runwieldSessionId, initialOperationId });
+            assertEquals(
+                streams.map(({ url }) => url),
+                ["/api/owner/session-operations/takeover-operation/stream"],
+            );
+            await act(() =>
+                streams[0].onmessage({
+                    data: JSON.stringify({
+                        status: "running",
+                        events: [],
+                        liveInteraction: {
+                            interactionId: "writer-confirmation",
+                            request: { type: "text", prompt: "Take over the Plan writer?" },
+                        },
+                    }),
+                }),
+            );
+            assertStringIncludes(JSON.stringify(surface.renderer.toJSON()), "Take over the Plan writer?");
+            assertEquals(composer().props.draft, "Keep this unsent text");
+            await act(() => streams[0].onmessage({ data: JSON.stringify({ status: "completed", events: [] }) }));
+            assertEquals(readSessionDraft(key), stored);
+        },
+        (url) =>
+            url.includes("session-options")
+                ? defaultNewSessionResponse(url)
+                : Response.json({
+                      state: "idle",
+                      events: [],
+                      complete: true,
+                      snapshot: {},
+                  }),
+    );
 });

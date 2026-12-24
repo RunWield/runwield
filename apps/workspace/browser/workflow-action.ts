@@ -3,12 +3,14 @@ type WorkflowActionRequest = {
     requestId: string;
     planId: string;
     action: string;
+    runwieldSessionId?: string;
     expectedRevision?: string | null;
     acceptResumeWarnings?: boolean;
 };
 
 type WorkflowActionResponse = {
     error?: string;
+    sessionUrl?: string;
     reviewUrl?: string;
     operationId?: string;
     status?: string;
@@ -34,7 +36,9 @@ export async function submitWorkflowAction(
         headers: { "content-type": "application/json", "x-runwield-csrf": decodeURIComponent(csrf) },
         body: JSON.stringify(request),
     });
-    const payload = (await response.json()) as WorkflowActionResponse;
+    const payload = (await response.json().catch(() => null)) as WorkflowActionResponse | null;
+    if (!payload)
+        throw new Error(`The action returned an unreadable response (${response.status}). Refresh and try again.`);
     if (payload.requiresConfirmation && !request.acceptResumeWarnings) {
         if (!globalThis.confirm(`${payload.resumeCheck?.warnings.join("\n") || payload.error}\n\nResume from hold?`)) {
             return { canceled: true };

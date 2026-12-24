@@ -24,7 +24,7 @@ import {
     type OwnerCoordinationStore,
     type RegisterProjectOptions,
 } from "@runwield/owner-coordination";
-import type { WorkspaceLiveInteraction, WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
+import { findActivePlanOperation, type WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
 import type { createWorkspaceSearchService } from "../server/workspace-search.ts";
 import type { OwnerConnectionRegistry } from "../server/owner-connections.ts";
 
@@ -43,9 +43,19 @@ import {
     StaleWorkspacePlanBodyError,
 } from "../server/plan-adapter.ts";
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
-import { loadOwnerPlanProgress } from "../server/owner-plan-progress.ts";
+import {
+    draftSessionProjectionBlocker,
+    findAssociatedPlanSessions,
+    loadOwnerPlanProgress,
+    sessionProjection,
+} from "../server/owner-plan-progress.ts";
 import { loadOwnerDashboard, loadOwnerSidebar, subscribeOwnerDashboard } from "../server/owner-dashboard.ts";
-import { listOwnerProjects, requireOwnerProjectRoot, serializeOwnerProject } from "../server/owner-projects.ts";
+import {
+    listOwnerProjects,
+    requireOwnerProjectRoot,
+    serializeOwnerProject,
+    sessionBelongsToOwnerProject,
+} from "../server/owner-projects.ts";
 import { ownerSecurityHeaders } from "../server/owner-origin.ts";
 import { reviewFileContentApi } from "@runwield/browser-review/routes/api/review-file-handlers";
 
@@ -148,10 +158,6 @@ interface PlanActionBody {
 }
 
 type RevokeDeviceBody = NonNullable<Parameters<OwnerCoordinationStore["revokeDevice"]>[1]>;
-
-interface LivePlanInteraction extends WorkspaceLiveInteraction {
-    operationId: string;
-}
 
 type OwnerUsageState = { store: Parameters<typeof loadOwnerUsage>[0] };
 type OwnerUsageSettingsState = { store: Parameters<typeof loadUsageSettings>[0] };
@@ -603,85 +609,49 @@ export async function ownerProjectFileContentApi(ctx: OwnerRouteContext<OwnerSto
     }
 }
 
-/**
- * Resolve a saved association even when navigation supplied only a Plan ID.
- */
-export async function associatedPlanSession(store: OwnerCoordinationStore, projectId: string, planId: string) {
-    let selected = "";
-    let selectedAt = "";
-    let selectedCurrent = false;
-    for (let page = 0; ; page++) {
-        const batch = await store.listProjectSessions(projectId, {
-            catalog: false,
-            archiveState: "all",
-            page,
-            pageSize: 100,
-        });
-        for (const session of batch.sessions) {
-            const associations = store.listSessionPlanAssociations(session.runwieldSessionId, projectId);
-            const association = associations.findLast((entry) => entry.planId === planId);
-            if (!association) continue;
-            const current = associations.at(-1)?.planId === planId;
-            if (
-                !selected ||
-                (current && !selectedCurrent) ||
-                (current === selectedCurrent && association.recordedAt > selectedAt)
-            ) {
-                selected = session.runwieldSessionId;
-                selectedAt = association.recordedAt;
-                selectedCurrent = current;
-            }
-        }
-        if (!batch.hasNext) return selected;
-    }
-}
-
 export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSessionState, ProjectPlanParams>) {
     try {
         const url = new URL(ctx.req.url);
+        const requestedSessionId = url.searchParams.get("session");
+        const { projectId, planId } = ctx.params;
+        const requestedSession = requestedSessionId ? ctx.state.store.getSessionById(requestedSessionId) : null;
+        const requestedAssociations =
+            requestedSession && sessionBelongsToOwnerProject(ctx.state.store, requestedSession, projectId)
+                ? ctx.state.store.listSessionPlanAssociations(requestedSession.runwieldSessionId, projectId)
+                : [];
+        const { historyId, currentId } = await findAssociatedPlanSessions(ctx.state.store, projectId, planId);
         const runwieldSessionId =
-            url.searchParams.get("session") ||
-            (await associatedPlanSession(ctx.state.store, ctx.params.projectId, ctx.params.planId));
-        const progress = await loadOwnerPlanProgress(ctx.state.store, {
-            projectId: ctx.params.projectId,
-            planId: ctx.params.planId,
-            runwieldSessionId: runwieldSessionId || null,
-        });
-        let live: LivePlanInteraction | null = null;
-        let effectiveSessionId = runwieldSessionId;
-        for (const [operationId, operation] of ctx.state.sessionContinuation.operations?.entries?.() || []) {
-            if (operation.projectId !== ctx.params.projectId) continue;
-            if (runwieldSessionId && operation.runwieldSessionId !== runwieldSessionId) continue;
-            if (operation.status !== "running" || !operation.liveInteraction?.interactionId) continue;
-            const request = operation.liveInteraction.request || {};
-            const planReview = request.planReview && typeof request.planReview === "object" ? request.planReview : null;
-            const codeReview = request.codeReview && typeof request.codeReview === "object" ? request.codeReview : null;
-            // Preserve the legacy lookup and error handling for operations without a stable Session ID.
-            const associations =
-                ctx.state.store.listSessionPlanAssociations?.(operation.runwieldSessionId!, ctx.params.projectId) || [];
-            const info = operation.runtimeSessionId
-                ? ctx.state.sessionContinuation.runtime.getSessionSnapshot(operation.runtimeSessionId)
-                : operation.sessionInfo;
-            // A Session may have worked on several Plans. Only the current operation
-            // or live workflow can own its prompt; historical associations are not ownership.
-            const currentPlanId =
-                planReview?.planId ||
-                codeReview?.planId ||
-                operation.planId ||
-                info?.activeExecutionWorkflow?.triageMeta?.planId ||
-                info?.workflowContext?.planId ||
-                info?.planAssociations?.at(-1)?.planId ||
-                associations.at(-1)?.planId;
-            if (currentPlanId !== ctx.params.planId) continue;
-            effectiveSessionId = operation.runwieldSessionId || effectiveSessionId;
-            live = { operationId, interactionId: operation.liveInteraction.interactionId, request };
-            break;
+            requestedSession && requestedAssociations.some((entry) => entry.planId === planId)
+                ? requestedSession.runwieldSessionId
+                : historyId;
+        const progress = await loadOwnerPlanProgress(ctx.state.store, { projectId, planId, runwieldSessionId });
+        // A history link is not a Session selection. Without a selection, Core can consider all planning Sessions.
+        const draftSessionId =
+            progress.draftActions &&
+            requestedSession &&
+            !requestedSession.archivedAt &&
+            requestedAssociations.at(-1)?.planId === planId
+                ? requestedSession.runwieldSessionId
+                : undefined;
+        let draftBlocker = progress.draftBlocker;
+        for (const sessionId of new Set([draftSessionId, currentId])) {
+            if (!progress.draftActions || draftBlocker) break;
+            if (!sessionId) continue;
+            const projection =
+                sessionId === runwieldSessionId
+                    ? progress.session
+                    : await sessionProjection(ctx.state.store, projectId, planId, sessionId);
+            draftBlocker = draftSessionProjectionBlocker(projection);
         }
+        const active = findActivePlanOperation(ctx.state.sessionContinuation, projectId, planId);
+        const live = active?.interaction;
+        const effectiveSessionId =
+            active?.runwieldSessionId || (progress.draftActions ? draftSessionId || currentId : runwieldSessionId);
         const sessionHref = effectiveSessionId
             ? `/projects/${encodeURIComponent(ctx.params.projectId)}/sessions/${encodeURIComponent(effectiveSessionId)}`
             : "";
         const continuable = Boolean(
-            !live &&
+            !active &&
             (effectiveSessionId ||
                 new Set<string>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK, PlanStatuses.ON_HOLD]).has(
                     progress.plan.status,
@@ -714,7 +684,7 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
             sessionHref,
             interactionHref:
                 live && sessionHref && live.request?.type !== "plan_review" && live.request?.type !== "code_review"
-                    ? `${sessionHref}#interaction-${encodeURIComponent(live.interactionId)}`
+                    ? `${sessionHref}?operation=${encodeURIComponent(active.operationId)}#interaction-${encodeURIComponent(live.interactionId)}`
                     : "",
             reviewHref: live?.request?.reviewUrl || "",
             reviewKind:
@@ -727,7 +697,11 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
                 : `/api/owner/projects/${encodeURIComponent(ctx.params.projectId)}/plans/${encodeURIComponent(
                       ctx.params.planId,
                   )}/workflow`,
-            expectedRevision: evidence?.kind === "success" ? evidence.evidence.revision : null,
+            expectedRevision: evidence?.kind === "success" ? evidence.evidence.revision : progress.expectedRevision,
+            draftActions: progress.draftActions && !active && !draftBlocker,
+            draftBlocker,
+            draftSessionId,
+            sessionState: active ? "active" : "",
             canRecover,
             canResume: continuable,
             canRun: false,

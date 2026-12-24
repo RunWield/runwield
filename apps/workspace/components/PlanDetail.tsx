@@ -47,6 +47,7 @@ interface DetailChild
     extends
         HoldMetadata,
         Pick<PlanCardData, "planId" | "planName" | "missingDependencyCount" | "unverifiedDependencyCount"> {
+    title?: string;
     failureReason?: WorkspacePlanMetadata["failureReason"];
     dependencyStates: DependencyState[];
 }
@@ -73,6 +74,7 @@ export interface PlanDetailData
             "planName" | "hierarchyRole" | "complexity" | "summary" | "readAvailability" | "blockedByDependencies"
         > {
     title?: string;
+    statusLabel?: string;
     path?: string;
     markdown?: string;
     frontMatter?: WorkspacePlanMetadata;

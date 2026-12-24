@@ -2,7 +2,7 @@ import { ownerSessionUnarchiveApi } from "./routes/owner-session-api.ts";
 import { ownerSessionCreateApi } from "./routes/owner-session-api.ts";
 import { ownerSessionArchiveApi } from "./routes/owner-session-api.ts";
 import { ownerNotificationsStreamApi } from "./routes/owner-session-api.ts";
-import { associatedPlanSession } from "./routes/owner-api.ts";
+import { findAssociatedPlanSessions } from "./server/owner-plan-progress.ts";
 import { createOwnerConnectionRegistry } from "./server/owner-connections.ts";
 // @ts-nocheck: Owner-service result records have implicit types.
 // @ts-nocheck: Owner-service result records have implicit types.
@@ -808,7 +808,7 @@ test("Workspace Plan-filtered Session API explicitly includes archived associati
         }
         assertEquals((await service.listSessions(fixture.project.projectId)).sessions, []);
         assertEquals(
-            await associatedPlanSession(service.store, fixture.project.projectId, "archived-plan"),
+            (await findAssociatedPlanSessions(service.store, fixture.project.projectId, "archived-plan")).historyId,
             fixture.session.runwieldSessionId,
         );
     } finally {
