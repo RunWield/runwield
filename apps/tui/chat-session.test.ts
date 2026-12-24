@@ -550,6 +550,43 @@ async function initTerminal(cwd: string, choose: (title: string) => string | nul
     };
 }
 
+test("R1-1: truncated Init state does not prevent chat startup in an identified Project", async () => {
+    await withRuntimeCommandFixture("chat-session-invalid-init-state-", async ({ homeDir, projectRoot }) => {
+        await writeFile(join(projectRoot, "README.md"), "# Fixture\n");
+        await projects.open(projectRoot);
+        await writeFile(join(homeDir, ".wld/init-state.json"), '{"project:');
+
+        const chat = await initTerminal(projectRoot, () => "no");
+        try {
+            await chat.submit("/help model");
+            assertStringIncludes(chat.terminal.getScreenText(), "Usage (model):");
+        } finally {
+            await chat.composition.dispose();
+        }
+    });
+});
+
+test("R2-3: explicit onboarding reaches consent and can skip when Init state cannot be read", async () => {
+    await withRuntimeCommandFixture("chat-session-unreadable-init-state-", async ({ homeDir, projectRoot }) => {
+        await writeFile(join(projectRoot, "README.md"), "# Fixture\n");
+        await projects.open(projectRoot);
+        const statePath = join(homeDir, ".wld/init-state.json");
+        await mkdir(statePath);
+
+        const chat = await initTerminal(projectRoot, () => "skip", "onboard");
+        try {
+            assertEquals(chat.prompts.length, 1);
+            assertStringIncludes(chat.prompts[0], ONBOARDING_WARNING);
+            assertEquals(chat.submitted, []);
+            await chat.submit("/help model");
+            assertStringIncludes(chat.terminal.getScreenText(), "Usage (model):");
+            assert((await fsStat(statePath)).isDirectory());
+        } finally {
+            await chat.composition.dispose();
+        }
+    });
+});
+
 test("CORE-INIT-3: declining Init in a worktree suppresses startup and Tutorial Init for the Project", async () => {
     for (const firstOffer of ["startup", "onboard"] as const) {
         await withRuntimeCommandFixture("chat-session-shared-init-offer-", async (fixture) => {

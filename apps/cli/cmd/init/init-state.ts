@@ -23,6 +23,8 @@ interface InitState {
     [key: string]: (DirectoryWarningState & Partial<ProjectInitState>) | undefined;
 }
 
+export class InitStateReadError extends Error {}
+
 function getStatePath(): string {
     return join(getHomeDir(), ".wld", "init-state.json");
 }
@@ -32,10 +34,11 @@ async function readState(): Promise<InitState> {
     try {
         const parsed: InitState = JSON.parse(await fsReadFile(path, "utf8"));
         if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return parsed;
-        throw new Error("Expected a JSON object");
+        return {};
     } catch (error) {
+        if (error instanceof SyntaxError) return {};
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return {};
-        throw new Error(`Could not read Init state at ${path}`, { cause: error });
+        throw new InitStateReadError(`Could not read Init state at ${path}`, { cause: error });
     }
 }
 

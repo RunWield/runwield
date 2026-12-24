@@ -44,7 +44,7 @@ import {
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
 } from "@runwield/pi-ai/settings";
 import { modelPreferences, type ModelThinkingLevel } from "@runwield/pi-ai/model-presets";
-import { isInitOffered, recordInitOffered } from "../cli/cmd/init/init-state.ts";
+import { InitStateReadError, isInitOffered, recordInitOffered } from "../cli/cmd/init/init-state.ts";
 import { isProjectInitComplete } from "../cli/cmd/init/init-completion.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setActiveSessionModel } from "@runwield/session-runtime/model-selection";
@@ -478,10 +478,15 @@ export async function startInteractiveSession(
         };
         const checkInitComplete = () =>
             isProjectInitComplete(getInitProjectId(), projects.primaryRoot(runtimeSnapshot().cwd));
-        let initCommandAvailable = !options.skipModelWelcome && !(await checkInitComplete());
+        const reportInitReadFailure = (error: Error): undefined => {
+            if (!(error instanceof InitStateReadError)) throw error;
+            uiAPI.appendSystemMessage(error.message, true);
+            return undefined;
+        };
+        let initComplete = options.skipModelWelcome ? true : await checkInitComplete().catch(reportInitReadFailure);
         let initOfferSessionId: string | undefined;
         const canOfferInit = async (projectId: ProjectId | undefined) =>
-            initOfferSessionId !== sessionId && !(await isInitOffered(projectId));
+            initOfferSessionId !== sessionId && (await isInitOffered(projectId).catch(reportInitReadFailure)) === false;
         if (!suppressStartupHeader && !sessionStartedEmptyProjectDirectory) {
             await renderBootBanner({
                 uiAPI,
@@ -550,7 +555,7 @@ export async function startInteractiveSession(
             !suppressAutomaticProjectOffers &&
             !options.startupIntent &&
             !sessionStartedEmptyProjectDirectory &&
-            initCommandAvailable &&
+            initComplete === false &&
             !modelWelcomeResult.noModel
         ) {
             const projectId = getInitProjectId();
@@ -567,7 +572,7 @@ export async function startInteractiveSession(
                 if (projectId) await recordInitOffered(projectId);
                 if (choice === "yes") {
                     await commandRegistry[COMMAND_NAMES.INIT].execute([], { uiAPI, sessionId, sessionRuntime });
-                    initCommandAvailable = !(await checkInitComplete());
+                    initComplete = await checkInitComplete();
                 }
                 view.focusEditor();
                 view.requestRender();
@@ -582,7 +587,7 @@ export async function startInteractiveSession(
                         return {
                             name,
                             description:
-                                name === "init" && !initCommandAvailable
+                                name === "init" && initComplete === true
                                     ? "Already initialized for this project"
                                     : description,
                             getArgumentCompletions: getArgumentCompletions
@@ -722,9 +727,9 @@ export async function startInteractiveSession(
                 });
             }
 
-            initCommandAvailable = !(await checkInitComplete());
+            initComplete = await checkInitComplete().catch(reportInitReadFailure);
             const projectId = getInitProjectId();
-            if (initCommandAvailable && (await canOfferInit(projectId))) {
+            if (initComplete === false && (await canOfferInit(projectId))) {
                 initOfferSessionId = sessionId;
                 const initChoice = await uiAPI.promptSelect(
                     "Run /init before the tutorial? Init is optional and records useful project context.",
@@ -736,8 +741,8 @@ export async function startInteractiveSession(
                 if (projectId && (initChoice === "yes" || initChoice === "no")) await recordInitOffered(projectId);
                 if (initChoice === "yes") {
                     await commandRegistry[COMMAND_NAMES.INIT].execute([], { uiAPI, sessionId, sessionRuntime });
-                    initCommandAvailable = !(await checkInitComplete());
-                    if (initCommandAvailable) {
+                    initComplete = await checkInitComplete();
+                    if (!initComplete) {
                         view.focusEditor();
                         view.requestRender();
                         return;
@@ -764,7 +769,6 @@ export async function startInteractiveSession(
             sessionStartedAt,
             isModelSetupRecoveryCommand,
             shouldBlockForModelSetup,
-            isInitCommandAvailable: async () => !(await checkInitComplete()),
             replaceRuntimeSession,
             markCtrlCPendingExit: footer.markCtrlCPendingExit,
             isCtrlCPendingExit: footer.isCtrlCPendingExit,

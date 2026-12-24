@@ -45,7 +45,6 @@ async function createImageInput(projectRoot: string) {
         getProjectRoot: () => projectRoot,
         shouldBlockForModelSetup: () => false,
         isModelSetupRecoveryCommand: () => false,
-        isInitCommandAvailable: () => Promise.resolve(false),
         sessionStartedAt: new Date().toISOString(),
         replaceRuntimeSession: () => {
             throw new Error("unexpected Session replacement");

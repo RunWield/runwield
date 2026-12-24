@@ -4,6 +4,8 @@
  */
 
 import { workflowMetrics, type SlashCommandOutcome } from "@runwield/workflow/metrics";
+import { projects } from "@runwield/projects";
+import { isProjectInitComplete } from "../cli/cmd/init/init-completion.ts";
 import type { EditorAPI, TuiAPI, UiAPI } from "./api.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
@@ -42,7 +44,6 @@ export interface SlashContext {
     tui: TuiAPI;
     sessionStartedAt: string;
     originalHandleInput(data: string): void;
-    isInitCommandAvailable(): Promise<boolean>;
     replaceRuntimeSession?(nextSessionId: string): void;
     notifyRunWieldEvent?(eventName: string, options?: NotificationOptions): Promise<void> | void;
     dispatchExpandedUserRequest?(text: string, images: ImageAttachment[]): Promise<void>;
@@ -72,6 +73,15 @@ function maybeUpdateTitleForSlashCommand(runtime: SessionRuntime, sessionId: str
     if (snapshot && !snapshot.name) setTerminalTitleForName(undefined);
 }
 
+function isSessionProjectInitialized(runtime: SessionRuntime, sessionId: string): Promise<boolean> {
+    const snapshot = runtime.getSessionSnapshot(sessionId);
+    if (!snapshot) throw new Error("Active runtime session is missing.");
+    const { cwd, managed } = snapshot;
+    if (managed?.projectId) return isProjectInitComplete(managed.projectId, projects.primaryRoot(cwd));
+    const { id, root } = projects.identify(cwd);
+    return isProjectInitComplete(id, root);
+}
+
 export async function handleSlashCommand(ctx: SlashContext): Promise<boolean> {
     const { userRequest } = ctx;
     if (!userRequest.startsWith("/")) return false;
@@ -82,7 +92,7 @@ export async function handleSlashCommand(ctx: SlashContext): Promise<boolean> {
     const registryModule = await import("../cli/cmd/registry.ts");
     const builtinCommand = registryModule.getSlashCommandDefinition(command);
 
-    if (builtinCommand?.name === "init" && !(await ctx.isInitCommandAvailable())) {
+    if (builtinCommand?.name === "init" && (await isSessionProjectInitialized(ctx.sessionRuntime, ctx.sessionId))) {
         await recordRejectedBuiltin(ctx, "init", "unavailable");
         ctx.uiAPI.appendSystemMessage(
             "The /init command is unavailable because RunWield is already initialized for this project.",
