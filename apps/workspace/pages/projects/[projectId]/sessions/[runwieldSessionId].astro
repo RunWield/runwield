@@ -8,7 +8,7 @@ const projectId = Astro.params.projectId ?? "";
 const runwieldSessionId = Astro.params.runwieldSessionId ?? "";
 const requestedOperationId = Astro.url.searchParams.get("operation");
 const receipt = requestedOperationId ? getAstroOwnerWorkspaceStore()?.getOperationReceipt(requestedOperationId) : null;
-const initialOperationId = receipt?.projectId === projectId && receipt.runwieldSessionId === runwieldSessionId
+const initialOperationId = receipt?.status === "running" && receipt.projectId === projectId && receipt.runwieldSessionId === runwieldSessionId
     ? receipt.operationId
     : "";
 let searchReturnHref = "";

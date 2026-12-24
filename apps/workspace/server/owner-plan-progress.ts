@@ -196,7 +196,55 @@ function progressFromSharedPresentation(evidence: PlanEvidence, facts: WorkflowP
     return { stages, overallState, updatedAt, progressFacts: facts };
 }
 
-async function sessionProjection(store: OwnerStore, projectId: string, planId: string, runwieldSessionId: string) {
+/** Find the best history link and the most recent unarchived Session still associated with the Plan. */
+export async function findAssociatedPlanSessions(store: OwnerCoordinationStore, projectId: string, planId: string) {
+    let historyId = "";
+    let historyAt = "";
+    let historyIsCurrent = false;
+    let currentId = "";
+    let currentAt = "";
+    for (let page = 0; ; page++) {
+        const batch = await store.listProjectSessions(projectId, {
+            catalog: false,
+            archiveState: "all",
+            page,
+            pageSize: 100,
+        });
+        for (const session of batch.sessions) {
+            const associations = store.listSessionPlanAssociations(session.runwieldSessionId, projectId);
+            const association = associations.findLast((entry) => entry.planId === planId);
+            if (!association) continue;
+            const current = associations.at(-1)?.planId === planId;
+            if (current && !session.archivedAt && (!currentId || association.recordedAt > currentAt)) {
+                currentId = session.runwieldSessionId;
+                currentAt = association.recordedAt;
+            }
+            if (
+                !historyId ||
+                (current && !historyIsCurrent) ||
+                (current === historyIsCurrent && association.recordedAt > historyAt)
+            ) {
+                historyId = session.runwieldSessionId;
+                historyAt = association.recordedAt;
+                historyIsCurrent = current;
+            }
+        }
+        if (!batch.hasNext) return { historyId, currentId };
+    }
+}
+
+export function draftSessionProjectionBlocker(session: OwnerPlanProgress["session"]) {
+    return session?.projectionState === "degraded"
+        ? "The saved Session could not be read. Open the Session or refresh Plan progress."
+        : null;
+}
+
+export async function sessionProjection(
+    store: OwnerStore,
+    projectId: string,
+    planId: string,
+    runwieldSessionId: string,
+) {
     if (!runwieldSessionId) return null;
     const session = store.getSessionById(runwieldSessionId);
     if (!session || !sessionBelongsToOwnerProject(store, session, projectId)) throw new Error("Session not found.");

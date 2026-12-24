@@ -102,6 +102,8 @@ import {
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import { draftPlanActionBlocker, openRegisteredWorkspaceProject, readWorkspacePlan } from "./plan-adapter.ts";
 
+import { draftSessionProjectionBlocker, findAssociatedPlanSessions, sessionProjection } from "./owner-plan-progress.ts";
+
 /** A rejected image submission has not been accepted as an operation. */
 export class ImageSubmissionValidationError extends Error {
     constructor(message: string = "Cannot attach image.") {
@@ -601,6 +603,44 @@ interface StartSavedDraftActionOptions {
 }
 
 type DraftDestination = { operationId: string; sessionUrl?: string; reviewUrl?: string };
+
+export function findActivePlanOperation(
+    service: Pick<WorkspaceSessionContinuationService, "store" | "operations" | "runtime">,
+    projectId: string,
+    planId: string,
+) {
+    let running: {
+        operationId: string;
+        runwieldSessionId?: string | null;
+        interaction?: WorkspaceLiveInteraction;
+    } | null = null;
+    for (const [operationId, operation] of service.operations) {
+        if (operation.projectId !== projectId || operation.status !== "running") continue;
+        const request = operation.liveInteraction?.request;
+        const info =
+            (operation.runtimeSessionId && service.runtime.getSessionSnapshot(operation.runtimeSessionId)) ||
+            operation.sessionInfo;
+        // Historical associations do not own a live interaction.
+        const currentPlanId =
+            request?.planReview?.planId ||
+            request?.codeReview?.planId ||
+            operation.planId ||
+            info?.activeExecutionWorkflow?.triageMeta?.planId ||
+            info?.workflowContext?.planId ||
+            info?.planAssociations?.at(-1)?.planId ||
+            (operation.runwieldSessionId &&
+                service.store.listSessionPlanAssociations(operation.runwieldSessionId, projectId).at(-1)?.planId);
+        if (currentPlanId !== planId) continue;
+        const active = {
+            operationId,
+            runwieldSessionId: operation.runwieldSessionId,
+            interaction: operation.liveInteraction,
+        };
+        if (active.interaction?.interactionId) return active;
+        running = active;
+    }
+    return running;
+}
 
 export class WorkspaceSessionContinuationService {
     declare store: OwnerCoordinationStore;
@@ -2299,22 +2339,18 @@ export class WorkspaceSessionContinuationService {
         const ready = Promise.withResolvers<void>();
         this.startingDraftPlans.add(planKey);
         this.pendingCreateRequests.set(key, { requestHash, settled: ready.promise });
+        const requireIdlePlan = () => {
+            if (findActivePlanOperation(this, projectId, planId)) {
+                throw new Error("This Plan already has work in progress. Refresh the Plan to open its Session.");
+            }
+        };
         try {
             const plan = await readWorkspacePlan(planStore, planId);
             const blocker = draftPlanActionBlocker(plan);
             if (blocker) throw new Error(blocker);
             if (planRevision(plan) !== expectedRevision)
                 throw new Error("The saved draft changed. Refresh the Plan and try again.");
-            if (
-                [...this.operations.values()].some(
-                    (operation) =>
-                        operation.projectId === projectId &&
-                        operation.status === "running" &&
-                        operation.planId === planId,
-                )
-            ) {
-                throw new Error("This Plan already has work in progress. Refresh the Plan to open its Session.");
-            }
+            requireIdlePlan();
             if (action === "resume_planning" && plan.state.execution?.mode === "worktree") {
                 await executionLocation(project, plan).catch((error: Error) => {
                     throw new Error(`${error.message} Check the saved worktree before trying again.`, { cause: error });
@@ -2340,6 +2376,14 @@ export class WorkspaceSessionContinuationService {
                     entry.safePlanningResume &&
                     currentAssociation(entry.runwieldSessionId) === planId,
             );
+            const { currentId } = await findAssociatedPlanSessions(this.store, projectId, planId);
+            const checkedSessions = new Set([currentId, requested, candidate?.runwieldSessionId]);
+            for (const sessionId of checkedSessions) {
+                if (!sessionId) continue;
+                const projection = await sessionProjection(this.store, projectId, planId, sessionId);
+                const blocker = draftSessionProjectionBlocker(projection);
+                if (blocker) throw new Error(blocker);
+            }
             let runwieldSessionId = candidate?.runwieldSessionId;
             if (candidate) {
                 if (!(await this.runtime.verifyPlanAssociatedSession(candidate)).ok) {
@@ -2360,7 +2404,9 @@ export class WorkspaceSessionContinuationService {
                 if (currentAssociation(candidate.runwieldSessionId) !== planId) {
                     throw new Error("The planning Session changed Plans. Refresh the Plan and try again.");
                 }
-            } else {
+            }
+            requireIdlePlan();
+            if (!candidate) {
                 const created = await this.runtime.createSession({ cwd: project.root });
                 try {
                     runwieldSessionId = this.runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId;
@@ -2374,6 +2420,7 @@ export class WorkspaceSessionContinuationService {
                 } finally {
                     await this.runtime.closeSessionWhenIdle(created.sessionId);
                 }
+                requireIdlePlan();
             }
             if (!runwieldSessionId) throw new Error("No working Session is available. Refresh and try again.");
             const started = await this.startPlanWorkflowOperation(

@@ -148,14 +148,23 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
         };
     }, [payload.progressApiUrl]);
 
+    const displayedRevision = payload.packageDocument?.revision;
+    const draftRevisionBlocker =
+        !displayedRevision || !progress?.expectedRevision
+            ? "The displayed Plan revision could not be confirmed. Reload this page and try again."
+            : displayedRevision !== progress.expectedRevision
+              ? "The saved draft changed. Reload this page before starting a draft action."
+              : "";
+
     async function runAction(action) {
+        const draft = action.kind === "resume_planning" || action.kind === "review_draft";
+        if (draft && draftRevisionBlocker) throw new Error(draftRevisionBlocker);
         const actionPayload = {
             requestId: crypto.randomUUID(),
-            expectedRevision: progress?.expectedRevision ?? payload.expectedRevision,
+            expectedRevision: draft ? displayedRevision : (progress?.expectedRevision ?? payload.expectedRevision),
             planId: payload.planId,
             action: action.kind,
         };
-        const draft = action.kind === "resume_planning" || action.kind === "review_draft";
         const workflowUrl = draft ? payload.draftWorkflowUrl : valueFromProgress(payload, progress, "planWorkflowUrl");
         if (!workflowUrl) throw new Error("This action is unavailable. Refresh the Plan and try again.");
         if (draft && progress?.draftSessionId) actionPayload.runwieldSessionId = progress.draftSessionId;
@@ -198,21 +207,26 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
     const draft =
         status === PlanStatuses.DRAFT &&
         progress?.draftActions &&
+        !draftRevisionBlocker &&
         !progress.degraded &&
         !progress.sessionState &&
         !["answer_agent", "review_plan", "review_code"].includes(workflow.action?.kind);
     const guidance = progress?.refreshFailed
         ? "Plan progress could not be refreshed. Reload this page and try again."
-        : progress?.draftBlocker ||
-          (!draft &&
-              workflow.action?.kind === "open_plan" &&
-              progress?.overall?.state !== "completed" &&
-              ![PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED, PlanStatuses.CLOSED_WITHOUT_VERIFICATION].includes(
-                  status,
-              ) &&
-              !workflow.blocker &&
-              progress?.plan &&
-              "No working Session is available for this Plan. Refresh to check for changes.");
+        : progress?.plan &&
+            (payload.status === PlanStatuses.DRAFT || status === PlanStatuses.DRAFT) &&
+            draftRevisionBlocker
+          ? draftRevisionBlocker
+          : progress?.draftBlocker ||
+            (!draft &&
+                workflow.action?.kind === "open_plan" &&
+                progress?.overall?.state !== "completed" &&
+                ![PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED, PlanStatuses.CLOSED_WITHOUT_VERIFICATION].includes(
+                    status,
+                ) &&
+                !workflow.blocker &&
+                progress?.plan &&
+                "No working Session is available for this Plan. Refresh to check for changes.");
 
     return (
         <ArtifactReadSurface

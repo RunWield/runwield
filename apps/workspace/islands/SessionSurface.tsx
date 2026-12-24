@@ -1610,7 +1610,7 @@ export function SessionSurface({
                     Boolean(storedRequest.operationId),
             );
             setCreationAccepted(Boolean(storedRequest.responseAccepted));
-            const restoredOperationId = storedRequest.operationId || initialOperationId;
+            const restoredOperationId = initialOperationId || storedRequest.operationId;
             if (restoredOperationId) {
                 setOperation({
                     operationId: restoredOperationId,
@@ -1619,7 +1619,7 @@ export function SessionSurface({
                     attempts: 0,
                     restored: true,
                 });
-                if (storedRequest.operationId) setMessage("Reconnected.");
+                if (restoredOperationId === storedRequest.operationId) setMessage("Reconnected.");
             } else if (storedRequest.requestId && storedRequest.status === "network-error") {
                 if (mode === "detail") {
                     const { agentName, model, provider, thinkingLevel } = storedRequest;

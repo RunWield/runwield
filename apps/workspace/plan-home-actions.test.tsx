@@ -39,8 +39,10 @@ interface PlanHomeBrowser {
     sidebar: HTMLElement;
     requests: IslandRequest[];
     locations: string[];
+    linkNavigations: string[];
     settled: (response: Response) => Promise<void>;
     button: (label: string) => HTMLButtonElement;
+    poll: (response: Response) => Promise<void>;
     setActionResponse: (response: Promise<Response>) => void;
 }
 
@@ -67,7 +69,7 @@ async function withPlanHome(initial: InitialPlan, check: (browser: PlanHomeBrows
             "removeEventListener",
         ] as const;
         const previous = new Map(
-            [...names, "fetch", "location", "IS_REACT_ACT_ENVIRONMENT"].map((name) => [
+            [...names, "fetch", "location", "IS_REACT_ACT_ENVIRONMENT", "setInterval"].map((name) => [
                 name,
                 Object.getOwnPropertyDescriptor(globalThis, name),
             ]),
@@ -76,7 +78,18 @@ async function withPlanHome(initial: InitialPlan, check: (browser: PlanHomeBrows
             Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
         const requests: IslandRequest[] = [];
         const locations: string[] = [];
-        const initialProgress = Promise.withResolvers<Response>();
+        const linkNavigations: string[] = [];
+        browser.open = (url) => {
+            if (url) linkNavigations.push(String(url));
+            return null;
+        };
+        let progress = Promise.withResolvers<Response>();
+        let poll: (() => Promise<void>) | undefined;
+        const setInterval = globalThis.setInterval;
+        install("setInterval", (callback: () => Promise<void>, delay: number) => {
+            if (delay === 5000) poll = callback;
+            return setInterval(callback, delay);
+        });
         let actionResponse = Promise.resolve(Response.json({}));
         for (const name of names) {
             const value = browser[name];
@@ -86,7 +99,7 @@ async function withPlanHome(initial: InitialPlan, check: (browser: PlanHomeBrows
         install("IS_REACT_ACT_ENVIRONMENT", true);
         install("fetch", (url: string, options: RequestInit) => {
             requests.push({ path: url, method: options.method || "GET", body: String(options.body || "") });
-            return url === progressUrl ? initialProgress.promise : actionResponse;
+            return url === progressUrl ? progress.promise : actionResponse;
         });
         const container = globalThis.document.createElement("div");
         const root = createRoot(container);
@@ -108,6 +121,7 @@ async function withPlanHome(initial: InitialPlan, check: (browser: PlanHomeBrows
                             sessionHref: "",
                             progressApiUrl: progressUrl,
                             draftWorkflowUrl: workflowUrl,
+                            packageDocument: { revision: draft.expectedRevision, body: "# Saved Plan", documents: [] },
                             ...initial,
                         }}
                     />,
@@ -119,8 +133,15 @@ async function withPlanHome(initial: InitialPlan, check: (browser: PlanHomeBrows
                 sidebar,
                 requests,
                 locations,
+                linkNavigations,
                 settled: async (response) => {
-                    await act(() => initialProgress.resolve(response));
+                    await act(() => progress.resolve(response));
+                },
+                poll: async (response) => {
+                    ok(poll);
+                    progress = Promise.withResolvers<Response>();
+                    progress.resolve(response);
+                    await act(poll);
                 },
                 button: (label) => {
                     const button = [...sidebar.querySelectorAll("button")].find(
@@ -193,24 +214,30 @@ test("WS-PLAN-1: Plan home replaces the self-link after progress while Sessions 
 
 test("WS-PLAN-4: child navigation keeps saved order and changes no workflow state", async () => {
     for (const type of ["epic", "sequence"]) {
-        await withPlanHome({ type, children }, async ({ sidebar, settled, button, requests, locations }) => {
-            await settled(Response.json(draft));
-            await act(() => button("Open a child Plan").click());
-            const childLinks = () => [...sidebar.querySelectorAll<HTMLAnchorElement>('ul[aria-label="Child Plans"] a')];
-            deepEqual(
-                childLinks().map((link) => link.textContent),
-                ["Zebra first", "Ant second"],
-            );
-            await act(() => button("Cancel").click());
-            equal(childLinks().length, 0);
-            equal(globalThis.document.activeElement, button("Open a child Plan"));
-            equal(locations.length, 0);
-            await act(() => button("Open a child Plan").click());
-            const child = childLinks()[1];
-            await act(() => child.click());
-            equal(child.getAttribute("href"), children[1].href);
-            equal(requests.filter(({ method }) => method === "POST").length, 0);
-        });
+        await withPlanHome(
+            { type, children },
+            async ({ sidebar, settled, button, requests, locations, linkNavigations }) => {
+                await settled(Response.json(draft));
+                await act(() => button("Open a child Plan").click());
+                const childLinks = () => [
+                    ...sidebar.querySelectorAll<HTMLAnchorElement>('ul[aria-label="Child Plans"] a'),
+                ];
+                deepEqual(
+                    childLinks().map((link) => link.textContent),
+                    ["Zebra first", "Ant second"],
+                );
+                await act(() => button("Cancel").click());
+                equal(childLinks().length, 0);
+                equal(globalThis.document.activeElement, button("Open a child Plan"));
+                equal(locations.length, 0);
+                deepEqual(linkNavigations, []);
+                await act(() => button("Open a child Plan").click());
+                const child = childLinks()[1];
+                await act(() => child.click());
+                deepEqual(linkNavigations, ["http://workspace.test/projects/project-fixture/plans/a"]);
+                equal(requests.filter(({ method }) => method === "POST").length, 0);
+            },
+        );
     }
     await withPlanHome({}, async ({ sidebar, settled }) => {
         await settled(Response.json(draft));
@@ -253,5 +280,22 @@ test("WS-PLAN-5: draft actions follow returned destinations and explain failures
         await act(() => button("Resume planning").click());
         match(sidebar.querySelector('[role="alert"]')?.textContent || "", /No working Session or review.*Refresh/);
         equal(locations.length, 2);
+    });
+});
+
+test("WS-PLAN-5: polling cannot authorize a revision the owner has not opened", async () => {
+    await withPlanHome({}, async ({ sidebar, settled, poll, button, requests }) => {
+        await settled(Response.json(draft));
+        ok(button("Review Plan"));
+        await poll(Response.json({ ...draft, expectedRevision: "another-writer-revision" }));
+        for (const label of ["Resume planning", "Review Plan"]) {
+            const action = [...sidebar.querySelectorAll("button")].find((node) => node.textContent === label);
+            await act(() => action?.click());
+        }
+        equal(
+            requests.some(({ method }) => method === "POST"),
+            false,
+        );
+        match(sidebar.textContent || "", /saved draft changed.*Reload/i);
     });
 });

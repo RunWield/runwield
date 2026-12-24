@@ -3,9 +3,9 @@
 import { executePlanAction, loadPlanActionEvidence, type PlanActionRequest } from "@runwield/workflow/plan-actions";
 import { loadRegisteredWorkspaceDetail, runWorkspaceResumeCheck } from "../server/plan-adapter.ts";
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
+import { findAssociatedPlanSessions } from "../server/owner-plan-progress.ts";
 import { requireOwnerProjectRoot } from "../server/owner-projects.ts";
 import {
-    associatedPlanSession,
     ownerErrorJson,
     ownerJson,
     type OwnerRouteContext,
@@ -88,7 +88,7 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
             };
             const sessionId =
                 ctx.params.runwieldSessionId ||
-                (await associatedPlanSession(ctx.state.store, ctx.params.projectId, plan.planId));
+                (await findAssociatedPlanSessions(ctx.state.store, ctx.params.projectId, plan.planId)).historyId;
             if (sessionId) {
                 const result = await runOwnerPlanAction(ctx.state.store, {
                     projectId: ctx.params.projectId,
