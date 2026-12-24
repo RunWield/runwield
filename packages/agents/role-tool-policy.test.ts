@@ -121,6 +121,16 @@ test("the registry loads Guide with discovery, docs and image tools but no gener
     assert(!def.tools.includes("triage_report"));
 });
 
+test("CORE-PLAN-10: Guide can read current saved status without Plan write authority", async () => {
+    const guide = await agentRegistry.get(AGENTS.GUIDE);
+
+    assert(guide.tools.includes("read_plan"));
+    assert(!guide.tools.includes("write_plan"));
+    assert(!guide.tools.includes("record_plan_deviation"));
+    assert(guide.bashAllowedCommands);
+    assert(!guide.bashAllowedCommands.some((command) => command === "wld" || command.startsWith("wld ")));
+});
+
 test("layered Agent Definition overrides can remove delegate_agent", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-delegate-override-"));
     const overrideDir = join(projectRoot, ".wld", "agents");

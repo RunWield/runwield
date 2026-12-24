@@ -12,18 +12,22 @@ export function createReadPlanTool(cwd: string) {
             const project = projects.inspect(cwd);
             if (!project) throw new Error("No saved Project for this folder.");
             const { plans } = openPlanStore(project);
-            const plan = await plans.getById(id);
+            const plan = await plans.readSavedById(id);
             const details = { ...(await plans.readContext(plan)), body: plan.body };
             const dependencies = details.dependencies.map(
                 ({ id, name, status }) => `${name ? `${name} ` : ""}${id} (${status ?? "missing"})`,
             );
             const text = [
-                `${details.name} (${id})`,
-                `Hash: ${details.hash}`,
+                "Current Plan Store metadata:",
+                `Saved ID: ${details.id}`,
+                `Name: ${details.name}`,
                 `Status: ${details.status}`,
+                `Placement: ${plan.archived ? "archived" : "active"}`,
+                `Hash: ${details.hash}`,
                 `Parent: ${details.parentId ?? "none"}`,
                 `Dependencies: ${dependencies.join(", ") || "none"}`,
                 "",
+                "Saved Markdown body (verbatim):",
                 plan.body,
             ].join("\n");
             return { content: [{ type: "text", text }], details };

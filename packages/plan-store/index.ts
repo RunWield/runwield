@@ -175,7 +175,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
     const get = async (ref: string, options?: ReadPlanOptions) =>
         reconcileSequence(await readPlan(await find(ref), options?.refreshTitle));
-    const getById = async (id: string) => reconcileSequence(await readPlan(await find(id, true)));
+    const readSavedById = async (id: string) => readPlan(await find(id, true));
+    const getById = async (id: string) => reconcileSequence(await readSavedById(id));
     async function assertWriter(id: string, writer?: PlanWriter) {
         const held = await storage.writer(id);
         if (writer && (writer.id !== id || held?.token !== writer.token)) throw new Error("Plan lock lost");
@@ -671,6 +672,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         summaries,
         get,
         getById,
+        readSavedById,
         readContext,
         write,
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),
