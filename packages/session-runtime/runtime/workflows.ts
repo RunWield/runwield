@@ -430,7 +430,11 @@ export class RuntimeWorkflows {
                 triageMeta: outcome.triageMeta || planTriage(plan),
                 intent: "review",
                 initialRequest: conversationTurn
-                    ? buildPlanConversationRequest({ planName: plan.name, feedback: outcome.feedback })
+                    ? buildPlanConversationRequest({
+                          planName: plan.name,
+                          feedback: outcome.feedback,
+                          prototypeAnnotations: outcome.prototypeAnnotations,
+                      })
                     : buildReReviewRevisionRequest(plan, outcome.feedback),
                 images: outcome.images,
             }).catch((error: Error) => {
@@ -483,6 +487,7 @@ export class RuntimeWorkflows {
             approvalEvidence: evidence,
             reviewFeedback: outcome.feedback,
             reviewImages: outcome.images,
+            reviewPrototypeAnnotations: outcome.prototypeAnnotations,
         });
         if (result.error) throw new Error(result.error);
         return result;

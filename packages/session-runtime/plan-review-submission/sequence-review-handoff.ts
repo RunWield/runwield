@@ -26,6 +26,7 @@ export async function approvedPlanOutcome(
         triageMeta: planTriage(plan, fallback),
         feedback: reviewFeedback(answer),
         images: answer.images,
+        ...(answer.prototypeAnnotations?.length ? { prototypeAnnotations: [...answer.prototypeAnnotations] } : {}),
     };
     if (plan.type === "epic") {
         return answer.approvalAction === "decompose"

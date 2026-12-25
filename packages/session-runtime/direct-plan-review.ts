@@ -291,7 +291,11 @@ export async function reviewLoadedPlanDirectly({
                     agentName,
                     planName: latest.name,
                     initialRequest: answer.conversationTurn
-                        ? buildPlanConversationRequest({ planName: latest.name, feedback })
+                        ? buildPlanConversationRequest({
+                              planName: latest.name,
+                              feedback,
+                              prototypeAnnotations: answer.prototypeAnnotations,
+                          })
                         : buildReReviewRevisionRequest(latest, feedback),
                     triageMeta: planTriage(latest),
                     images: answer.images,

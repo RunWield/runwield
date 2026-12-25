@@ -342,6 +342,41 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     if (imageRequest) return await reviewSnapshotImageApi(request);
                     return await reviewFileContentApi(request, { cwd });
                 }
+                if (request.method === "GET" && url.pathname === "/api/plan-prototype") {
+                    if (!hasReviewAssetToken(request, token)) {
+                        return new Response("Review token required.", { status: 401 });
+                    }
+                    if (reviewType !== "plan") {
+                        return Response.json(
+                            { error: "Prototypes are only available during Plan review." },
+                            { status: 404 },
+                        );
+                    }
+                    const targetPlanId = url.searchParams.get("planId") || reviewPayload.planId || "";
+                    const prototypeId = url.searchParams.get("prototypeId") || "";
+                    const revisionId = url.searchParams.get("revisionId") || "";
+                    const allowedPlans = new Set([
+                        ...(reviewPayload.planId ? [reviewPayload.planId] : []),
+                        ...(reviewPayload.sequenceDocuments?.map((doc) => doc.planId) || []),
+                    ]);
+                    if (!targetPlanId || !allowedPlans.has(targetPlanId)) {
+                        return Response.json({ error: "Plan is outside this review." }, { status: 403 });
+                    }
+                    const project = projects.inspect(cwd);
+                    if (!project) return Response.json({ error: "No saved Project." }, { status: 404 });
+                    try {
+                        const result = await openPlanStore(project).plans.readPrototype(
+                            { planId: targetPlanId, prototypeId, revisionId },
+                            { requestingPlanId: reviewPayload.planId || targetPlanId },
+                        );
+                        return Response.json(result, { headers: { "cache-control": "no-store" } });
+                    } catch (error) {
+                        return Response.json(
+                            { error: error instanceof Error ? error.message : String(error) },
+                            { status: 404 },
+                        );
+                    }
+                }
                 if (request.method === "GET" && url.pathname === "/api/open-in/apps") {
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });

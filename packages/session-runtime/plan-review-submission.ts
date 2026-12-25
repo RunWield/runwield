@@ -236,8 +236,15 @@ export async function submitPlanForReview({
                                 triageMeta: meta,
                                 feedback,
                                 images: answer.images,
+                                ...(answer.prototypeAnnotations?.length
+                                    ? { prototypeAnnotations: [...answer.prototypeAnnotations] }
+                                    : {}),
                             };
-                            text = buildPlanConversationRequest({ planName: plan.name, feedback });
+                            text = buildPlanConversationRequest({
+                                planName: plan.name,
+                                feedback,
+                                prototypeAnnotations: answer.prototypeAnnotations,
+                            });
                             break;
                         }
                         const accepted = await saveReviewDecision(plans, snapshot, answer, writers);

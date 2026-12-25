@@ -1023,3 +1023,89 @@ for (const marker of [false, true]) {
         }
     }, 15_000);
 }
+
+test("prototypes seal immutable revisions, deduplicate identical submissions, enforce access/integrity, and retain across rename/archive/restore", async () => {
+    const project = await fixture();
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "parent-epic", body: "Parent Epic", type: "epic" });
+    const child = await plans.write({ name: "child-plan", body: "Child Plan", parentId: parent.id });
+    const unrelated = await plans.write({ name: "other-plan", body: "Other Plan" });
+
+    const first = await plans.submitPrototype(parent.id, {
+        prototypeId: "checkout-flow",
+        title: "Checkout Flow",
+        html: "<!doctype html><html><body><h1>v1</h1></body></html>",
+        screens: [{ id: "cart", label: "Cart" }],
+        states: [{ id: "ready", label: "Ready" }],
+        initHook: "setPrototypeContext",
+    });
+    expect(first.deduplicated).toBe(false);
+    expect(first.ref).toEqual({ planId: parent.id, prototypeId: "checkout-flow", revisionId: "rev-1" });
+
+    const duplicate = await plans.submitPrototype(parent.id, {
+        prototypeId: "checkout-flow",
+        title: "Checkout Flow",
+        html: "<!doctype html><html><body><h1>v1</h1></body></html>",
+        screens: [{ id: "cart", label: "Cart" }],
+        states: [{ id: "ready", label: "Ready" }],
+        initHook: "setPrototypeContext",
+    });
+    expect(duplicate.deduplicated).toBe(true);
+    expect(duplicate.ref).toEqual(first.ref);
+
+    const second = await plans.submitPrototype(parent.id, {
+        prototypeId: "checkout-flow",
+        title: "Checkout Flow",
+        html: "<!doctype html><html><body><h1>v2</h1></body></html>",
+        screens: [{ id: "cart", label: "Cart" }],
+        states: [{ id: "error", label: "Error" }],
+    });
+    expect(second.deduplicated).toBe(false);
+    expect(second.ref.revisionId).toBe("rev-2");
+
+    await expect(
+        plans.submitPrototype(
+            parent.id,
+            {
+                prototypeId: "checkout-flow",
+                title: "Checkout Flow",
+                html: "<!doctype html><html><body><h1>v3</h1></body></html>",
+                screens: [],
+                states: [],
+            },
+            undefined,
+            "stale-revision",
+        ),
+    ).rejects.toThrow("Plan changed. Refresh the Plan before continuing.");
+
+    const readFromParent = await plans.readPrototype(second.ref, { requestingPlanId: parent.id });
+    expect(readFromParent.html).toContain("<h1>v2</h1>");
+    const readFromChild = await plans.readPrototype(second.ref, { requestingPlanId: child.id });
+    expect(readFromChild.html).toContain("<h1>v2</h1>");
+    await expect(plans.readPrototype(second.ref, { requestingPlanId: unrelated.id })).rejects.toThrow(
+        "Cross-Plan prototype access denied",
+    );
+
+    const renamed = await plans.rename(parent.id, "renamed-epic");
+    await plans.archive(renamed.id);
+    const restored = await plans.restore(renamed.id);
+    const listedAfterRestore = await plans.listPrototypes(restored.id);
+    expect(listedAfterRestore).toHaveLength(1);
+    expect(listedAfterRestore[0].revisions.map((r) => r.revisionId)).toEqual(["rev-1", "rev-2"]);
+
+    await plans.retirePrototype(restored.id, "checkout-flow");
+    expect(await plans.listPrototypes(restored.id)).toHaveLength(0);
+    const withRetired = await plans.listPrototypes(restored.id, { includeRetired: true });
+    expect(withRetired).toHaveLength(1);
+    expect(withRetired[0].retiredAt).toBeTruthy();
+
+    await writeFile(
+        join(project.path, "plans", restored.name, "prototypes", "checkout-flow", "rev-2.html"),
+        "tampered",
+        "utf8",
+    );
+    await expect(plans.readPrototype(second.ref)).rejects.toThrow("failed integrity check");
+
+    await plans.delete(restored.id);
+    await expect(plans.listPrototypes(restored.id)).rejects.toThrow();
+});

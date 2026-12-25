@@ -30,6 +30,7 @@ import { initVerificationCommandDefinition } from "./definitions/init-verificati
 import { manualQaCompletedDefinition } from "./definitions/manual-qa-completed.ts";
 import { pairCheckpointDefinition } from "./definitions/pair-checkpoint.ts";
 import { planDeviationDefinition } from "./definitions/plan-deviation.ts";
+import { planPrototypeDefinition } from "./definitions/plan-prototype.ts";
 import {
     PLAN_CLEANUP_ID_PATTERN,
     PLAN_CLEANUP_MODES,
@@ -221,6 +222,7 @@ const entries = freezeDescriptor({
         prepareCleanup: preparePlanCleanup,
     },
     [readPlanDefinition.name]: fixedTool(readPlanDefinition),
+    [planPrototypeDefinition.name]: fixedTool(planPrototypeDefinition),
     [qaChecklistGeneratedDefinition.name]: fixedTool(qaChecklistGeneratedDefinition),
     [reviewCompleteDefinition.name]: {
         ...fixedTool(reviewCompleteDefinition),

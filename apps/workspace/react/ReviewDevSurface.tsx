@@ -880,6 +880,7 @@ export function ReviewDevSurface({ surface, presentation = "standalone", variant
                   reviewNotice: planNotice,
               }
             : {
+                  planId: "dev-plan-feature",
                   plan:
                       planVariant === "questions"
                           ? QUESTION_PLAN_FIXTURE
@@ -888,6 +889,58 @@ export function ReviewDevSurface({ surface, presentation = "standalone", variant
                             : PLAN_FIXTURE,
                   previousPlan: SECOND_PLAN_FIXTURE,
                   linkedFiles: DEV_LINKED_FILES,
+                  prototypes: [
+                      {
+                          prototypeId: "checkout-flow",
+                          title: "Checkout Flow",
+                          latestRevision: {
+                              revisionId: "rev-2",
+                              title: "Checkout Flow",
+                              screens: [
+                                  { id: "cart", label: "Cart Summary" },
+                                  { id: "payment", label: "Payment Method" },
+                              ],
+                              states: [
+                                  { id: "ready", label: "Ready" },
+                                  { id: "error", label: "Validation Error" },
+                              ],
+                              initHook: "setPrototypeContext",
+                              digest: "dev-rev-2",
+                              submittedAt: "2026-01-01T00:00:00.000Z",
+                          },
+                          revisions: [
+                              {
+                                  revisionId: "rev-1",
+                                  title: "Checkout Flow",
+                                  screens: [{ id: "cart", label: "Cart Summary" }],
+                                  states: [{ id: "ready", label: "Ready" }],
+                                  digest: "dev-rev-1",
+                                  submittedAt: "2026-01-01T00:00:00.000Z",
+                              },
+                              {
+                                  revisionId: "rev-2",
+                                  title: "Checkout Flow",
+                                  screens: [
+                                      { id: "cart", label: "Cart Summary" },
+                                      { id: "payment", label: "Payment Method" },
+                                  ],
+                                  states: [
+                                      { id: "ready", label: "Ready" },
+                                      { id: "error", label: "Validation Error" },
+                                  ],
+                                  initHook: "setPrototypeContext",
+                                  digest: "dev-rev-2",
+                                  submittedAt: "2026-01-01T00:00:00.000Z",
+                              },
+                          ],
+                      },
+                  ],
+                  prototypeHtmlByRef: {
+                      "dev-plan-feature:checkout-flow@rev-1":
+                          "<!doctype html><html><body style='font-family:system-ui;padding:24px'><h1>Cart Summary (v1)</h1><p>2 items in cart.</p><button type='button'>Continue</button></body></html>",
+                      "dev-plan-feature:checkout-flow@rev-2":
+                          "<!doctype html><html><head><script>window.setPrototypeContext=function(ctx){var el=document.getElementById('ctx-badge');if(el){el.textContent='Screen: '+(ctx.screen||'-')+' | State: '+(ctx.state||'-');}var err=document.getElementById('err-banner');if(err){err.style.display=ctx.state==='error'?'block':'none';}};</script></head><body style='font-family:system-ui;padding:24px'><div id='ctx-badge' style='font-size:12px;color:#555;margin-bottom:12px'>Screen: cart | State: ready</div><h1>Checkout Flow (v2)</h1><div id='err-banner' style='display:none;padding:10px;border:1px solid #b91c1c;color:#991b1b;margin-bottom:12px'>Card number is invalid.</div><p>Review your order before paying.</p><button type='button'>Place Order</button></body></html>",
+                  },
                   token: `dev-plan-review-${planVariant}`,
                   mode: "dev",
                   agentLabel: "Planner",

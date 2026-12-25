@@ -1310,6 +1310,21 @@ Shared Plan links and Workspace device pairing are separate permissions: each gr
 - Given access beyond loopback, Workspace uses the secure boundary and exposes registered Projects only.
 - Given another website open in a paired browser, it cannot act as the owner.
 
+### Retained Local Prototype Review
+
+**Requirement: Inspect and annotate sealed Plan prototypes inside Plan Review.** `PlanReviewSurface` displays a
+`Prototype` mode when a reviewed Plan has active prototypes, rendering them in `HtmlViewer` with
+`sandbox="allow-scripts"`, `resourcePolicy="self-contained"`, and `displayedContextAttributes` for `screen` and `state`.
+Reviewers can switch prototypes, revisions, screens, and states, toggle `Interact` and `Annotate` modes (keyboard and
+narrow-screen accessible), and invalidate stale frame context on navigation or revision changes. Queued prototype
+annotations carry exact Plan/prototype/revision IDs, screen/state, anchor, and original element/text into
+`sendPlannerMessage`, `buildPlanReviewFeedback`, `reviewDenyApi`, `buildPlanConversationRequest`, and
+`packages/workflow/segment-handoff.ts` without storing comments in the Plan Store or Plan share server.
+
+**Acceptance scenario:** Switching to `Prototype` mode renders the sealed HTML inside the self-contained sandbox,
+switches screens/states cleanly, includes queued prototype feedback in planner conversation and approval handoff, and
+drops excluded notes from approval.
+
 ## Personal Workspace Acceptance Journey
 
 This cross-capability journey shows that the capabilities work together. One trusted developer can:

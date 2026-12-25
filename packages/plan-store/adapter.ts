@@ -79,6 +79,75 @@ export function addValidationMeasurements(
     return counts;
 }
 
+export interface PrototypeScreen {
+    id: string;
+    label: string;
+}
+
+export interface PrototypeState {
+    id: string;
+    label: string;
+}
+
+export interface PrototypeRevisionRef {
+    planId: string;
+    prototypeId: string;
+    revisionId: string;
+}
+
+export interface PrototypeRevision {
+    revisionId: string;
+    title: string;
+    screens: PrototypeScreen[];
+    states: PrototypeState[];
+    initHook?: string;
+    digest: string;
+    submittedAt: string;
+}
+
+export interface PrototypeEntry {
+    prototypeId: string;
+    title: string;
+    retiredAt?: string;
+    revisions: PrototypeRevision[];
+}
+
+export interface PlanPrototypesMetadata {
+    version: 1;
+    items: PrototypeEntry[];
+}
+
+export interface SubmitPrototypeInput {
+    prototypeId: string;
+    title: string;
+    html: string;
+    screens: PrototypeScreen[];
+    states: PrototypeState[];
+    initHook?: string;
+}
+
+export interface SubmitPrototypeResult {
+    ref: PrototypeRevisionRef;
+    revision: PrototypeRevision;
+    deduplicated: boolean;
+}
+
+export interface PrototypeListItem {
+    prototypeId: string;
+    title: string;
+    retiredAt?: string;
+    latestRevision: PrototypeRevision;
+    revisions: PrototypeRevision[];
+}
+
+export interface ReadPrototypeResult {
+    ref: PrototypeRevisionRef;
+    title: string;
+    revision: PrototypeRevision;
+    html: string;
+    retiredAt?: string;
+}
+
 export interface Plan extends Entry {
     kind: "plan";
     body: string;
@@ -90,6 +159,7 @@ export interface Plan extends Entry {
     validationCounts?: ValidationCounts;
     manualQaAttachment?: string;
     deliveryReportAttachment?: string;
+    prototypes?: PlanPrototypesMetadata;
     archivedAt?: string;
     sourceKey?: string;
 }
@@ -169,6 +239,8 @@ export interface StorageAdapter {
     remove(entry: Entry): Promise<void>;
     putAttachment(entry: Entry, digest: string, bytes: Uint8Array): Promise<void>;
     readAttachment(entry: Entry, digest: string): Promise<Uint8Array>;
+    putPrototype(entry: Entry, prototypeId: string, revisionId: string, html: string): Promise<void>;
+    readPrototype(entry: Entry, prototypeId: string, revisionId: string): Promise<string>;
     previousBody(id: string): Promise<string | undefined>;
     setPreviousBody(id: string, body?: string): Promise<void>;
     writer(id: string): Promise<PlanWriter | undefined>;
@@ -215,4 +287,86 @@ export function checkBody(input: { expectedBody?: string }, body?: string) {
     if (input.expectedBody !== undefined && input.expectedBody !== body) {
         throw new Error("This document changed since you opened it. Reload before saving.");
     }
+}
+
+export function reservedDeviceName(name: string): boolean {
+    return /^(con|nul|prn|aux|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name);
+}
+
+export function validDocumentId(id: string): boolean {
+    return /^[a-z\d][a-z\d_-]{0,127}$/i.test(id) && !reservedDeviceName(id);
+}
+
+function isNonEmptyString(value: string | undefined): value is string {
+    return typeof value === "string" && value.trim().length > 0;
+}
+
+function isValidScreenOrStateList(list: PrototypeScreen[] | undefined, label: string): list is PrototypeScreen[] {
+    if (!Array.isArray(list)) throw new Error(`Malformed prototypes metadata: ${label} must be an array.`);
+    const seen = new Set<string>();
+    for (const item of list) {
+        if (!item || !validDocumentId(item.id) || !isNonEmptyString(item.label)) {
+            throw new Error(`Malformed prototypes metadata: invalid ${label} entry.`);
+        }
+        if (seen.has(item.id)) {
+            throw new Error(`Malformed prototypes metadata: duplicate ${label} ID "${item.id}".`);
+        }
+        seen.add(item.id);
+    }
+    return true;
+}
+
+export function validatePrototypesMetadata(
+    prototypes: PlanPrototypesMetadata | undefined,
+): PlanPrototypesMetadata | undefined {
+    if (prototypes === undefined) return undefined;
+    if (typeof prototypes !== "object" || prototypes === null || Array.isArray(prototypes)) {
+        throw new Error("Malformed prototypes metadata.");
+    }
+    if (prototypes.version !== 1) {
+        throw new Error(`Unsupported prototypes metadata version: ${String(prototypes.version)}`);
+    }
+    if (!Array.isArray(prototypes.items)) {
+        throw new Error("Malformed prototypes metadata: items must be an array.");
+    }
+    const seenProtoIds = new Set<string>();
+    for (const entry of prototypes.items) {
+        if (!entry || !validDocumentId(entry.prototypeId) || !isNonEmptyString(entry.title)) {
+            throw new Error("Malformed prototypes metadata: invalid prototype entry.");
+        }
+        if (seenProtoIds.has(entry.prototypeId)) {
+            throw new Error(`Malformed prototypes metadata: duplicate prototypeId "${entry.prototypeId}".`);
+        }
+        seenProtoIds.add(entry.prototypeId);
+        if (entry.retiredAt !== undefined && !isNonEmptyString(entry.retiredAt)) {
+            throw new Error("Malformed prototypes metadata: invalid retiredAt.");
+        }
+        if (!Array.isArray(entry.revisions) || entry.revisions.length === 0) {
+            throw new Error(`Malformed prototypes metadata: prototype "${entry.prototypeId}" must have revisions.`);
+        }
+        const seenRevIds = new Set<string>();
+        for (const rev of entry.revisions) {
+            if (
+                !rev ||
+                !validDocumentId(rev.revisionId) ||
+                !isNonEmptyString(rev.title) ||
+                !/^[a-f0-9]{64}$/.test(rev.digest) ||
+                !isNonEmptyString(rev.submittedAt)
+            ) {
+                throw new Error(`Malformed prototypes metadata: invalid revision in "${entry.prototypeId}".`);
+            }
+            if (seenRevIds.has(rev.revisionId)) {
+                throw new Error(
+                    `Malformed prototypes metadata: duplicate revisionId "${rev.revisionId}" in "${entry.prototypeId}".`,
+                );
+            }
+            seenRevIds.add(rev.revisionId);
+            isValidScreenOrStateList(rev.screens, "screens");
+            isValidScreenOrStateList(rev.states, "states");
+            if (rev.initHook !== undefined && !isNonEmptyString(rev.initHook)) {
+                throw new Error(`Malformed prototypes metadata: invalid initHook in "${entry.prototypeId}".`);
+            }
+        }
+    }
+    return prototypes;
 }
