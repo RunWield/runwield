@@ -4,9 +4,9 @@ set -euo pipefail
 # Use the helper versions selected for packaging and release checks.
 MNEMOTECA_VERSION="v0.4.0"
 CYMBAL_VERSION="v0.19.0"
-KETCH_VERSION="v0.16.2"
-AGENT_BROWSER_VERSION="0.37.1"
-SNIP_VERSION="v0.24.1"
+KETCH_VERSION="v0.22.1"
+AGENT_BROWSER_VERSION="0.45.1"
+SNIP_VERSION="v0.27.0"
 
 REPO="${WLD_REPO:-gandazgul/runwield}"
 MNEMOTECA_REPO="${WLD_MNEMOTECA_REPO:-RunWield/mnemoteca}"
