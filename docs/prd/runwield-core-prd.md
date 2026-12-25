@@ -1014,6 +1014,10 @@ delivery.
   before running CI or starting an Agent. Dismissal keeps the decision. Typed retry does not approve more work.
 - **CORE-VAL-5** Continue sends the latest saved failure; follow-up sends it with my instructions. The repair gets
   its full check. The same answer cannot start two repairs, and an answer for a changed candidate cannot start a repair.
+- **CORE-VAL-8** When I resume validation and the recorded local target and its upstream configuration are missing,
+  RunWield can restore the branch from its same-name `origin` tracking ref if a fresh fetch confirms the branch still
+  contains the recorded target commit. The saved worktree stays intact. A stale tracking ref alone does not let
+  validation continue.
 - **CORE-VAL-6** Retained work keeps its counts through reapproval, publication, archive, restore, and report
   failure. The report matches Plan metadata. An interrupted reset retains the counts; a destructive reset that
   finishes in draft clears them.

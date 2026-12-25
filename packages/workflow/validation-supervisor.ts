@@ -5,6 +5,8 @@ import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
 import { openPlanStore, type Plan, type PlanWriter, type ValidationMeasurement } from "@runwield/plan-store";
 import { captureReviewCandidate, diffTrees, type ReviewSnapshot } from "@runwield/projects";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { executionGitWithSignal } from "./publication-receipt.ts";
 import {
     assertHostValidationLive,
     hostResponseDigest,
@@ -108,6 +110,48 @@ async function getLocation(source: ValidationSource, ref: ValidationPlanReferenc
     )
         throw new Error("The saved worktree changed during validation.");
     return location;
+}
+
+async function restoreValidationTarget(
+    cwd: string,
+    location: Location,
+    assertCurrent: () => Promise<void>,
+    signal?: AbortSignal,
+) {
+    if (location.executionMode !== "worktree") return;
+    const { worktreeBaseBranch: branch, worktreeBaseRef: local } = location;
+    const tracking = `refs/remotes/origin/${branch}`;
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    const refs = (await git("for-each-ref", "--format=%(refname)", "--", local, tracking)).split("\n");
+    if (refs.includes(local) || !refs.includes(tracking)) return;
+
+    // Only infer origin when no upstream is configured. A cached ref alone does not prove the branch still exists.
+    const upstream = await captureForegroundProcess("git", {
+        cwd,
+        signal,
+        args: ["config", "--get", `branch.${branch}.remote`],
+    });
+    if (upstream.success) return;
+    if (upstream.code !== 1) throw new Error(`Cannot read the upstream configuration for ${branch}.`);
+    try {
+        await git("fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "--", "origin", `${local}:${tracking}`);
+        await git(
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            location.initialTargetCommit ?? location.worktreeBaseCommit,
+            tracking,
+        );
+    } catch (cause) {
+        signal?.throwIfAborted();
+        throw new Error(
+            `Review target is unavailable: ${local}. Restore the recorded target, then retry. ` +
+                `RunWield could not fetch and verify origin/${branch}.`,
+            { cause },
+        );
+    }
+    await assertCurrent();
+    await git("branch", "--track", "--", branch, tracking);
 }
 
 const publicationRepairLimit = 2;
@@ -423,7 +467,12 @@ async function runSteps(
     let location: Location | undefined;
     const codeReview: CodeReviewConversationState = { history: [] };
     const source = () => ({ project, plan: attempt.plan });
-    const getExecution = async () => (location ??= await getLocation(source(), args));
+    const getExecution = async () => {
+        if (location) return location;
+        const saved = await getLocation(source(), args);
+        await restoreValidationTarget(project.root, saved, () => attempt.assertCurrent(), signal);
+        return (location = saved);
+    };
     const report = (
         message: string,
         stage: "ci" | "semantic_review" | "human_review" | "merge",

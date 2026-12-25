@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
@@ -206,22 +206,64 @@ async function gitValidationFixture(t: TestContext, body = "# Plan\n\nUpdate sou
     return { root, git, project, plans, plan, workspace, args };
 }
 
-test("validation tells the user to restore a missing local target and resumes the saved CI repair", async (t) => {
+test("CORE-VAL-8: validation resumes a saved CI repair when the target branch exists only on its remote", async (t) => {
+    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
+    const remote = await mkdtemp(join(tmpdir(), "runwield-validation-remote-"));
+    t.after(() => rm(remote, { recursive: true, force: true }));
+    git(remote, "init", "-q", "--bare");
+    git(root, "remote", "add", "origin", relative(root, remote));
+    git(root, "push", "-qu", "origin", "main");
+    await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
+    const repair = request(await runValidationAttempt(args), "repair");
+    const head = git(workspace.path, "rev-parse", "HEAD");
+    git(root, "branch", "-m", "main", "primary");
+    git(root, "commit", "--allow-empty", "-qm", "Advance the remote target after the last fetch");
+    git(root, "push", "-q", remote, "HEAD:refs/heads/main");
+
+    assert.deepEqual(request(await runValidationAttempt(args), "repair").identity, repair.identity);
+    assert.equal(git(root, "rev-parse", "main@{upstream}"), git(remote, "rev-parse", "refs/heads/main"));
+    assert.equal((await plans.get(plan.id)).state.status, "implemented");
+    assert.equal(git(workspace.path, "rev-parse", "HEAD"), head);
+});
+
+test("CORE-VAL-8: validation pauses with a stale tracking ref and resumes after the target is restored", async (t) => {
     const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
     await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
     const repair = request(await runValidationAttempt(args), "repair");
     const head = git(workspace.path, "rev-parse", "HEAD");
+    git(root, "remote", "add", "origin", root);
     git(root, "update-ref", "refs/remotes/origin/main", "refs/heads/main");
     git(root, "branch", "-m", "main", "primary");
 
     const paused = await runValidationAttempt(args);
     assert.equal(paused.kind, "paused");
     assert.match(paused.reason ?? "", /Review target is unavailable: refs\/heads\/main\. Restore the recorded target/);
+    assert.equal(git(root, "branch", "--list", "main"), "");
     assert.equal((await plans.get(plan.id)).state.status, "implemented");
     assert.equal(git(workspace.path, "rev-parse", "HEAD"), head);
 
     git(root, "branch", "main", "refs/remotes/origin/main");
     assert.deepEqual(request(await runValidationAttempt(args), "repair").identity, repair.identity);
+});
+
+test("CORE-VAL-8: validation refuses to restore a target that lost the recorded base", async (t) => {
+    const { root, git, plans, plan, args } = await gitValidationFixture(t);
+    const remote = await mkdtemp(join(tmpdir(), "runwield-rewritten-remote-"));
+    t.after(() => rm(remote, { recursive: true, force: true }));
+    git(remote, "init", "-q", "--bare");
+    git(root, "remote", "add", "origin", remote);
+    const rewritten = git(root, "commit-tree", "HEAD^{tree}", "-m", "Replacement history");
+    git(root, "push", "-q", "origin", `${rewritten}:refs/heads/main`);
+    git(root, "branch", "-m", "main", "primary");
+    await workflowValidationCommand.save(root, "true");
+
+    const paused = await runValidationAttempt(args);
+    assert.equal(paused.kind, "paused");
+    assert.match(paused.reason ?? "", /Review target is unavailable: refs\/heads\/main/);
+    assert.equal(git(root, "branch", "--list", "main"), "");
+    const saved = await plans.get(plan.id);
+    assert.equal(saved.state.status, "implemented");
+    assert.equal(saved.state.validation.status, "pending");
 });
 
 test("CORE-VAL-6: publication and archive preserve matching Plan and Delivery Report counts", async (t) => {
