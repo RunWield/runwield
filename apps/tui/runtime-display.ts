@@ -1,4 +1,5 @@
 /** Shared conversation renderer. It consumes live or replay events, never a Runtime. */
+import { formatReviewLink } from "./blocks.ts";
 import { deliveryReportText, sessionArtifactLink } from "./delivery-report-text.ts";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { JsonValue } from "@runwield/parsing/jsonc";
@@ -108,12 +109,32 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
                 }
                 case RuntimeEventTypes.TOOL_START: {
                     if (!uiAPI.startToolExecution || HIDDEN_TOOL_BLOCK_NAMES.has(value.toolName)) break;
-                    uiAPI.startToolExecution(value.toolCallId, value.toolName, value.title);
+                    const { toolCallId, toolName, args } = value;
+                    let title = value.title;
+                    if (toolName === "plan_written") title = title.replace(/^plan_written\b/, "write_plan");
+                    if (
+                        toolName === "write_plan" &&
+                        args &&
+                        typeof args === "object" &&
+                        !Array.isArray(args) &&
+                        args.mode === "review"
+                    ) {
+                        title = `write_plan · ${title}`;
+                    }
+                    uiAPI.startToolExecution(toolCallId, toolName, title);
                     break;
                 }
                 case RuntimeEventTypes.TOOL_UPDATE: {
                     const block = uiAPI.getActiveToolBlock?.(value.toolCallId);
-                    block?.setOutput(value.output);
+                    if (!block) break;
+                    const details = Array.isArray(value.details) ? null : value.details;
+                    const url = value.toolName === "write_plan" && !value._meta?.replay ? details?.reviewUrl : null;
+                    if (typeof url === "string" && url) {
+                        block.setOutput(formatReviewLink("Review Plan", url));
+                        uiAPI.requestRender();
+                    } else {
+                        block.setOutput(value.output);
+                    }
                     break;
                 }
                 case RuntimeEventTypes.TOOL_END: {

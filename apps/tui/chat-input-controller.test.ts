@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { statSync as fsStatSync, rmSync } from "node:fs";
 import { ok as assert, throws as assertThrows } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
-import { fauxAssistantMessage, fauxText, type FauxResponseFactory } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
@@ -202,6 +202,42 @@ test("composed TUI completes /load-plan names from the current Session checkout 
     });
 });
 
+test("composed TUI shows the live URL in the Agent's write_plan block", async () => {
+    await withRuntimeCommandFixture("chat-input-agent-plan-review-", async ({ setModelResponseFactory }) => {
+        setModelResponseFactory(() =>
+            fauxAssistantMessage(fauxToolCall("write_plan", { name: "target", body: "# Target", mode: "review" })),
+        );
+        let reviewUrl = "";
+        const terminal = new VirtualTerminal({ columns: 180, rows: 50 });
+        const composition = await createInteractiveTuiComposition(null, {
+            browser: {
+                open: (url) => {
+                    reviewUrl = url;
+                    return Promise.resolve(false);
+                },
+            },
+            terminal,
+            initialAgentName: "planner",
+        });
+        try {
+            await composition.waitForIdle();
+            await submitText(terminal, "Submit the Plan for review.");
+            await waitFor(
+                () => reviewUrl !== "" && terminal.getScreenText().includes(`Review Plan: ${reviewUrl}`),
+                "the Agent's review URL in the terminal",
+            );
+            const screen = terminal.getScreenText();
+            assertStringIncludes(screen, "write_plan · Review Plan: target");
+            assertStringIncludes(screen, `Review Plan: ${reviewUrl}`);
+            assertEquals(screen.match(/write_plan/g)?.length, 1);
+        } finally {
+            composition.runtime.cancelSession(composition.sessionId);
+            terminal.pressEscape();
+            await composition.dispose();
+        }
+    });
+});
+
 test("composed TUI keeps /plan-review reachable during the original browser review", async () => {
     await withRuntimeCommandFixture(
         "chat-input-live-plan-review-",
@@ -236,6 +272,10 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
                 const reviewUrl = new URL(urls[0]);
                 const { reviewRevision, documentRevision } = await readReviewPagePayload(reviewUrl);
                 assert(documentRevision, "The original browser review must display a document revision.");
+                await terminal.flush();
+                const reviewScreen = terminal.getScreenText();
+                assertStringIncludes(reviewScreen, "write_plan: target");
+                assertStringIncludes(reviewScreen, `Review Plan: ${urls[0]}`);
 
                 const reviewChanges: string[] = [];
                 const unsubscribe = composition.runtime.subscribeSessionEvents(composition.sessionId, (event) => {

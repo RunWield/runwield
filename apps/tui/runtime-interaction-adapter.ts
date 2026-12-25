@@ -16,6 +16,7 @@ import { startArtifactReadSurface } from "@runwield/browser-review/review-launch
 import type { BrowserPort } from "@runwield/resources/browser";
 import type { RuntimeInteractionAdapter } from "@runwield/session-runtime/interactions";
 import type { UiAPI } from "./api.ts";
+import { formatReviewLink } from "./blocks.ts";
 
 export interface TuiInteractionPorts {
     browser: BrowserPort;
@@ -34,13 +35,14 @@ export type TuiCodeReviewMetadata = Omit<Parameters<typeof runCodeReview>[0], "b
 type TuiInteractionUi = Pick<
     UiAPI,
     | "appendSystemMessage"
+    | "getActiveToolBlock"
     | "promptSelect"
     | "promptText"
     | "setBusy"
     | "setValidationPanelVisible"
     | "startToolExecution"
 > &
-    Partial<Pick<UiAPI, "abortActivePrompt">>;
+    Partial<Pick<UiAPI, "abortActivePrompt" | "requestRender">>;
 
 async function waitForPrompt(
     uiAPI: Pick<TuiInteractionUi, "abortActivePrompt">,
@@ -180,7 +182,19 @@ export function createTuiInteractionAdapter(
                         message: "Plan Review requires a saved Plan and the revision to display.",
                     };
                 }
+                const toolBlock = request.toolCallId ? uiAPI.getActiveToolBlock?.(request.toolCallId) : undefined;
+                const reviewBlock = toolBlock
+                    ? undefined
+                    : uiAPI.startToolExecution?.(
+                          `plan-review:${request.id || crypto.randomUUID()}`,
+                          "write_plan",
+                          `write_plan: ${meta.planName}`,
+                      );
+                const block = toolBlock ?? reviewBlock;
+                block?.setOutput("Opening Plan review.");
                 uiAPI.setBusy?.(false);
+                let status = "Plan review could not be opened.";
+                let failed = true;
                 try {
                     // Keep the editor available for immediate commands; ordinary input stays queued.
                     const result = await submitPlanForReview({
@@ -199,10 +213,27 @@ export function createTuiInteractionAdapter(
                         agentLabel: typeof meta.agentLabel === "string" ? meta.agentLabel : undefined,
                         triageMeta: meta.triageMeta,
                         onOutput: typeof meta.onOutput === "function" ? meta.onOutput : undefined,
-                        onSurfaceReady: typeof meta.onSurfaceReady === "function" ? meta.onSurfaceReady : undefined,
+                        onSurfaceReady: (surface) => {
+                            // Agent calls publish the URL through their tool update.
+                            if (!toolBlock) {
+                                const link = formatReviewLink("Review Plan", surface.url);
+                                if (reviewBlock) {
+                                    reviewBlock.setOutput(link);
+                                    uiAPI.requestRender?.();
+                                } else {
+                                    uiAPI.appendSystemMessage(link);
+                                }
+                            }
+                            return meta.onSurfaceReady?.(surface);
+                        },
                         signal,
                         browser: ports.browser,
                     });
+                    failed = false;
+                    status =
+                        result.canceled || result.exit
+                            ? "Plan review ended without a decision."
+                            : "Plan review finished.";
                     return {
                         outcome: result.canceled
                             ? RuntimeInteractionOutcomes.CANCELED
@@ -212,7 +243,9 @@ export function createTuiInteractionAdapter(
                         _meta: result,
                     };
                 } finally {
-                    // Feedback and recoverable failures also return to the active Agent turn.
+                    // The tool call supplies its own final result. Do not keep showing the old URL.
+                    block?.setOutput(status);
+                    reviewBlock?.endExecution(failed, null);
                     uiAPI.setBusy?.(true);
                 }
             }
@@ -247,7 +280,7 @@ export function createTuiInteractionAdapter(
                         onSurfaceReady: (surface) => {
                             const text = [
                                 `Plan name: docs/plans/${meta.planName}.md`,
-                                `Review Code: \x1b]8;;${surface.url}\x07${surface.url}\x1b]8;;\x07`,
+                                formatReviewLink("Review Code", surface.url),
                                 "Status: Waiting for Code Review.",
                                 surface.opened ? "Browser opened." : "Open the review link to continue.",
                             ].join("\n");

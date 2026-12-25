@@ -149,6 +149,10 @@ function normalizeToolHeaderText(text: string) {
     );
 }
 
+export function formatReviewLink(label: "Review Plan" | "Review Code", url: string) {
+    return `${label}: \x1b]8;;${url}\x07${url}\x1b]8;;\x07`;
+}
+
 function stripAnsiPreservingOsc8(text: string) {
     const links: string[] = [];
     // eslint-disable-next-line no-control-regex

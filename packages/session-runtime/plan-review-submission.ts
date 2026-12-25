@@ -172,6 +172,7 @@ export async function submitPlanForReview({
                             return decodePlanReview(
                                 await request({
                                     type: RuntimeInteractionTypes.PLAN_REVIEW,
+                                    toolCallId,
                                     prompt: `Review plan "${plan.name}"`,
                                     _meta: {
                                         ...review,
