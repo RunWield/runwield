@@ -21,7 +21,9 @@ import { Viewer } from "@plannotator/ui/components/Viewer.tsx";
 import { HtmlViewer } from "@plannotator/ui/components/html-viewer/HtmlViewer.tsx";
 import { MarkdownEditor } from "@plannotator/ui/components/MarkdownEditor.tsx";
 import {
+    matchesPrototypeHandoffAnnotation,
     preparePrototypeHtml,
+    resolveCapturedPrototypeContext,
     toPrototypeHandoffAnnotations,
     type PrototypeAnnotationItem,
     type PrototypeListItem,
@@ -412,7 +414,10 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     );
     const [prototypeAnnotations, setPrototypeAnnotations] = useState<PrototypeAnnotationItem[]>([]);
     const [selectedPrototypeAnnotationId, setSelectedPrototypeAnnotationId] = useState<string | null>(null);
-    const prototypes: PrototypeListItem[] = Array.isArray(initialPayload.prototypes) ? initialPayload.prototypes : [];
+    const [prototypes, setPrototypes] = useState<PrototypeListItem[]>(() =>
+        Array.isArray(initialPayload.prototypes) ? initialPayload.prototypes : [],
+    );
+    const [prototypeCaptureError, setPrototypeCaptureError] = useState("");
     const [activePrototypeId, setActivePrototypeId] = useState<string>(() => prototypes[0]?.prototypeId || "");
     const activePrototype = useMemo(
         () => prototypes.find((item) => item.prototypeId === activePrototypeId) || prototypes[0] || null,
@@ -495,7 +500,11 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             : `${readBase}/${encodeURIComponent(activePrototype.prototypeId)}/${encodeURIComponent(
                   activeRevision.revisionId,
               )}`;
-        fetch(requestUrl)
+        const headers =
+            readBase.includes("/api/plan-prototype") && initialPayload.token
+                ? { "x-runwield-workspace-token": initialPayload.token }
+                : undefined;
+        fetch(requestUrl, headers ? { headers } : undefined)
             .then(async (response) => {
                 const payload = await response.json().catch(() => ({}));
                 if (!response.ok || typeof payload.html !== "string") {
@@ -636,6 +645,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     frontmatter: snapshot.frontmatter,
                     previousPlan: snapshot.previousPlan,
                     changed: snapshot.changed,
+                    ...(Array.isArray(snapshot.prototypes) ? { prototypes: snapshot.prototypes } : {}),
                 });
             }
         },
@@ -1025,6 +1035,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     frontmatter: conversation.frontmatter,
                     previousPlan: conversation.previousPlan,
                     changed: conversation.changed,
+                    ...(Array.isArray(conversation.prototypes) ? { prototypes: conversation.prototypes } : {}),
                     interactionId: `conversation-${conversation.revision}`,
                     documentRevision: conversation.documentRevision,
                     reply:
@@ -1086,6 +1097,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     revisedPlan,
                     previousPlan: interaction.request.planReview.previousPlan,
                     changed: interaction.request.planReview.changed,
+                    ...(Array.isArray(interaction.request.planReview.prototypes)
+                        ? { prototypes: interaction.request.planReview.prototypes }
+                        : {}),
                     interactionId: interaction.interactionId,
                     documentRevision: review?.documentRevision,
                     frontmatter: review.frontmatter,
@@ -1111,6 +1125,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (options.documentRevision) setActiveDocumentRevision(options.documentRevision);
         if ("frontmatter" in options) setActiveDelivery(readPlanReviewDelivery(options));
         if (options.reviewRevision !== undefined) updateReviewRevision(options.reviewRevision);
+        if (Array.isArray(options.prototypes)) {
+            const prevLatestByProto = new Map(
+                prototypes.map((item) => [item.prototypeId, item.latestRevision?.revisionId]),
+            );
+            setPrototypes(options.prototypes);
+            const updatedActive = options.prototypes.find((item) => item.prototypeId === activePrototypeId);
+            if (updatedActive && activeRevisionId === prevLatestByProto.get(activePrototypeId)) {
+                setActiveRevisionId(updatedActive.latestRevision?.revisionId || "");
+            }
+        }
         if (initialPayload.interactionAnswerBaseUrl) {
             setActiveInteractionAnswerUrl(
                 `${initialPayload.interactionAnswerBaseUrl}/${encodeURIComponent(options.interactionId)}/answer`,
@@ -1272,6 +1296,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             annotations,
             codeAnnotations,
             globalAttachments,
+            ...(prototypeAnnotations.length > 0 && {
+                prototypeAnnotations: toPrototypeHandoffAnnotations(prototypeAnnotations),
+            }),
         };
     }
 
@@ -1329,14 +1356,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (Array.isArray(sent.prototypeAnnotations) && sent.prototypeAnnotations.length > 0) {
             setPrototypeAnnotations((items) =>
                 items.filter(
-                    (item) =>
-                        !sent.prototypeAnnotations.some(
-                            (note) =>
-                                note.prototypeRef.planId === item.prototypeRef.planId &&
-                                note.prototypeRef.prototypeId === item.prototypeRef.prototypeId &&
-                                note.prototypeRef.revisionId === item.prototypeRef.revisionId &&
-                                (note.comment || "") === (item.annotation.text || ""),
-                        ),
+                    (item) => !sent.prototypeAnnotations.some((note) => matchesPrototypeHandoffAnnotation(item, note)),
                 ),
             );
         }
@@ -1928,6 +1948,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                                 setActiveRevisionId(
                                                                     nextProto?.latestRevision?.revisionId || "",
                                                                 );
+                                                                setPrototypeCaptureError("");
                                                                 setPrototypeNavEpoch((n) => n + 1);
                                                             }}
                                                         >
@@ -1945,6 +1966,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                             value={activeRevision.revisionId}
                                                             onChange={(event) => {
                                                                 setActiveRevisionId(event.target.value);
+                                                                setPrototypeCaptureError("");
                                                                 setPrototypeNavEpoch((n) => n + 1);
                                                             }}
                                                         >
@@ -1963,6 +1985,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                                 value={activeScreenId}
                                                                 onChange={(event) => {
                                                                     setActiveScreenId(event.target.value);
+                                                                    setPrototypeCaptureError("");
                                                                     setPrototypeNavEpoch((n) => n + 1);
                                                                 }}
                                                             >
@@ -1982,6 +2005,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                                 value={activeStateId}
                                                                 onChange={(event) => {
                                                                     setActiveStateId(event.target.value);
+                                                                    setPrototypeCaptureError("");
                                                                     setPrototypeNavEpoch((n) => n + 1);
                                                                 }}
                                                             >
@@ -2022,6 +2046,20 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                 </div>
                                             </div>
                                             <div className="rw-prototype-viewer-stage">
+                                                {prototypeCaptureError && (
+                                                    <div className="rw-prototype-status" role="alert">
+                                                        <span>{prototypeCaptureError}</span>{" "}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setPrototypeCaptureError("");
+                                                                setPrototypeNavEpoch((n) => n + 1);
+                                                            }}
+                                                        >
+                                                            Retry
+                                                        </button>
+                                                    </div>
+                                                )}
                                                 {prototypeLoadError ? (
                                                     <div className="rw-prototype-status" role="alert">
                                                         {prototypeLoadError}
@@ -2064,12 +2102,15 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                             )
                                                             .map((item) => item.annotation)}
                                                         onAddAnnotation={(annotation) => {
-                                                            const screen = activeRevision.screens.find(
-                                                                (s) => s.id === activeScreenId,
+                                                            const resolved = resolveCapturedPrototypeContext(
+                                                                annotation,
+                                                                activeRevision,
                                                             );
-                                                            const state = activeRevision.states.find(
-                                                                (s) => s.id === activeStateId,
-                                                            );
+                                                            if (!resolved.ok) {
+                                                                setPrototypeCaptureError(resolved.error);
+                                                                return;
+                                                            }
+                                                            setPrototypeCaptureError("");
                                                             setPrototypeAnnotations((items) => [
                                                                 ...items,
                                                                 {
@@ -2079,8 +2120,12 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                                         revisionId: activeRevision.revisionId,
                                                                     },
                                                                     prototypeTitle: activePrototype.title,
-                                                                    ...(screen ? { screen } : {}),
-                                                                    ...(state ? { state } : {}),
+                                                                    ...(resolved.screen
+                                                                        ? { screen: resolved.screen }
+                                                                        : {}),
+                                                                    ...(resolved.state
+                                                                        ? { state: resolved.state }
+                                                                        : {}),
                                                                     annotation,
                                                                 },
                                                             ]);

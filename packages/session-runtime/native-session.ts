@@ -891,7 +891,7 @@ export async function composeClaudeCliBridgedTools({
     }
     if (declared.has("plan_prototype") && !hasTool("plan_prototype")) {
         const { createPlanPrototypeTool } = await import("./native-tools/plan-prototype.ts");
-        finalCustomTools.push(createPlanPrototypeTool(cwd, hostedSession));
+        finalCustomTools.push(createPlanPrototypeTool(cwd, hostedSession ?? undefined));
     }
     if (declared.has("init_save_verification_command") && !hasTool("init_save_verification_command")) {
         const { createSaveProjectCommandsTool } = await import("./native-tools/init-verification-command.ts");

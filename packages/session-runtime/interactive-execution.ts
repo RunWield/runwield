@@ -217,6 +217,7 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
             reviewImages,
             active.executionAgent,
             options.resumePreviousRequest,
+            options.reviewPrototypeAnnotations,
         );
         return await settle(session, attempt, turn);
     } catch (error) {

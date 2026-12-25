@@ -263,3 +263,29 @@ test("Workspace binds a Sequence approval to the displayed hash of every child",
         assert.equal(approved.state.deviations.length, 1);
     });
 });
+
+test("Workspace live Plan review preserves submitted prototypes", async () => {
+    await withWorkspaceReview(async (fixture, project) => {
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "proto-scope", body: "# Scope with prototype\n" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const submitted = await plans.submitPrototype(plan.id, {
+            prototypeId: "checkout-flow",
+            title: "Checkout Flow",
+            html: "<!doctype html><html><body><h1>Checkout</h1></body></html>",
+            screens: [{ id: "cart", label: "Cart" }],
+            states: [{ id: "empty", label: "Empty" }],
+        });
+        const reference = await openReview(fixture, plan.id);
+        const { service } = fixture;
+        const first = service.getOperation(reference.operationId).liveInteraction;
+        assert(first);
+        const page = await service.getLivePlanReview({ ...reference, interactionId: first.interactionId });
+        assert.equal(page?.request.planReview?.prototypes?.length, 1);
+        assert.equal(page?.request.planReview?.prototypes?.[0]?.prototypeId, "checkout-flow");
+        assert.equal(
+            page?.request.planReview?.prototypes?.[0]?.latestRevision.revisionId,
+            submitted.revision.revisionId,
+        );
+    });
+});

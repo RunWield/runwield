@@ -1,3 +1,4 @@
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { expect, test } from "bun:test";
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
@@ -5,6 +6,12 @@ import { getHomeDir } from "@runwield/resources/home";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createPlanPrototypeTool } from "./plan-prototype.ts";
+
+function firstText(result: { content: Array<{ type: string; text?: string }> }): string {
+    const block = result.content[0];
+    if (block?.type !== "text" || typeof block.text !== "string") throw new Error("Expected text content");
+    return block.text;
+}
 
 test("plan_prototype tool submits contained HTML, lists, reads, retires, and rejects path escapes", async () => {
     const tempRoot = await mkdtemp(join(getHomeDir(), "plan-prototype-tool-"));
@@ -26,9 +33,11 @@ test("plan_prototype tool submits contained HTML, lists, reads, retires, and rej
         const plan = await plans.write({ name: "checkout-plan", body: "Checkout Plan" });
 
         const tool = createPlanPrototypeTool(repoDir);
+        const exec = (callId: string, params: Parameters<typeof tool.execute>[1]) =>
+            tool.execute(callId, params, undefined, undefined, {} as ExtensionToolContext);
 
         await expect(
-            tool.execute("call-1", {
+            exec("call-1", {
                 action: "submit",
                 planId: plan.id,
                 prototypeId: "checkout",
@@ -40,7 +49,7 @@ test("plan_prototype tool submits contained HTML, lists, reads, retires, and rej
         ).rejects.toThrow();
 
         await expect(
-            tool.execute("call-2", {
+            exec("call-2", {
                 action: "submit",
                 planId: plan.id,
                 prototypeId: "checkout",
@@ -51,7 +60,7 @@ test("plan_prototype tool submits contained HTML, lists, reads, retires, and rej
             }),
         ).rejects.toThrow();
 
-        const submitted = await tool.execute("call-3", {
+        const submitted = await exec("call-3", {
             action: "submit",
             planId: plan.id,
             prototypeId: "checkout",
@@ -60,31 +69,31 @@ test("plan_prototype tool submits contained HTML, lists, reads, retires, and rej
             screens: [{ id: "cart", label: "Cart" }],
             states: [{ id: "ready", label: "Ready" }],
         });
-        expect(submitted.content[0].text).toContain("rev-1");
+        expect(firstText(submitted)).toContain("rev-1");
 
-        const listed = await tool.execute("call-4", {
+        const listed = await exec("call-4", {
             action: "list",
             planId: plan.id,
         });
-        expect(listed.content[0].text).toContain("checkout (Checkout)");
+        expect(firstText(listed)).toContain("checkout (Checkout)");
 
-        const read = await tool.execute("call-5", {
+        const read = await exec("call-5", {
             action: "read",
             planId: plan.id,
             prototypeId: "checkout",
         });
-        expect(read.content[0].text).toContain("<h1>Checkout</h1>");
+        expect(firstText(read)).toContain("<h1>Checkout</h1>");
 
-        await tool.execute("call-6", {
+        await exec("call-6", {
             action: "retire",
             planId: plan.id,
             prototypeId: "checkout",
         });
-        const listedAfterRetire = await tool.execute("call-7", {
+        const listedAfterRetire = await exec("call-7", {
             action: "list",
             planId: plan.id,
         });
-        expect(listedAfterRetire.content[0].text).toBe("No prototypes found.");
+        expect(firstText(listedAfterRetire)).toBe("No prototypes found.");
     } finally {
         await rm(tempRoot, { recursive: true, force: true });
     }

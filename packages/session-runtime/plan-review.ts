@@ -236,17 +236,28 @@ export async function capturePlanReview(plans: Plans, id: string, project?: Proj
             return { ...document, delivery, ...(prototypes.length ? { prototypes } : {}) };
         }),
     );
-    // Include what the user is approving. A changed target or merge policy invalidates the old decision.
+    // Include what the user is approving. A changed target, merge policy, or prototype revision invalidates the old decision.
     const hasGitDelivery = documents.some((document: PlanSnapshot) => document.delivery?.kind === "git");
+    const hasPrototypes = documents.some((document: PlanSnapshot) => Boolean(document.prototypes?.length));
     const documentRevision =
-        documents.length === 1 && !hasGitDelivery
+        documents.length === 1 && !hasGitDelivery && !hasPrototypes
             ? first.hash
             : createHash("sha256")
                   .update(
                       JSON.stringify(
-                          documents.map(({ plan, hash, delivery }: PlanSnapshot) =>
-                              hasGitDelivery ? [plan.id, hash, delivery] : [plan.id, hash],
-                          ),
+                          documents.map(({ plan, hash, delivery, prototypes }: PlanSnapshot) => {
+                              const base = hasGitDelivery ? [plan.id, hash, delivery] : [plan.id, hash];
+                              if (!hasPrototypes) return base;
+                              return [
+                                  ...base,
+                                  (prototypes ?? []).map((prototype) => ({
+                                      prototypeId: prototype.prototypeId,
+                                      retiredAt: prototype.retiredAt ?? null,
+                                      latestRevisionId: prototype.latestRevision.revisionId,
+                                      latestDigest: prototype.latestRevision.digest,
+                                  })),
+                              ];
+                          }),
                       ),
                   )
                   .digest("hex");

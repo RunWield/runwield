@@ -26,6 +26,7 @@ function memory(): StorageAdapter {
     const documents = new Map<string, StoredDocument>();
     const writers = new Map<string, PlanWriter>();
     const files = new Map<string, Uint8Array>();
+    const prototypes = new Map<string, string>();
     const previous = new Map<string, string>();
     const locks = new Map<string, Promise<void>>();
     return {
@@ -65,6 +66,15 @@ function memory(): StorageAdapter {
             const bytes = files.get(entry.id + "/" + digest);
             if (!bytes) return Promise.reject(new Error("Missing attachment"));
             return Promise.resolve(bytes.slice());
+        },
+        putPrototype(entry, prototypeId, revisionId, html) {
+            prototypes.set(`${entry.id}/${prototypeId}/${revisionId}`, html);
+            return Promise.resolve();
+        },
+        readPrototype(entry, prototypeId, revisionId) {
+            const html = prototypes.get(`${entry.id}/${prototypeId}/${revisionId}`);
+            if (html === undefined) return Promise.reject(new Error("Missing prototype"));
+            return Promise.resolve(html);
         },
         previousBody(id) {
             return Promise.resolve(previous.get(id));

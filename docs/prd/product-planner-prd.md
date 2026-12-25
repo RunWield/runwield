@@ -1,6 +1,8 @@
 # Product Planner and Reviewable Prototypes
 
-**Status:** Agreed product direction; proposed capabilities, not implemented or runtime-verified.
+**Status:** Agreed product direction. Local prototype review and retention are delivered; Product Planner, feasibility
+review, and product acceptance/handoff remain proposed target capabilities, and shared prototype review remains
+deferred.
 
 **Current scope:** Local prototype review with Plannotator, including owner annotations and Agent iteration, is required.
 Uploading prototypes to the Plan share server and review by other people are deferred. Existing Plan sharing is unchanged.
@@ -25,8 +27,8 @@ Current evidence supports parts of this journey, not the complete workflow:
 - Ideator develops understanding; Planner and Architect produce technical planning artifacts.
 - The prototype Skill supports local exploration, but treats executable prototypes as ignored, disposable artifacts.
 - Plan review supports annotations and revision conversations. Shared review supports revision-bound comments.
-- Plannotator documents HTML annotation. RunWield already embeds its review components, but retained, interactive Plan
-  prototypes and prototype-state annotations are not established by the inspected implementation.
+- Plannotator HTML annotation is integrated for local Plan Prototypes and prototype-state annotations in Plan Store and
+  browser Plan review; Product Planner, feasibility review, and product acceptance remain target work.
 
 **Goals:** Make product intent concrete before technical planning, test feasibility early, preserve reviewed UX through
 handoff, and let the owner give precise feedback on interactive prototypes in local review.
@@ -148,7 +150,10 @@ older verdict.
 
 ### Interactive prototype review
 
-**Scope and maturity:** Required target for this delivery. Local Plannotator review is not deferred.
+**Scope and maturity:** Local Plannotator prototype review, prototype-state annotations, and Plan revision context are
+delivered in [Core Plan review](runwield-core-prd.md#plan-review) and
+[Browser Plan review](runwield-workspace-prd.md#browser-plan-review-and-workflow). Product Planner's dedicated
+product-draft conversation and handoff remain target work.
 
 **Requirement: Review the experience, not prototype code quality.** The owner can interact with a prototype locally, annotate
 visible text or elements using Plannotator's HTML support, and send that feedback into the product conversation.
@@ -259,6 +264,10 @@ normal workflow; prototype files are not promoted as production-ready output.
 
 ### Prototype retention with the Plan
 
+**Scope and maturity:** Local prototype retention with the Plan in the home Plan Store, out-of-repo storage, and
+archive/deletion alignment are delivered in [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle). Product
+acceptance records and technical handoff remain target work.
+
 **Requirement: Retain local review material for the Plan's active life.** Prototypes remain associated with the Plan on
 the same machine while it is being shaped, technically planned, implemented, and reviewed. Closing a preview, restarting
 a Session, handing work to another Agent, or using a registered planning/execution worktree does not discard them.
@@ -295,8 +304,9 @@ with prototype publication; existing shared-Plan retention rules remain unchange
 
 ## Proposed Domain Language
 
-These are future definitions. The implemented glossary remains unchanged until the implementing work makes them true.
-“Plan package” is descriptive shorthand here, not a proposed new lifecycle object.
+`Plan Prototype` is defined in [docs/domain-language.md](../domain-language.md). The remaining definitions below are
+future definitions for Product Planner work and remain proposed until that work lands. “Plan package” is descriptive
+shorthand here, not a proposed new lifecycle object.
 
 | Term                   | Intended definition and stable relationships                                                                                                                                        | Avoided aliases and affected terms                                                                                       |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

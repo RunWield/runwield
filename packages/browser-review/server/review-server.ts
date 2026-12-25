@@ -15,7 +15,7 @@ import {
     type ReviewSnapshot,
     type ReviewTrees,
 } from "@runwield/projects";
-import { openPlanStore } from "@runwield/plan-store";
+import { openPlanStore, type PrototypeListItem } from "@runwield/plan-store";
 import { extractYaml, splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { savedAttachmentResponse } from "../saved-markdown.ts";
 import {
@@ -444,6 +444,13 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             }),
                             error: reviewConversation.error,
                             sequenceDocuments: reviewSequenceDocuments(cwd, reviewPayload.sequenceDocuments),
+                            ...(reviewType === "plan"
+                                ? {
+                                      prototypes: Array.isArray(reviewPayload.prototypes)
+                                          ? reviewPayload.prototypes
+                                          : [],
+                                  }
+                                : {}),
                             previousPlan: reviewType === "plan" ? reviewPayload.previousPlan : undefined,
                             changed: reviewType === "plan" ? reviewPayload.changed : undefined,
                             plan: typeof reviewPayload.plan === "string" ? reviewPayload.plan : "",
@@ -515,6 +522,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             )
                                 reviewPayload.reviewRevision += 1;
                             Object.assign(reviewPayload, refreshed.payload);
+                            reviewPayload.prototypes = refreshed.payload.prototypes;
                             options.onDecision = refreshed.onDecision;
                         }
                     }
@@ -563,6 +571,7 @@ function currentReviewPagePayload({ cwd, reviewPayload, reviewType, token }: Cur
     if (reviewType === "plan") {
         if (typeof payload.planPath === "string") payload.planPath = relativeReviewPlanPath(cwd, payload.planPath);
         payload.sequenceDocuments = reviewSequenceDocuments(cwd, payload.sequenceDocuments);
+        if (typeof payload.prototypeReadUrl !== "string") payload.prototypeReadUrl = "/api/plan-prototype";
     }
     delete payload.agentCwd;
     return payload;
@@ -714,6 +723,8 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
         artifactPath?: string;
         imageBaseDir?: string;
         notices?: string[];
+        prototypes?: PrototypeListItem[];
+        prototypeReadUrl?: string;
     };
 
 interface ReviewRoundOptions {

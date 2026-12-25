@@ -118,6 +118,7 @@ const reviewPayload = plan && liveReview
         mode: "workspace",
         csrfToken: Astro.cookies.get("rw_owner_csrf")?.value || "",
         sequenceDocuments: liveReview.request?.planReview?.sequenceDocuments,
+        prototypes: liveReview.request?.planReview?.prototypes,
         plan: liveReview.request?.planReview?.plan ?? plan.markdown ?? plan.body ?? "",
         documentRevision: liveReview.request?.planReview?.documentRevision,
         frontmatter: liveReview.request?.planReview?.frontmatter,

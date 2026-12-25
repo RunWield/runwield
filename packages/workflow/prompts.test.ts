@@ -251,3 +251,26 @@ test("reAnchorMessage returns null when no Plan pointer survived", () => {
 test("reAnchorMessage refuses an execution re-anchor without a projected body", () => {
     assertEquals(workflowPrompts.reAnchorMessage({ agentName: "plan-engineer", planName: "some-plan" }), null);
 });
+
+test("engineerRequest forwards structured prototypeAnnotations when reviewFeedback lacks Prototype Feedback", () => {
+    const request = workflowPrompts.engineerRequest({
+        planName: "proto-plan",
+        planBody: "Plan body",
+        prototypeAnnotations: [
+            {
+                prototypeRef: { planId: "plan-1", prototypeId: "checkout", revisionId: "rev-2" },
+                screen: "Payment Method (payment)",
+                state: "Validation Error (error)",
+                anchor: "body > div#err-banner",
+                originalText: "Card number is invalid.",
+                comment: "Increase contrast.",
+            },
+        ],
+    });
+    assertStringIncludes(request, "## Annotations Submitted With Approval");
+    assertStringIncludes(request, "### Prototype Annotations");
+    assertStringIncludes(request, "plan-1/checkout@rev-2");
+    assertStringIncludes(request, "Payment Method (payment)");
+    assertStringIncludes(request, "Validation Error (error)");
+    assertStringIncludes(request, "Increase contrast.");
+});

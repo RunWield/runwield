@@ -2,10 +2,15 @@ import { expect, test } from "bun:test";
 import { AnnotationType, type Annotation } from "@plannotator/ui/types.ts";
 import { buildPlanReviewFeedback } from "./plan-review-feedback.ts";
 import {
+    formatPrototypeAnnotationScreen,
+    formatPrototypeAnnotationState,
     formatPrototypeAnnotationsFeedback,
+    matchesPrototypeHandoffAnnotation,
     preparePrototypeHtml,
+    resolveCapturedPrototypeContext,
     toPrototypeHandoffAnnotations,
     type PrototypeAnnotationItem,
+    type PrototypeRevisionSummary,
 } from "./plan-review-prototypes.ts";
 
 function samplePrototypeAnnotation(): PrototypeAnnotationItem {
@@ -18,7 +23,7 @@ function samplePrototypeAnnotation(): PrototypeAnnotationItem {
         text: "Make the error banner higher contrast.",
         originalText: "Card number is invalid.",
         createdA: 1,
-        htmlElementContext: {
+        elementContext: {
             tag: "div",
             id: "err-banner",
             path: "body > div#err-banner",
@@ -96,4 +101,87 @@ test("preparePrototypeHtml injects data-screen, data-state, and initHook bootstr
     expect(prepared).toContain('"initHook":"setPrototypeContext"');
     expect(prepared).toContain("dataset.screen");
     expect(prepared).toContain("dataset.state");
+});
+
+const revisionWithManifest: PrototypeRevisionSummary = {
+    revisionId: "rev-2",
+    title: "Checkout Flow",
+    screens: [
+        { id: "cart", label: "Cart" },
+        { id: "payment", label: "Payment Method" },
+    ],
+    states: [
+        { id: "empty", label: "Empty" },
+        { id: "error", label: "Validation Error" },
+    ],
+    digest: "sha256:abc",
+    submittedAt: "2026-12-24T00:00:00.000Z",
+};
+
+test("resolveCapturedPrototypeContext binds live displayedContext against manifest and rejects missing or unknown context", () => {
+    const validAnnotation: Annotation = {
+        id: "ann-1",
+        blockId: "html-1",
+        startOffset: 0,
+        endOffset: 5,
+        type: AnnotationType.COMMENT,
+        text: "Check alignment",
+        createdA: 1,
+        displayedContext: {
+            entries: [
+                { key: "screen", value: "payment" },
+                { key: "state", value: "error" },
+            ],
+        },
+    };
+    expect(resolveCapturedPrototypeContext(validAnnotation, revisionWithManifest)).toEqual({
+        ok: true,
+        screen: { id: "payment", label: "Payment Method" },
+        state: { id: "error", label: "Validation Error" },
+    });
+
+    const missingContext: Annotation = { ...validAnnotation, displayedContext: undefined };
+    expect(resolveCapturedPrototypeContext(missingContext, revisionWithManifest).ok).toBe(false);
+
+    const unknownScreen: Annotation = {
+        ...validAnnotation,
+        displayedContext: {
+            entries: [
+                { key: "screen", value: "nonexistent" },
+                { key: "state", value: "error" },
+            ],
+        },
+    };
+    expect(resolveCapturedPrototypeContext(unknownScreen, revisionWithManifest).ok).toBe(false);
+
+    const unvalidatedItem: PrototypeAnnotationItem = {
+        prototypeRef: { planId: "plan-1", prototypeId: "proto-1", revisionId: "rev-2" },
+        prototypeTitle: "Checkout Flow",
+        annotation: unknownScreen,
+    };
+    expect(formatPrototypeAnnotationScreen(unvalidatedItem)).toBeUndefined();
+    expect(formatPrototypeAnnotationState(unvalidatedItem)).toBeUndefined();
+});
+
+test("matchesPrototypeHandoffAnnotation matches comments with newlines and extra whitespace", () => {
+    const base = samplePrototypeAnnotation();
+    const multiline: PrototypeAnnotationItem = {
+        ...base,
+        annotation: {
+            ...base.annotation,
+            text: "  First line\n\nSecond   line\twith spaces  ",
+        },
+    };
+    const [handoff] = toPrototypeHandoffAnnotations([multiline]);
+    expect(handoff.comment).toBe("First line Second line with spaces");
+    expect(matchesPrototypeHandoffAnnotation(multiline, handoff)).toBe(true);
+    expect(
+        matchesPrototypeHandoffAnnotation(
+            {
+                ...multiline,
+                annotation: { ...multiline.annotation, text: "Different comment" },
+            },
+            handoff,
+        ),
+    ).toBe(false);
 });

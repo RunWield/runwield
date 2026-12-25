@@ -652,7 +652,16 @@ export class RuntimeWorkflows {
                         store: this.services.sessionStore,
                         manager: isRuntimeRootSessionManager(manager) ? manager : undefined,
                     });
-                    continuation = { ...continuation, approval: { feedback: continuation.approval.feedback, images } };
+                    continuation = {
+                        ...continuation,
+                        approval: {
+                            feedback: continuation.approval.feedback,
+                            images,
+                            ...(continuation.approval.prototypeAnnotations?.length
+                                ? { prototypeAnnotations: continuation.approval.prototypeAnnotations }
+                                : {}),
+                        },
+                    };
                 }
                 const execution = await executePreparedPlanSegmentHandoff({
                     continuation,

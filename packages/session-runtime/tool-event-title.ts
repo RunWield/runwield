@@ -38,6 +38,8 @@ export interface RuntimeToolTitleArgs {
     library?: string;
     url?: string;
     planName?: string;
+    planId?: string;
+    prototypeId?: string;
     action?: string;
     id?: string | number;
     content?: string;

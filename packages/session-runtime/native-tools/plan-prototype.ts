@@ -1,5 +1,11 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { openPlanStore, type PrototypeRevisionRef } from "@runwield/plan-store";
+import {
+    openPlanStore,
+    type PrototypeListItem,
+    type PrototypeRevisionRef,
+    type ReadPrototypeResult,
+    type SubmitPrototypeResult,
+} from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { assertContainedPath } from "@runwield/resources/fs";
 import { toolRegistry } from "@runwield/tools";
@@ -22,8 +28,14 @@ async function readContainedPrototypeFile(cwd: string, filePath: string): Promis
     return readFile(target, "utf8");
 }
 
+type PlanPrototypeToolDetails =
+    | { planId: string; prototypes: PrototypeListItem[] }
+    | SubmitPrototypeResult
+    | ReadPrototypeResult
+    | { planId: string; prototypeId: string; retired: true };
+
 export function createPlanPrototypeTool(cwd: string, hostedSession?: NativePlanSubmissionSession) {
-    return defineTool({
+    return defineTool<typeof definition.parameters, PlanPrototypeToolDetails>({
         ...definition,
         async execute(_callId, input) {
             const project = projects.inspect(cwd);

@@ -17,7 +17,6 @@ import type {
     Entry,
     DocumentKind,
     Plan,
-    PlanPrototypesMetadata,
     PlanType,
     PlanSettings,
     PlanWriter,

@@ -64,9 +64,9 @@ export const VERSIONS = {
     runwield: "v9.9.9",
     mnemoteca: "v0.4.0",
     cymbal: "v0.19.0",
-    ketch: "v0.16.2",
-    agentBrowser: "0.37.1",
-    snip: "v0.24.1",
+    ketch: "v0.22.1",
+    agentBrowser: "0.45.1",
+    snip: "v0.27.0",
 };
 
 export const BINARY_NAMES: BinaryName[] = ["wld", "mnemoteca", "cymbal", "ketch", "agent-browser", "snip"];
