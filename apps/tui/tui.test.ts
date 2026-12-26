@@ -196,9 +196,18 @@ test("RunWield TUI routes artifact clicks to the Session without opening a custo
     }
 });
 
-for (const failCopy of [false, true]) {
+for (const { name, termProgram, failCopy, expectedOsc } of [
+    { name: "writes to the native clipboard", termProgram: "Apple_Terminal", failCopy: false },
+    { name: "reports native clipboard failure", termProgram: "Apple_Terminal", failCopy: true },
+    {
+        name: "sends selected text to the Rex client",
+        termProgram: "rex",
+        failCopy: false,
+        expectedOsc: "\x1b]52;c;Y29weSBtZQ==\x07",
+    },
+]) {
     test(
-        `RunWield selection copy ${failCopy ? "reports native clipboard failure" : "writes to the native clipboard"}`,
+        `RunWield selection copy ${name}`,
         {
             skip: process.platform !== "darwin",
         },
@@ -206,8 +215,10 @@ for (const failCopy of [false, true]) {
             await withProcessGlobalTestLock(async () => {
                 const root = await mkdtemp(join(tmpdir(), "wld-copy-"));
                 const previousPath = process.env.PATH;
+                const previousTermProgram = process.env.TERM_PROGRAM;
                 const capturedPath = join(root, "copied");
                 const terminal = new CompatibleVirtualTerminal({ columns: 100, rows: 30 });
+                process.env.TERM_PROGRAM = termProgram;
                 const tui = new RunWieldTui(terminal);
                 try {
                     await writeFile(
@@ -228,12 +239,16 @@ for (const failCopy of [false, true]) {
                     terminal.input("\x1b[<0;8;1m");
                     assertEquals(tui.hasActiveSelection(), true);
                     assertEquals(await tui.copyActiveSelectionToClipboard(), !failCopy);
-                    assertEquals(terminal.writes.includes("\x1b]52;"), false);
-                    if (!failCopy) assertEquals(await readFile(capturedPath, "utf8"), "copy me");
+                    if (expectedOsc) assertEquals(terminal.writes.includes(expectedOsc), true);
+                    else assertEquals(terminal.writes.includes("\x1b]52;"), false);
+                    if (expectedOsc || failCopy) assertEquals(await Bun.file(capturedPath).exists(), false);
+                    else assertEquals(await readFile(capturedPath, "utf8"), "copy me");
                 } finally {
                     tui.stop();
                     if (previousPath === undefined) delete process.env.PATH;
                     else process.env.PATH = previousPath;
+                    if (previousTermProgram === undefined) delete process.env.TERM_PROGRAM;
+                    else process.env.TERM_PROGRAM = previousTermProgram;
                     await rm(root, { recursive: true, force: true });
                 }
             });
