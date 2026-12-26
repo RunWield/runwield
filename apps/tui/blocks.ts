@@ -562,8 +562,8 @@ export class SystemMessageBlock {
         this.container = new Container();
         this.isError = isError;
         this.style = style;
-        this.container.addChild(new Text(formatSystemLine(text, isError, header, style), 0, 0));
-        this.block = new StyledBlock("customMessageBg", 2, 1, this.container);
+        this.block = new StyledBlock(style.deliveryReport ? "toolSuccessBg" : "customMessageBg", 2, 1, this.container);
+        this.appendText(text, header);
     }
 
     replaceText(text: string, header: string) {
@@ -572,7 +572,12 @@ export class SystemMessageBlock {
     }
 
     appendText(text: string, header: string = "", style?: SystemMessageStyle) {
-        this.container.addChild(new Text(formatSystemLine(text, this.isError, header, style || this.style), 0, 0));
+        const messageStyle = style || this.style;
+        this.container.addChild(
+            messageStyle.deliveryReport
+                ? new MermaidMarkdown(text, 0, 0, getMarkdownTheme(), undefined, { renderLatex: false })
+                : new Text(formatSystemLine(text, this.isError, header, messageStyle), 0, 0),
+        );
         this.invalidate();
     }
 

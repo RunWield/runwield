@@ -1,7 +1,10 @@
 import { test } from "node:test";
+import { Markdown } from "@earendil-works/pi-tui";
+import { getMarkdownTheme, initRunWieldTheme } from "@runwield/terminal-theme";
+import stripAnsi from "strip-ansi";
 import { assertStringIncludes } from "../../test-support/assertions.ts";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
-import { deliveryReportText } from "./delivery-report-text.ts";
+import { deliveryReportMarkdown } from "./delivery-report-markdown.ts";
 
 test("TUI delivery reports show the landing branch and missing check totals", () => {
     const report = buildDeliveryReport({
@@ -17,9 +20,13 @@ test("TUI delivery reports show the landing branch and missing check totals", ()
             duplicateDeclarations: [{ id: "PLAN-2", paths: ["guide.md", "notes.md"] }],
         },
     });
-    const text = deliveryReportText(report);
+    initRunWieldTheme();
+    const text = stripAnsi(
+        new Markdown(deliveryReportMarkdown(report), 0, 0, getMarkdownTheme()).render(120).join("\n"),
+    );
     assertStringIncludes(text, "Landing branch: plan/example");
     assertStringIncludes(text, "totals unavailable");
     assertStringIncludes(text, "Duplicate declaration of PLAN-2: guide.md, notes.md.");
-    assertStringIncludes(text, "PLAN-2 | tagged; suite passed | checks.test.ts");
+    assertStringIncludes(text, "│ PLAN-2");
+    assertStringIncludes(text, "│ tagged; suite passed │ checks.test.ts");
 });

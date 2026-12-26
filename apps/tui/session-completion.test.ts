@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { DEV_DELIVERY_REPORT } from "../workspace/server/dev-delivery-fixture.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { TuiAltScreen } from "@earendil-works/pi-tui";
+import { getCapabilities, setCapabilities, TuiAltScreen } from "@earendil-works/pi-tui";
+import { RunWieldTui } from "./tui.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
 import { createChatView } from "./chat-view.ts";
 import { createChatInputController } from "./chat-input-controller.ts";
@@ -24,6 +25,107 @@ async function waitFor(predicate: () => boolean): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 20));
     }
 }
+
+test("the terminal delivery card renders Markdown and opens its saved artifacts on click", async () => {
+    await withSessionViewFixture(async ({ runtime, sessionId, session, projectRoot, store }) => {
+        const plan = await writeSavedTuiPlan(projectRoot, "delivered-change", "# Saved Plan content", "verified");
+        const { plans, workRecords } = openPlanStore(await projects.open(projectRoot));
+        const record = await workRecords.write({
+            name: "record",
+            body: "# Saved Work Record content",
+            planIds: [plan.id],
+        });
+        const savedSessionId = runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId;
+        assert(savedSessionId);
+        const segment = store.getCurrentSessionSegment(savedSessionId);
+        assert(segment);
+        const artifacts = [
+            { kind: "plan", title: "Approved Plan", path: `plans/${plan.id}` },
+            { kind: "report", title: "Delivery Report", path: `delivery/${plan.id}` },
+            { kind: "work-record", title: "Work Record", path: `work-records/${record.id}` },
+        ] as const;
+        const report = {
+            ...DEV_DELIVERY_REPORT,
+            artifacts: artifacts.map((artifact) =>
+                store.registerSessionArtifact(segment, { ...artifact, registeredBy: "delivery-report" }),
+            ),
+        };
+        const writer = await plans.lock(plan.id, "save report");
+        try {
+            await plans.saveDeliveryReport(writer, JSON.stringify(report));
+        } finally {
+            await plans.unlock(writer);
+        }
+        await plans.archive(plan.id);
+        const terminal = new VirtualTerminal({ columns: 140, rows: 80 });
+        const opened: string[] = [];
+        const browser = {
+            open: (url: string) => {
+                opened.push(url);
+                return Promise.resolve(true);
+            },
+        };
+        const tui = new RunWieldTui(terminal, browser);
+        const view = await createChatView({
+            browser,
+            documentLinks: null,
+            tui,
+            sessionRuntime: runtime,
+            getSessionId: () => sessionId,
+            suppressStartupHeader: true,
+            setActiveModel: () => Promise.resolve({ status: "active" }),
+        });
+        const adapter = attachTuiRuntimeAdapter({
+            runtime,
+            sessionId,
+            uiAPI: view.uiAPI,
+            browser,
+            notifyRunWieldEvent: () => {},
+        });
+        const capabilities = getCapabilities();
+        setCapabilities({ ...capabilities, hyperlinks: true });
+        try {
+            tui.start();
+            emitHostedSessionRuntimeEvent(session, {
+                type: RuntimeEventTypes.SYSTEM_STATUS,
+                messageId: "delivery-report:fixture",
+                message: "Plan published successfully",
+                validationProgress: {
+                    kind: "workflow",
+                    cycle: 1,
+                    maxCycles: 3,
+                    totalCycle: 1,
+                    stage: "terminal",
+                    outcome: "verified",
+                    deliveryReport: report,
+                    checks: { ci: "passed", semanticReview: "passed", humanReview: "skipped", merge: "passed" },
+                },
+            });
+            tui.renderNow(true);
+            await terminal.flush();
+            assertStringIncludes(terminal.getScreenText(), "│ Scenario");
+            const readerContents = ["Saved Plan content", "Checked candidate:", "Saved Work Record content"];
+            for (const [i, artifact] of artifacts.entries()) {
+                const label = `${artifact.title} ↗`;
+                const lines = terminal.getViewportLines();
+                const row = lines.findIndex((line) => line.includes(label));
+                assert(row >= 0, `Missing ${label}`);
+                const col = lines[row].indexOf(label);
+                terminal.input(`\x1b[<0;${col + 1};${row + 1}M`);
+                terminal.input(`\x1b[<0;${col + 1};${row + 1}m`);
+                await waitFor(() => opened.length === i + 1);
+                const reader = await fetch(opened[i]);
+                assertEquals(reader.status, 200);
+                assertStringIncludes(await reader.text(), readerContents[i]);
+            }
+        } finally {
+            adapter.dispose();
+            view.dispose();
+            tui.stop();
+            setCapabilities(capabilities);
+        }
+    });
+});
 
 for (const columns of [60, 140]) {
     for (const choice of ["new", "load-plan", "escape", "record-failed", "record-retry"]) {

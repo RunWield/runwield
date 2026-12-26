@@ -210,8 +210,8 @@ export function formatScenarioMatch(match: ScenarioEvidenceRow["matches"][number
     return `${singleLine(name)} (${match.status})`;
 }
 
-export function formatScenarioTable(rows: ScenarioEvidenceRow[]): string {
-    const cell = (value: string) => singleLine(value).replaceAll("|", "\\|");
+export function formatScenarioTable(rows: ScenarioEvidenceRow[], formatCell = singleLine): string {
+    const cell = (value: string) => formatCell(value).replaceAll("|", "\\|");
     return [
         "Scenario ID | Result | Matching tests or files | Sources",
         "--- | --- | --- | ---",
@@ -447,30 +447,15 @@ export function deliveryRowArtifacts(report: DeliveryReport, label: string): Del
     return report.artifacts.filter((artifact) => titles[label]?.includes(artifact.title));
 }
 
-/** Render the same report rows for the CLI, Session reader, and terminal. */
-export function formatDeliveryReportText(
-    report: DeliveryReport,
-    link?: (artifact: DeliveryReportArtifact, label?: string) => string,
-): string {
-    const plan = report.artifacts.find((artifact) => artifact.kind === "plan");
-    const confirmation = report.artifacts.find((artifact) => artifact.title === "Merge confirmation");
-    const commit = (hash?: string) => (hash && confirmation && link ? link(confirmation, hash) : hash || "Unavailable");
+/** Render the report as plain text for the CLI and artifact reader. */
+export function formatDeliveryReportText(report: DeliveryReport): string {
     return [
         report.heading,
-        `Plan: ${report.planName}${plan && link ? ` · ${link(plan)}` : ""}`,
-        `Checked candidate: ${commit(report.checkedCommit)}`,
-        `Delivered commit: ${commit(report.deliveredCommit)}`,
+        `Plan: ${report.planName}`,
+        `Checked candidate: ${report.checkedCommit || "Unavailable"}`,
+        `Delivered commit: ${report.deliveredCommit || "Unavailable"}`,
         `Landing branch: ${report.targetBranch || "Not applicable / unavailable"}`,
-        ...report.rows.map(
-            (row) =>
-                `${row.label}: ${row.outcome}\n  ${row.detail}${
-                    link
-                        ? deliveryRowArtifacts(report, row.label)
-                              .map((artifact) => ` · ${link(artifact)}`)
-                              .join("")
-                        : ""
-                }`,
-        ),
+        ...report.rows.map((row) => `${row.label}: ${row.outcome}\n  ${row.detail}`),
         ...(report.scenarios?.length ? [formatScenarioTable(report.scenarios)] : []),
         `Settings: ${report.settings}`,
     ].join("\n");

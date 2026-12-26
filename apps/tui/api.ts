@@ -68,6 +68,7 @@ interface ThinkingAppender {
 }
 
 interface SystemMessageStyle {
+    deliveryReport?: true;
     headingColor?: string;
     bodyColor?: string;
 }
