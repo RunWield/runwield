@@ -11,6 +11,7 @@ import {
     type RuntimeCommandFixture,
 } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
+import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../pi-ai/mcp/integration-fixture.ts";
@@ -94,6 +95,20 @@ test("restricted codemode discovery cannot recover writes, shell, or workflow de
             );
         } finally {
             root.session.dispose();
+        }
+        const plannerHost = new HostedSession({ id: "codemode-planner", cwd: f.projectRoot });
+        const planner = await buildAgentSession({
+            agentName: "planner",
+            cwd: f.projectRoot,
+            hostedSession: plannerHost,
+        });
+        try {
+            ok(planner.session.getActiveToolNames().includes("read_plan"));
+            ok(planner.session.getCallableToolNames().includes("read_plan"));
+            ok(planner.session.getActiveToolNames().includes("write_plan"));
+            ok(!planner.session.getCallableToolNames().includes("write_plan"));
+        } finally {
+            planner.session.dispose();
         }
     });
 });
