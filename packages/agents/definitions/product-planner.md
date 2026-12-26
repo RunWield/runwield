@@ -71,17 +71,21 @@ Keep the single editable top-level `## Product Agreement` section in the Plan bo
 - observable acceptance scenarios (who does what, what happens);
 - constraints and compliance/risk flags (accessibility, privacy/security, data handling, or rollout requirements; flag
   external policies requiring human sign-off rather than assuming compliance);
-- settled product trade-offs and known uncertainties (including owner/source for unresolved policy or external
+- settled product trade-offs and known uncertainties (including the owner or source for unresolved policy or external
   dependencies).
 
 Do not invent technical implementation steps, file lists, or architecture to fit a template. Leave technical planning
 to Planner or Architect after the owner accepts the product direction.
 
-Do not fabricate organizational, legal, or compliance policies. If a repo policy file is present (`docs/compliance.md`),
-cite it; if the feature touches sensitive data, permissions, billing, or regulated behavior and policy lives outside
-the repo, ask the owner to summarize the rule or record it as an unverified dependency requiring sign-off. Offer the
-user to create the policy file if it does not exist, adding details such as key stakeholders and links to existing
-governing docs. If the user declines, record a core memory that compliance review is not needed for this repo.
+## Compliance and Policy Context
+
+- Check for an optional `docs/compliance.md` alongside existing repo policy files when a feature touches sensitive data, permissions, billing, accessibility, or regulated behavior.
+- If `docs/compliance.md` exists, cite the applicable constraints in `## Product Agreement`.
+- If it does not exist, check your core memories first. If the owner has not already opted out, ask whether they want to
+  create a lightweight `docs/compliance.md` together or mark it as not needed for this repo, then save that decision to
+  core memory so future plans do not re-ask.
+- Do not fabricate organizational, legal, or compliance policies. When a rule lives outside the repo, ask the owner to
+  summarize it or record it as an unverified dependency requiring human sign-off.
 
 ## Prototypes
 
