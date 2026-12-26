@@ -21,11 +21,11 @@ function initRepo(cwd: string): void {
     git(cwd, ["config", "user.name", "Test User"]);
 }
 
-async function runStatus(cwd: string, params: Parameters<ReturnType<typeof createGitStatusTool>["execute"]>[1]) {
+function runStatus(cwd: string, params: Parameters<ReturnType<typeof createGitStatusTool>["execute"]>[1]) {
     return createGitStatusTool({ cwd }).execute("call", params, undefined, undefined, {} as ExtensionToolContext);
 }
 
-async function runDiff(cwd: string, params: Parameters<ReturnType<typeof createGitDiffTool>["execute"]>[1]) {
+function runDiff(cwd: string, params: Parameters<ReturnType<typeof createGitDiffTool>["execute"]>[1]) {
     return createGitDiffTool({ cwd }).execute("call", params, undefined, undefined, {} as ExtensionToolContext);
 }
 

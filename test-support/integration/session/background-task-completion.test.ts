@@ -303,7 +303,12 @@ test("a result the agent already read through status is not delivered again", as
                 await new Promise((resolve) => setTimeout(resolve, 10));
             }
             const messages = JSON.parse(finalRequest) as ModelInputMessage[];
-            assertEquals(messages.filter((message) => JSON.stringify(message).includes("status result")).length, 1);
+            assertEquals(
+                messages.filter(
+                    (message) => message.role !== "system" && JSON.stringify(message).includes("status result"),
+                ).length,
+                1,
+            );
             assertEquals(calls, 3);
             assertEquals(runtime.getSessionBackgroundTaskState(sessionId)?.pending, 0);
         } finally {

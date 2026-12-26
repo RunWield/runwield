@@ -535,6 +535,8 @@ test("CORE-GIT-5: codemode executes git_status and git_diff, honors restrictions
         const bridged = await composeClaudeCliBridgedTools({
             agentDef: engineerDef,
             agentName: "engineer",
+            hostedSession: null,
+            triageMeta: undefined,
             cwd: f.projectRoot,
         });
         const names = bridged.map((tool) => tool.name);
