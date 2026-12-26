@@ -2,6 +2,7 @@ import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { captureWorktreeTree, type Project } from "@runwield/projects";
 import { executionGit } from "./execution-git.ts";
+import type { ExecutionSetupInteraction } from "./execution-setup.ts";
 import {
     inspectPublicationRepair,
     preparePublicationRepair,
@@ -26,6 +27,7 @@ export interface PublicationOptions {
     expectedHead?: string;
     remote?: PublicationRemote;
     repair?: PublicationRepairReceipt;
+    setupInteraction?: ExecutionSetupInteraction;
 }
 
 async function checkedPlan(project: Project, writer: PlanWriter, executionId: string, expectedApprovalHash: string) {
@@ -102,16 +104,32 @@ interface PlanPublicationRepair {
     evidence: PublicationRepairEvidence;
     expectedTree: string;
     signal?: AbortSignal;
+    setupInteraction?: ExecutionSetupInteraction;
 }
 
-async function publicationRepairInput({ project, plan, evidence, expectedTree, signal }: PlanPublicationRepair) {
+async function publicationRepairInput({
+    project,
+    plan,
+    evidence,
+    expectedTree,
+    signal,
+    setupInteraction,
+}: PlanPublicationRepair) {
     const location = await executionLocation(project, plan);
     if (location.executionMode !== "worktree")
         throw new Error("Publication repair requires the reviewed Git worktree.");
     const destination = await publicationDestination(project, plan, location);
     const assertSource = () => assertSealedSource(location.executionCwd, evidence.sourceCommit, expectedTree);
     await assertSource();
-    return { project, planId: plan.id, ...destination, signal, sourceCommit: evidence.sourceCommit, assertSource };
+    return {
+        project,
+        planId: plan.id,
+        ...destination,
+        signal,
+        setupInteraction,
+        sourceCommit: evidence.sourceCommit,
+        assertSource,
+    };
 }
 
 export async function inspectPlanPublicationRepair(repair: PlanPublicationRepair) {
@@ -143,7 +161,7 @@ export async function publishValidatedPlan(
     writer: PlanWriter,
     executionId: string,
     expectedApprovalHash: string,
-    { signal, expectedTree, expectedHead, remote: explicitRemote, repair }: PublicationOptions = {},
+    { signal, expectedTree, expectedHead, remote: explicitRemote, repair, setupInteraction }: PublicationOptions = {},
 ): Promise<Plan> {
     const { plans, plan } = await checkedPlan(project, writer, executionId, expectedApprovalHash);
     if (plan.state.publication.status === "published" || plan.state.publication.status === "in_place") return plan;
@@ -196,6 +214,7 @@ export async function publishValidatedPlan(
             ...destination,
             signal,
             repair,
+            setupInteraction,
             async assertCurrent() {
                 await assertCurrent();
                 await assertSealedSource(location.executionCwd, sourceCommit, expectedTree);

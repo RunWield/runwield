@@ -538,6 +538,8 @@ export type ValidationSessionPort<
     assertLive(): void;
     /** The session's working directory. */
     readonly cwd: string;
+    readonly operationStopSignal?: AbortSignal;
+    readonly setupInteraction?: ExecutionSetupInteraction;
     readonly metricsSession?: WorkflowOutcomeSession | null;
     /** The active attempt’s working validation state. */
     getActiveWorkflow(): ValidationWorkflowState | null;

@@ -9,10 +9,13 @@ import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "./stat
 import {
     readValidationCheckpoint,
     readValidationPlan,
+    ValidationAttempt,
     type ValidationAttemptCheckpoint,
 } from "./validation-attempt.ts";
 import { executionLocation } from "./workflow-source.ts";
 import { readPublicationRepairCheckout } from "./isolated-publication.ts";
+import { preparePlanPublicationRepair } from "./publication.ts";
+import type { ExecutionSetupInteraction } from "./execution-setup.ts";
 
 export type HandoffImage = { base64: string; mimeType: string };
 
@@ -251,6 +254,12 @@ export interface ResolveSegmentHandoff {
     expectedPlanName?: string;
 }
 
+interface RepairTurnPreparation {
+    signal?: AbortSignal;
+    setupInteraction: ExecutionSetupInteraction;
+    assertLive(): void;
+}
+
 /** Prepare and reopen saved execution and semantic repair handoffs. */
 export interface WorkflowSegmentHandoffs {
     /** Capture approval, execution, and collaboration evidence before rolling to an execution segment. */
@@ -263,6 +272,13 @@ export interface WorkflowSegmentHandoffs {
         continuation: RepairSegmentContinuation,
     ): boolean;
     repairCheckout(projectRoot: string, continuation: RepairSegmentContinuation, writer: PlanWriter): Promise<string>;
+    /** Check and prepare a saved checkout before dispatching another repair Agent turn. */
+    prepareRepairTurn(
+        projectRoot: string,
+        continuation: RepairSegmentContinuation,
+        writer: PlanWriter,
+        preparation: RepairTurnPreparation,
+    ): Promise<string>;
     /** Classify a saved marker and verify a pending launch against the current Plan and checkout. */
     resolvePending(args: ResolveSegmentHandoff): Promise<ResolvedPendingSegmentHandoff>;
     /** Decode the recorded handoff without authorizing a pending launch. */
@@ -519,11 +535,7 @@ function matchesPendingRepair(
     );
 }
 
-async function repairCheckout(
-    projectRoot: string,
-    continuation: RepairSegmentContinuation,
-    writer: PlanWriter,
-): Promise<string> {
+async function readRepairCheckout(projectRoot: string, continuation: RepairSegmentContinuation, writer: PlanWriter) {
     const { project, plan } = await readValidationPlan({
         projectRoot,
         planName: continuation.plan.planName,
@@ -543,15 +555,17 @@ async function repairCheckout(
     )
         throw new Error("The repair execution checkout changed. Load the Plan to continue.");
     let cwd = execution.executionCwd;
+    let publication;
     if (saved.step === "publication_repair") {
         if (!saved.publicationRepair || !saved.tree)
             throw new Error("The saved publication repair evidence is missing.");
         const stage = await readPublicationRepairCheckout(project, plan.id, saved.publicationRepair.evidence);
         cwd = stage.cwd;
+        if (stage.merging) publication = { evidence: saved.publicationRepair.evidence, expectedTree: saved.tree };
     }
     if (!(await sameDirectory(continuation.repair.cwd ?? expected.executionCwd, cwd)))
         throw new Error("The saved repair checkout changed. Load the Plan to continue.");
-    return cwd;
+    return { cwd, project, plan, publication };
 }
 
 function executionReviewOperation(
@@ -581,7 +595,19 @@ export const workflowSegmentHandoffs: WorkflowSegmentHandoffs = {
     prepareRepair: buildSemanticRepairSegmentContinuation,
     prepareValidationRepair: buildValidationRepairSegmentContinuation,
     matchesPendingRepair,
-    repairCheckout,
+    async repairCheckout(projectRoot, continuation, writer) {
+        return (await readRepairCheckout(projectRoot, continuation, writer)).cwd;
+    },
+    async prepareRepairTurn(projectRoot, continuation, writer, { signal, setupInteraction, assertLive }) {
+        const { cwd, project, plan, publication } = await readRepairCheckout(projectRoot, continuation, writer);
+        if (publication) {
+            const attempt = new ValidationAttempt(project, plan, writer, assertLive);
+            await preparePlanPublicationRepair({ project, plan, ...publication, signal, setupInteraction }, () =>
+                attempt.assertCurrent(),
+            );
+        }
+        return cwd;
+    },
     resolvePending: resolvePendingSegmentHandoff,
     readRecorded(payload) {
         const parsed = parseContinuation(payload);

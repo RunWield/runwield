@@ -24,6 +24,7 @@ import { readSavedRepairSegment } from "../execution-workflow-recovery.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { readValidationPlan } from "@runwield/workflow/validation-attempt";
 import { withValidationWriter } from "../interactive-validation.ts";
+import { sessionExecutionSetupInteraction } from "../execution-setup.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeRootSessionManager } from "./support.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
@@ -663,7 +664,11 @@ export class RuntimeAgentSettings {
                 expectedExecutionId: workflow.executionId,
             });
             await withValidationWriter(hostedSession, project, plan, workflow.writer, async (writer) => {
-                const cwd = await workflowSegmentHandoffs.repairCheckout(projectRoot, saved, writer);
+                const cwd = await workflowSegmentHandoffs.prepareRepairTurn(projectRoot, saved, writer, {
+                    signal: hostedSession.operationStopSignal,
+                    setupInteraction: sessionExecutionSetupInteraction(hostedSession),
+                    assertLive: () => hostedSession.getManagedOperationCapability()?.assertLive(),
+                });
                 hostedSession.getManagedOperationCapability()?.assertLive();
                 await this.activateSessionAgent(hostedSession, {
                     agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,

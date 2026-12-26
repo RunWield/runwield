@@ -30,6 +30,7 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { savedRepairReplyInstruction } from "@runwield/workflow/validation-repair-prompt";
+import { sessionExecutionSetupInteraction } from "./execution-setup.ts";
 import {
     type AgentTurnOutcome,
     type IsolatedAgentSessionOutcome,
@@ -272,6 +273,8 @@ export function createValidationSessionPort(
     return {
         assertLive: () => hostedSession.getManagedOperationCapability?.()?.assertLive(),
         cwd: hostedSession.cwd,
+        operationStopSignal: stopSignal,
+        setupInteraction: sessionExecutionSetupInteraction(hostedSession),
         metricsSession: hostedSession,
         getActiveWorkflow: () => hostedSession.getActiveExecutionWorkflow?.() || null,
         setActiveWorkflow: (workflow) => hostedSession.setActiveExecutionWorkflow?.(workflow),

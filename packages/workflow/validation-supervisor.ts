@@ -421,6 +421,10 @@ async function runSteps(
     const { project, writer, executionId, approval } = attempt;
     const result = { planName: attempt.plan.name, projectRoot: project.root };
     const session = ports?.session;
+    const publicationContext = {
+        signal: signal ?? session?.operationStopSignal,
+        setupInteraction: session?.setupInteraction,
+    };
     const observe = (observation: Omit<WorkflowOutcomeCapture, "attemptId" | "planId" | "planName" | "session">) =>
         workflowMetrics.outcomes
             .capture(project.root, {
@@ -1513,7 +1517,7 @@ async function runSteps(
                     ...source(),
                     evidence: repair.evidence,
                     expectedTree: saved.tree,
-                    signal,
+                    ...publicationContext,
                 };
                 const stage = await preparePlanPublicationRepair(inputs, () => attempt.assertCurrent());
                 const reintegrationCommitted = Boolean(repair.evidence.previousRepairCommit && !stage.merging);
@@ -1678,7 +1682,7 @@ async function runSteps(
                 try {
                     const repair = saved.publicationRepair;
                     attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, {
-                        signal,
+                        ...publicationContext,
                         expectedTree: saved.tree,
                         expectedHead: saved.head,
                         repair: repair?.commit ? { evidence: repair.evidence, commit: repair.commit } : undefined,

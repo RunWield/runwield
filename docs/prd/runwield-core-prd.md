@@ -1131,6 +1131,13 @@ After delivery, that checkout shows the published work, even if it is another wo
 requires a conflict repair, RunWield continues verification and publication once the repair is accepted.
 If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
 
+**Prepare staging before a publication commit.** RunWield uses the Project's approved
+[worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
+handoff that can commit. Preparation in the execution checkout does not prepare staging. A retry reuses completed
+setup in staging. If setup fails, is canceled, or changes HEAD, the index, project files, or the recorded merge parents,
+RunWield stops before committing or publishing. RunWield keeps the checkout and reports the problem and the checkout
+path. Publication skips setup and setup prompts when it can fast-forward, confirm delivery, or publish an existing commit.
+
 **Preserve files during cleanup.** RunWield confirms that the published commits are on the current target
 before cleaning up. If it cannot confirm delivery, it keeps the remaining files. If files remain after
 Git detaches the worktree, RunWield saves them in a named folder and reports its location. I choose whether
@@ -1150,6 +1157,12 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
   The next publication uses the new settings.
 - If the target checkout has blocking edits, I see the paths and can address them and retry without losing
   the edits. Publication to a separate Plan Branch can proceed while unrelated edits remain in the primary checkout.
+- **CORE-PUB-10** When publication needs a merge commit, the repository's commit hook can use dependencies
+  installed by the approved command in the staging checkout.
+- **CORE-PUB-11** When setup fails with a resolution already staged, I can retry setup and publish the same resolution
+  with its original merge parents. I do not need to resolve or stage the files again.
+- **CORE-PUB-12** When publication can fast-forward, confirm delivery, or publish an existing commit, RunWield
+  does not run staging setup or ask for a setup command.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in
