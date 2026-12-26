@@ -1,3 +1,50 @@
+import { Lexer, Marked, Tokenizer, type Token } from "marked";
+
+const headingMarkdown = new Marked({
+    tokenizer: {
+        link(src) {
+            const start = src.startsWith("![") ? 1 : 0;
+            if (src[start] !== "[") return false;
+
+            // Marked limits bracket nesting. Find the end of the label before parsing the destination.
+            const brackets = /\\.|`+|[\[\]]/g;
+            brackets.lastIndex = start + 1;
+            let depth = 1;
+            for (let match = brackets.exec(src); match; match = brackets.exec(src)) {
+                const [character] = match;
+                if (character.startsWith("`")) {
+                    const code = this.codespan(src.slice(match.index));
+                    if (code) brackets.lastIndex = match.index + code.raw.length;
+                    continue;
+                }
+                if (character === "[") depth++;
+                else if (character === "]") depth--;
+                else continue;
+
+                if (depth === 0) {
+                    const suffix = src.slice(brackets.lastIndex);
+                    // Resolve explicit references without needing document-level definitions.
+                    const reference = /^\[(?:\\.|[^\[\]\\])*\]/.exec(suffix);
+                    if (!reference && !suffix.startsWith("(")) return false;
+                    const placeholder = start === 1 ? "![x]" : "[x]";
+                    const token = Tokenizer.prototype.link.call(this, placeholder + (reference ? "()" : suffix));
+                    if (!token) return false;
+                    const label = src.slice(start + 1, match.index);
+                    const suffixLength = reference ? reference[0].length : token.raw.length - placeholder.length;
+                    return {
+                        ...token,
+                        raw: src.slice(0, brackets.lastIndex + suffixLength),
+                        text: label,
+                        // Use the stock lexer so images stay intact and adjacent literal brackets aren't taken as references.
+                        tokens: Lexer.lexInline(label),
+                    };
+                }
+            }
+            return false;
+        },
+    },
+});
+
 export interface MarkdownAnchorTarget {
     barePath: string;
     anchor: string;
@@ -28,11 +75,18 @@ export function parseMarkdownAnchorTarget(rawPath: string): MarkdownAnchorTarget
     return { barePath, anchor: rawPath.slice(hash + 1) };
 }
 
+function visibleHeadingText(tokens: Token[]): string {
+    return tokens
+        .map((token) => {
+            if (token.type === "html") return "";
+            if ("tokens" in token && token.tokens) return visibleHeadingText(token.tokens);
+            return "text" in token && typeof token.text === "string" ? token.text : token.raw;
+        })
+        .join("");
+}
+
 export function slugifyMarkdownHeading(headingText: string): string {
-    return headingText
-        .trim()
-        .replace(/!?\[([^\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])/g, "$1")
-        .replace(/<\/?[a-z][a-z\d-]*(?:\s[^<>]*?)?\s*\/?>/gi, "")
+    return visibleHeadingText(Lexer.lexInline(headingText.trim(), headingMarkdown.defaults))
         .toLowerCase()
         .replace(/[^\p{L}\p{N}\s-]/gu, "")
         .replace(/\s/g, "-");

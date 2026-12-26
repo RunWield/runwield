@@ -19,6 +19,36 @@ test("splits the last hash in Markdown paths and preserves path prefixes", () =>
 
 test("makes slugs from formatted heading text without the link destinations or HTML tags", () => {
     strictEqual(slugifyMarkdownHeading("**Café**: [`API`](docs/api(v2).md) <em>版本 2</em>!"), "café-api-版本-2");
+    strictEqual(slugifyMarkdownHeading("Read [Docs][guide]"), "read-docs");
+});
+
+test("MDREAD-2: selects headings whose inline code contains tag-like text", () => {
+    const markdown = "# Using ``List<T>`x`` <em>now</em>\nSelected.\n# After";
+    deepStrictEqual(extractMarkdownSection(markdown, "using-listtx-now")?.lines, [
+        "# Using ``List<T>`x`` <em>now</em>",
+        "Selected.",
+    ]);
+});
+
+for (const [heading, slug] of [
+    ["[Array[T]](types.md)", "arrayt"],
+    ["[Matrix[0][1]](types.md)", "matrix01"],
+    ["[Map[Array[T]]](types.md)", "maparrayt"],
+    ["[Array[T]][types]", "arrayt"],
+    ["[**Map**[Array[`]`T]]](types(v2).md)", "maparrayt"],
+]) {
+    test(`MDREAD-2: uses the balanced link label in ${heading} for the slug`, () => {
+        const markdown = `# ${heading}\nSelected.\n# After`;
+        deepStrictEqual(extractMarkdownSection(markdown, slug)?.lines, [`# ${heading}`, "Selected."]);
+    });
+}
+
+test("MDREAD-2: omits image destinations inside link labels and retains alt text", () => {
+    const heading = "# [Build![](badge.svg)](ci.md)";
+    const headingWithAlt = "# [Build ![passing](badge.svg)](ci.md)";
+    const markdown = `${heading}\nSelected.\n${headingWithAlt}\nAlso selected.\n# After`;
+    deepStrictEqual(extractMarkdownSection(markdown, "build")?.lines, [heading, "Selected."]);
+    deepStrictEqual(extractMarkdownSection(markdown, "build-passing")?.lines, [headingWithAlt, "Also selected."]);
 });
 
 test("extracts the original ATX heading and nested lines until a sibling or parent heading", () => {

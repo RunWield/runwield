@@ -3,25 +3,25 @@
 import { open as fsOpen, readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import {
     createReadToolDefinition,
+    DEFAULT_MAX_BYTES,
     formatSize,
     truncateHead,
+    type ExtensionToolContext,
     type ReadToolDetails,
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Buffer } from "node:buffer";
-import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { getHomeDir } from "@runwield/resources/home";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
-import {
-    extractMarkdownSection,
-    parseMarkdownAnchorTarget,
-    type MarkdownAnchorTarget,
-    type MarkdownSection,
-} from "./markdown-section.ts";
+import { extractMarkdownSection, parseMarkdownAnchorTarget, type MarkdownSection } from "./markdown-section.ts";
 
 const BINARY_DISPLAY_SAMPLE_BYTES = 8192;
 const BINARY_DISPLAY_SUPPRESSED_DETAIL = "binary_display_suppressed";
+const SECTION_FOOTER_BYTES = 512;
+const NOTICE_FIELD_BYTES = 160;
 const binaryDisplayResults = new WeakSet<ToolResult>();
 
 interface ToolContentPart {
@@ -126,30 +126,40 @@ function readToolPath(args: ReadToolArgs): string | undefined {
 }
 
 function normalizeReadToolPath(path: string): string {
-    return path.startsWith("@") ? path.slice(1) : path;
+    // Match Pi's path normalization before checking the filesystem directly.
+    return (path.startsWith("@") ? path.slice(1) : path).replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
 }
 
 function resolveReadToolPath(cwd: string, path: string): string {
     const normalizedPath = normalizeReadToolPath(path);
-    if (normalizedPath.startsWith("~/")) return join(getHomeDir(), normalizedPath.slice(2));
-    return isAbsolute(normalizedPath) ? normalizedPath : resolvePath(cwd, normalizedPath);
+    if (normalizedPath.startsWith("file://")) return resolvePath(cwd, fileURLToPath(normalizedPath));
+    if (normalizedPath.startsWith("~/") || (process.platform === "win32" && normalizedPath.startsWith("~\\"))) {
+        return join(getHomeDir(), normalizedPath.slice(2));
+    }
+    if (process.platform === "win32" && !normalizedPath.includes("\\")) {
+        const drivePath = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(normalizedPath);
+        if (drivePath) return resolvePath(`${drivePath[1].toUpperCase()}:\\${drivePath[2] ?? ""}`);
+    }
+    return resolvePath(cwd, normalizedPath);
 }
 
 function withReadToolPath<T extends ReadToolArgs>(args: T, path: string): T {
     return { ...args, path, ...(args.file_path === undefined ? {} : { file_path: path }) };
 }
 
-async function findMarkdownAnchorTarget(cwd: string, path?: string): Promise<MarkdownAnchorTarget | null> {
-    if (!path?.includes("#")) return null;
+async function literalPathExists(path: string): Promise<boolean> {
     try {
-        await fsStat(resolveReadToolPath(cwd, path));
-        return null;
+        await fsStat(path);
+        return true;
     } catch (error) {
-        // Prefer Pi's original read when stat cannot establish that the literal path is absent.
-        if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) {
-            return parseMarkdownAnchorTarget(path);
+        if (
+            error instanceof Error &&
+            "code" in error &&
+            (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "ENAMETOOLONG")
+        ) {
+            return false;
         }
-        return null;
+        throw error;
     }
 }
 
@@ -197,19 +207,66 @@ export type RunWieldReadToolDefinition = ToolDefinition<
 
 type ReadResult = Awaited<ReturnType<RunWieldReadToolDefinition["execute"]>>;
 
+async function resolvePiReadPath(
+    cwd: string,
+    path: string,
+    signal: AbortSignal | undefined,
+    context: ExtensionToolContext,
+): Promise<string> {
+    let resolvedPath: string | undefined;
+    // Use Pi's local path lookup, including filename variants, without reading the file.
+    const lookup = createReadToolDefinition(cwd, {
+        operations: {
+            access: (absolutePath) => {
+                resolvedPath = absolutePath;
+                return Promise.resolve();
+            },
+            readFile: () => Promise.resolve(Buffer.alloc(0)),
+        },
+    });
+    await lookup.execute("", { path }, signal, undefined, context);
+    if (resolvedPath === undefined) throw new Error(`Pi did not resolve the read path: ${path}`);
+    return resolvedPath;
+}
+
+function shortenNoticeField(text: string): string {
+    if (Buffer.byteLength(text) <= NOTICE_FIELD_BYTES) return text;
+    let bytes = Buffer.byteLength("…");
+    let end = 0;
+    for (const character of text) {
+        bytes += Buffer.byteLength(character);
+        if (bytes > NOTICE_FIELD_BYTES) break;
+        end += character.length;
+    }
+    return `${text.slice(0, end)}…`;
+}
+
 function createSectionResult(section: MarkdownSection, barePath: string, args: ReadToolArgs): ReadResult {
     const start = Math.max(0, (args.offset || 1) - 1);
     if (start >= section.lines.length) {
         throw new Error(`Offset ${args.offset} is beyond end of section (${section.lines.length} lines total)`);
     }
 
+    const range = `lines ${section.startLine}-${section.endLine} of ${section.totalFileLines}`;
+    const detailedFooter = `[Showing section "${section.headingText}" (${range}) from ${barePath}. Re-run read without #${section.anchor} on "${barePath}" to read the whole file.]`;
+    const anchorToOmit = Buffer.byteLength(section.anchor) <= NOTICE_FIELD_BYTES ? `#${section.anchor}` : "the anchor";
+    const footer =
+        Buffer.byteLength(detailedFooter) <= SECTION_FOOTER_BYTES
+            ? detailedFooter
+            : `[Showing section "${shortenNoticeField(section.headingText)}" (${range}). Re-run read without ${anchorToOmit} to read the whole file.]`;
+    // Reserve space for one pagination notice and both paragraph breaks.
+    const paginationBytes = 128;
     const end = args.limit === undefined ? undefined : start + args.limit;
-    const truncation = truncateHead(section.lines.slice(start, end).join("\n"));
+    const truncation = truncateHead(section.lines.slice(start, end).join("\n"), {
+        maxBytes: DEFAULT_MAX_BYTES - Buffer.byteLength(footer) - paginationBytes,
+    });
     const parts = [truncation.content];
     if (truncation.firstLineExceedsLimit) {
         const skipHint =
             start + 1 < section.lines.length ? ` Use offset=${start + 2} to continue after this line.` : "";
-        parts.push(`[Section line ${start + 1} exceeds the ${formatSize(truncation.maxBytes)} limit.${skipHint}]`);
+        parts.push(
+            `[Section line ${start + 1} exceeds the ${formatSize(truncation.maxBytes)} text budget.${skipHint}]`,
+        );
     } else if (truncation.truncated) {
         parts.push(
             `[Section output truncated. Use offset=${start + truncation.outputLines + 1} to continue in this section.]`,
@@ -217,9 +274,7 @@ function createSectionResult(section: MarkdownSection, barePath: string, args: R
     } else if (end !== undefined && end >= start && end < section.lines.length) {
         parts.push(`[More lines in this section. Use offset=${end + 1} to continue.]`);
     }
-    parts.push(
-        `[Showing section "${section.headingText}" (lines ${section.startLine}-${section.endLine} of ${section.totalFileLines}) from ${barePath}. Re-run read without #${section.anchor} on "${barePath}" to read the whole file.]`,
-    );
+    parts.push(footer);
     const text = parts.filter(Boolean).join("\n\n");
     const result: ReadResult = {
         content: [{ type: "text", text }],
@@ -257,20 +312,36 @@ export function createRunWieldReadToolDefinition(cwd: string): RunWieldReadToolD
     tool.execute = async (toolCallId, args, signal, onUpdate, context) => {
         if (signal?.aborted) throw new Error("Operation aborted");
         const readCwd = context?.cwd || cwd;
-        const target = await findMarkdownAnchorTarget(readCwd, readToolPath(args));
-        const readArgs = target ? withReadToolPath(args, target.barePath) : args;
+        const path = readToolPath(args);
+        let target = path ? parseMarkdownAnchorTarget(path) : null;
+        let readArgs = args;
         let missingSectionNotice: string | undefined;
-        if (target) {
-            const markdown = await fsReadFile(resolveReadToolPath(readCwd, target.barePath), {
-                encoding: "utf8",
-                signal,
-            }).catch(() => null);
+        if (target && path) {
+            const isFileUrl = normalizeReadToolPath(path).startsWith("file://");
+            // Encode the hash in a file URL so Pi treats it as part of the filename.
+            const literalPath = isFileUrl
+                ? pathToFileURL(`${resolveReadToolPath(readCwd, target.barePath)}#${target.anchor}`).href
+                : path;
+            const literalFile = await resolvePiReadPath(cwd, literalPath, signal, context);
+            const literalExists = await literalPathExists(literalFile);
             if (signal?.aborted) throw new Error("Operation aborted");
-            // On a read error, let Pi report the error for the bare path.
-            if (markdown !== null) {
-                const section = extractMarkdownSection(markdown, target.anchor);
-                if (section) return createSectionResult(section, target.barePath, args);
-                missingSectionNotice = `[Section "#${target.anchor}" was not found in ${target.barePath}. Showing the whole file.]`;
+            if (literalExists) {
+                readArgs = withReadToolPath(args, literalPath);
+                target = null;
+            } else {
+                readArgs = withReadToolPath(args, target.barePath);
+                const bareFile = await resolvePiReadPath(cwd, target.barePath, signal, context);
+                const markdown = await fsReadFile(bareFile, {
+                    encoding: "utf8",
+                    signal,
+                }).catch(() => null);
+                if (signal?.aborted) throw new Error("Operation aborted");
+                // On a read error, let Pi report the error for the bare path.
+                if (markdown !== null) {
+                    const section = extractMarkdownSection(markdown, target.anchor);
+                    if (section) return createSectionResult(section, target.barePath, args);
+                    missingSectionNotice = `[Section "#${shortenNoticeField(target.anchor)}" was not found in ${shortenNoticeField(target.barePath)}. Showing the whole file.]`;
+                }
             }
         }
 

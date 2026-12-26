@@ -1,9 +1,17 @@
-import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    mkdtemp as fsMkdtemp,
+    rm as fsRm,
+    symlink as fsSymlink,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../assertions.ts";
-import { basename, join } from "node:path";
-import { getHomeDir } from "@runwield/resources/home";
+import { basename, join, parse } from "node:path";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
+import { withProcessGlobalTestLock } from "../../../process-global-lock.ts";
 import { Text } from "@earendil-works/pi-tui";
 import {
     initTheme,
@@ -271,6 +279,73 @@ test("MDREAD-3: falls back to the whole file with a warning when the heading anc
     });
 });
 
+test("MDREAD-3: keeps the missing-section warning short for an oversized anchor", async () => {
+    await withReadFixture(async (tool, dir) => {
+        await fsWriteFile(join(dir, "guide.md"), guide);
+        const result = await executeRead(tool, { path: `guide.md#${"x".repeat(60000)}` });
+        const [text, notice] = (result.content[0].text ?? "").split("\n\n[");
+        assertEquals(text, guide);
+        assertStringIncludes(notice ?? "", "was not found");
+        assertEquals(Buffer.byteLength(notice ?? "") <= 512, true);
+        assertEquals(result.structuredContent, result.content[0].text);
+    });
+});
+
+test("MDREAD-1: treats a file URL fragment as a section unless the literal hash file exists", async () => {
+    await withReadFixture(async (tool, dir) => {
+        const filename = join(dir, "guide.md");
+        const path = `${pathToFileURL(filename).href}#plan-review`;
+        await fsWriteFile(filename, guide);
+        const section = await executeRead(tool, { path, offset: 2, limit: 1 });
+        assertEquals(section.content[0].text?.split("\n\n[")[0], "Review the draft.");
+        assertStringIncludes(section.content[0].text ?? "", 'Showing section "Plan review"');
+
+        await fsWriteFile(`${filename}#plan-review`, "Literal filename.");
+        assertEquals((await executeRead(tool, { path })).content[0].text, "Literal filename.");
+    });
+});
+
+test("MDREAD-1: opens the same file with and without an anchor when an absolute path goes above a symlink", async () => {
+    await withReadFixture(async (tool, dir) => {
+        const child = join(dir, "other", "child");
+        await fsMkdir(child, { recursive: true });
+        await fsSymlink(child, join(dir, "link"), "junction");
+        await fsWriteFile(join(dir, "other", "guide.md"), "# Setup\nWrong file.\n# After");
+        await fsWriteFile(join(dir, "guide.md"), "# Setup\nSame file.\n# After");
+        const path = `${join(dir, "link")}/../guide.md`;
+        const plain = await executeRead(tool, { path });
+        const section = await executeRead(tool, { path: `${path}#setup` });
+        assertEquals(plain.content[0].text, "# Setup\nSame file.\n# After");
+        assertEquals(section.content[0].text?.split("\n\n[")[0], "# Setup\nSame file.");
+    });
+});
+
+test(
+    "MDREAD-1: uses the process drive for rooted Windows paths without a drive",
+    { skip: process.platform !== "win32" },
+    async () => {
+        await withReadFixture(async (_tool, dir) => {
+            await fsWriteFile(join(dir, "guide.md"), "# Setup\nProcess drive.\n# After");
+            await withProcessGlobalTestLock(async () => {
+                const cwd = getCwd();
+                process.chdir(dir);
+                try {
+                    const { root } = parse(getCwd());
+                    const otherDrive = root.toUpperCase().startsWith("C:") ? "D:" : "C:";
+                    const tool = createRunWieldReadToolDefinition(`${otherDrive}\\work`);
+                    const path = join(getCwd(), "guide.md").slice(root.length - 1);
+                    const plain = await executeRead(tool, { path });
+                    const section = await executeRead(tool, { path: `${path}#setup` });
+                    assertEquals(plain.content[0].text, "# Setup\nProcess drive.\n# After");
+                    assertEquals(section.content[0].text?.split("\n\n[")[0], "# Setup\nProcess drive.");
+                } finally {
+                    process.chdir(cwd);
+                }
+            });
+        });
+    },
+);
+
 test("MDREAD-4: preserves non-markdown hash paths, literal hash markdown filenames, and at-prefixed anchors", async () => {
     await withReadFixture(async (tool, dir) => {
         await fsWriteFile(join(dir, "notes.md#literal"), "Literal filename.");
@@ -291,6 +366,53 @@ test("MDREAD-4: preserves non-markdown hash paths, literal hash markdown filenam
         const homePath = await executeRead(tool, { path: `@~//${basename(dir)}/guide.md#plan-review` });
         assertEquals(homePath.content[0].text?.startsWith("## Plan review\nReview the draft."), true);
     }, getHomeDir());
+});
+
+test("MDREAD-2: reads raw and URL-encoded anchors longer than a filename", async () => {
+    await withReadFixture(async (tool, dir) => {
+        const heading = "漢".repeat(100);
+        const section = `# ${heading}\nSelected.`;
+        await fsWriteFile(join(dir, "guide.md"), `${section}\n# After`);
+        for (const anchor of [heading, encodeURIComponent(heading)]) {
+            const result = await executeRead(tool, { path: `guide.md#${anchor}` });
+            const [text, notice] = (result.content[0].text ?? "").split("\n\n[");
+            assertEquals(text, section);
+            assertStringIncludes(notice ?? "", `Showing section "${heading.slice(0, 10)}`);
+            assertStringIncludes(notice ?? "", "without the anchor");
+            assertEquals(Buffer.byteLength(notice ?? "") <= 512, true);
+        }
+    });
+});
+
+test("MDREAD-4: uses Pi's Unicode space normalization for literal filenames and sections", async () => {
+    await withReadFixture(async (tool, dir) => {
+        await fsWriteFile(join(dir, "my notes.md#backup"), "Literal filename.");
+        await fsWriteFile(join(dir, "my notes.md"), "# Backup\nBare filename.\n# Setup\nSelected.\n# After");
+
+        const literal = await executeRead(tool, { path: "my\u00a0notes.md#backup" });
+        assertEquals(literal.content[0].text, "Literal filename.");
+        const section = await executeRead(tool, { path: "my\u00a0notes.md#setup" });
+        assertEquals(section.content[0].text?.split("\n\n[")[0], "# Setup\nSelected.");
+    });
+});
+
+test("MDREAD-4: prefers Pi's literal curly-apostrophe filename over a section", async () => {
+    await withReadFixture(async (tool, dir) => {
+        await fsWriteFile(join(dir, "plan’s.md#setup"), "Literal filename.");
+        await fsWriteFile(join(dir, "plan's.md"), "# Setup\nWrong file.");
+        const literal = await executeRead(tool, { path: "plan's.md#setup" });
+        assertEquals(literal.content[0].text, "Literal filename.");
+    });
+});
+
+test("MDREAD-1: selects a section from the same filename variant as a full read", async () => {
+    await withReadFixture(async (tool, dir) => {
+        await fsWriteFile(join(dir, "plan’s.md"), "# Setup\nSelected.\n# After");
+        const plain = await executeRead(tool, { path: "plan's.md" });
+        const section = await executeRead(tool, { path: "plan's.md#setup" });
+        assertEquals(plain.content[0].text, "# Setup\nSelected.\n# After");
+        assertEquals(section.content[0].text?.split("\n\n[")[0], "# Setup\nSelected.");
+    });
 });
 
 test("reports the normal read error for a missing bare file", async () => {
@@ -331,6 +453,49 @@ test("MDREAD-5: applies offset, limit, and truncation within a matched markdown 
         const oversizedText = oversizedLine.content[0].text ?? "";
         assertEquals(oversizedText.includes(wideLine), false);
         assertStringIncludes(oversizedText, "Use offset=3 to continue after this line");
+    });
+});
+
+test("MDREAD-5: names the section and anchor on a page read from a long path", async () => {
+    await withReadFixture(async (tool, dir) => {
+        const directory = "d".repeat(240);
+        await fsMkdir(join(dir, directory));
+        await fsWriteFile(join(dir, directory, "guide.md"), "# Setup\nSelected.\n# After");
+        const result = await executeRead(tool, { path: `${directory}/guide.md#setup`, offset: 2 });
+        const [text, notice] = (result.content[0].text ?? "").split("\n\n[");
+        assertEquals(text, "Selected.");
+        assertStringIncludes(notice ?? "", 'Showing section "Setup"');
+        assertStringIncludes(notice ?? "", "without #setup");
+        assertEquals(Buffer.byteLength(notice ?? "") <= 512, true);
+    });
+});
+
+test("MDREAD-5: keeps section notices short even for giant headings and near-cap pages", async () => {
+    await withReadFixture(async (tool, dir) => {
+        const path = "guide.md#setup";
+        const byteCap = 50 * 1024;
+        const heading = `# Setup${"!".repeat(60000)}`;
+        await fsWriteFile(join(dir, "guide.md"), `${heading}\nSelected.\n# After`);
+        for (const offset of [1, 2]) {
+            const result = await executeRead(tool, { path, offset });
+            const text = result.content[0].text ?? "";
+            assertEquals(Buffer.byteLength(text) < 1024, true);
+            assertStringIncludes(text, '[Showing section "Setup');
+            assertStringIncludes(text, "(lines 1-2 of 3)");
+            assertStringIncludes(text, "without #setup");
+            assertStringIncludes(text, "read the whole file");
+            assertStringIncludes(text, offset === 1 ? "Use offset=2 to continue" : "Selected.");
+            assertEquals(result.structuredContent, text);
+        }
+
+        const nearCap = `# Setup\nFirst.\n${"é".repeat((byteCap - 16) / 2)}`;
+        await fsWriteFile(join(dir, "guide.md"), nearCap);
+        const result = await executeRead(tool, { path });
+        const text = result.content[0].text ?? "";
+        assertEquals(Buffer.byteLength(text) <= byteCap, true);
+        assertStringIncludes(text, "First.");
+        assertStringIncludes(text, "Use offset=3 to continue");
+        assertEquals(result.structuredContent, text);
     });
 });
 
