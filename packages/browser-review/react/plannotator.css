@@ -1559,10 +1559,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     width: 100%;
 }
 
-.rw-remote-toolstrip .inline-flex:nth-of-type(2) button:not(:nth-child(2)) {
-    display: none;
-}
-
 .rw-remote-annotation-panel aside[data-annotation-panel="true"] {
     width: 100% !important;
     border-left: 0;

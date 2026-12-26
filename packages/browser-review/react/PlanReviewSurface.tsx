@@ -1483,9 +1483,6 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     onInputMethodChange={setInputMethod}
                     mode={annotationMode}
                     onModeChange={setAnnotationMode}
-                    taterMode={false}
-                    compact
-                    showHelpLink={false}
                 />
             ) : null}
         </>
