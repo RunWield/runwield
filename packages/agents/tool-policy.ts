@@ -61,6 +61,8 @@ const AGENT_TOOL_SETS: Readonly<Record<string, readonly string[]>> = Object.free
         "grep",
         "find",
         "ls",
+        "git_status",
+        "git_diff",
         "code_search",
         "code_show",
         "code_outline",

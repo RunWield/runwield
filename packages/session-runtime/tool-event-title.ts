@@ -20,6 +20,7 @@ interface ToolFileEdit {
 
 export interface RuntimeToolTitleArgs {
     path?: string | string[];
+    paths?: string[];
     file_path?: string;
     AbsolutePath?: string;
     TargetFile?: string;
@@ -33,6 +34,7 @@ export interface RuntimeToolTitleArgs {
     query?: string;
     textSearch?: boolean;
     target?: string;
+    scope?: string;
     file?: string;
     symbol?: string;
     library?: string;
@@ -198,6 +200,16 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
         headerArgs = args?.query || "";
     } else if (toolName === "work_record_read") {
         headerArgs = args?.recordId || "";
+    } else if (toolName === "git_status") {
+        headerArgs = typeof args?.path === "string" ? args.path : "";
+    } else if (toolName === "git_diff") {
+        const mode = args?.mode || "summary";
+        const scope = args?.scope || "unstaged";
+        const scopeLabel = scope === "range" && args?.target ? args.target : scope;
+        const paths = Array.isArray(args?.paths) ? args.paths.filter((entry) => typeof entry === "string") : [];
+        const pathPreview =
+            paths.length === 0 ? "" : paths.length === 1 ? ` ${paths[0]}` : ` ${paths[0]} +${paths.length - 1} files`;
+        headerArgs = `${mode} ${scopeLabel}${pathPreview}`;
     } else if (toolName === "pair_checkpoint") {
         const summary = String(args?.summary || "").trim();
         headerArgs = summary.length > 60 ? summary.slice(0, 57) + "..." : summary;
@@ -226,7 +238,15 @@ export function describeRuntimeTool<Args extends RuntimeToolTitleArgs>(
     args: Args | null | undefined,
 ): RuntimeToolDescriptor {
     let kind: RuntimeToolKind = "other";
-    if (toolName === "read" || toolName === "read_plan" || toolName === "ls" || toolName === "view_file") kind = "read";
+    if (
+        toolName === "read" ||
+        toolName === "read_plan" ||
+        toolName === "ls" ||
+        toolName === "view_file" ||
+        toolName === "git_status" ||
+        toolName === "git_diff"
+    )
+        kind = "read";
     else if (
         toolName === "edit" ||
         toolName === "write" ||

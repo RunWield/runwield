@@ -2064,7 +2064,8 @@ unrestricted or filtered code-extension registrations are preserved, not relabel
 
 **Requirement: Customize tools while keeping workflow capabilities.** A definition names tools individually with
 `tools`, by group with `toolSets` (`read`, `write`, `docs`, `shell`, `web`), or both; the highest layer that sets
-either key defines the list. An Agent with neither key in any layer is conversation-only. Required workflow tools stay
+either key defines the list. The `read` set includes `git_status` and `git_diff` alongside the other read-only
+inspection tools. An Agent with neither key in any layer is conversation-only. Required workflow tools stay
 available. An unknown set name fails with source-specific guidance. `delegate_agent_read` and `delegate_agent_write`
 grant one delegation mode each. Guide saves ordinary Markdown documents on explicit request and generates
 [images](#image-generation) when configured; Plans, ADRs, and Work Records stay with their own workflows.
@@ -2293,6 +2294,56 @@ server-supported absolute arguments for deliberate laptop-checkout access.
 - Given configured MCP servers, root Agent handoffs keep the tools; a failing server leaves the Session usable with a
   redacted warning.
 - Given a server announces new tools, the next root request includes them.
+
+#### Built-in Git inspection tools (ID prefix: CORE-GIT)
+
+**Scope and maturity:** Current baseline. Both `git_status` and `git_diff` are exposed directly and in Codemode when
+active on a Session; conditional Codemode-only exposure with typed output schemas is deferred to a separate change.
+
+**Requirement: Read-only structured Git status and diff inspection.** Core provides `git_status` and `git_diff` as
+built-in, read-only Custom Tools that run Git directly without a shell against the Session execution `cwd` (including
+linked Worktrees), with `--no-pager`, `--no-optional-locks`, `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, and
+`GIT_NO_LAZY_FETCH=1`. Both tools are customizable through the `read` Toolset and layered Agent Definition overrides,
+not protected workflow tools. `review_diff` stays the sole diff authority for Semantic Review and Integration Review.
+`router`, `manual-qa`, and both review subagents exclude `git_status` and `git_diff`.
+
+- `git_status` returns compact JSON with branch, OID, detached/unborn state, upstream ahead/behind counts, active Git
+  operation (`merge`, `rebase`, `cherry-pick`, `revert`, `bisect`, or `null`), conflicted paths, staged and unstaged
+  entries, and untracked paths capped at `maxUntracked` (default `200`, max `1000`) with `untrackedTotal` and
+  `untrackedTruncated`.
+- `git_diff` uses deterministic diff flags (`--no-color`, `--no-ext-diff`, `--no-textconv`, `--no-relative`,
+  `--src-prefix=a/`, `--dst-prefix=b/`) across `unstaged`, `staged`, `all` (falling back to Git's empty tree hash on an
+  unborn `HEAD`), and `range` (accepting a commit, ref, `a..b`, or `a...b`).
+- `git_diff` in `summary` mode (default) returns compact JSON file statuses, line counts (`null` for binary files),
+  rename/copy `oldPath`, and totals without skipping default generated files.
+- `git_diff` in `patch` mode skips default lockfile and generated-artifact patterns unless `includeGenerated: true` or
+  the path matches an explicit `paths` entry; explicit `exclude` patterns always apply. Output is bounded by a 2 MiB
+  internal capture cap and paged by UTF-8 `offsetBytes` and `maxBytes` (default `32768`, range `256..65536`), with
+  concise notices for skipped files, excluded files, byte window, next `offsetBytes`, and omitted files after a cut.
+- Both tools reject NUL bytes, leading `-` options on `target` endpoints and pathspecs, `target` outside
+  `scope: "range"`, missing `target` on `scope: "range"`, non-Git directories, and unresolvable revisions with
+  explicit error results.
+
+**Acceptance scenarios:**
+
+- **CORE-GIT-1:** Given a repository with a tracking upstream, an active merge conflict, staged and unstaged changes,
+  and untracked files above `maxUntracked`, `git_status` returns valid JSON reporting the branch, upstream counts,
+  `operation: "merge"`, grouped entries, path filter support, `untrackedTotal`, and `untrackedTruncated: true`.
+- **CORE-GIT-2:** Given unstaged, staged, committed range, binary, renamed, and unborn-`HEAD` changes, `git_diff` in
+  `summary` mode returns valid JSON with accurate statuses, numeric counts, `null` binary counts, `oldPath`, and
+  totals.
+- **CORE-GIT-3:** Given custom repo diff config (`diff.noprefix`, `color.diff`, `diff.external`), edits to `bun.lock`
+  and source files, and a small `maxBytes`, `git_diff` in `patch` mode produces deterministic unified diff headers,
+  skips `bun.lock` with a notice unless overridden by `includeGenerated: true` or explicit `paths`, and pages cleanly
+  by UTF-8 byte offsets with truncation notices.
+- **CORE-GIT-4:** Given a non-Git directory, an unknown revision, or option-like inputs such as `--output=/tmp/x`,
+  `git_status` and `git_diff` return `isError: true` with an error message rather than an empty success payload.
+- **CORE-GIT-5:** `toolSets: [read]` expands to include `git_status` and `git_diff`; `ai-reviewer` and delegated
+  read/write subagents receive them; `router`, `manual-qa`, and Semantic/Integration Review subagents exclude them;
+  Codemode scripts parse their JSON output and respect Agent tool restrictions; and the Claude CLI MCP bridge exposes
+  both tools under their exact names without `runwield_` aliasing.
+- **CORE-GIT-6:** A layered Agent Definition override can remove `git_status` and `git_diff`, and both tools inspect
+  the Session's linked Worktree `cwd` rather than the host process `cwd`.
 
 ### Models and providers
 

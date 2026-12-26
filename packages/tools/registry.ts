@@ -26,6 +26,25 @@ import {
 import { artifactWrittenDefinition } from "./definitions/artifact-written.ts";
 import { createImageDefinition } from "./definitions/create-image.ts";
 import { editDocsDefinition, writeDocsDefinition } from "./definitions/docs-file-tools.ts";
+import { gitDiffDefinition } from "./definitions/git-diff.ts";
+import { gitStatusDefinition } from "./definitions/git-status.ts";
+import {
+    DIFF_PATCH_CAPTURE_LIMIT_BYTES,
+    DETERMINISTIC_DIFF_FLAGS,
+    EMPTY_TREE_OID,
+    GIT_SUBPROCESS_TIMEOUT_MS,
+    buildGitDiffArgs,
+    buildGitDiffScopeArgs,
+    buildGitStatusArgs,
+    formatGitDiffPatchPage,
+    isDefaultGeneratedDiffPath,
+    parseGitDiffNameStatusZ,
+    parseGitDiffSummary,
+    parseGitStatusPorcelainV2,
+    partitionDiffPatchPaths,
+    validateGitDiffRequest,
+    validateGitStatusRequest,
+} from "./git-inspection.ts";
 import { initVerificationCommandDefinition } from "./definitions/init-verification-command.ts";
 import { manualQaCompletedDefinition } from "./definitions/manual-qa-completed.ts";
 import { pairCheckpointDefinition } from "./definitions/pair-checkpoint.ts";
@@ -177,6 +196,39 @@ const entries = freezeDescriptor({
         resolveTitle: resolveArtifactTitle,
     },
     [createImageDefinition.name]: fixedTool(createImageDefinition),
+    [gitDiffDefinition.name]: {
+        ...fixedTool(gitDiffDefinition),
+        emptyTreeOid: EMPTY_TREE_OID,
+        deterministicFlags: DETERMINISTIC_DIFF_FLAGS,
+        patchCaptureLimitBytes: DIFF_PATCH_CAPTURE_LIMIT_BYTES,
+        subprocessTimeoutMs: GIT_SUBPROCESS_TIMEOUT_MS,
+        /** Validate git_diff input and reject unsafe option-like targets and pathspecs. */
+        validate: validateGitDiffRequest,
+        /** Build Git scope arguments (handling unborn HEAD fallback for scope 'all'). */
+        buildScopeArgs: buildGitDiffScopeArgs,
+        /** Build deterministic Git diff arguments for numstat, name-status, or patch output. */
+        buildArgs: buildGitDiffArgs,
+        /** Parse NUL-delimited --name-status -z entries. */
+        parseNameStatus: parseGitDiffNameStatusZ,
+        /** Combine --numstat -z and --name-status -z into summary JSON. */
+        parseSummary: parseGitDiffSummary,
+        /** Check whether a path matches the default generated/lockfile noise patterns. */
+        isDefaultGeneratedPath: isDefaultGeneratedDiffPath,
+        /** Split changed files into kept, skipped generated, and explicitly excluded lists. */
+        partitionPatchPaths: partitionDiffPatchPaths,
+        /** Page UTF-8 patch text cleanly and append skipped/truncation notices. */
+        formatPatchPage: formatGitDiffPatchPage,
+    },
+    [gitStatusDefinition.name]: {
+        ...fixedTool(gitStatusDefinition),
+        subprocessTimeoutMs: GIT_SUBPROCESS_TIMEOUT_MS,
+        /** Validate git_status input and reject unsafe option-like pathspecs. */
+        validate: validateGitStatusRequest,
+        /** Build deterministic Git status arguments. */
+        buildArgs: buildGitStatusArgs,
+        /** Parse NUL-delimited git status --porcelain=v2 -z --branch output. */
+        parse: parseGitStatusPorcelainV2,
+    },
     [editDocsDefinition.name]: {
         ...fixedTool(editDocsDefinition),
         /** Accept legacy arguments before the caller validates the single-replacement schema. */

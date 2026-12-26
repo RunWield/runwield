@@ -35,6 +35,8 @@ test("the public registry owns the complete inventory and the bundled extension 
             "create_image",
             "delegate_agent",
             "edit_docs",
+            "git_diff",
+            "git_status",
             "init_save_verification_command",
             "manual_qa_completed",
             "multi_file_edit",

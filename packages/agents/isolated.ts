@@ -82,6 +82,8 @@ const DELEGATED_READ_TOOLS = Object.freeze([
     "grep",
     "find",
     "ls",
+    "git_status",
+    "git_diff",
     "bash",
     "code_search",
     "code_show",

@@ -15,6 +15,8 @@ tools:
     - grep
     - find
     - ls
+    - git_status
+    - git_diff
     - write_docs
     - edit_docs
     - create_image

@@ -104,6 +104,7 @@ export function classifyToolSubUsage<Args>(toolName: string, args?: Args): strin
     if (toolName === "memory_store" || toolName === "memory_store_global") return "write";
     if (toolName === "memory_delete") return "delete";
     if (toolName === "read") return "read";
+    if (toolName === "git_status" || toolName === "git_diff") return "git";
     if (toolName === "grep") return "search";
     if (toolName === "find" || toolName === "ls") return "list";
     if (toolName === "edit" || toolName === "edit_docs") return "edit";

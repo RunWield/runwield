@@ -10,7 +10,8 @@ import {
     withRuntimeCommandFixture,
     type RuntimeCommandFixture,
 } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
+import { agentRegistry } from "@runwield/agents";
+import { buildAgentSession, composeClaudeCliBridgedTools } from "@runwield/session-runtime/host/native-session";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../pi-ai/mcp/integration-fixture.ts";
@@ -467,5 +468,79 @@ test("script images retain native content and recursive codemode remains unavail
         } finally {
             session.dispose();
         }
+    });
+});
+
+test("CORE-GIT-5: codemode executes git_status and git_diff, honors restrictions, and Claude CLI bridge keeps exact names", async () => {
+    await withRuntimeCommandFixture("codemode-git-", async (f) => {
+        const runGit = (args: string[]) => {
+            const proc = Bun.spawnSync(["git", ...args], { cwd: f.projectRoot });
+            equal(proc.exitCode, 0, proc.stderr.toString());
+        };
+        runGit(["init", "-b", "main"]);
+        runGit(["config", "user.email", "test@example.com"]);
+        runGit(["config", "user.name", "Test User"]);
+        await writeFile(join(f.projectRoot, "note.txt"), "one\n");
+        runGit(["add", "note.txt"]);
+        runGit(["commit", "-m", "initial"]);
+        await writeFile(join(f.projectRoot, "note.txt"), "one\ntwo\n");
+        await writeFile(join(f.projectRoot, "extra.txt"), "untracked\n");
+
+        const { session } = await buildAgentSession({ agentName: "engineer", cwd: f.projectRoot });
+        try {
+            const result = await script(
+                f,
+                session,
+                [
+                    "const status = JSON.parse(await tools.git_status({}));",
+                    "const diff = JSON.parse(await tools.git_diff({ scope: 'unstaged' }));",
+                    "text(JSON.stringify({ branch: status.branch, untracked: status.untracked, added: diff.totals.added, hasStatus: ALL_TOOLS.some(t => t.name === 'git_status'), hasDiff: ALL_TOOLS.some(t => t.name === 'git_diff') }));",
+                ].join("\n"),
+            );
+            equal(result.result.isError, false, result.text);
+            const outputLine = result.text.split("Output:\n")[1]?.trim() ?? "";
+            const parsed = JSON.parse(outputLine);
+            deepEqual(parsed, {
+                branch: "main",
+                untracked: ["extra.txt"],
+                added: 1,
+                hasStatus: true,
+                hasDiff: true,
+            });
+        } finally {
+            session.dispose();
+        }
+
+        const overrideDir = join(f.projectRoot, ".wld", "agents");
+        await mkdir(overrideDir, { recursive: true });
+        await writeFile(
+            join(overrideDir, "guide.md"),
+            ["---", "name: Guide", "tools:", "  - read", "  - codemode", "---", "", "Restricted Guide.", ""].join("\n"),
+        );
+        const restricted = await buildAgentSession({ agentName: "guide", cwd: f.projectRoot });
+        try {
+            const result = await script(
+                f,
+                restricted.session,
+                "text(JSON.stringify({ hasStatus: ALL_TOOLS.some(t => t.name === 'git_status'), hasDiff: ALL_TOOLS.some(t => t.name === 'git_diff') }));",
+            );
+            equal(result.result.isError, false, result.text);
+            const outputLine = result.text.split("Output:\n")[1]?.trim() ?? "";
+            deepEqual(JSON.parse(outputLine), { hasStatus: false, hasDiff: false });
+        } finally {
+            restricted.session.dispose();
+        }
+
+        const engineerDef = await agentRegistry.get("engineer", f.projectRoot);
+        const bridged = await composeClaudeCliBridgedTools({
+            agentDef: engineerDef,
+            agentName: "engineer",
+            cwd: f.projectRoot,
+        });
+        const names = bridged.map((tool) => tool.name);
+        ok(names.includes("git_status"));
+        ok(names.includes("git_diff"));
+        equal(names.includes("runwield_git_status"), false);
+        equal(names.includes("runwield_git_diff"), false);
     });
 });

@@ -13,6 +13,8 @@ tools:
     - grep
     - find
     - ls
+    - git_status
+    - git_diff
     - user_interview
     - code_search
     - code_show
