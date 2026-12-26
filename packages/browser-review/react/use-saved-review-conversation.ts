@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { SequenceReviewPresentation } from "@runwield/session-runtime/interactions";
+import type { PlanReviewFrontmatter } from "./plan-review-policy.ts";
 
 interface SavedReviewPayload {
     agentLabel?: string;
@@ -23,6 +24,7 @@ interface SavedReviewStatus {
 }
 export interface SavedReviewSnapshot {
     documentRevision?: string;
+    frontmatter?: PlanReviewFrontmatter;
     turns: SavedReviewTurn[];
     events: SavedReviewEvent[];
     pending: boolean;

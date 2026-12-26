@@ -3,7 +3,6 @@ import { test } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { JsonValue } from "@earendil-works/pi-ai";
 import {
-    readLatestPlanOutcome,
     readLatestReviewOutcome,
     readLatestTaskCompletedReport,
 } from "@runwield/session-runtime/host/workflow-results";
@@ -45,13 +44,6 @@ test("workflow result extraction ignores non-record JSON details and searches ba
             advisories: [],
         }),
     ];
-    const planMessages: AgentMessage[] = [
-        toolResult("plan_written", {
-            outcome: "saved",
-            planName: "fixture-plan",
-            triageMeta: { classification: "PLANNED_CHANGE" },
-        }),
-    ];
     const completionMessages: AgentMessage[] = [
         toolResult("task_completed", {
             outcome: "task_completed",
@@ -61,7 +53,6 @@ test("workflow result extraction ignores non-record JSON details and searches ba
 
     for (const details of invalidDetails) {
         reviewMessages.push(toolResult("review_complete", details));
-        planMessages.push(toolResult("plan_written", details));
         completionMessages.push(toolResult("task_completed", details));
     }
 
@@ -72,31 +63,11 @@ test("workflow result extraction ignores non-record JSON details and searches ba
         findings: [],
         advisories: [],
     });
-    assertEquals(readLatestPlanOutcome(planMessages), {
-        outcome: "saved",
-        planName: "fixture-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
-        feedback: undefined,
-    });
     assertEquals(readLatestTaskCompletedReport(completionMessages), {
         completed: true,
         message: "complete",
     });
 
     assertEquals(readLatestReviewOutcome(reviewMessages, 1), null);
-    assertEquals(readLatestPlanOutcome(planMessages, 1), null);
     assertEquals(readLatestTaskCompletedReport(completionMessages, 1), { completed: false, message: "" });
-});
-
-test("plan result extraction preserves legacy truthy outcomes", () => {
-    const messages: AgentMessage[] = [
-        toolResult("plan_written", {
-            outcome: 1,
-            planName: "legacy-plan",
-        }),
-    ];
-
-    const outcome = readLatestPlanOutcome(messages);
-    assertEquals(Number(outcome?.outcome), 1);
-    assertEquals(outcome?.planName, "legacy-plan");
 });

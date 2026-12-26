@@ -149,6 +149,10 @@ function normalizeToolHeaderText(text: string) {
     );
 }
 
+export function formatReviewLink(label: "Review Plan" | "Review Code", url: string) {
+    return `${label}: \x1b]8;;${url}\x07${url}\x1b]8;;\x07`;
+}
+
 function stripAnsiPreservingOsc8(text: string) {
     const links: string[] = [];
     // eslint-disable-next-line no-control-regex
@@ -548,12 +552,23 @@ export class SystemMessageBlock {
     declare style: SystemMessageStyle;
     declare block: StyledBlock;
 
-    constructor(text: string, isError: boolean = false, header: string = "", style: SystemMessageStyle = {}) {
+    constructor(
+        text: string,
+        isError: boolean = false,
+        header: string = "",
+        style: SystemMessageStyle = {},
+        readonly messageId?: string,
+    ) {
         this.container = new Container();
         this.isError = isError;
         this.style = style;
         this.container.addChild(new Text(formatSystemLine(text, isError, header, style), 0, 0));
         this.block = new StyledBlock("customMessageBg", 2, 1, this.container);
+    }
+
+    replaceText(text: string, header: string) {
+        this.container.clear();
+        this.appendText(text, header);
     }
 
     appendText(text: string, header: string = "", style?: SystemMessageStyle) {

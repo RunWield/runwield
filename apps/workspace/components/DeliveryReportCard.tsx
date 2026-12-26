@@ -3,6 +3,7 @@ import {
     type DeliveryReport,
     type DeliveryReportArtifact,
     deliveryRowArtifacts,
+    formatScenarioMatch,
 } from "@runwield/workflow/delivery-report-view";
 import { RunWieldButton, RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
@@ -87,6 +88,31 @@ export function DeliveryReportCard({ report, sessionPath, onRetryWorkRecord }: D
                     </div>
                 ))}
             </dl>
+            {report.scenarios?.length ? (
+                <table className="rw-delivery-scenarios">
+                    <caption>Scenario evidence</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Scenario ID</th>
+                            <th scope="col">Result</th>
+                            <th scope="col">Matching tests or files</th>
+                            <th scope="col">Sources</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {report.scenarios.map(({ id, result, matches, sources }) => (
+                            <tr key={id}>
+                                <th scope="row">
+                                    <code>{id}</code>
+                                </th>
+                                <td>{result}</td>
+                                <td>{matches.map(formatScenarioMatch).join(", ") || "—"}</td>
+                                <td>{sources?.join(", ") || "—"}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            ) : null}
             {report.workRecordFailed && onRetryWorkRecord && report.planId ? (
                 <RunWieldButton onClick={() => void retry()} disabled={pending}>
                     {pending ? <RunWieldThinkingDots label="Retrying Work Record" showLabel={false} /> : null}

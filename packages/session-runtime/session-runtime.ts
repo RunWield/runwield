@@ -35,7 +35,7 @@ export async function rearmPlanReviewConversation(
     session: import("./host.ts").HostedSession,
     planName: string,
     planningAgentName: string,
-): Promise<import("@runwield/workflow/events").PlanWrittenEventPayload> {
+): Promise<import("@runwield/workflow/events").PlanReviewEventPayload> {
     if (session.planReviewConversations.canceled) return { outcome: "canceled", planName };
     try {
         const runtime = planReviewRuntimeOwners.get(session);
@@ -240,6 +240,15 @@ export class SessionRuntime implements SessionRuntimeContract {
     runPlanAction(...args: Parameters<RuntimeWorkflows["runPlanAction"]>) {
         return this.#workflows.runPlanAction(...args);
     }
+    /** Run a direct planning or review intent against a confirmed saved draft. */
+    continueSavedDraft(
+        sessionId: string,
+        planId: string,
+        action: Parameters<RuntimeWorkflows["continueSavedDraft"]>[3],
+    ) {
+        this.#ownPlanReviewRuntime(sessionId);
+        return this.#workflows.continueSavedDraft(sessionId, this, planId, action);
+    }
     /** Open a saved Plan for review in its Session. */
     reviewSavedPlan(...args: Parameters<RuntimeWorkflows["reviewSavedPlan"]>) {
         this.#ownPlanReviewRuntime(args[0]);
@@ -413,7 +422,7 @@ export class SessionRuntime implements SessionRuntimeContract {
     closeAllSessionsWhenIdle(...args: Parameters<RuntimeLifecycle["closeAllSessionsWhenIdle"]>) {
         return this.#lifecycle.closeAllSessionsWhenIdle(...args);
     }
-    /** Wait for owned work to finish naturally, then release all Session resources. */
+    /** Stop recurring timers, drain finite work, then release all Session resources. */
     closeAllSessionsAfterDrain(...args: Parameters<RuntimeLifecycle["closeAllSessionsAfterDrain"]>) {
         return this.#lifecycle.closeAllSessionsAfterDrain(...args);
     }

@@ -6,13 +6,13 @@ import {
 import type { WorkflowContext } from "./workflow-context-session.ts";
 import { projects, type Project } from "@runwield/projects";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
-import { isComplete } from "@runwield/plan-lifecycle";
+import { isComplete, PlanStatuses } from "@runwield/plan-lifecycle";
 import { verifyPublication } from "@runwield/workflow/publication";
 
 async function publicationConfirmed(project: Project, plan: Plan) {
     return (
-        plan.state.status === "user_verified" ||
-        (plan.state.status === "verified" && (await verifyPublication(project, plan.state.publication)))
+        plan.state.status === PlanStatuses.USER_VERIFIED ||
+        (plan.state.status === PlanStatuses.VERIFIED && (await verifyPublication(project, plan.state.publication)))
     );
 }
 
@@ -30,13 +30,15 @@ async function readDelivery(
         if (plan.id !== planId) return;
         const { status, publication } = plan.state;
         const attemptId = recordedExecutionAttemptId(workflow);
-        if (status === "user_verified" && !plan.state.executionId && !workflow) return { plan, confirmed: true };
+        if (status === PlanStatuses.USER_VERIFIED && !plan.state.executionId && !workflow)
+            return { plan, confirmed: true };
         if (!attemptId || workflow?.triageMeta?.planId !== planId || plan.state.executionId !== attemptId) return;
         const confirmed =
             mode === "reconnect"
                 ? await publicationConfirmed(project, plan)
-                : status === "user_verified" ||
-                  (status === "verified" && (publication.status === "in_place" || publication.status === "published"));
+                : status === PlanStatuses.USER_VERIFIED ||
+                  (status === PlanStatuses.VERIFIED &&
+                      (publication.status === "in_place" || publication.status === "published"));
         return { plan, confirmed };
     } catch {
         return;
@@ -56,7 +58,7 @@ export async function reconcileLegacyCompletion(
 }
 
 function isRecordedComplete(context: WorkflowContext) {
-    return context.status === "verified" || context.status === "user_verified";
+    return context.status === PlanStatuses.VERIFIED || context.status === PlanStatuses.USER_VERIFIED;
 }
 
 /** Reconnect projects remote authority into memory. It never resumes a workflow or writes its evidence. */
@@ -85,7 +87,9 @@ export async function reconcileRemoteWorkflow(
             ? completeValidationProgress(
                   context.validationProgress,
                   true,
-                  status === "user_verified" ? "The user verified this Plan." : "RunWield verified this Plan.",
+                  status === PlanStatuses.USER_VERIFIED
+                      ? "The user verified this Plan."
+                      : "RunWield verified this Plan.",
               )
             : {
                   ...context.validationProgress,

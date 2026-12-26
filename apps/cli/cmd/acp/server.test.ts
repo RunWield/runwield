@@ -1066,7 +1066,7 @@ test("ACP /plan-review reports when this Session has no saved review", async () 
 test("ACP /plan-review returns the live Plan Review URL while the original prompt remains pending", async () => {
     await withRuntimeCommandFixture("runwield-acp-live-plan-review-", async (fixture) => {
         await setCustomSetting("workflowMetrics", true, "project", fixture.projectRoot);
-        await openPlanStore(await projects.open(fixture.projectRoot)).plans.write({
+        const plan = await openPlanStore(await projects.open(fixture.projectRoot)).plans.write({
             name: "acp-review",
             body: "# ACP review\n\nReview this Plan.\n",
         });
@@ -1074,7 +1074,7 @@ test("ACP /plan-review returns the live Plan Review URL while the original promp
         fixture.setModelResponseFactory(() => {
             modelTurns++;
             if (modelTurns !== 1) throw new Error("/plan-review must not start another model turn");
-            return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "acp-review" }));
+            return fauxAssistantMessage(fauxToolCall("write_plan", { id: plan.id, mode: "review" }));
         });
         const handle = startTestServer();
         let reviewUrl: string | undefined;

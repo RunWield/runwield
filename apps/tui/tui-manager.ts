@@ -5,8 +5,10 @@
 
 import type { BrowserPort } from "@runwield/resources/browser";
 import { writeSync } from "node:fs";
-import { env } from "node:process";
+import { env, stdout } from "node:process";
 import type { TuiStopOptions } from "@earendil-works/pi-tui";
+import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
+import { createProgramStatusReporter, type ProgramStatusReporter } from "./program-status.ts";
 
 import {
     type FocusReportingTerminal,
@@ -66,14 +68,19 @@ export function createTuiManager<TTerminal extends FocusReportingTerminal, TTui 
     } = deps;
     let tuiInstance: TTui | null = null;
     let terminalInstance: TTerminal | null = null;
+    let programStatus: ProgramStatusReporter | null = null;
     let started = false;
     let crashGuardsInstalled = false;
     let focusStateOwner: TerminalFocusStateOwner | null = null;
 
-    function startPair(pair: TuiPair<TTerminal, TTui>): TTui {
+    function startPair(pair: TuiPair<TTerminal, TTui>, writeStatus: (sequence: string) => void): TTui {
         terminalInstance = pair.terminal;
         tuiInstance = pair.tui;
         try {
+            programStatus = createProgramStatusReporter({
+                enabled: getMergedCustomSetting("terminalStatus") !== false,
+                write: writeStatus,
+            });
             reportTerminalState?.(true);
             tuiInstance.start?.();
             focusStateOwner?.activate();
@@ -103,6 +110,7 @@ export function createTuiManager<TTerminal extends FocusReportingTerminal, TTui 
             focusStateOwner = null;
             tuiInstance = null;
             terminalInstance = null;
+            programStatus = null;
             started = false;
             crashGuardsInstalled = false;
             throw error;
@@ -117,7 +125,8 @@ export function createTuiManager<TTerminal extends FocusReportingTerminal, TTui 
         }
         try {
             const tui = new TuiCtor(terminal, browser);
-            return startPair({ terminal, tui });
+            // A signal handler can exit as soon as stopTUI returns.
+            return startPair({ terminal, tui }, (sequence) => writeSync(stdout.fd, sequence));
         } catch (error) {
             focusStateOwner?.dispose();
             focusStateOwner = null;
@@ -128,7 +137,7 @@ export function createTuiManager<TTerminal extends FocusReportingTerminal, TTui 
     /** Install an explicit Terminal/TUI pair, primarily for deterministic tests. */
     function initTUIWithPair(pair: TuiPair<TTerminal, TTui>): TTui {
         if (tuiInstance) return tuiInstance;
-        return startPair(pair);
+        return startPair(pair, (sequence) => pair.terminal.write(sequence));
     }
 
     function getTUI(): TuiPair<TTerminal, TTui> {
@@ -136,6 +145,10 @@ export function createTuiManager<TTerminal extends FocusReportingTerminal, TTui 
             throw new Error("TUI not initialized. Call initTUI() first.");
         }
         return { tui: tuiInstance, terminal: terminalInstance };
+    }
+
+    function getProgramStatus() {
+        return programStatus;
     }
 
     function stopTUI(): void {
@@ -150,9 +163,11 @@ export function createTuiManager<TTerminal extends FocusReportingTerminal, TTui 
         }
         const tui = tuiInstance;
         const focusState = focusStateOwner;
+        const status = programStatus;
         tuiInstance = null;
         terminalInstance = null;
         focusStateOwner = null;
+        programStatus = null;
         const wasStarted = started;
         started = false;
         try {
@@ -161,16 +176,20 @@ export function createTuiManager<TTerminal extends FocusReportingTerminal, TTui 
             // Focus reporting cleanup is best effort.
         }
         if (tui && wasStarted) {
-            // Restore the shell without copying the fullscreen input into its history.
-            tui.stop?.({ preserveScreen: true });
-            reportTerminalState?.(false);
             try {
-                restoreTitle();
-            } catch {
-                // Terminal title restoration is best effort.
+                // Restore the shell without copying the fullscreen input into its history.
+                tui.stop?.({ preserveScreen: true });
+                reportTerminalState?.(false);
+            } finally {
+                try {
+                    restoreTitle();
+                } catch {
+                    // Terminal title restoration is best effort.
+                }
+                status?.clear();
             }
         }
     }
 
-    return { initTUI, initTUIWithPair, getTUI, stopTUI };
+    return { initTUI, initTUIWithPair, getTUI, getProgramStatus, stopTUI };
 }

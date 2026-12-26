@@ -86,7 +86,7 @@ ID, and `review_reply` with `payload: { turnId, text }`. Read `message` and `sel
 questions directly; do not dispatch a worker or make a review decision.
 
 For a Plan change, add `change: { summary }`, fetch the Planner instructions with `get_instructions`, revise the Plan,
-and call `plan_written`. For a code change, add `change: { summary }`, then dispatch the fresh repair subagent that Core
+and submit with `write_plan` using `mode: "review"`. For a code change, add `change: { summary }`, then dispatch the fresh repair subagent that Core
 requests and submit its report. Core re-verifies the repair and opens the new diff. Write `summary` as a short description
 of the change, not a quote of the user's message. Never put raw chat in the Plan, a worker report, or recording evidence.
 

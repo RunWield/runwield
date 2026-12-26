@@ -31,33 +31,38 @@ The initial execution segment remains current through implementation and
 Workflow Validation until a defined successor context boundary is activated.
 Isolated Reviewer sessions do not replace it. If AI review is interrupted in a
 live Session, Reviewer keeps the foreground and resumes on the next user message
-without changing the current transcript segment. When AI review rejects
-the implementation, RunWield seals the current execution or repair segment and
-activates a fresh persisted semantic repair segment under the same stable
-Session. That segment receives the bounded repair packet, not predecessor model
-history, and remains current through the repair attempt and its recovery
-boundaries. Each later semantic repair receives another successor segment. The
-Engineer remains active after validation until a new request requires fresh
-Router triage.
+without changing the current transcript segment. A pending interactive Plan
+repair starts in one fresh, saved successor segment for its repair generation.
+AI-review repairs keep `semantic_repair` segments. Failed checks, pending Code
+Review changes, and publication conflicts use `validation_repair` segments.
+Validation Repair Engineer receives the repair packet without predecessor model
+history. The Agent uses the execution checkout for code repairs and the saved
+staging checkout for a publication conflict.
 
-The stable Session ID owns an ordered set of segment IDs and paths, with one
-current writable segment. The Session Writer Lock covers segment changes as
-described in [ADR-014](014-file-authoritative-session-bundles.md). Plan
-Lifecycle and worktree records own workflow facts; there is no separate Plan
-Workflow Lease.
+When the repair stops for input, Validation Repair Engineer stays in the
+foreground. Ordinary replies continue the saved conversation. Reopening the
+same Session restores that conversation when the Plan, execution attempt,
+repair generation, and checkout still match. Reopening does not dispatch the
+packet again. The Plan execution Agent remains the owner. The supervisor
+checks the accepted completion against the Plan checkpoint before advancing
+validation and releasing the repair Agent.
+
+The stable Session ID owns an ordered set of segment IDs and paths. Each
+execution selects its own writable segment as described in
+[ADR-014](014-file-authoritative-session-bundles.md). Plan Lifecycle and
+worktree records own workflow facts. A transcript does not grant a Plan writer.
 
 ## Consequences
 
 Resume, Workspace/TUI projection, context reporting, cross-process generation
 tracking, image rehydration, and transcript search must treat the Session
-Transcript as an ordered aggregate without injecting sealed segments into
-current model context. Segment rollover must be atomic so failed or canceled
-execution preparation or repair dispatch cannot leave an empty successor segment
-current.
+Transcript as an ordered aggregate without injecting earlier segments into
+current model context. RunWield saves the handoff before it selects the successor.
+An interrupted first dispatch resumes from that saved handoff.
 
-This creates fresh implementation and semantic-repair contexts without splitting
-one user workflow into multiple visible Sessions, losing earlier owner-visible
-history, inventing a lossy handoff summary, or changing Plan workflow ownership.
-Reviewer sessions remain disposable because they are read-only and do not own
-recoverable project effects; Engineer repair segments are persisted because they
-mutate the worktree and must survive interruption and process loss.
+One visible Session keeps earlier history and gives each implementation and
+repair its own context. Reviewer sessions remain separate and read-only.
+Reply-only Code Review conversation does not create a repair segment. Interactive
+repair segments keep their edits and conversation through interruption and process
+loss. Older memory-only repairs can recover from the checkpoint without the lost
+conversation. External host repair requests keep their host-owned conversation.

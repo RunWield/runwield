@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { isProjectAvailable } from "../project-availability.ts";
 import type { ChangeEvent, ClipboardEvent, ReactNode, RefObject } from "react";
 import type {
@@ -1038,6 +1039,7 @@ export interface SessionSurfaceProps {
     projectId: string;
     mode?: "list" | "detail" | "new";
     runwieldSessionId?: string;
+    initialOperationId?: string;
     planId?: string;
     returnHref?: string;
 }
@@ -1046,6 +1048,7 @@ export function SessionSurface({
     projectId,
     mode = "detail",
     runwieldSessionId = "",
+    initialOperationId = "",
     planId = "",
     returnHref = "",
 }: SessionSurfaceProps) {
@@ -1607,15 +1610,16 @@ export function SessionSurface({
                     Boolean(storedRequest.operationId),
             );
             setCreationAccepted(Boolean(storedRequest.responseAccepted));
-            if (storedRequest.operationId) {
+            const restoredOperationId = initialOperationId || storedRequest.operationId;
+            if (restoredOperationId) {
                 setOperation({
-                    operationId: String(storedRequest.operationId),
+                    operationId: restoredOperationId,
                     status: "running",
                     observed: 0,
                     attempts: 0,
                     restored: true,
                 });
-                setMessage("Reconnected.");
+                if (restoredOperationId === storedRequest.operationId) setMessage("Reconnected.");
             } else if (storedRequest.requestId && storedRequest.status === "network-error") {
                 if (mode === "detail") {
                     const { agentName, model, provider, thinkingLevel } = storedRequest;
@@ -1628,7 +1632,7 @@ export function SessionSurface({
         return () => {
             cancelled = true;
         };
-    }, [draftKey, requestKey, attachmentsKey]);
+    }, [draftKey, requestKey, attachmentsKey, initialOperationId]);
 
     useEffect(() => {
         if (!draftKey || loadedDraftKey !== draftKey) return;
@@ -2121,8 +2125,11 @@ export function SessionSurface({
             return;
         }
         if (!["completed", "canceled", "failed", "unknown"].includes(next.status)) return;
-        if (next.status === "failed") {
-            const failedRequest = asRecord<StoredSessionRequest>(readStored(requestKey));
+        const storedRequest = asRecord<StoredSessionRequest>(readStored(requestKey));
+        const preserveRequest =
+            initialOperationId === current.operationId && storedRequest.operationId !== current.operationId;
+        if (next.status === "failed" && !preserveRequest) {
+            const failedRequest = storedRequest;
             if (
                 failedRequest.operationId === current.operationId &&
                 typeof failedRequest.text === "string" &&
@@ -2143,7 +2150,7 @@ export function SessionSurface({
             await saveSessionDraft(requestKey, null);
         }
         if (next.status === "completed" || next.status === "canceled") {
-            await saveSessionDraft(requestKey, null);
+            if (!preserveRequest) await saveSessionDraft(requestKey, null);
             setMessage("");
         } else {
             if (next.status === "unknown") setInterruptedOperation(true);
@@ -2644,7 +2651,7 @@ export function SessionSurface({
             typeof persistedWorkflowContext.routingIntent === "string" ? persistedWorkflowContext.routingIntent : "",
         workflowStatus:
             workflowProgress?.overall?.state === "completed"
-                ? "verified"
+                ? PlanStatuses.VERIFIED
                 : typeof workflowProgress?.plan?.status === "string"
                   ? workflowProgress.plan.status
                   : "",

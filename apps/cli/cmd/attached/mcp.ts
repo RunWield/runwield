@@ -223,7 +223,7 @@ export async function runAttachedMcpServer(
                     }
                 }
             }
-            const canHost = !closing && !blocked && !inspection;
+            const canHost = !closing && !blocked && !inspection && coordinated.operation !== "plan_written";
             const hostedReview =
                 canHost && coordinated.workflow
                     ? await ensureReviewHosted(

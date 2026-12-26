@@ -7,6 +7,7 @@ const PLAN_REVIEW_DRAFT_VERSION = 1;
 export interface PlanReviewDraft {
     version: 1;
     basePlanFingerprint: string;
+    originalPlan?: string;
     annotations: Annotation[];
     codeAnnotations: CodeAnnotation[];
     globalAttachments: ImageAttachment[];
@@ -57,12 +58,13 @@ export function serializePlanReviewDraft(draft: PlanReviewDraft): string {
     return JSON.stringify(draft);
 }
 
-export function parsePlanReviewDraft(raw: string, basePlan: string): PlanReviewDraft | null {
+export function parsePlanReviewDraft(raw: string, basePlan: string, allowOlderBase = false): PlanReviewDraft | null {
     try {
         const draft: PlanReviewDraft = JSON.parse(raw);
+        const originalPlan = allowOlderBase && typeof draft?.originalPlan === "string" ? draft.originalPlan : basePlan;
         if (
             draft?.version !== PLAN_REVIEW_DRAFT_VERSION ||
-            draft.basePlanFingerprint !== planReviewPlanFingerprint(basePlan) ||
+            draft.basePlanFingerprint !== planReviewPlanFingerprint(originalPlan) ||
             !Array.isArray(draft.annotations) ||
             !(draft.questionAnswers === undefined || Array.isArray(draft.questionAnswers)) ||
             !(draft.codeAnnotations === undefined || Array.isArray(draft.codeAnnotations)) ||
@@ -79,7 +81,7 @@ export function parsePlanReviewDraft(raw: string, basePlan: string): PlanReviewD
             return null;
         }
         const validIds = new Set(
-            parsePlanQuestions(draft.editedPlan ?? basePlan)
+            parsePlanQuestions(draft.editedPlan ?? originalPlan)
                 .filter((block) => block.question && !block.error)
                 .map((block) => block.id),
         );

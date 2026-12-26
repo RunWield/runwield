@@ -96,18 +96,20 @@ function triageReport(triage: TriageReportContext, options: TriageReportOptions 
     return lines.join("\n");
 }
 
-/** User request and routing facts for the selected specialist. */
+/** Input and routing facts for the selected specialist. */
 export interface PostTriageRequest {
     userRequest: string;
     triage: TriageReportContext;
+    origin?: "background_task_result";
 }
 
 /**
- * Carry the user's request and routing facts after Router dispatch.
+ * Carry the input and routing facts after Router dispatch.
  * Agent identity belongs to the selected Agent's system prompt.
  */
-function postTriageRequest({ userRequest, triage }: PostTriageRequest): string {
-    return ["## User Request", userRequest, "", triageReport(triage)].join("\n");
+function postTriageRequest({ userRequest, triage, origin }: PostTriageRequest): string {
+    const heading = origin === "background_task_result" ? "## Background Task Input" : "## User Request";
+    return [heading, userRequest, "", triageReport(triage)].join("\n");
 }
 
 /** Carry the current Epic and existing child Plans into an interactive Slicer turn. */

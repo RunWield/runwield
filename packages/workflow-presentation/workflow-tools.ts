@@ -1,7 +1,8 @@
 /** Tool calls shown as expanded workflow blocks in TUI and Workspace Session history. */
 export const WORKFLOW_TOOL_NAMES: readonly string[] = Object.freeze([
     "triage_report",
-    "plan_written",
+    "write_plan",
+    "plan_written", // Historical Session blocks.
     "task_completed",
     "review_complete",
     "qa_checklist_generated",

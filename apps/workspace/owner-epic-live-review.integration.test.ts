@@ -29,7 +29,7 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
                 name: "epic-review",
                 body: "# Epic review\n\nFirst architecture proposal.\n",
                 type: "epic",
-                initialSettings: { complexity: "HIGH", humanReviewMode: "ask" },
+                settings: { complexity: "HIGH", humanReviewMode: "ask" },
             });
             await plans.approve(plan.id, approvalHash(plan.body));
             const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "architect" });
@@ -85,10 +85,11 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
                 modelTurns++;
                 const current = await plans.get(plan.id);
                 return fauxAssistantMessage(
-                    fauxToolCall("plan_written", {
-                        planName: plan.name,
-                        contextMarkdown: "# Epic review\n\nRevised architecture proposal.\n",
-                        expectedRevision: createHash("sha256").update(current.body).digest("hex"),
+                    fauxToolCall("write_plan", {
+                        id: plan.id,
+                        mode: "review",
+                        body: "# Epic review\n\nRevised architecture proposal.\n",
+                        expectedHash: createHash("sha256").update(current.body).digest("hex"),
                     }),
                 );
             };
@@ -101,20 +102,21 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
                 async ({ messages }) => {
                     modelTurns++;
                     const reply = messages.findLast(
-                        (message) => message.role === "toolResult" && message.toolName === "plan_written",
+                        (message) => message.role === "toolResult" && message.toolName === "write_plan",
                     );
                     assertExists(reply);
                     const current = await plans.get(plan.id);
                     assertExists(current);
                     assertStringIncludes(current.body, "Keep this browser edit.");
                     return fauxAssistantMessage(
-                        fauxToolCall("plan_written", {
-                            planName: "epic-review",
-                            contextMarkdown: current.body.replace(
+                        fauxToolCall("write_plan", {
+                            id: plan.id,
+                            mode: "review",
+                            body: current.body.replace(
                                 "Revised architecture proposal.",
                                 "Revised architecture proposal round 2.",
                             ),
-                            expectedRevision: createHash("sha256").update(current.body).digest("hex"),
+                            expectedHash: createHash("sha256").update(current.body).digest("hex"),
                         }),
                     );
                 },

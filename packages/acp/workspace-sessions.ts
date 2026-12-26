@@ -189,7 +189,7 @@ export class WorkspaceSessionConnection {
             )
                 throw new RequestError(-32602, "Invalid submission identity.");
             if (input.kind !== "bootstrap") required(input.sessionId!);
-            return this.owner().resolveSubmission({
+            return this.continuationOwner().resolveSubmission({
                 projectId: input.context.projectId,
                 runwieldSessionId: input.sessionId,
                 requestId: input.requestId,
@@ -205,10 +205,11 @@ export class WorkspaceSessionConnection {
         if (operation === "answer") return await this.answer(JSON.parse(json));
         return await this.unarchive(JSON.parse(json));
     }
-    private owner(): SessionContinuationService {
+    continuationOwner(): SessionContinuationService {
         return (this.service ??= new SessionContinuationService({
             store: openOwnerCoordinationStore(),
             ownerProcessKind: "acp",
+            integratedPlans: this.projects.plansNegotiated,
             commands: this.commands,
         }));
     }
@@ -229,7 +230,7 @@ export class WorkspaceSessionConnection {
     }
     async history(request: WorkspaceHistoryRequest): Promise<WorkspaceHistoryResult> {
         const context = this.admit(request);
-        const service = this.owner();
+        const service = this.continuationOwner();
         const cursor = request.cursor ? decode(request.cursor) : null;
         if (cursor && (cursor.sessionId !== request.sessionId || cursor.projectId !== context.projectId))
             throw new Error("History cursor belongs to another Session.");
@@ -320,7 +321,7 @@ export class WorkspaceSessionConnection {
             if (JSON.stringify(bound.context) !== JSON.stringify(request.context))
                 throw new Error("Snapshot binding does not match.");
         } else this.admit(request);
-        const local = bound?.operationId ? this.owner().getOperation(bound.operationId) : null;
+        const local = bound?.operationId ? this.continuationOwner().getOperation(bound.operationId) : null;
         if (bound && local?.runwieldSessionId) bound.durableId = local.runwieldSessionId;
         const durableId = bound?.durableId || request.sessionId;
         const live =
@@ -330,8 +331,23 @@ export class WorkspaceSessionConnection {
                       generation: bound.eventsAfterGeneration ?? null,
                       operation: local ? { ...local, eventsAfterGeneration: bound.eventsAfterGeneration ?? -1 } : null,
                   }
-                : await this.owner().liveSession(request.context.projectId, durableId);
-        const operation = live.operation ? parseWorkspaceRequest(JSON.stringify(live.operation)) : null;
+                : await this.continuationOwner().liveSession(request.context.projectId, durableId);
+        const pending = live.operation?.liveInteraction;
+        const operation = live.operation
+            ? parseWorkspaceRequest(JSON.stringify({
+                  ...live.operation,
+                  ...(this.projects.plansNegotiated && pending?.request.planReview && {
+                      liveInteraction: {
+                          interactionId: pending.interactionId,
+                          request: {
+                              type: "plan_review",
+                              prompt: pending.request.prompt,
+                              planId: pending.request.planReview.planId,
+                          },
+                      },
+                  }),
+              }))
+            : null;
         const events = operation?.events;
         let truncated = false;
         if (Array.isArray(events) && events.length > 500) {
@@ -414,23 +430,23 @@ export class WorkspaceSessionConnection {
     }
     async list(request: WorkspaceSessionListRequest): Promise<WorkspaceSessionListResult> {
         const context = this.projects.admitContext(request.context);
-        return await listSessionPage(this.owner().store, context.projectId, context.canonicalRoot, request);
+        return await listSessionPage(this.continuationOwner().store, context.projectId, context.canonicalRoot, request);
     }
     async options(request: { context: WorkspaceProjectContext }) {
         const context = request.context;
         this.projects.admitContext(context);
-        return await this.owner().listSessionOptions(context.projectId);
+        return await this.continuationOwner().listSessionOptions(context.projectId);
     }
     async command(request: import("./workspace-contract.ts").WorkspaceCommandRequest) {
         const binding = this.bindings.get(required(request.wireSessionId));
         if (!binding || JSON.stringify(binding.context) !== JSON.stringify(request.context))
             throw new Error("Snapshot binding does not match.");
         this.projects.admitContext(request.context, binding.durableId || undefined);
-        if (binding.operationId && this.owner().getOperation(binding.operationId).status === "running")
+        if (binding.operationId && this.continuationOwner().getOperation(binding.operationId).status === "running")
             throw new RequestError(-32002, "Wait for the Session to finish before using commands.");
         if (typeof request.text !== "string" || request.text.length > 65536)
             throw new RequestError(-32602, "Invalid command.");
-        const owner = this.owner();
+        const owner = this.continuationOwner();
         let opened: string | undefined;
         try {
             if (!binding.durableId || !this.commands.usesContext(request.text)) {
@@ -448,7 +464,7 @@ export class WorkspaceSessionConnection {
     async configure(request: WorkspaceConfigureRequest) {
         this.admit(request);
         required(request.requestId);
-        const owner: SessionContinuationService = this.owner();
+        const owner: SessionContinuationService = this.continuationOwner();
         owner.validateThinkingSelection(
             request.thinkingLevel,
             await owner.listSessionOptions(request.context.projectId),
@@ -479,20 +495,22 @@ export class WorkspaceSessionConnection {
     }
     async unarchive(request: WorkspaceSessionRequest) {
         this.admit(request);
-        return await this.owner().unarchiveSession({
+        return await this.continuationOwner().unarchiveSession({
             projectId: request.context.projectId,
             runwieldSessionId: request.sessionId,
         });
     }
     async answer(request: WorkspaceAnswerRequest) {
         this.admit(request);
-        const live = await this.owner().liveSession(request.context.projectId, request.sessionId);
+        const live = await this.continuationOwner().liveSession(request.context.projectId, request.sessionId);
         if (live.operation?.operationId !== request.operationId)
             throw new Error("Interaction operation is no longer current.");
         const interaction = live.operation.liveInteraction;
         if (!interaction || interaction.interactionId !== request.interactionId)
             throw new Error("Interaction is no longer waiting.");
-        const question = this.owner().getRuntimeInteraction(request.operationId, request.interactionId);
+        const question = this.continuationOwner().getRuntimeInteraction(request.operationId, request.interactionId);
+        if (this.projects.plansNegotiated && question?.type === "plan_review")
+            throw new Error("Use the Plan review decision operation.");
         if (!question) throw new Error("Interaction is no longer waiting.");
         const action = request.response.action;
         const answer = request.response.answer;
@@ -523,7 +541,7 @@ export class WorkspaceSessionConnection {
                           ...(typeof otherAnswer === "string" ? { otherText: otherAnswer } : {}),
                       };
         }
-        return this.owner().answerInteraction({
+        return this.continuationOwner().answerInteraction({
             projectId: request.context.projectId,
             runwieldSessionId: request.sessionId,
             operationId: request.operationId,
@@ -639,7 +657,7 @@ export class WorkspaceSessionConnection {
         validateSessionInput(message, images);
         if (message.trim().startsWith("/") && this.commands.isReserved(message.trim().slice(1).split(/\s+/, 1)[0]))
             throw new RequestError(-32602, "Use the semantic Session command operation for action commands.");
-        const service = this.owner();
+        const service = this.continuationOwner();
         const readiness = getSelectedDefaultModelAvailability(binding.context.canonicalRoot);
         if (!readiness.available)
             throw new RequestError(
@@ -682,7 +700,8 @@ export class WorkspaceSessionConnection {
         while (true) {
             const operation = service.getOperation(accepted.operationId);
             if (operation.runwieldSessionId) binding.durableId = operation.runwieldSessionId;
-            if (interact && operation.liveInteraction && forwarded !== operation.liveInteraction.interactionId) {
+            if (interact && operation.liveInteraction && forwarded !== operation.liveInteraction.interactionId &&
+                (!this.projects.plansNegotiated || operation.liveInteraction.request.type !== "plan_review")) {
                 const interaction = operation.liveInteraction;
                 forwarded = interaction.interactionId;
                 const runtimeRequest = service.getRuntimeInteraction(accepted.operationId, interaction.interactionId);
@@ -727,7 +746,7 @@ export class WorkspaceSessionConnection {
     }
     async stop(request: StandardRequest) {
         const binding = this.bound(request, true);
-        const service = this.owner();
+        const service = this.continuationOwner();
         const local = binding.operationId ? service.operations.get(binding.operationId) : null;
         if (local?.status === "running" && !local.remote) {
             if (local.runtimeSessionId) return void service.runtime.cancelSession(local.runtimeSessionId, "stop");
@@ -770,15 +789,15 @@ export class WorkspaceSessionConnection {
         binding.closing = true;
         await binding.accepting;
         // A new composer can have an accepted operation before its durable identity exists.
-        let local = binding.operationId ? this.owner().operations.get(binding.operationId) : null;
+        let local = binding.operationId ? this.continuationOwner().operations.get(binding.operationId) : null;
         while (local && local.status === "running" && !local.runwieldSessionId) {
-            if (local.runtimeSessionId) this.owner().runtime.cancelSession(local.runtimeSessionId);
+            if (local.runtimeSessionId) this.continuationOwner().runtime.cancelSession(local.runtimeSessionId);
             await new Promise((resolve) => setTimeout(resolve, 10));
-            local = this.owner().operations.get(binding.operationId);
+            local = this.continuationOwner().operations.get(binding.operationId);
         }
         const durableId = binding.durableId || local?.runwieldSessionId || "";
         const result: import("./workspace-contract.ts").WorkspaceSettlementResult = durableId
-            ? await this.owner().drainOwnedWork(durableId)
+            ? await this.continuationOwner().drainOwnedWork(durableId)
             : { status: "settled", sessions: [] };
         if (result.status === "settled") this.bindings.delete(request.sessionId!);
         return { _meta: { [WORKSPACE_EXTENSION]: result } };
@@ -786,7 +805,7 @@ export class WorkspaceSessionConnection {
     drain() {
         if (this.drainPromise) return this.drainPromise;
         this.draining = true;
-        const drain = this.owner().drainOwnedWork();
+        const drain = this.continuationOwner().drainOwnedWork();
         this.drainPromise = drain;
         void drain
             .finally(() => {
@@ -806,15 +825,15 @@ export class WorkspaceSessionConnection {
         };
         const durableId = bound?.durableId || required(request.sessionId!);
         this.projects.admitContext(context, durableId);
-        const live = await this.owner().liveSession(context.projectId, durableId);
+        const live = await this.continuationOwner().liveSession(context.projectId, durableId);
         if (live.operation) {
             if (!meta.confirmed) throw new Error("This Session is busy. Confirm to stop its work and archive it.");
-            await this.owner().cancelOperation({
+            await this.continuationOwner().cancelOperation({
                 operationId: live.operation.operationId,
                 selection: live.operation.selection,
             });
         }
-        await this.owner().archiveSession({
+        await this.continuationOwner().archiveSession({
             projectId: context.projectId,
             runwieldSessionId: durableId,
         });
@@ -826,14 +845,14 @@ export class WorkspaceSessionConnection {
         validateSessionInput(request.text, request.images);
         if (request.text.trim().startsWith("/"))
             throw new RequestError(-32602, "Slash commands cannot steer a running turn.");
-        const live = await this.owner().liveSession(binding.context.projectId, binding.durableId);
+        const live = await this.continuationOwner().liveSession(binding.context.projectId, binding.durableId);
         if (!live.operation)
             throw new RequestError(-32002, "No running operation to steer.", { code: "session_not_running" });
         if (live.operation.liveInteraction)
             throw new RequestError(-32002, "Answer the pending question before steering.", {
                 code: "interaction_pending",
             });
-        const result = await this.owner().steerOperation({
+        const result = await this.continuationOwner().steerOperation({
             projectId: binding.context.projectId,
             operationId: live.operation.operationId,
             selection: live.operation.selection,

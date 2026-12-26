@@ -32,7 +32,7 @@ const PROTECTED_TOOL_NAMES: readonly string[] = Object.freeze([
     "web_docs_search",
     // workflow tools
     "triage_report",
-    "plan_written",
+    "read_plan",
     "write_plan",
     "artifact_written",
     "review_complete",

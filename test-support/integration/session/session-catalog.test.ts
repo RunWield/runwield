@@ -50,7 +50,7 @@ test("two project roots keep local catalogs settings and Plans isolated", async 
             await plans.write({
                 name: "same-plan",
                 body: `# ${marker} plan`,
-                initialSettings: { summary: `${marker} plan` },
+                settings: { summary: `${marker} plan` },
             });
         }
 
@@ -80,11 +80,11 @@ test("two project roots keep local catalogs settings and Plans isolated", async 
         assertEquals(getCustomSetting("marker", "project", alpha), "alpha");
         assertEquals(getCustomSetting("marker", "project", beta), "beta");
         assertEquals(
-            (await openPlanStore(await projects.open(alpha)).plans.get("same-plan")).initialSettings.summary,
+            (await openPlanStore(await projects.open(alpha)).plans.get("same-plan")).settings.summary,
             "alpha plan",
         );
         assertEquals(
-            (await openPlanStore(await projects.open(beta)).plans.get("same-plan")).initialSettings.summary,
+            (await openPlanStore(await projects.open(beta)).plans.get("same-plan")).settings.summary,
             "beta plan",
         );
     } finally {

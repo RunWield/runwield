@@ -1,23 +1,26 @@
-import { createHash } from "node:crypto";
 import type { OwnerProjects } from "@runwield/owner-coordination";
+import { readWorkspacePlan } from "@runwield/owner-coordination/plan-access";
 import {
-    initialState,
-    isComplete,
-    transition,
-    type PlanEvent,
-    type PlanState,
-    type PlanStatus,
-} from "@runwield/plan-lifecycle";
-import {
-    openPlanStore,
-    PlanInUse,
-    planRevision,
-    type Entry,
-    type Plan,
-    type ProgressEvent,
-} from "@runwield/plan-store";
+    ACTION_META,
+    ACTIVE_STATUSES,
+    CLOSED_STATUSES,
+    ON_HOLD_STATUSES,
+    isKnownStatus,
+    lifecycleActionsForAttrs,
+    loadProjectWorkspaceBoard,
+    loadProjectWorkspaceDetail,
+    loadWorkspacePlanCatalog,
+    serializePlanError,
+    serializePlanSummary,
+    statusOption,
+    writeWorkspacePlanBody,
+    type WorkspacePlanDetailOptions,
+    type WorkspacePlanMetadata,
+    type WorkspacePlanSummary,
+} from "@runwield/owner-coordination/plan-presentation";
+import { PlanStatuses, initialState, transition, type PlanState } from "@runwield/plan-lifecycle";
+import { openPlanStore, type ProgressEvent } from "@runwield/plan-store";
 import { openWorkspaceProject, openRegisteredWorkspaceProject } from "@runwield/owner-coordination/projects";
-import { type Project } from "@runwield/projects";
 import {
     checkPlanResume,
     executePlanAction,
@@ -26,725 +29,32 @@ import {
 } from "@runwield/workflow/plan-actions";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 
-export type WorkspacePlanDetailOptions = { reviewOnly?: boolean; documentName?: string };
-
-interface StatusMetadata {
-    status: string;
-    label: string;
-    description: string;
-}
-
-export const STATUS_META: Record<string, StatusMetadata> = {
-    draft: {
-        status: "draft",
-        label: "Draft",
-        description: "Plans still being shaped.",
-    },
-    approved: {
-        status: "approved",
-        label: "Approved",
-        description: "Approved work not yet queued for execution.",
-    },
-    ready_for_decomposition: {
-        status: "ready_for_decomposition",
-        label: "Ready for Decomposition",
-        description: "Epics ready for child Planned Change slicing.",
-    },
-    ready_for_work: {
-        status: "ready_for_work",
-        label: "Ready for Work",
-        description: "Executable work ready for an agent.",
-    },
-    in_progress: {
-        status: "in_progress",
-        label: "In Progress",
-        description: "Work currently underway or reserved.",
-    },
-    failed: {
-        status: "failed",
-        label: "Failed",
-        description: "Work that needs recovery attention.",
-    },
-    implemented: {
-        status: "implemented",
-        label: "Implemented",
-        description: "Implemented work awaiting validation or closure.",
-    },
-    validated_ci: {
-        status: "validated_ci",
-        label: "Implemented",
-        description: "Tests and CI passed; AI review is next.",
-    },
-    reviewed: {
-        status: "reviewed",
-        label: "Reviewed",
-        description: "AI review passed; code review or delivery is next.",
-    },
-    validated: {
-        status: "validated",
-        label: "Verified",
-        description: "Legacy name for verified delivery.",
-    },
-    verified: {
-        status: "verified",
-        label: "Verified",
-        description: "Reviewed work delivered to its target branch, or verified in place for a non-Git project.",
-    },
-    user_verified: {
-        status: "user_verified",
-        label: "User Verified",
-        description: "Work verified by the user without RunWield Workflow Validation proof.",
-    },
-    closed_without_verification: {
-        status: "closed_without_verification",
-        label: "Closed without Verification",
-        description: "Work manually accepted or ended without Workflow Validation.",
-    },
-    on_hold: {
-        status: "on_hold",
-        label: "On Hold",
-        description: "Paused work that should stay out of active planning.",
-    },
-};
-
-export const ACTION_META = {
-    [PLAN_LIFECYCLE_ACTIONS.MOVE_STATUS]: {
-        action: PLAN_LIFECYCLE_ACTIONS.MOVE_STATUS,
-        label: "Move status",
-        description: "Move among manual board statuses through Plan Lifecycle.",
-    },
-    [PLAN_LIFECYCLE_ACTIONS.USER_VERIFY]: {
-        action: PLAN_LIFECYCLE_ACTIONS.USER_VERIFY,
-        label: "Mark as User Verified",
-        description: "Record user attestation without setting verifiedAt or Delivery Evidence.",
-    },
-    [PLAN_LIFECYCLE_ACTIONS.CLOSE_WITHOUT_VERIFICATION]: {
-        action: PLAN_LIFECYCLE_ACTIONS.CLOSE_WITHOUT_VERIFICATION,
-        label: "Close without verification",
-        description: "Terminally close without setting verifiedAt.",
-    },
-    [PLAN_LIFECYCLE_ACTIONS.PUT_ON_HOLD]: {
-        action: PLAN_LIFECYCLE_ACTIONS.PUT_ON_HOLD,
-        label: "Put on hold",
-        description: "Pause this Plan without mutating child Plans.",
-    },
-    [PLAN_LIFECYCLE_ACTIONS.RESUME_FROM_HOLD]: {
-        action: PLAN_LIFECYCLE_ACTIONS.RESUME_FROM_HOLD,
-        label: "Resume from hold",
-        description: "Resume to the recorded heldFromStatus after Resume Check.",
-    },
-    [PLAN_LIFECYCLE_ACTIONS.RESET_TO_DRAFT]: {
-        action: PLAN_LIFECYCLE_ACTIONS.RESET_TO_DRAFT,
-        label: "Reset status to draft",
-        description:
-            "Clear hold/worktree/recovery metadata after any physical worktree attempt is explicitly resolved.",
-    },
-};
-
-function sha256Hex(value: string): string {
-    return createHash("sha256").update(value).digest("hex");
-}
-
-const ACTIVE_STATUSES: string[] = [
-    "draft",
-    "approved",
-    "ready_for_decomposition",
-    "ready_for_work",
-    "in_progress",
-    "failed",
-    "implemented",
-    "validated_ci",
-    "reviewed",
-];
-const CLOSED_STATUSES: string[] = ["verified", "user_verified", "closed_without_verification"];
-const ON_HOLD_STATUSES: string[] = ["on_hold"];
-const PLAN_STATUSES = [...ACTIVE_STATUSES, ...CLOSED_STATUSES, ...ON_HOLD_STATUSES];
-
-export const BOARD_SCREENS = {
-    active: {
-        id: "active",
-        path: "/",
-        title: "Plan Board",
-        eyebrow: "Workspace view",
-        description: "Active work grouped by RunWield Plan Status.",
-        statuses: ACTIVE_STATUSES,
-    },
-    closed: {
-        id: "closed",
-        path: "/closed",
-        title: "Closed Plans",
-        eyebrow: "Plan Board",
-        description: "Terminal Plans separated from day-to-day planning.",
-        statuses: CLOSED_STATUSES,
-    },
-    onHold: {
-        id: "onHold",
-        path: "/on-hold",
-        title: "On Hold",
-        eyebrow: "Plan Board",
-        description: "Paused Plans that are neither active nor complete.",
-        statuses: ON_HOLD_STATUSES,
-    },
-};
-
-export type PlanReadAvailability = { kind: "ready" } | { kind: "pending"; message: string };
-
-export interface WorkspacePlanMetadata {
-    planId?: string;
-    title?: string;
-    status?: string;
-    classification?: string;
-    type?: string;
-    summary?: string;
-    complexity?: string;
-    workKind?: string;
-    implementedAt?: string;
-    executionMode?: string;
-    workRecord?: { recordId: string };
-    tickets?: WorkspaceTicketReference[];
-    createdAt?: string;
-    updatedAt?: string;
-    parentPlan?: string;
-    parentPlanId?: string;
-    dependsOn?: string[];
-    dependencies?: string[];
-    order?: number;
-    worktreeStatus?: string;
-    worktreeBranch?: string;
-    humanReviewMode?: string;
-    closedWithoutVerificationReason?: string;
-    closedWithoutVerificationAt?: string;
-    userVerifiedAt?: string;
-    userVerificationNote?: string;
-    verifiedAt?: string;
-    heldFromStatus?: string;
-    heldAt?: string;
-    holdReason?: string;
-    failureReason?: string;
-    failedAt?: string;
-    epicCompletionMode?: string;
-    epicDoneEnoughSummary?: string;
-    epicDoneEnoughAt?: string;
-    executionAgent?: string;
-    validationPhase?: "mechanical" | "semantic" | "delivery";
-    deliveryEvidence?: { mode: string; landingBranch?: string; commit?: string };
-}
-
-export interface WorkspaceTicketReference {
-    url: string;
-}
-
-export interface WorkspacePlanDocument {
-    resource: "plan";
-    planId: string;
-    planName: string;
-    body: string;
-    revision: string;
-    bodyHash: string;
-    writable: boolean;
-    documents: { name: "plan"; role: "Plan body" }[];
-}
-
-export interface WorkspacePlanDependency {
-    dependency: string;
-    planId: string;
-    name: string;
-    status: string | null;
-    state: "missing" | "unverified" | "verified";
-}
-
-export interface WorkspacePlanDiagnostic {
-    kind: "malformed";
-    name: string;
-    planId: string;
-    relativePath: string;
-    message: string;
-}
-
-function isKnownStatus(status: string): status is PlanStatus {
-    return status !== "validated_ci" && PLAN_STATUSES.includes(status);
-}
-
-function statusOption(status: string) {
-    const meta = STATUS_META[status] || { status, label: status, description: "" };
-    return { status, label: meta.label, description: meta.description };
-}
-
-function canTransition(state: PlanState, event: PlanEvent) {
-    try {
-        transition(state, event);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: PlanState) {
-    const status = attrs.status && isKnownStatus(attrs.status) ? attrs.status : "draft";
-    const heldFromStatus = attrs.heldFromStatus;
-    const state: PlanState = savedState ?? {
-        ...initialState(),
-        status,
-        heldFromStatus: heldFromStatus && isKnownStatus(heldFromStatus) ? heldFromStatus : null,
-    };
-    const allowedManualTargetStatuses = ACTIVE_STATUSES.filter(
-        (target): target is PlanStatus =>
-            isKnownStatus(target) &&
-            target !== status &&
-            target !== "draft" &&
-            canTransition(state, { type: "manual_move", status: target }),
-    );
-    return {
-        metadata: ACTION_META,
-        allowedManualTargetStatuses,
-        manualTargetOptions: allowedManualTargetStatuses.map(statusOption),
-        canCloseWithoutVerification: !CLOSED_STATUSES.includes(status),
-        canUserVerify: canTransition(state, { type: "user_verify", at: "", note: "User verified." }),
-        canPutOnHold: status !== "on_hold" && canTransition(state, { type: "set_status", status: "on_hold" }),
-        canResumeFromHold: status === "on_hold" && state.heldFromStatus !== null,
-        canResetToDraft: status === "on_hold" && canTransition(state, { type: "set_status", status: "draft" }),
-        blockedReasons: {
-            move_status: "Plan Lifecycle does not allow that status change.",
-            user_verify: "This Plan cannot be marked User Verified in its current status.",
-            close_without_verification: "This Plan is already closed.",
-            put_on_hold: "This Plan cannot be put on hold in its current status.",
-            resume_from_hold: "This Plan has no saved status to resume.",
-            reset_to_draft: "Only on-hold Plans can be reset to draft here.",
-        },
-        terminalMessage: CLOSED_STATUSES.includes(status) ? "This Plan is closed." : "",
-        holdMessage: status === "on_hold" ? "On-hold Plans can be resumed or reset to draft." : "",
-        dnd: {
-            cardId: `plan-${attrs.planId || ""}`,
-            allowedTargetStatuses: allowedManualTargetStatuses,
-        },
-    };
-}
-
-interface ColumnsForStatusesOptions {
-    topLevelOnly?: boolean;
-}
-
-interface SerializePlanErrorResult {
-    error: string;
-    repair: string;
-    blockedReason?: string;
-}
-
-interface PlanSummaryResource {
-    planId: string;
-    planName?: string;
-    name: string;
-    relativePath: string;
-    attrs: WorkspacePlanMetadata;
-    revision?: string;
-    readAvailability?: PlanReadAvailability;
-    state?: PlanState;
-}
-
-export interface PlanDetailResource extends PlanSummaryResource {
-    body?: string;
-    markdown?: string;
-    packageDocument?: WorkspacePlanDocument;
-    bodyHash?: string;
-    workspaceKey?: string;
-    capabilities?: PlanDetailCapabilities;
-}
-
-interface PlanDetailCapabilities {
-    bodyEditing?: boolean;
-}
-
-type BoardPlan = Pick<WorkspacePlanSummary, "name" | "status"> & {
-    attrs: WorkspacePlanMetadata;
-    hierarchyRole: string;
-} & Partial<
-        Pick<
-            WorkspacePlanSummary,
-            "planId" | "parentPlanId" | "isEpic" | "blockedByDependencies" | "missingDependencyCount"
-        >
-    >;
-export type WorkspacePlanSummary = ReturnType<typeof serializePlanSummary>;
-type WorkspacePlanDetail = ReturnType<typeof serializePlanDetail>;
-
-export function serializePlanSummary(resource: PlanSummaryResource) {
-    const attrs = { ...resource.attrs, planId: resource.planId };
-    const status = attrs.status || "draft";
-    const isEpic = attrs.classification === "PROJECT";
-    const isChild = Boolean(attrs.parentPlanId || attrs.parentPlan);
-    return {
-        planId: resource.planId,
-        readAvailability: resource.readAvailability ?? { kind: "ready" as const },
-        revision: resource.revision || "",
-        planName: resource.planName || resource.name,
-        name: resource.planName || resource.name,
-        attrs,
-        relativePath: resource.relativePath,
-        status,
-        statusLabel: statusOption(status).label,
-        actions: resource.readAvailability?.kind === "pending" ? null : lifecycleActionsForAttrs(attrs, resource.state),
-        classification: attrs.classification || "PLANNED_CHANGE",
-        title: attrs.title || resource.planName || resource.name,
-        summary: attrs.summary || "",
-        complexity: attrs.complexity || "",
-        createdAt: attrs.createdAt || "",
-        parentPlan: attrs.parentPlan || "",
-        dependsOn: attrs.dependencies ?? attrs.dependsOn ?? [],
-        dependencies: attrs.dependencies ?? [],
-        worktreeStatus: attrs.worktreeStatus || "",
-        worktreeBranch: attrs.worktreeBranch || "",
-        humanReviewMode: attrs.humanReviewMode || "",
-        closedWithoutVerificationReason: attrs.closedWithoutVerificationReason || "",
-        userVerifiedAt: attrs.userVerifiedAt || "",
-        userVerificationNote: attrs.userVerificationNote || "",
-        heldFromStatus: attrs.heldFromStatus || "",
-        heldAt: attrs.heldAt || "",
-        holdReason: attrs.holdReason || "",
-        failureReason: attrs.failureReason || "",
-        failedAt: attrs.failedAt || "",
-        workRecord: attrs.workRecord ?? null,
-        epicCompletionMode: attrs.epicCompletionMode || "",
-        epicDoneEnoughSummary: attrs.epicDoneEnoughSummary || "",
-        epicDoneEnoughAt: attrs.epicDoneEnoughAt || "",
-        doneEnough: attrs.epicCompletionMode === "done_enough",
-        isEpic,
-        isChild,
-        hierarchyRole: isEpic
-            ? "epic"
-            : isChild && !attrs.parentPlan
-              ? "orphan-child"
-              : isChild
-                ? "child"
-                : "top-level",
-        parentResolved: !isChild || Boolean(attrs.parentPlan),
-        parentPlanId: attrs.parentPlanId || "",
-        orphanReason: isChild && !attrs.parentPlan ? "The parent Plan could not be found." : "",
-        dependencyStates: [] as WorkspacePlanDependency[],
-        blockedByDependencies: false,
-        missingDependencyCount: 0,
-        unverifiedDependencyCount: 0,
-    };
-}
-
-function groupPlanHierarchy<T extends BoardPlan>(plans: T[]) {
-    const epics = plans.filter((plan) => plan.isEpic);
-    const standalone = plans.filter((plan) => plan.hierarchyRole === "top-level");
-    const orphanChildren = plans.filter((plan) => plan.hierarchyRole === "orphan-child");
-    const childrenByParent = new Map<string, T[]>();
-    for (const plan of plans.filter((candidate) => candidate.hierarchyRole === "child")) {
-        const parent = plan.parentPlanId || plan.attrs.parentPlan || "";
-        const children = childrenByParent.get(parent) || [];
-        children.push(plan);
-        childrenByParent.set(parent, children);
-    }
-    for (const children of childrenByParent.values()) {
-        children.sort(
-            (left, right) =>
-                (left.attrs.order ?? Number.MAX_SAFE_INTEGER) - (right.attrs.order ?? Number.MAX_SAFE_INTEGER) ||
-                left.name.localeCompare(right.name),
-        );
-    }
-    return { epics, standalone, orphanChildren, childrenByParent };
-}
-
-export function countChildPlanProgress(children: readonly Pick<BoardPlan, "status">[]) {
-    const verified = children.filter((plan) => plan.status === "verified").length;
-    const userVerified = children.filter((plan) => plan.status === "user_verified").length;
-    const active = children.filter((plan) => ACTIVE_STATUSES.some((status) => status === plan.status)).length;
-    const byStatus: Record<string, number> = {};
-    for (const child of children) byStatus[child.status] = (byStatus[child.status] || 0) + 1;
-    return {
-        total: children.length,
-        verified,
-        userVerified,
-        active,
-        failed: byStatus.failed || 0,
-        remaining: children.length - verified - userVerified,
-        byStatus,
-    };
-}
-
-function annotatePlanDependencies(plans: WorkspacePlanSummary[], allPlans: Map<string, Plan>) {
-    return plans.map((plan) => {
-        const dependencyStates = plan.dependsOn.map((id): WorkspacePlanDependency => {
-            const dependency = allPlans.get(id);
-            const status = dependency?.state.status ?? null;
-            return {
-                dependency: id,
-                planId: id,
-                name: dependency?.name ?? id,
-                status,
-                state: !status ? "missing" : isComplete(status) ? "verified" : "unverified",
-            };
-        });
-        const missingDependencyCount = dependencyStates.filter((dependency) => dependency.state === "missing").length;
-        const unverifiedDependencyCount = dependencyStates.filter(
-            (dependency) => dependency.state === "unverified",
-        ).length;
-        return {
-            ...plan,
-            dependencyStates,
-            missingDependencyCount,
-            unverifiedDependencyCount,
-            blockedByDependencies: missingDependencyCount + unverifiedDependencyCount > 0,
-        };
-    });
-}
-
-function topLevelCardsForStatus<T extends BoardPlan>(plans: T[], status: string) {
-    return plans.filter(
-        (plan) => String(plan.status) === status && (plan.isEpic || plan.hierarchyRole === "top-level"),
-    );
-}
-
-function orphanCardsForStatus<T extends BoardPlan>(plans: T[], status: string) {
-    return plans.filter((plan) => String(plan.status) === status && plan.hierarchyRole === "orphan-child");
-}
-
-type EnrichedChild = Pick<BoardPlan, "status" | "blockedByDependencies" | "missingDependencyCount">;
-
-function childHealth<T extends EnrichedChild>(children: T[]) {
-    return {
-        failed: children.filter((child) => child.status === "failed"),
-        held: children.filter((child) => child.status === "on_hold"),
-        blocked: children.filter((child) => child.blockedByDependencies),
-        missingDependencies: children.filter((child) => (child.missingDependencyCount ?? 0) > 0),
-        implemented: children.filter(
-            (child) => child.status === "implemented" || child.status === "validated_ci" || child.status === "reviewed",
-        ),
-    };
-}
-
-function columnsForStatuses<T extends BoardPlan>(
-    plans: T[],
-    statuses: string[],
-    options: ColumnsForStatusesOptions = {},
-) {
-    return statuses.map((status) => {
-        const cards = options.topLevelOnly
-            ? topLevelCardsForStatus(plans, status)
-            : plans.filter((plan) => String(plan.status) === status && plan.hierarchyRole !== "orphan-child");
-        const orphanChildren = orphanCardsForStatus(plans, status);
-        const meta = STATUS_META[status] || {
-            status,
-            label: status,
-            description: "",
-        };
-        return {
-            ...meta,
-            cards,
-            orphanChildren,
-            count: cards.length,
-            repairCount: orphanChildren.length,
-        };
-    });
-}
-
-export function buildBoardScreen<T extends BoardPlan>(plans: T[], screenId: keyof typeof BOARD_SCREENS) {
-    const screen = BOARD_SCREENS[screenId];
-    const hierarchy = groupPlanHierarchy(plans);
-    const childrenByParent = hierarchy.childrenByParent;
-    const enrichedPlans = plans.map((plan) => {
-        if (!plan.isEpic) return plan;
-        const children = childrenByParent.get(plan.planId || plan.name) || [];
-        return {
-            ...plan,
-            childProgress: countChildPlanProgress(children),
-            childHealth: childHealth(children),
-            childCount: children.length,
-        };
-    });
-    return {
-        ...screen,
-        columns: columnsForStatuses(enrichedPlans, screen.statuses, { topLevelOnly: true }),
-        orphanChildren: screen.statuses.flatMap((status) => orphanCardsForStatus(enrichedPlans, status)),
-    };
-}
-
-export function buildWorkspaceBoard<T extends BoardPlan>(plans: T[]) {
-    return {
-        active: buildBoardScreen(plans, "active"),
-        closed: buildBoardScreen(plans, "closed"),
-        onHold: buildBoardScreen(plans, "onHold"),
-    };
-}
-
-export function serializePlanDetail(resource: PlanDetailResource, plans?: WorkspacePlanSummary[]) {
-    const summary = plans?.find((plan) => plan.planId === resource.planId) || serializePlanSummary(resource);
-    return {
-        ...summary,
-        frontMatter: { ...resource.attrs },
-        workRecord: resource.attrs.workRecord ?? null,
-        packageDocument: resource.packageDocument,
-        body: resource.body || "",
-        bodyHash: resource.bodyHash || "",
-        revision: resource.revision || summary.revision || "",
-        workspaceKey: resource.workspaceKey || "",
-        capabilities: resource.capabilities || { bodyEditing: false },
-        markdown: resource.markdown || "",
-        readOnly: true,
-    };
-}
-
-function serializeEpicDetail(epic: WorkspacePlanDetail, plans: WorkspacePlanSummary[]) {
-    const hierarchy = groupPlanHierarchy(plans);
-    const children = hierarchy.childrenByParent.get(epic.planId) || [];
-    return {
-        ...epic,
-        detailKind: "epic",
-        childProgress: countChildPlanProgress(children),
-        childHealth: childHealth(children),
-        childColumns: columnsForStatuses(children, [...ACTIVE_STATUSES, ...CLOSED_STATUSES, ...ON_HOLD_STATUSES]),
-        children,
-    };
-}
-
-function serializeNonEpicDetail(plan: WorkspacePlanDetail, plans: WorkspacePlanSummary[]) {
-    const parent = plans.find((candidate) => candidate.planId === plan.parentPlanId);
-    return { ...plan, detailKind: "plan", inheritedEpicTickets: parent?.attrs.tickets ?? [] };
-}
-
-export function serializePlanError<ErrorValue>(error: ErrorValue): SerializePlanErrorResult {
-    const message = (error instanceof Error ? error.message : String(error)).replace(
-        /(^|[\s("'`=:])(?:[A-Za-z]:)?[\/][^\s"'`<>)]*/g,
-        "$1[workspace path]",
-    );
-    return {
-        error: message,
-        repair:
-            error instanceof PlanInUse
-                ? "Return to the client working on this Plan or take over from a working client."
-                : "Check the saved Project and reload the Plan.",
-    };
-}
-
+export { draftPlanActionBlocker, readWorkspacePlan } from "@runwield/owner-coordination/plan-access";
 export { openWorkspaceProject, openRegisteredWorkspaceProject } from "@runwield/owner-coordination/projects";
-
-function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
-    const { state, initialSettings: settings } = plan;
-    const completion = state.completion;
-    const publication = state.publication;
-    const planStatus =
-        state.status === "implemented" && state.validation.status === "passed" ? "validated_ci" : state.status;
-    const bodyHash = sha256Hex(plan.body);
-    const revision = planRevision(plan);
-    return {
-        planId: plan.id,
-        name: plan.name,
-        relativePath: parent ? `${parent.name} / ${plan.name}` : plan.name,
-        revision,
-        body: plan.body,
-        markdown: plan.body,
-        bodyHash,
-        state,
-        packageDocument: {
-            resource: "plan",
-            planId: plan.id,
-            planName: plan.name,
-            body: plan.body,
-            bodyHash,
-            revision,
-            writable: !plan.archived,
-            documents: [{ name: "plan", role: "Plan body" }],
-        },
-        attrs: {
-            planId: plan.id,
-            title: plan.body.match(/^#\s+(.+)$/m)?.[1]?.trim() || plan.name,
-            status: planStatus,
-            classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
-            type: plan.type === "change" ? undefined : plan.type,
-            workKind: typeof settings.workKind === "string" ? settings.workKind : undefined,
-            summary: typeof settings.summary === "string" ? settings.summary : undefined,
-            complexity: typeof settings.complexity === "string" ? settings.complexity : undefined,
-            order: typeof settings.order === "number" ? settings.order : undefined,
-            executionAgent: typeof settings.executionAgent === "string" ? settings.executionAgent : undefined,
-            parentPlan: parent?.name,
-            parentPlanId: plan.parentId,
-            dependencies: plan.dependencies,
-            heldFromStatus: state.heldFromStatus ?? undefined,
-            heldAt: state.heldAt,
-            holdReason: state.holdReason,
-            closedWithoutVerificationReason: state.closedWithoutVerificationReason,
-            closedWithoutVerificationAt: state.closedAt,
-            verifiedAt: completion?.kind === "runwield" ? completion.at : undefined,
-            userVerifiedAt: completion?.kind === "user" ? completion.at : undefined,
-            userVerificationNote: completion?.kind === "user" ? completion.note : undefined,
-            failureReason:
-                state.validation.status === "failed"
-                    ? state.validation.reason
-                    : publication.status === "failed"
-                      ? publication.reason
-                      : undefined,
-            deliveryEvidence:
-                publication.status === "published"
-                    ? { mode: "published", landingBranch: publication.landingBranch, commit: publication.commit }
-                    : publication.status === "in_place"
-                      ? { mode: "in_place" }
-                      : undefined,
-            validationPhase:
-                state.status === "implemented"
-                    ? state.validation.status === "passed"
-                        ? "semantic"
-                        : "mechanical"
-                    : state.status === "reviewed"
-                      ? "delivery"
-                      : undefined,
-        },
-    };
-}
-
-type WorkspaceStore = ReturnType<typeof openPlanStore>;
-
-export async function readWorkspacePlan(store: WorkspaceStore, planId: string) {
-    const plan = await store.plans.get(planId);
-    if (plan.id !== planId || plan.archived) throw new Error("Plan not found.");
-    return plan;
-}
-
-export async function loadWorkspacePlanCatalog(store: WorkspaceStore) {
-    const [active, archived] = await Promise.all([store.plans.list(), store.plans.list(true)]);
-    const entries = new Map([...active, ...archived].map((entry) => [entry.id, entry]));
-    const diagnostics: WorkspacePlanDiagnostic[] = [];
-    const saved = new Map<string, Plan>();
-    for (const entry of active) {
-        try {
-            saved.set(entry.id, await store.plans.get(entry.id));
-        } catch (error) {
-            diagnostics.push({
-                kind: "malformed",
-                name: entry.name,
-                planId: entry.id,
-                relativePath: entry.name,
-                message: serializePlanError(error).error,
-            });
-        }
-    }
-    const resources = active.flatMap((entry) => {
-        const plan = saved.get(entry.id);
-        return plan && !plan.archived
-            ? [projectPlanResource(plan, plan.parentId ? entries.get(plan.parentId) : undefined)]
-            : [];
-    });
-    const archivedIds = new Set(archived.map((entry) => entry.id));
-    const archivedDependencies = new Set(
-        resources.flatMap((resource) => resource.attrs.dependencies ?? []).filter((id) => archivedIds.has(id)),
-    );
-    for (const id of archivedDependencies) {
-        try {
-            saved.set(id, await store.plans.get(id));
-        } catch (error) {
-            const entry = entries.get(id)!;
-            diagnostics.push({
-                kind: "malformed",
-                name: entry.name,
-                planId: id,
-                relativePath: entry.name,
-                message: serializePlanError(error).error,
-            });
-        }
-    }
-    const plans = annotatePlanDependencies(resources.map(serializePlanSummary), saved);
-    return { resources, plans, diagnostics };
-}
+export {
+    ACTION_META,
+    BOARD_SCREENS,
+    STATUS_META,
+    StaleWorkspacePlanBodyError,
+    buildBoardGroups,
+    buildBoardScreen,
+    buildWorkspaceBoard,
+    countChildPlanProgress,
+    loadWorkspacePlanCatalog,
+    projectWorkspaceDetail,
+    serializePlanDetail,
+    serializePlanError,
+    serializePlanSummary,
+    type PlanDetailResource,
+    type PlanReadAvailability,
+    type WorkspacePlanDependency,
+    type WorkspacePlanDetailOptions,
+    type WorkspacePlanDiagnostic,
+    type WorkspacePlanDocument,
+    type WorkspacePlanMetadata,
+    type WorkspacePlanSummary,
+    type WorkspaceTicketReference,
+} from "@runwield/owner-coordination/plan-presentation";
 
 export async function loadPlanSummaries(cwd: string) {
     return (await loadPlanSummaryCatalog(cwd)).plans;
@@ -773,38 +83,8 @@ export async function loadRegisteredWorkspaceDetail(
         openRegisteredWorkspaceProject(projectId, registry),
         planId,
         options,
-        false,
+        "none",
     );
-}
-
-async function loadProjectWorkspaceDetail(
-    project: Project,
-    planId: string,
-    options: WorkspacePlanDetailOptions,
-    bodyEditing = true,
-) {
-    if (options.documentName) throw new Error("Plan document not found.");
-    const store = openPlanStore(project);
-    const plan = await readWorkspacePlan(store, planId);
-    const parent = plan.parentId ? (await store.plans.list()).find((entry) => entry.id === plan.parentId) : undefined;
-    const resource = projectPlanResource(plan, parent);
-    resource.workspaceKey = sha256Hex(project.id);
-    resource.capabilities = { bodyEditing: bodyEditing && !options.reviewOnly && plan.type === "change" };
-    const [{ plans }, records] = await Promise.all([loadWorkspacePlanCatalog(store), store.workRecords.list()]);
-    const record = records.find((entry) => entry.planIds.includes(plan.id));
-    if (record) resource.attrs.workRecord = { recordId: record.id };
-    return projectWorkspaceDetail(resource, plans);
-}
-
-export function projectWorkspaceDetail(resource: PlanDetailResource, plans: WorkspacePlanSummary[]) {
-    const detail = serializePlanDetail(resource, plans);
-    return detail.isEpic ? serializeEpicDetail(detail, plans) : serializeNonEpicDetail(detail, plans);
-}
-
-export class StaleWorkspacePlanBodyError extends Error {
-    constructor(readonly currentBodyHash: string) {
-        super("The Plan changed since you opened it. Reload before saving.");
-    }
 }
 
 export async function saveWorkspacePlanBody(
@@ -816,23 +96,7 @@ export async function saveWorkspacePlanBody(
     allowProjectPlan = false,
 ) {
     const project = openWorkspaceProject(cwd);
-    const store = openPlanStore(project);
-    await readWorkspacePlan(store, planId);
-    const writer = await store.plans.lock(planId, "Workspace");
-    try {
-        const current = await readWorkspacePlan(store, planId);
-        if (current.type !== "change" && !allowProjectPlan)
-            throw new Error("Project Plan bodies cannot be edited here.");
-        if (
-            (expectedBodyHash !== undefined && sha256Hex(current.body) !== expectedBodyHash) ||
-            planRevision(current) !== expectedRevision
-        ) {
-            throw new StaleWorkspacePlanBodyError(sha256Hex(current.body));
-        }
-        await store.plans.write({ id: current.id, body, expectedBody: current.body }, writer);
-    } finally {
-        await store.plans.unlock(writer);
-    }
+    await writeWorkspacePlanBody(project, planId, body, expectedBodyHash, expectedRevision, allowProjectPlan);
     return await loadProjectWorkspaceDetail(project, planId, {});
 }
 
@@ -894,7 +158,7 @@ function workspaceLifecycleEvent(state: PlanState, request: WorkspaceLifecycleRe
             }
             event = {
                 type: "set_status",
-                status: "closed_without_verification",
+                status: PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
                 reason: request.closedWithoutVerificationReason.trim(),
                 at,
             };
@@ -903,21 +167,22 @@ function workspaceLifecycleEvent(state: PlanState, request: WorkspaceLifecycleRe
         case PLAN_LIFECYCLE_ACTIONS.PUT_ON_HOLD:
             event = {
                 type: "set_status",
-                status: "on_hold",
+                status: PlanStatuses.ON_HOLD,
                 reason: typeof request.holdReason === "string" ? request.holdReason.trim() : undefined,
                 at,
             };
             message = "Plan put on hold.";
             break;
         case PLAN_LIFECYCLE_ACTIONS.RESUME_FROM_HOLD:
-            if (state.status !== "on_hold" || !state.heldFromStatus)
+            if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus)
                 throw new Error("The Plan has no saved status to resume.");
             event = { type: "set_status", status: state.heldFromStatus };
             message = `Plan resumed to ${statusOption(state.heldFromStatus).label}.`;
             break;
         case PLAN_LIFECYCLE_ACTIONS.RESET_TO_DRAFT:
-            if (state.status !== "on_hold") throw new Error("Only on-hold Plans can be reset to draft here.");
-            event = { type: "set_status", status: "draft" };
+            if (state.status !== PlanStatuses.ON_HOLD)
+                throw new Error("Only on-hold Plans can be reset to draft here.");
+            event = { type: "set_status", status: PlanStatuses.DRAFT };
             message = "Plan reset to draft.";
             break;
         default:
@@ -933,7 +198,7 @@ export function applyWorkspaceLifecycleActionInMemory(
     const { attrs } = plan;
     const state: PlanState = {
         ...initialState(),
-        status: attrs.status && isKnownStatus(attrs.status) ? attrs.status : "draft",
+        status: attrs.status && isKnownStatus(attrs.status) ? attrs.status : PlanStatuses.DRAFT,
         heldFromStatus: attrs.heldFromStatus && isKnownStatus(attrs.heldFromStatus) ? attrs.heldFromStatus : null,
     };
     const { event, message } = workspaceLifecycleEvent(state, payload);
@@ -1015,45 +280,15 @@ export async function applyWorkspaceLifecycleAction(
     };
 }
 
-function hierarchyForPlans<T extends BoardPlan>(plans: T[], statuses: string[]) {
-    const hierarchy = groupPlanHierarchy(plans);
-    const allowed = new Set(statuses);
-    const hasAllowedStatus = (plan: T) => allowed.has(String(plan.status));
-    return {
-        epics: hierarchy.epics
-            .map((epic) => {
-                const allChildren = hierarchy.childrenByParent.get(epic.planId || epic.name) || [];
-                const children = allChildren.filter(hasAllowedStatus);
-                return {
-                    ...epic,
-                    childProgress: countChildPlanProgress(allChildren),
-                    childHealth: childHealth(allChildren),
-                    children,
-                };
-            })
-            .filter((epic) => hasAllowedStatus(epic) || epic.children.length > 0),
-        standalone: hierarchy.standalone.filter(hasAllowedStatus),
-        orphanChildren: hierarchy.orphanChildren.filter(hasAllowedStatus),
-    };
-}
-
-export function buildBoardGroups<T extends BoardPlan>(plans: T[]) {
-    return {
-        active: hierarchyForPlans(plans, ACTIVE_STATUSES),
-        closed: hierarchyForPlans(plans, CLOSED_STATUSES),
-        onHold: hierarchyForPlans(plans, ON_HOLD_STATUSES),
-    };
-}
-
 export async function loadBoard(cwd: string) {
-    return buildBoardFromCatalog(await loadPlanSummaryCatalog(cwd));
+    return loadProjectWorkspaceBoard(openWorkspaceProject(cwd));
 }
 
 export async function loadRegisteredProjectBoard(
     projectId: string,
     registry: Pick<OwnerProjects, "requireActiveRoot">,
 ) {
-    return buildBoardFromCatalog(await loadRegisteredPlanSummaryCatalog(projectId, registry));
+    return loadProjectWorkspaceBoard(openRegisteredWorkspaceProject(projectId, registry));
 }
 
 export async function loadRegisteredPlanSummaryCatalog(
@@ -1063,10 +298,6 @@ export async function loadRegisteredPlanSummaryCatalog(
     const store = openPlanStore(openRegisteredWorkspaceProject(projectId, registry));
     const { plans, diagnostics } = await loadWorkspacePlanCatalog(store);
     return { plans, diagnostics };
-}
-
-function buildBoardFromCatalog({ plans, diagnostics }: Awaited<ReturnType<typeof loadPlanSummaryCatalog>>) {
-    return { plans, groups: buildBoardGroups(plans), screens: buildWorkspaceBoard(plans), diagnostics };
 }
 
 export function workspaceMetadata(cwd: string) {

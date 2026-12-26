@@ -490,6 +490,47 @@ for (const workspace of [false, true]) {
     });
 }
 
+test("live Plan approval shows the delivery policy of the interaction it answers", async () => {
+    await withReview(
+        async ({ container, button, openChat, fill, submitted, confirm }) => {
+            const delivery = () => container.querySelector(".rw-plan-review-delivery").textContent;
+            assertStringIncludes(delivery(), "You’ll merge");
+            await openChat();
+            await fill(
+                container.querySelector('textarea[aria-label="Message Planner"]'),
+                "Check the current delivery policy.",
+            );
+            await act(() => button("Send to Planner").click());
+            assertStringIncludes(delivery(), "RunWield will merge");
+            assertEquals(submitted[0].documentRevision, "old-delivery");
+            confirm(true);
+            await act(() => button("Approve & Run").click());
+            await act(() => button("Approve as is").click());
+            assertEquals(submitted.at(-1).approved, true);
+            assertEquals(submitted.at(-1).documentRevision, "new-delivery");
+        },
+        "# Plan\n",
+        {
+            payload: {
+                mode: "workspace",
+                conversationStatusUrl: undefined,
+                operationStatusUrl: "/operation",
+                planDetailUrl: "/detail",
+                interactionAnswerBaseUrl: "/answers",
+                interactionId: "review-0",
+                interactionAnswerUrl: "/answers/review-0/answer",
+                documentRevision: "old-delivery",
+                frontmatter: { delivery: { kind: "git", target: "main", merge: "user" } },
+            },
+            livePlanReview: {
+                plan: "# Plan\n",
+                documentRevision: "new-delivery",
+                frontmatter: { delivery: { kind: "git", target: "main", merge: "runwield" } },
+            },
+        },
+    );
+});
+
 test("a Sequence child revision clears the group approval warning and preserves excluded answers", async () => {
     await withReview(
         async ({ container, button, openChat, fill, submitted, reviseDocuments }) => {

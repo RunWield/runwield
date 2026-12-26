@@ -19,6 +19,6 @@ export async function clearBackgroundSteeringForCompletion(session: HostedSessio
 /** An Agent read this final result through a tool, so RunWield must not deliver it again. */
 export async function withdrawBackgroundResult(session: HostedSession, taskId: string): Promise<void> {
     // Acknowledge first so the delivery loop cannot queue this result again while steering is removed.
-    session.backgroundTasks.acknowledge(taskId);
+    session.backgroundTasks.discardPending(taskId);
     await owners.get(session)?.withdrawBackgroundSteering(session, taskId);
 }

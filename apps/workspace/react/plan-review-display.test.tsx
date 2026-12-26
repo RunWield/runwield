@@ -1,6 +1,6 @@
 // @ts-nocheck: Browser tests install happy-dom globals around the real review surface.
 import { test } from "node:test";
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -276,7 +276,7 @@ for (const [surface, mode] of [
                     await openEvidence(originalRevision, originalEvidence);
 
                     const revisedContext = childContext.replace("Child context.", "Refreshed child context.");
-                    await plans.write({ id: child.id, body: revisedContext, expectedBody: child.body });
+                    await plans.write({ id: child.id, body: revisedContext, expectedHash: planBodyHash(child.body) });
                     const refreshedRevision = (await plans.review(child.id)).hash;
                     await writeFile(evidencePath, "# Refreshed repository verification evidence\n");
                     assertStringIncludes(panel().textContent, "Child context.");

@@ -15,7 +15,7 @@ export const WORKFLOW_TOOL_EVENT_CUSTOM_TYPE = "runwield.workflow_tool_event" as
 
 export type WorkflowToolEventKind =
     | "triage_report"
-    | "plan_written"
+    | "plan_review"
     | "task_completed"
     | "review_diff"
     | "review_complete"
@@ -35,7 +35,7 @@ export interface PlanDecompositionApproval {
 }
 
 /** Reports the planning outcome and any review feedback needed to continue. */
-export interface PlanWrittenEventPayload {
+export interface PlanReviewEventPayload {
     outcome:
         | "approved_execute"
         | "approved_decompose"
@@ -48,6 +48,7 @@ export interface PlanWrittenEventPayload {
     planName?: string;
     approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
+    executionBlocker?: string;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
     images?: { base64: string; mimeType: string }[];
@@ -58,6 +59,7 @@ export interface TaskCompletedEventPayload {
     outcome: "task_completed";
     agentName: string;
     message: string;
+    noRepoChanges?: boolean;
     browserPreflightOutcome?: "pass" | "fail" | "not_applicable";
 }
 
@@ -87,7 +89,7 @@ export interface QaChecklistGeneratedEventPayload {
 
 export type WorkflowToolEventPayloadByKind = {
     triage_report: TriageOutcome;
-    plan_written: PlanWrittenEventPayload;
+    plan_review: PlanReviewEventPayload;
     task_completed: TaskCompletedEventPayload;
     review_diff: ReviewDiffEventPayload;
     review_complete: ReviewCompleteEventPayload;
@@ -122,7 +124,7 @@ export interface WorkflowEventHost {
 /** Access the volatile completion mirror alongside accepted reports from the transcript. */
 export interface WorkflowTaskCompletionHost extends WorkflowEventHost {
     /** Keep a completion available to the active host until it is consumed. */
-    recordPendingTaskCompletion(agentName: string, report: string, timestampMs: number): void;
+    recordPendingTaskCompletion(agentName: string, report: string, timestampMs: number, noRepoChanges?: boolean): void;
     /** Remove and return the pending completion for its owning agent session. */
     consumePendingTaskCompletion(owningSession: OwningSession): PendingCompletionReport | null;
 }
@@ -130,6 +132,7 @@ export interface WorkflowTaskCompletionHost extends WorkflowEventHost {
 interface PendingCompletionReport {
     agentName: string;
     report: string;
+    noRepoChanges?: boolean;
     timestampMs: number;
 }
 
@@ -171,7 +174,7 @@ type DurableAcceptedEvent = {
     state: "accepted";
     eventId: string;
     toolCallId: string;
-    kind: WorkflowToolEventKind;
+    kind: WorkflowToolEventKind | "plan_written";
     owner: "root";
     turnId: string | null;
     acceptedAtMs: number;
@@ -362,6 +365,7 @@ function readDurableWorkflowEvents(hostedSession: WorkflowEventHost): WorkflowTo
     const rootSession = hostedSession.getRootAgentSession();
     return accepted.map((event) => ({
         ...event,
+        kind: event.kind === "plan_written" ? "plan_review" : event.kind,
         owningSession: rootSession,
         claimed: false,
         settled: settled.has(event.eventId),
@@ -540,9 +544,7 @@ function claimWorkflowToolEvent(
         } else if (!activeWorkflow && workflowPlanName) {
             const candidatePlanName =
                 candidate.workflow?.planName ||
-                (candidate.kind === "plan_written"
-                    ? (candidate.payload as PlanWrittenEventPayload).planName
-                    : undefined);
+                (candidate.kind === "plan_review" ? (candidate.payload as PlanReviewEventPayload).planName : undefined);
             if (candidatePlanName && candidatePlanName !== workflowPlanName) return false;
         }
         return true;

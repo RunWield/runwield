@@ -8,7 +8,7 @@ export {
     workflowEvents,
     type ClaimWorkflowToolEventOptions,
     type PlanDecompositionApproval,
-    type PlanWrittenEventPayload,
+    type PlanReviewEventPayload,
     type PublishWorkflowToolEventOptions,
     type QaChecklistGeneratedEventPayload,
     type ReviewCompleteEventPayload,

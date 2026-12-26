@@ -46,8 +46,8 @@ on(plan write)
 **Order, and where new work enters — a call path:**
 
 ```text
-plan_written
-  validateFrontMatter
+write_plan (review mode)
+  checkBodyRevision
   persistPlan
 ```
 
@@ -95,8 +95,8 @@ A control-flow change:
 A call-path change:
 
 ```diff
- plan_written
-   validateFrontMatter
+ write_plan (review mode)
+   checkBodyRevision
 +  reconcileSequence
    persistPlan
 ```

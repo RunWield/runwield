@@ -8,6 +8,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { reviewStyleSources } from "./integrations/review-style-sources.ts";
 import { planServerRoutes } from "../plan-server/astro-routes.ts";
 import { reviewCollapseStatePlugin } from "./integrations/review-collapse-state.ts";
+import { reviewSemanticRendererPlugin } from "./integrations/review-semantic-renderer.ts";
 
 const WORKSPACE_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(WORKSPACE_DIR, "../..");
@@ -36,17 +37,9 @@ export default defineConfig({
         cacheDir: resolve(WORKSPACE_DIR, "node_modules", argv.includes("check") ? ".vite-check" : ".vite"),
         plugins: [
             reviewCollapseStatePlugin(),
+            reviewSemanticRendererPlugin(PLANNOTATOR_DIR),
             reviewStyleSources(),
             tailwindcss(),
-            {
-                name: "plannotator-table-compat",
-                enforce: "pre",
-                resolveId(source, importer) {
-                    if (source === "@tanstack/react-table" && importer?.startsWith(PLANNOTATOR_DIR)) {
-                        return resolve(WORKSPACE_DIR, "react/plannotator-table-compat.ts");
-                    }
-                },
-            },
         ],
         define: { "process.env.NODE_ENV": '"development"' },
         optimizeDeps: {
@@ -74,6 +67,12 @@ export default defineConfig({
                 "@pierre/diffs",
                 "@pierre/diffs/edit",
                 "@pierre/diffs/react",
+                "@pierre/diffs-semantic",
+                "@pierre/diffs-semantic/edit",
+                "@pierre/diffs-semantic/react",
+                "@plannotator/sem-jiff/grammars",
+                "@plannotator/sem-jiff/languages",
+                "@plannotator/sem-jiff/summary",
                 "@plannotator/atomic-editor",
                 "@plannotator/markdown-editor",
                 "@plannotator/web-highlighter",
@@ -84,8 +83,7 @@ export default defineConfig({
                 "@radix-ui/react-slot",
                 "@radix-ui/react-tabs",
                 "@radix-ui/react-tooltip",
-                "@tanstack/react-table/legacy",
-                "@tanstack/react-table/flex-render",
+                "@tanstack/react-table",
                 "@base-ui/react",
                 "@base-ui/react/button",
                 "@base-ui/react/context-menu",

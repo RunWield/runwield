@@ -28,6 +28,7 @@ import "./session-client-surface.css";
 
 interface SessionClientSurfaceProps {
     workbench?: DesktopWorkbenchClient;
+    reopenPlanReview?(sessionId: string): Promise<void>;
     client: WorkspaceSessionClient;
     projects?: import("../client/project-client.ts").WorkspaceProjectClient;
 }
@@ -48,7 +49,7 @@ const PHASE_LABELS: Record<SessionClientView["phase"], string> = {
 };
 
 /** Shared Session composition; the host supplies operations, not runtime authority. */
-export function SessionClientSurface({ client, projects, workbench }: SessionClientSurfaceProps) {
+export function SessionClientSurface({ client, projects, workbench, reopenPlanReview }: SessionClientSurfaceProps) {
     const [view, setView] = useState<SessionClientView | null>(null);
     const persistent = "readDraft" in client ? (client as PersistentSessionClient) : null;
     const [loadedDrafts, setLoadedDrafts] = useState<Set<string>>(new Set());
@@ -746,6 +747,15 @@ export function SessionClientSurface({ client, projects, workbench }: SessionCli
                         }
                         const epoch = bindingEpoch.current;
                         void change(async () => {
+                            if (reopenPlanReview && text.trim() === "/plan-review") {
+                                if (!view.durableSessionId) throw new Error("Open a saved Session to reopen its Plan review.");
+                                await reopenPlanReview(view.durableSessionId);
+                                if (bindingEpoch.current === epoch) {
+                                    setDraft("");
+                                    setRequestIdentity(crypto.randomUUID());
+                                }
+                                return;
+                            }
                             const result = await saved.command(binding, text);
                             if (bindingEpoch.current !== epoch && result.action !== "new") return;
                             setDraft(

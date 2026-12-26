@@ -28,7 +28,7 @@ test("a published Session reconnects to the primary checkout after its worktree 
             const draft = await plans.write({
                 name: "delivery",
                 body: "# Deliver the change",
-                initialSettings: { targetBranch: "main" },
+                settings: { targetBranch: "main" },
             });
             const hash = approvalHash(draft.body);
             await plans.approve(draft.id, hash);

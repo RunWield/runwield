@@ -1,3 +1,4 @@
+import type { ReviewSnapshot, ReviewTrees } from "@runwield/projects";
 /**
  * @module @runwield/session-runtime/interactions
  * Requests, responses, and host adapter callbacks for Session Runtime interactions.
@@ -117,6 +118,7 @@ export interface PlanReviewVersion {
     planId: string;
     operationId: string;
     documentRevision: string;
+    stateRevision?: string;
 }
 
 export interface SequenceReviewPresentation {
@@ -175,6 +177,7 @@ export interface RuntimeInteractionRequestMetadata {
     changed?: boolean;
     triageMeta?: TriageMeta;
     displayedVersion?: PlanReviewVersion;
+    checkPlanReviewWriters?(): Promise<void>;
     refreshPlanReview?(): Promise<import("./plan-review.ts").PlanReviewRequest>;
     reviewConversation?: ReviewConversation;
     agentLabel?: string;
@@ -182,8 +185,11 @@ export interface RuntimeInteractionRequestMetadata {
     planContent?: string;
     planAttrs?: TriageMeta;
     diffText?: string;
+    sourceTrees?: ReviewTrees;
+    readCodeReviewSnapshot?(): Promise<ReviewSnapshot>;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
     executionCwd?: string;
     guidedReview?: RuntimeInteractionGuidedReview;
     presentation?: "code_review_offer";
@@ -217,6 +223,7 @@ interface RuntimeInteractionReviewRecovery {
 /** Review decisions and feedback returned by an interaction adapter. */
 export interface RuntimeInteractionResponseMetadata {
     planReviewChanged?: boolean;
+    reviewStateRevision?: string;
     approved?: boolean;
     canceled?: boolean;
     exit?: boolean;

@@ -14,7 +14,7 @@ import {
     EVIDENCE,
     CLI_PATH,
     pendingTriage,
-    planWrittenInput,
+    writePlanInput,
     preparePlanning,
     projectFixture,
     reachPlanning,
@@ -96,17 +96,17 @@ test("two processes racing on one revision leave exactly one accepted outcome", 
     });
 });
 
-test("CLI plan_written accepts the Plan and matches the coordinator replay", async () => {
+test("CLI write_plan accepts the Plan and matches the coordinator replay", async () => {
     await withProject(async (projectRoot) => {
         const { planning } = await reachPlanning(projectRoot);
         const prepared = await preparePlanning(projectRoot, planning);
-        const input = planWrittenInput({ ...prepared, contextMarkdown: "# Toggle" });
-        const cli = await spawnAttachedCli("plan_written", projectRoot, input);
+        const input = writePlanInput({ ...prepared, name: "dark-mode-toggle", mode: "review", body: "# Toggle" });
+        const cli = await spawnAttachedCli("write_plan", projectRoot, input);
         assertEquals(cli.code, 0, cli.stderr);
         assertEquals(cli.result.ok && cli.result.workflow.state, "awaiting_review");
         assertEquals(
             cli.result,
-            JSON.parse(JSON.stringify(compactResult(await runOperation("plan_written", projectRoot, input)))),
+            JSON.parse(JSON.stringify(compactResult(await runOperation("write_plan", projectRoot, input)))),
         );
     });
 });

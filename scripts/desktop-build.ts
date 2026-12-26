@@ -1,7 +1,9 @@
 import { build as bundle } from "esbuild";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
-import { mkdir, writeFile } from "node:fs/promises";
+import tailwindcss from "@tailwindcss/vite";
+import { desktopReviewAliases } from "./desktop-review-aliases.ts";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { desktopBuild, desktopRoot } from "./desktop-paths.ts";
 import { renderRunWieldThemeCss } from "@runwield/design-system/theme-bridge";
@@ -34,8 +36,10 @@ await build({
     root: join(desktopRoot, "apps/desktop/renderer"),
     base: "./",
     publicDir: false,
+    resolve: { alias: desktopReviewAliases, dedupe: ["react", "react-dom"] },
     plugins: [
         react(),
+        tailwindcss(),
         {
             name: "runwield-local-theme",
             resolveId(id) {
@@ -46,5 +50,9 @@ await build({
             },
         },
     ],
-    build: { outDir: join(desktopBuild, "renderer"), emptyOutDir: true, target: "chrome156", manifest: true },
+    build: { outDir: join(desktopBuild, "renderer"), emptyOutDir: true, assetsInlineLimit: 0, target: "chrome156", manifest: true },
 });
+
+const brand = join(desktopBuild, "renderer", "brand");
+await mkdir(brand, { recursive: true });
+await copyFile(join(desktopRoot, "brand", "logo.svg"), join(brand, "logo.svg"));

@@ -105,7 +105,7 @@ async function registerGuideWidgets(widgets: ReviewWidgetStore["widgets"], guide
             if (!block || typeof block !== "object" || block.type !== "widget") continue;
             const widget = block;
             const rawId = String(widget.id || widget.widgetId || "widget");
-            const id = `${jobId}-${rawId}-${crypto.randomUUID()}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 140);
+            const id = `${jobId}-${crypto.randomUUID()}-${rawId}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 140);
             const dir = await mkdtemp(join(tmpdir(), "runwield-guide-widget-"));
 
             const stored: StoredWidget = { dir, assets: new Map(), contentTypes: new Map() };

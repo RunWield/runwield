@@ -1,5 +1,6 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { PLAN_UI_TOKEN_QUERY } from "@runwield/browser-review/server/request";
-import type { PlanReadAvailability } from "../server/plan-adapter.ts";
+import type { PlanReadAvailability } from "@runwield/owner-coordination/plan-presentation-contract";
 import { PLAN_SEARCH_QUERY_PARAM } from "../constants.ts";
 import { RunWieldCard } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
@@ -43,6 +44,7 @@ export interface PlanCardProps {
     compact?: boolean;
     roleLabel?: string;
     draggableCard?: boolean;
+    onOpenPlan?: (planId: string) => void;
 }
 
 export function workspaceUrl(url: URL | string) {
@@ -101,9 +103,9 @@ export function ComplexityLabel({ complexity }: ComplexityLabelProps) {
     return <span className={complexityClassName(complexity)}>{complexity}</span>;
 }
 
-export function PlanCard({ plan, url, compact = false, roleLabel = "Plan", draggableCard = false }: PlanCardProps) {
+export function PlanCard({ plan, url, compact = false, roleLabel = "Plan", draggableCard = false, onOpenPlan }: PlanCardProps) {
     const isChildCard = plan.hierarchyRole === "child" || plan.hierarchyRole === "orphan-child";
-    const href = detailHref(plan, url);
+    const href = onOpenPlan ? undefined : detailHref(plan, url);
     const allowedTargetStatuses = (
         plan.actions?.dnd?.allowedTargetStatuses ||
         plan.actions?.allowedManualTargetStatuses ||
@@ -126,7 +128,9 @@ export function PlanCard({ plan, url, compact = false, roleLabel = "Plan", dragg
             data-allowed-target-statuses={canDrag ? allowedTargetStatuses : undefined}
             aria-describedby={canDrag ? `drag-help-${plan.planId}` : undefined}
         >
-            <a className="card-hit-area" href={href} aria-label={`Open ${plan.planName} details`}></a>
+            {onOpenPlan
+                ? <button type="button" className="card-hit-area" aria-label={`Open ${plan.planName} details`} onClick={() => onOpenPlan(plan.planId)} />
+                : <a className="card-hit-area" href={href} aria-label={`Open ${plan.planName} details`}></a>}
             <div className="card-header">
                 <div>
                     <p className="card-kicker">
@@ -150,7 +154,7 @@ export function PlanCard({ plan, url, compact = false, roleLabel = "Plan", dragg
             {plan.readAvailability?.kind === "pending" ? (
                 <p className="notice muted">{plan.readAvailability.message}</p>
             ) : null}
-            {plan.status === "on_hold" ? <p className="hold-summary">{holdMetadata(plan)}</p> : null}
+            {plan.status === PlanStatuses.ON_HOLD ? <p className="hold-summary">{holdMetadata(plan)}</p> : null}
             <div className="badge-row">
                 {plan.blockedByDependencies ? <span className="badge warning">Blocked by dependency</span> : null}
                 {plan.unverifiedDependencyCount ? (
@@ -162,8 +166,12 @@ export function PlanCard({ plan, url, compact = false, roleLabel = "Plan", dragg
                 {plan.hierarchyRole === "orphan-child" ? (
                     <span className="badge warning">Missing parent Epic</span>
                 ) : null}
-                {isChildCard && plan.status === "on_hold" ? <span className="badge muted">Child on hold</span> : null}
-                {isChildCard && plan.status === "failed" ? <span className="badge danger">Failed child</span> : null}
+                {isChildCard && plan.status === PlanStatuses.ON_HOLD ? (
+                    <span className="badge muted">Child on hold</span>
+                ) : null}
+                {isChildCard && plan.status === PlanStatuses.FAILED ? (
+                    <span className="badge danger">Failed child</span>
+                ) : null}
             </div>
         </RunWieldCard>
     );

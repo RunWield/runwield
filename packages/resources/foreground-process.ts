@@ -18,7 +18,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env as inheritedEnv, kill, platform, versions } from "node:process";
@@ -185,6 +185,8 @@ export interface ForegroundProcess {
     readonly stdout: ReadableStream<Uint8Array>;
     readonly stderr: ReadableStream<Uint8Array>;
     readonly stdin?: WritableStream<Uint8Array>;
+    /** Check whether the command exited, even if its process group is still settling. */
+    hasCommandExited(): Promise<boolean>;
     /** Force-terminate the process tree without changing a naturally settled outcome. */
     kill(): void;
     /**
@@ -444,6 +446,16 @@ function prepareOwnedForegroundGroup(options: SpawnForegroundProcessOptions) {
         stopDarwinGroup(): void {
             cleanup?.stdin?.write("stop\n");
         },
+        async hasCommandExited(): Promise<boolean> {
+            // The supervisor creates the status file only after waiting for the command.
+            try {
+                await stat(statusFile);
+                return true;
+            } catch (error) {
+                if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+                throw error;
+            }
+        },
         /** Read the real command's exit status after the supervisor has finished. */
         async exitCode(): Promise<number> {
             const status = (await readFile(statusFile, "utf8")).trim();
@@ -474,6 +486,7 @@ function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArg
             pid: null,
             stdout: emptyClosedStream(),
             stderr: emptyClosedStream(),
+            hasCommandExited: () => Promise.resolve(false),
             kill() {},
             done: Promise.resolve({ exitCode: null, terminatedBy: "abort" }),
         };
@@ -557,6 +570,11 @@ function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArg
         stdout: spawned.stdout,
         stderr: spawned.stderr,
         ...(options.stdin ? { stdin: spawned.stdin } : {}),
+        async hasCommandExited() {
+            if (settled || !group) return settled;
+            // Cleanup might remove the status file while the check is in flight.
+            return (await group.hasCommandExited()) || settled;
+        },
         kill: () => terminate("abort"),
         done,
     };

@@ -10,22 +10,22 @@ import {
     withRemoteWorkflowFixture,
 } from "./testing/remote-runtime-test-fixture.ts";
 
-test("remote plan_written commits its association and review and a fresh runtime reopens the saved review", async () => {
+test("remote review mode commits its association and review and a fresh runtime reopens the saved review", async () => {
     await withRemoteWorkflowFixture(async (f) => {
         const { id: planId } = await writeFixturePlan(f.remoteProject, {
             name: "remote-records",
             body: "# Remote records\n\nPreserve laptop records.\n",
-            initialSettings: { classification: "QUICK_FIX", complexity: "LOW" },
+            settings: { classification: "QUICK_FIX", complexity: "LOW" },
         });
         let turns = 0;
         f.setModelResponseFactory(() =>
             ++turns === 1
-                ? fauxAssistantMessage(fauxToolCall("plan_written", { planName: "remote-records" }))
+                ? fauxAssistantMessage(fauxToolCall("write_plan", { id: planId, mode: "review" }))
                 : fauxAssistantMessage(fauxText("Review saved.")),
         );
         const client = await f.start();
         await client.read();
-        await client.send({ kind: "plan-written" });
+        await client.send({ kind: "write-plan" });
         const written = await client.read();
         assertEquals(written.ok, true, written.error);
         assertEquals(written.reviewCount, 1);

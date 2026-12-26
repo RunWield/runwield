@@ -280,6 +280,7 @@ test(
             await desktop.page.getByLabel("Message", { exact: true }).fill("Ask a question before closing.");
             await desktop.page.getByRole("button", { name: "Send", exact: true }).click();
             await desktop.page.getByRole("heading", { name: "Close while I wait", exact: true }).waitFor();
+            await desktop.page.waitForFunction(() => Boolean(document.querySelector<HTMLInputElement>("#saved-session-id")?.value));
             const saved = await desktop.page.getByLabel("Saved Session ID").inputValue();
             ok(saved);
             await desktop.close();

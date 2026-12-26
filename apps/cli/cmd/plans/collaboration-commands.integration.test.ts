@@ -1,3 +1,4 @@
+import { planBodyHash } from "@runwield/plan-store";
 import { test, expect } from "bun:test";
 import { openPlanSharing } from "@runwield/plan-server";
 import { withCollaborationServer } from "./collaboration-command-test-fixture.ts";
@@ -26,14 +27,26 @@ test("a second maintainer can pull into another Project and cannot overwrite ind
         const imported = await two.pull(shared.maintainerUrl, { name: "imported" });
         expect(imported.plan.id).not.toBe(plan.id);
         expect(imported.plan.name).toBe("imported");
-        await original.plans.write({ id: plan.id, body: "Source edit" });
-        await other.plans.write({ id: imported.plan.id, body: "Independent edit" });
+        await original.plans.write({
+            id: plan.id,
+            expectedHash: planBodyHash((await original.plans.get(plan.id)).body),
+            body: "Source edit",
+        });
+        await other.plans.write({
+            id: imported.plan.id,
+            expectedHash: planBodyHash((await other.plans.get(imported.plan.id)).body),
+            body: "Independent edit",
+        });
         await original.run("push", plan.id);
         await expect(other.run("pull", imported.plan.id)).rejects.toThrow("both changed");
         await expect(other.run("push", imported.plan.id)).rejects.toThrow("Pull before pushing");
         expect((await other.plans.get(imported.plan.id)).body).toBe("Independent edit");
         expect(adapter.getSharedSpace(shared.spaceId).latestRevision).toBe(2);
-        await other.plans.write({ id: imported.plan.id, body: plan.body });
+        await other.plans.write({
+            id: imported.plan.id,
+            expectedHash: planBodyHash((await other.plans.get(imported.plan.id)).body),
+            body: plan.body,
+        });
         await other.run("pull", imported.plan.id);
         expect((await other.plans.get(imported.plan.id)).body).toBe("Source edit");
         await original.run("unshare", plan.id, "--force");

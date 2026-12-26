@@ -1,4 +1,4 @@
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { bunRunArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -127,7 +127,7 @@ test("shared renderer serves concurrent pages with independent current Plan, rev
         await plans.write({
             id: plan.id,
             body: "# Fixture Plan 0\n\n## Context\n\nUpdated Plan body",
-            expectedBody: plan.body,
+            expectedHash: planBodyHash(plan.body),
         });
         const current = await fixture.request(localPlans[0].path);
         assertEquals(current.status, 200);

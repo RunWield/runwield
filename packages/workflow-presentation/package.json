@@ -9,6 +9,7 @@
         "./validation-progress": "./validation-progress-presentation.ts"
     },
     "dependencies": {
+        "@runwield/plan-lifecycle": "workspace:*",
         "@runwield/session-runtime": "workspace:*",
         "@runwield/workflow": "workspace:*"
     }

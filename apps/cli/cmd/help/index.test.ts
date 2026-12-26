@@ -66,7 +66,7 @@ test("attached help lists supported operations without a submit alias", async ()
     });
     const help = logs.join("\n");
 
-    for (const operation of ["activate", "triage_report", "status", "plan_written"]) {
+    for (const operation of ["activate", "triage_report", "status", "read_plan", "write_plan"]) {
         assertStringIncludes(help, `attached ${operation} < input.json`);
     }
     assertStringIncludes(help, "attached mcp");

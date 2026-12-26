@@ -1,0 +1,66 @@
+@import "../../../packages/browser-review/static/workspace-styles/board.css";
+@import "../../../packages/browser-review/static/workspace-styles/plan-detail.css";
+
+.desktop-plan-board {
+    padding: var(--rw-space-panel);
+    min-width: 0;
+    overflow: auto;
+}
+
+.desktop-plan-board-toolbar,
+.desktop-plan-review-actions,
+.desktop-plan-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.desktop-plan-board-toolbar h1 {
+    font-size: 1.25rem;
+    margin-right: auto;
+}
+
+.desktop-plan-board .card-hit-area {
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+}
+
+.desktop-plan-home {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.desktop-plan-home .rw-plan-review {
+    height: 100%;
+    min-height: 0;
+}
+
+.desktop-plan-review {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    background: var(--rw-page-bg);
+}
+
+.desktop-plan-review-actions {
+    padding: 0.375rem var(--rw-space-panel);
+}
+
+.desktop-plan-review > :not(header) {
+    flex: 1;
+    min-height: 0;
+}
+
+.desktop-plan-review .rw-plan-review {
+    height: 100%;
+    min-height: 0;
+}
+
+.desktop-plan-review .rw-plannotator-plan-layout {
+    grid-template-rows: minmax(0, 1fr);
+}

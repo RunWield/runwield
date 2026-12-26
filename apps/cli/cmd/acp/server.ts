@@ -1,5 +1,5 @@
 import type { AcpServerConnection, AcpTransport } from "@runwield/acp";
-import { connectAcpServer, WorkspaceProjectConnection, WorkspaceSessionConnection } from "@runwield/acp";
+import { connectAcpServer, WorkspacePlanConnection, WorkspaceProjectConnection, WorkspaceSessionConnection } from "@runwield/acp";
 import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { getCommandDefinition, getSlashCommandDefinition, getSlashCommandDefinitions } from "../registry.ts";
 import { ProjectChoiceRequiredError } from "@runwield/projects";
@@ -44,18 +44,15 @@ export function startRunWieldAcpServer(
     let connection: AcpServerConnection;
     try {
         const projects = new WorkspaceProjectConnection();
+        const sessions = new WorkspaceSessionConnection(projects, {
+            list: supportedSessionCommands,
+            isReserved: (name) => Boolean(getCommandDefinition(name)),
+            usesContext: (text) =>
+                getSlashCommandDefinition(parseSessionCommand(text).name, "workspace")?.sessionAction === "context",
+            execute: (text, runtime, sessionId) => executeSessionCommand(text, { runtime, sessionId }),
+        });
         connection = connectAcpServer({
-            workspace: {
-                projects,
-                sessions: new WorkspaceSessionConnection(projects, {
-                    list: supportedSessionCommands,
-                    isReserved: (name) => Boolean(getCommandDefinition(name)),
-                    usesContext: (text) =>
-                        getSlashCommandDefinition(parseSessionCommand(text).name, "workspace")?.sessionAction ===
-                        "context",
-                    execute: (text, runtime, sessionId) => executeSessionCommand(text, { runtime, sessionId }),
-                }),
-            },
+            workspace: { projects, sessions, plans: new WorkspacePlanConnection(projects, sessions) },
             transport,
             runtime,
             async listSavedSessions(cwd) {
@@ -114,8 +111,7 @@ export function startRunWieldAcpServer(
     const closed = connection.detached.then(async () => {
         const keepAlive = setInterval(() => {}, 2 ** 31 - 1);
         try {
-            await connection.closed;
-            await runtime.closeAllSessionsAfterDrain();
+            await runtime.closeAllSessionsAfterDrain(connection.closed);
         } finally {
             clearInterval(keepAlive);
             sessionStore.close();

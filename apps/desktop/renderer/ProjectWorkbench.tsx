@@ -1,3 +1,6 @@
+import type { DesktopPlanClient, PlanReviewAddress } from "../../workspace/client/plan-client.ts";
+import { PlanWorkbench } from "./PlanWorkbench.tsx";
+import { PlanReviewWorkbench } from "./PlanReviewWorkbench.tsx";
 import type { DesktopNavigation, DesktopWorkbenchClient } from "../../workspace/client/desktop-workbench.ts";
 import { useEffect, useRef, useState } from "react";
 import type { DesktopProjectClient } from "../../workspace/client/project-client.ts";
@@ -17,9 +20,10 @@ interface ProjectWorkbenchProps {
     projects: DesktopProjectClient;
     sessions: WorkspaceSessionClient;
     workbench?: DesktopWorkbenchClient;
+    plans?: DesktopPlanClient;
     initialNavigation?: DesktopNavigation;
 }
-export function ProjectWorkbench({ projects, sessions, workbench, initialNavigation }: ProjectWorkbenchProps) {
+export function ProjectWorkbench({ projects, sessions, workbench, plans, initialNavigation }: ProjectWorkbenchProps) {
     const saved = "readProject" in sessions ? (sessions as WorkspaceSavedSessionClient) : null;
     const [collapsed, setCollapsed] = useState(() => {
         if (initialNavigation) return initialNavigation.collapsed;
@@ -61,6 +65,8 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
     }, []);
     const [view, setView] = useState<SessionClientView | null>(null);
     const [rows, setRows] = useState<WorkspaceProjectView[]>([]);
+    const [planProject, setPlanProject] = useState("");
+    const [review, setReview] = useState<PlanReviewAddress | null>(null);
     const [settings, setSettings] = useState<string | null>(null);
     const [selected, setSelected] = useState(initialNavigation?.showSession || false);
     const [linking, setLinking] = useState(false);
@@ -148,6 +154,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
             }
             setSelected(true);
             setSettings(null);
+            setPlanProject("");
             if (globalThis.matchMedia?.("(max-width: 860px)").matches) collapse(true);
         });
     }
@@ -164,13 +171,25 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
         if (next) requestAnimationFrame(() => toggle.current?.focus());
         else requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>("button")?.focus());
     }
+    function showPlans(projectId: string) {
+        setPlanProject(projectId);
+        setSettings(null);
+        if (narrow) collapse(true);
+    }
+    async function openReview(address: PlanReviewAddress) {
+        await action(async () => {
+            await projects.readProject?.({ projectId: address.projectId });
+            setReview(address);
+        });
+    }
     const refreshKey = `${revision}:${view?.durableSessionId || ""}:${view?.generation ?? ""}:${view?.archivedAt || ""}`;
     const project = rows.find((row) => row.projectId === settings);
     const runtimeInterrupted = workbench && view?.connection === "disconnected";
     const connectionStatus =
         !runtimeInterrupted && view?.connection !== "ready" ? view?.error || "Connecting to runtime…" : "";
     return (
-        <div className="project-workbench">
+        <>
+        <div className="project-workbench" inert={!!review}>
             <ProjectSidebar
                 onRefreshProjects={() => void action(refresh)}
                 rows={rows}
@@ -184,7 +203,9 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
                 onCollapse={() => collapse(true)}
                 panelRef={panel}
                 onOpen={(projectId, sessionId) => void navigate(projectId, sessionId)}
+                onPlans={plans ? showPlans : undefined}
                 onSettings={(projectId) => {
+                    setPlanProject("");
                     setSettings(projectId);
                     setTab("general");
                 }}
@@ -192,8 +213,10 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
                 onProjects={() => {
                     setSelected(false);
                     setSettings(null);
+                    setPlanProject("");
                 }}
                 onLogo={() => {
+                    setPlanProject("");
                     if (view?.sessionId) {
                         setSettings(null);
                         setSelected(true);
@@ -225,7 +248,10 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
                     >
                         ◧
                     </button>
-                    <span>{project ? "Project settings" : selected ? "Session" : "Projects"}</span>
+                    <span>{planProject ? "Plans" : project ? "Project settings" : selected ? "Session" : "Projects"}</span>
+                    {!planProject && selected && view?.planReview && plans && (
+                        <button type="button" className="primary-action" onClick={() => void openReview(view.planReview!)}>Review Plan</button>
+                    )}
                     {view?.sessionId && (
                         <button
                             type="button"
@@ -233,6 +259,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
                             onClick={() => {
                                 setSelected(true);
                                 setSettings(null);
+                                setPlanProject("");
                             }}
                         >
                             Session
@@ -266,7 +293,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
                     </p>
                 )}
                 {error && selected && !settings && <p role="alert">{error}</p>}
-                <section className="project-entry" hidden={selected && !settings} aria-label="Projects">
+                <section className="project-entry" hidden={Boolean(planProject) || (selected && !settings)} aria-label="Projects">
                     <header>
                         <h1>{project ? `${project.displayName || project.rootLabel} settings` : "Projects"}</h1>
                         {!project && (
@@ -459,6 +486,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
                                             >
                                                 Open
                                             </button>
+                                            {plans && <button type="button" className="secondary-action" disabled={!row.enabled} onClick={() => showPlans(row.projectId)}>Plans</button>}
                                             <button
                                                 type="button"
                                                 className="secondary-action"
@@ -474,10 +502,30 @@ export function ProjectWorkbench({ projects, sessions, workbench, initialNavigat
                         </>
                     )}
                 </section>
-                <div className="project-session" hidden={!selected || Boolean(settings)}>
-                    <SessionClientSurface workbench={workbench} client={sessions} projects={projects} />
+                {plans && planProject && <PlanWorkbench key={planProject} projectId={planProject}
+                    projectLabel={rows.find((row) => row.projectId === planProject)?.displayName || rows.find((row) => row.projectId === planProject)?.rootLabel || "Project"}
+                    plans={plans} projects={projects} ready={view?.connection === "ready"} connectionId={view?.connectionId || ""}
+                    openSession={(sessionId) => void navigate(planProject, sessionId)} openReview={(address) => void openReview(address)} />}
+                <div className="project-session" hidden={!selected || Boolean(settings) || Boolean(planProject)}>
+                    <SessionClientSurface workbench={workbench} client={sessions} projects={projects}
+                        reopenPlanReview={plans ? async (sessionId) => {
+                            const projectId = view?.bindings?.find((binding) => binding.sessionId === view.sessionId)?.projectId;
+                            if (!projectId) throw new Error("Open the saved Session from its Project to review its Plan.");
+                            await projects.readProject?.({ projectId });
+                            const opened = await plans.reopenReview({ projectId, sessionId, requestId: crypto.randomUUID() });
+                            if (opened.kind === "review") {
+                                const { planId, sessionId, operationId, interactionId } = opened;
+                                setReview({ projectId, planId, sessionId, operationId, interactionId });
+                            }
+                        } : undefined} />
                 </div>
             </div>
         </div>
+        {plans && review && <PlanReviewWorkbench plans={plans} address={review} connected={view?.connection === "ready"}
+            onReturn={() => setReview(null)} onFinish={() => {
+                setReview(null);
+                void navigate(review.projectId, review.sessionId);
+            }} />}
+        </>
     );
 }

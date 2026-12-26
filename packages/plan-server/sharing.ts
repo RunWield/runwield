@@ -238,7 +238,7 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
                         "The local Plan and Shared Space both changed. Compare the revisions and reconcile your edits before pulling again.",
                     );
                 }
-                plan = await plans.write({ id, body: payload.body, expectedBody: plan.body });
+                plan = await plans.write({ id, body: payload.body, expectedHash: digest(plan.body) });
                 action = "updated";
             }
             shares.set(id, {

@@ -26,7 +26,9 @@ type AssistantMessageOptions = Partial<
     Pick<RuntimeAssistantTextDeltaEvent, "messageKind" | "workflowMessage" | "toolCallId" | "approved">
 >;
 
-type SystemStatusOptions = Partial<Pick<RuntimeSystemStatusEvent, "level" | "header" | "validationProgress">>;
+type SystemStatusOptions = Partial<
+    Pick<RuntimeSystemStatusEvent, "level" | "header" | "artifactLink" | "validationProgress" | "messageId">
+>;
 
 /**
  * Publish a semantic event draft through a Hosted Session's Runtime-installed
@@ -63,10 +65,11 @@ export function emitSystemStatus(
 ) {
     return emitHostedSessionRuntimeEvent(hostedSession, {
         type: RuntimeEventTypes.SYSTEM_STATUS,
-        messageId: crypto.randomUUID(),
+        messageId: options.messageId ?? crypto.randomUUID(),
         message: String(message),
         level: options.level || "info",
         ...(options.header ? { header: options.header } : {}),
+        ...(options.artifactLink ? { artifactLink: options.artifactLink } : {}),
         ...(options.validationProgress ? { validationProgress: options.validationProgress } : {}),
     });
 }

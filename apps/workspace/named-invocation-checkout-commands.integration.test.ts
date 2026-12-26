@@ -45,7 +45,7 @@ test("Workspace opens the saved command checkout while an older execution keeps 
             const plan = await plans.write({
                 name: "checkout-command-fixture",
                 body: "# Checkout",
-                initialSettings: { targetBranch: "main" },
+                settings: { targetBranch: "main" },
             });
             await plans.approve(plan.id, approvalHash(plan.body));
             const checkout = await openCheckoutWorkflow({ cwd: projectRoot, planId: plan.id, planName: plan.name });

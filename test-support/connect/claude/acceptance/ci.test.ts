@@ -100,7 +100,7 @@ test("CI startup supplies the selected command after Claude ends a turn to ask t
         const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
         const host = world.startHost("validate", "ci-started");
         try {
-            host.send("/runwield:validate");
+            host.send("/wld:validate");
             await world.waitForCiStart(host, 0, 2000);
             equal(
                 (await readFile(join(root, "markers/ci-runs"), "utf8")).trim(),
@@ -140,7 +140,7 @@ for (const [name, source, error] of [
             const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
             const host = world.startHost("validate", "ci-started");
             try {
-                host.send("/runwield:validate");
+                host.send("/wld:validate");
                 await rejects(world.waitForCiStart(host, 0, 500), error);
                 equal(await readFile(join(root, "markers/ci-runs"), "utf8"), "");
             } finally {
@@ -156,7 +156,7 @@ test("CI startup limits completed-turn retries rather than sending unbounded mod
         const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
         const host = world.startHost("validate", "ci-started");
         try {
-            host.send("/runwield:validate");
+            host.send("/wld:validate");
             await rejects(world.waitForCiStart(host, 0, 3000), /after the user command answer/);
             equal((await readFile(join(root, "host-inputs.jsonl"), "utf8")).trim().split("\n").length, 6);
         } finally {

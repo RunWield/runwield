@@ -1,3 +1,4 @@
+import type { PlanOperationResults } from "../../workspace/client/plan-client.ts";
 import { validateSessionInput, type SessionImageTransfer } from "@runwield/session-runtime/session-input-contract";
 import type {
     WorkspaceSettlementResult,
@@ -17,6 +18,8 @@ import type {
 import type { SessionQueuedDraft, WorkspaceSavedSessionClient } from "../../workspace/client/session-client.ts";
 import {
     WORKSPACE_EXTENSION,
+    WORKSPACE_PLAN_PREFIX,
+    type WorkspacePlanOperation,
     type WorkspaceCapability,
     type WorkspaceProjectContext,
     type WorkspaceListProjectsResult,
@@ -242,6 +245,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
     private sequence = 0;
     private disposed = false;
     private readonly workspaceAdmission: boolean;
+    private plansAvailable = false;
     private context: WorkspaceProjectContext | null = null;
     private selecting = false;
     private opening = false;
@@ -329,7 +333,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                 clientInfo: { name: "RunWield Workspace", version: "1" },
                 clientCapabilities: {
                     elicitation: { form: {} },
-                    ...(this.workspaceAdmission ? { _meta: { [WORKSPACE_EXTENSION]: { version: 1 } } } : {}),
+                    ...(this.workspaceAdmission ? { _meta: { [WORKSPACE_EXTENSION]: { version: 1, plans: { version: 1 } } } } : {}),
                 },
             });
             if (this.workspaceAdmission) {
@@ -344,6 +348,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                 )
                     throw new Error("The runtime does not support Workspace Project admission version 1.");
                 this.view.connectionId = workspace.connectionId;
+                this.plansAvailable = workspace.plans?.version === 1;
             }
             const capabilities = result.agentCapabilities;
             const meta = capabilities?.sessionCapabilities?._meta?.runwield as RunWieldMetadata | undefined;
@@ -383,6 +388,14 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                   },
               }
             : {};
+    }
+    async planRequest<Operation extends WorkspacePlanOperation, Input extends { context: WorkspaceProjectContext }>(
+        operation: Operation, request: Input,
+    ): Promise<PlanOperationResults[Operation]> {
+        await this.ready();
+        if (!this.plansAvailable) throw new Error("This runtime does not support Plans version 1.");
+        if (request.context.connectionId !== this.view.connectionId) throw new Error("Stale Plan Project context.");
+        return this.connection.agent.request(`${WORKSPACE_PLAN_PREFIX}${operation}`, request);
     }
     async readProject(request: WorkspaceProjectRequest): Promise<WorkspaceOpenProjectResult> {
         await this.ready();
@@ -678,6 +691,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
         }
         state.observationCursor = snapshot.cursor;
         if (snapshot.generation !== null) state.view.generation = snapshot.generation;
+        state.view.planReview = undefined;
         if (operation) {
             state.view.operationId = String(operation.operationId || "");
             state.view.sessionInfo = jsonRecord(operation.sessionInfo);
@@ -708,7 +722,18 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
             }
             const interaction = operation.liveInteraction as WorkspaceJsonRecord | null;
             const request = interaction?.request as WorkspaceJsonRecord | null;
-            if (interaction && request && !state.pending && state.view.phase !== "canceling") {
+            if (this.plansAvailable && request?.type === "plan_review" && typeof request.planId === "string" &&
+                typeof interaction?.interactionId === "string" && state.context && state.view.durableSessionId) {
+                state.view.planReview = {
+                    projectId: state.context.projectId,
+                    planId: request.planId,
+                    operationId: state.view.operationId,
+                    interactionId: interaction.interactionId,
+                    sessionId: state.view.durableSessionId,
+                };
+                state.view.question = null;
+                if (state.view.phase !== "canceling") state.view.phase = "awaiting_answer";
+            } else if (interaction && request && !state.pending && state.view.phase !== "canceling") {
                 const options = Array.isArray(request.options) ? request.options : [];
                 const choices = options.flatMap((option) =>
                     option &&

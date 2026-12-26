@@ -1,4 +1,5 @@
 /** Progress updates and user feedback during validation. */
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import {
     completeValidationProgress,
     createValidationProgress,
@@ -65,11 +66,11 @@ export function clampCycle(cycle: number, maximum = SEMANTIC_REVIEW_CYCLES): num
  */
 function seedProgressForStatus(triageMeta: TriageMeta): ValidationProgressRecord {
     const status = triageMeta.status;
-    const semanticDone = status === "reviewed";
+    const semanticDone = status === PlanStatuses.REVIEWED;
     const ciDone =
         semanticDone ||
         status === "validated_ci" ||
-        (status === "implemented" && triageMeta.validationPhase === "semantic");
+        (status === PlanStatuses.IMPLEMENTED && triageMeta.validationPhase === "semantic");
     const rounds = triageMeta.validationSemanticRounds ?? 0;
     return createValidationProgress({
         kind: "workflow",

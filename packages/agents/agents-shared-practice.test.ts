@@ -421,6 +421,13 @@ test("quick fix Engineer receives the bounded-request contract", async () => {
         normalizedPrompt,
         "Multiple sequential `task_completed` calls in one QUICK_FIX session are normal",
     );
+    assertStringIncludes(normalizedPrompt, "Finishing vs. Staying Interactive");
+    assertStringIncludes(normalizedPrompt, "Exploratory Artifacts");
+    assertStringIncludes(normalizedPrompt, "noRepoChanges: true");
+    const planEngineer = await agentRegistry.get("plan-engineer");
+    assertEquals(planEngineer.systemPrompt.includes("Finishing vs. Staying Interactive"), false);
+    assertEquals(planEngineer.systemPrompt.includes("Exploratory Artifacts"), false);
+    assertEquals(planEngineer.systemPrompt.includes("noRepoChanges: true"), false);
 });
 
 test("plan execution personas receive validation continuation and pair ceremony", async () => {
@@ -480,7 +487,7 @@ test("Planner keeps descriptive names stable when child order changes", async ()
     const { systemPrompt } = await agentRegistry.get("planner");
     const prompt = systemPrompt.replaceAll(/\s+/g, " ");
     assertStringIncludes(prompt, "descriptive Plan filenames without ordinal prefixes");
-    assertStringIncludes(prompt, "`order`, not filenames");
+    assertStringIncludes(prompt, "`settings.order`, not filenames");
     assertStringIncludes(prompt, "Keep existing numbered filenames and references stable");
     assertEquals(prompt.includes("re-number the other plans"), false);
 });

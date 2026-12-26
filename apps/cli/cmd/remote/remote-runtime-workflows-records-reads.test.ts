@@ -19,7 +19,7 @@ test("remote reads find laptop-seeded review and associations and enforce commit
         const { id: planId } = await writeFixturePlan(f.remoteProject, {
             name: "laptop-only",
             body: "# Laptop-only Plan\n",
-            initialSettings: { classification: "QUICK_FIX" },
+            settings: { classification: "QUICK_FIX" },
         });
         f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved conversation.")));
         const client = await f.start();
@@ -69,7 +69,7 @@ test("a reattached dormant remote Session saves its approval and reads it from t
         const { id: planId } = await writeFixturePlan(f.remoteProject, {
             name: "laptop-only",
             body: "# Checked Plan\n",
-            initialSettings: {
+            settings: {
                 classification: "PLANNED_CHANGE",
                 executionAgent: "engineer",
                 collaborationRecommendation: "autonomous",
@@ -111,7 +111,7 @@ test("remote reattachment reads a large approved review image through the Sessio
             name: "laptop-only",
             body: "# Approved remote Epic\n",
             type: "epic",
-            initialSettings: { classification: "PROJECT" },
+            settings: { classification: "PROJECT" },
         });
         let providerCalls = 0;
         f.setModelResponseFactory(() => {
@@ -224,7 +224,7 @@ for (const classification of ["QUICK_FIX", "PLANNED_CHANGE"] as const) {
                 {
                     name: "laptop-only",
                     body: "# Prepared remote execution\n",
-                    initialSettings: { classification, executionAgent: "engineer", complexity: "LOW" },
+                    settings: { classification, executionAgent: "engineer", complexity: "LOW" },
                 },
                 true,
             );

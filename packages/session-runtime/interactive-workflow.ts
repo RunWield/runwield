@@ -3,7 +3,7 @@
  * accepted outcomes, and Plans owns durable Plan state.
  */
 
-import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
+import type { PlanReviewEventPayload } from "@runwield/workflow/events";
 
 export {
     executePlan,
@@ -15,5 +15,5 @@ export {
 export { runPlanningAgent, type RunPlanningAgentOptions } from "./interactive-planning.ts";
 export { dispatchPostTriage, type DispatchPostTriageArgs } from "./interactive-routing.ts";
 
-export type PlanOutcomeResult = PlanWrittenEventPayload;
+export type PlanOutcomeResult = PlanReviewEventPayload;
 export type PlanOutcome = PlanOutcomeResult["outcome"];

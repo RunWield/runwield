@@ -1,7 +1,9 @@
-import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
-import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { approvalHash, openPlanStore, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
+import { executionGit } from "@runwield/workflow/execution-git";
 import { projectGit, projects } from "@runwield/projects";
-import { planTriage } from "@runwield/workflow/state";
+import { refreshPlanningCheckout } from "@runwield/workflow/checkout-refresh";
+import { resolveExecutionDelivery } from "@runwield/workflow/plan-target";
 import { toolRegistry } from "@runwield/tools";
 import type { Static } from "typebox";
 
@@ -66,12 +68,13 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
     const { identity, epic, plans, children } = await observeEpic(cwd, name);
     if (identity.projectId !== expected.projectId || identity.planId !== expected.planId)
         throw new Error("The Epic identity changed. Reopen the Epic.");
-    const alreadyReady = epic.state.status === "ready_for_work" || epic.state.status === "in_progress";
+    const alreadyReady =
+        epic.state.status === PlanStatuses.READY_FOR_WORK || epic.state.status === PlanStatuses.IN_PROGRESS;
     const writeResults: Array<{ name: string; action: string }> = [];
     const childNames = children.map((child) => child.name);
     if (alreadyReady) return { alreadyReady, status: epic.state.status, childNames, writeResults };
     if (
-        epic.state.status !== "ready_for_decomposition" ||
+        epic.state.status !== PlanStatuses.READY_FOR_DECOMPOSITION ||
         (expected.revision && identity.revision !== expected.revision)
     )
         throw new Error("The Epic changed. Reopen it before continuing.");
@@ -82,10 +85,14 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
         if (planRevision(current) !== identity.revision) throw new Error("The Epic changed. Reopen it.");
         const ordered = orderedDrafts(drafts, children);
         const project = await projects.open(cwd);
-        const base = (await isGitCheckout(project.root))
-            ? (planTriage(epic).targetBranch ?? (await executionGit(project.root, "symbolic-ref", "--short", "HEAD")))
-            : undefined;
+        const delivery = await resolveExecutionDelivery(project, current);
+        const base = delivery.kind === "git" ? delivery.target : undefined;
         const tree = base ? await projectGit.prepareWorktree(project, epic.id, base) : undefined;
+        if (tree && tree.branch !== tree.ownedBranch)
+            throw new Error(`The Epic worktree is on ${tree.branch}. Restore ${tree.ownedBranch} to continue.`);
+        // The Architect's planning checkout becomes the integration checkout. Bring it up to date first.
+        const planning = tree && (await projectGit.planningCheckoutFor(project, epic.id));
+        if (planning && tree && base) await refreshPlanningCheckout(project, { ...tree, checkout: planning }, base);
         const ids = new Map<string, string>();
         for (const child of children) {
             ids.set(child.name, child.id);
@@ -93,30 +100,31 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
         }
         for (const draft of ordered) {
             const saved = children.find((child) => child.name === draft.title);
-            if (saved && saved.state.status !== "draft") throw new Error("Only child drafts can be changed by Slicer.");
+            if (saved && saved.state.status !== PlanStatuses.DRAFT)
+                throw new Error("Only child drafts can be changed by Slicer.");
             const dependencies = draft.dependencies.map((dep) => ids.get(dep)!);
-            const settings: Plan["initialSettings"] = {
+            const settings: Plan["settings"] = {
                 order: draft.order,
                 summary: draft.summary,
-                affectedPaths: draft.affectedPaths.join("\n"),
+                affectedPaths: draft.affectedPaths,
                 executionAgent: draft.executionAgent,
                 collaborationRecommendation: draft.collaborationRecommendation,
             };
             const branch = draft.targetBranch === undefined ? tree?.branch : draft.targetBranch;
             if (branch) settings.targetBranch = branch;
-            if (draft.tickets) settings.tickets = draft.tickets.map((ticket) => ticket.url).join("\n");
+            if (draft.tickets) settings.tickets = draft.tickets;
             if (draft.workKind) settings.workKind = draft.workKind;
             if (draft.devServerCommand) settings.devServerCommand = draft.devServerCommand;
             if (draft.devServerUrl) settings.devServerUrl = draft.devServerUrl;
             if (draft.devServerHmr !== undefined) settings.devServerHmr = draft.devServerHmr;
             const child = await plans.write(
                 saved
-                    ? { id: saved.id, expectedBody: saved.body, body: draft.content, dependencies }
+                    ? { id: saved.id, expectedHash: planBodyHash(saved.body), body: draft.content, dependencies }
                     : {
                           parentId: epic.id,
                           name: draft.title,
                           body: draft.content,
-                          initialSettings: settings,
+                          settings,
                           dependencies,
                       },
             );
@@ -124,7 +132,11 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
             if (!saved) childNames.push(child.name);
             writeResults.push({ name: child.name, action: saved ? "updated" : "created" });
         }
-        const ready = await plans.advance(writer, { type: "set_status", status: "ready_for_work" }, identity.revision);
+        const ready = await plans.advance(
+            writer,
+            { type: "set_status", status: PlanStatuses.READY_FOR_WORK },
+            identity.revision,
+        );
         if (tree && base) {
             const baseCommit = await executionGit(tree.path, "rev-parse", "HEAD");
             const baselineTree = await executionGit(tree.path, "rev-parse", "HEAD^{tree}");

@@ -15,6 +15,8 @@ import { RunWieldThinkingDots } from "@runwield/design-system/components/react/R
 import { RunWieldSegmentedControl } from "@runwield/design-system/components/react/RunWieldSegmentedControl";
 import { RunWieldTabs } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { displayedPlanImagePaths } from "../plan-resource-references.ts";
+import { ImageResolverContext } from "@plannotator/ui/components/ImageResolverContext.tsx";
 import { ThemeProvider } from "@plannotator/ui/components/ThemeProvider.tsx";
 import { Tooltip, TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
 import { Viewer } from "@plannotator/ui/components/Viewer.tsx";
@@ -45,6 +47,7 @@ import { getPlanReviewPreferences } from "./plan-review-preferences.ts";
 import { PlanReviewSettings } from "./PlanReviewSettings.tsx";
 import {
     buildPlanReviewExecutionPolicyPayload,
+    readPlanReviewDelivery,
     readPlanReviewExecutionPolicy,
     updatePlanReviewExecutionPolicy,
 } from "./plan-review-policy.ts";
@@ -88,19 +91,20 @@ function usePlanDocumentLinks(payload) {
                           };
                 return `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(body))}`;
             }
-            const contextPath = payload.planName
-                ? `docs/plans/${payload.planName}.md`
-                : payload.planPath || "docs/plans/plan.md";
-            const normalizedContextPath = contextPath.replaceAll("\\", "/");
-            const projectPath = normalizedContextPath.includes("/docs/plans/")
-                ? `docs/plans/${normalizedContextPath.split("/docs/plans/").pop()}`
-                : normalizedContextPath;
-            const base = payload.planId
-                ? "."
-                : projectPath.startsWith("docs/plans/")
-                  ? projectPath.slice(0, projectPath.lastIndexOf("/"))
-                  : "docs/plans";
-            const params = new URLSearchParams({ path: requestedPath, base });
+            const contextPath = (payload.planPath || "").replaceAll("\\", "/");
+            const planDirectory = "docs/plans";
+            const projectPath = contextPath.includes(`/${planDirectory}/`)
+                ? `${planDirectory}/${contextPath.split(`/${planDirectory}/`).pop()}`
+                : contextPath;
+            const hasCheckoutPath = projectPath.startsWith(`${planDirectory}/`);
+            const params = new URLSearchParams({ path: requestedPath });
+            if (hasCheckoutPath) {
+                params.set("base", projectPath.slice(0, projectPath.lastIndexOf("/")));
+            } else if (!payload.planId || filePath.startsWith("../")) {
+                params.set("base", planDirectory);
+                // Parent-relative links in saved Plans can refer to either of the old Plan directory depths.
+                if (payload.planId) params.append("base", `${planDirectory}/children`);
+            }
             if (payload.planId && (payload.documentRevision || payload.sequenceDocumentRevision))
                 params.set("planId", payload.planId);
             if (payload.sequenceDocumentRevision) params.set("planRevision", payload.sequenceDocumentRevision);
@@ -116,13 +120,38 @@ function usePlanDocumentLinks(payload) {
             payload.projectId,
             payload.token,
             payload.planPath,
-            payload.planName,
             payload.planId,
             payload.documentRevision,
             payload.sequenceDocumentRevision,
         ],
     );
-    return useCodeFilePopout({ buildUrl: buildFileContentUrl });
+    const browser = useCodeFilePopout({ buildUrl: buildFileContentUrl });
+    const [desktopFile, setDesktopFile] = useState(null);
+    const [isLoading, setLoading] = useState(false);
+    const location = useRef(0);
+    if (!payload.desktopReview) return browser;
+    const close = () => {
+        location.current++;
+        setDesktopFile(null);
+        setLoading(false);
+    };
+    return {
+        open: async (path) => {
+            const revealKey = ++location.current;
+            setLoading(true);
+            try {
+                const file = await payload.desktopReview.readResource(payload.planId, path);
+                if (revealKey === location.current) setDesktopFile({ ...file, revealKey });
+            } catch (error) {
+                if (revealKey === location.current) setDesktopFile({ filepath: path, contents: "", error: error.message, revealKey });
+            } finally {
+                if (revealKey === location.current) setLoading(false);
+            }
+        },
+        close,
+        isLoading,
+        popoutProps: desktopFile && { ...desktopFile, open: true, onClose: close },
+    };
 }
 
 export function PlanReviewSurface({ payload, presentation = "standalone" }) {
@@ -171,7 +200,11 @@ export function PlanReviewSurface({ payload, presentation = "standalone" }) {
 
 function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
     const [documents, setDocuments] = useState(payload.sequenceDocuments);
-    const [active, setActive] = useState(documents[0].planId);
+    const memberKey = payload.desktopReview && `runwield:review-member:${payload.draftKey}`;
+    const [active, setActive] = useState(() => {
+        const restored = memberKey && localStorage.getItem(memberKey);
+        return documents.some((document) => document.planId === restored) ? restored : documents[0].planId;
+    });
     const [interaction, setInteraction] = useState({
         interactionId: payload.interactionId,
         interactionAnswerUrl: payload.interactionAnswerUrl,
@@ -241,7 +274,10 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
             <RunWieldTabs
                 defaultValue={documents[0].planId}
                 value={active}
-                onValueChange={setActive}
+                onValueChange={(member) => {
+                    setActive(member);
+                    if (memberKey) localStorage.setItem(memberKey, member);
+                }}
                 keepMounted
                 label="Sequence Plans"
                 tabs={documents.map((document, index) => ({
@@ -286,7 +322,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const submittedPlan = initialPayload.plan || "";
     const agentLabel = initialPayload.agentLabel || "Planner";
     const reviewDraftKey = planReviewDraftKey(
-        `${initialPayload.token || initialPayload.planPath || "dev-plan"}${
+        `${initialPayload.draftKey || initialPayload.token || initialPayload.planPath || "dev-plan"}${
             reviewGroup ? `:${initialPayload.planId}` : ""
         }`,
     );
@@ -356,6 +392,33 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const [annotationMode, setAnnotationMode] = useState("selection");
     const [inputMethod, setInputMethod] = useState("drag");
     const [scrollViewport, setScrollViewport] = useState(null);
+    const positionKey = initialPayload.desktopReview && `runwield:review-position:${reviewDraftKey}`;
+    useEffect(() => {
+        if (!scrollViewport || !positionKey) return;
+        scrollViewport.scrollTop = Number(localStorage.getItem(positionKey) || 0);
+        const remember = () => localStorage.setItem(positionKey, String(scrollViewport.scrollTop));
+        scrollViewport.addEventListener("scroll", remember, { passive: true });
+        return () => scrollViewport.removeEventListener("scroll", remember);
+    }, [scrollViewport, positionKey]);
+    const [imageSources, setImageSources] = useState({});
+    useEffect(() => {
+        if (!initialPayload.desktopReview) return;
+        let active = true;
+        setImageSources({});
+        const references = displayedPlanImagePaths(submittedPlan).filter((path) => !/^(?:[a-z][a-z\d+.-]*:|[\/\\])/i.test(path));
+        void Promise.all(references.slice(0, 12).map(async (path) => {
+            try {
+                const { imageSource } = await initialPayload.desktopReview.readResource(initialPayload.planId, path, "image");
+                return [path, imageSource];
+            } catch {
+                return [path, null];
+            }
+        })).then((images) => { if (active) setImageSources(Object.fromEntries(images)); });
+        return () => { active = false; };
+    }, [submittedPlan, initialPayload.planId, initialPayload.documentRevision]);
+    const resolveReviewImage = initialPayload.desktopReview && ((path) => imageSources[path]
+        ? { kind: "src", src: imageSources[path] }
+        : { kind: "unavailable", title: "Image not available in the reviewed Project" });
     const [submitting, setSubmitting] = useState(null);
     const [submitted, setSubmitted] = useState(null);
     const [error, setError] = useState("");
@@ -449,9 +512,11 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     );
     const selectedVersionLabel = "the previous Plan";
     const trustedPolicy = readPlanReviewExecutionPolicy(initialPayload, parsed.frontmatter);
+    const [activeDelivery, setActiveDelivery] = useState(() => readPlanReviewDelivery(initialPayload));
+    const delivery = reviewGroup ? readPlanReviewDelivery(initialPayload) : activeDelivery;
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const { classification, executionAgent, collaborationRecommendation } = executionPolicy;
-    const showExecutionPolicyControls = !reviewGroup && executionPolicy.canSelectExecutionPolicy;
+    const showExecutionPolicyControls = !initialPayload.desktopReview && !reviewGroup && executionPolicy.canSelectExecutionPolicy;
     const attachedSequence = Boolean(reviewGroup && initialPayload.agentTurnOwner === "host");
     const primaryApprovalAction = reviewGroup
         ? PLAN_APPROVAL_ACTIONS.RUN
@@ -506,6 +571,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 applyPlannerRevision({
                     ...revision,
                     revisedPlan: snapshot.plan,
+                    frontmatter: snapshot.frontmatter,
                     previousPlan: snapshot.previousPlan,
                     changed: snapshot.changed,
                 });
@@ -517,6 +583,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         ? { state: "info", title: outcomeCopy.title, message: outcomeCopy.subtitle }
         : initialPayload.reviewNotice;
     const conversationEnabled =
+        Boolean(initialPayload.desktopReview) ||
         initialPayload.mode === "dev" ||
         Boolean(initialPayload.conversationStatusUrl) ||
         Boolean(
@@ -592,6 +659,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                             ? buildPlanReviewExecutionPolicyPayload(executionPolicy)
                             : undefined,
                     });
+                    if (initialPayload.desktopReview) draft.originalPlan = reviewBasePlan;
                     globalThis.localStorage?.setItem(reviewDraftKey, serializePlanReviewDraft(draft));
                 }
                 if (reportError) setReviewDraftStorageError("");
@@ -611,6 +679,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             reviewDraftKey,
             reviewBasePlan,
             executionPolicy,
+            initialPayload.desktopReview,
         ],
     );
 
@@ -618,16 +687,17 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         setReviewDraftReady(false);
         try {
             const raw = globalThis.localStorage?.getItem(reviewDraftKey);
-            const recovered = raw ? parsePlanReviewDraft(raw, submittedPlan) : null;
+            const recovered = raw ? parsePlanReviewDraft(raw, submittedPlan, Boolean(initialPayload.desktopReview)) : null;
             if (raw && !recovered) globalThis.localStorage?.removeItem(reviewDraftKey);
-            setQuestionAnswers(recovered?.questionAnswers ?? []);
+            const olderDraft = recovered?.originalPlan !== undefined && recovered.originalPlan !== submittedPlan;
+            setQuestionAnswers(olderDraft ? [] : recovered?.questionAnswers ?? []);
             const hasSavedNotes =
                 recovered &&
                 (recovered.annotations.length > 0 ||
                     recovered.codeAnnotations.length > 0 ||
                     recovered.globalAttachments.length > 0 ||
                     recovered.editedPlan !== null ||
-                    recovered.executionPolicy);
+                    recovered.executionPolicy || olderDraft);
             setPendingReviewDraft(hasSavedNotes ? recovered : null);
         } catch {
             setReviewDraftStorageError("This review draft could not be read from the browser.");
@@ -635,6 +705,13 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             setReviewDraftReady(true);
         }
     }, [reviewDraftKey]);
+
+    const persistOnLeave = useRef(null);
+    useEffect(() => {
+        persistOnLeave.current = initialPayload.desktopReview && reviewDraftReady && !pendingReviewDraft && submitted === null
+            ? persistReviewDraftLocally : null;
+    }, [initialPayload.desktopReview, reviewDraftReady, pendingReviewDraft, submitted, persistReviewDraftLocally]);
+    useEffect(() => () => persistOnLeave.current?.(false), []);
 
     useEffect(() => {
         if (!reviewDraftReady || pendingReviewDraft || submitted !== null) return;
@@ -783,7 +860,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             ]);
 
         try {
-            if (initialPayload.mode !== "dev") {
+            if (initialPayload.mode !== "dev" && !initialPayload.desktopReview) {
                 const statusResponse = await fetch(
                     initialPayload.conversationStatusUrl || initialPayload.operationStatusUrl,
                 );
@@ -833,6 +910,20 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 return;
             }
 
+            if (initialPayload.desktopReview) {
+                const next = result.next;
+                if (!next) throw new Error("The next Plan review is unavailable. Open the Session to see its result.");
+                if (reviewGroup && next.review.sequenceDocuments) {
+                    if (next.discussionReply) upsertPlannerReply(agentMessageId, next.discussionReply);
+                    reviewGroup.revise(next.review.sequenceDocuments, { priorPlan, interactionId: next.interactionId,
+                        documentRevision: next.review.documentRevision });
+                } else {
+                    applyPlannerRevision({ priorPlan, revisedPlan: next.review.plan, previousPlan: next.review.previousPlan,
+                        changed: next.review.changed, interactionId: next.interactionId, reply: next.discussionReply,
+                        agentMessageId, documentRevision: next.review.documentRevision, frontmatter: next.review.frontmatter });
+                }
+                return;
+            }
             if (initialPayload.savedConversation) return;
 
             if (initialPayload.conversationStatusUrl) {
@@ -888,6 +979,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 applyPlannerRevision({
                     priorPlan: options.priorPlan,
                     revisedPlan: conversation.plan,
+                    frontmatter: conversation.frontmatter,
                     previousPlan: conversation.previousPlan,
                     changed: conversation.changed,
                     interactionId: `conversation-${conversation.revision}`,
@@ -953,6 +1045,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     changed: interaction.request.planReview.changed,
                     interactionId: interaction.interactionId,
                     documentRevision: review?.documentRevision,
+                    frontmatter: review.frontmatter,
                     reply: options.agentMessageId
                         ? reply ||
                           (revisedPlan === options.priorPlan
@@ -973,6 +1066,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (options.reply) upsertPlannerReply(options.agentMessageId, options.reply);
         setActiveInteractionId(options.interactionId);
         if (options.documentRevision) setActiveDocumentRevision(options.documentRevision);
+        if ("frontmatter" in options) setActiveDelivery(readPlanReviewDelivery(options));
         if (options.reviewRevision !== undefined) updateReviewRevision(options.reviewRevision);
         if (initialPayload.interactionAnswerBaseUrl) {
             setActiveInteractionAnswerUrl(
@@ -1189,8 +1283,11 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         }
     }
 
+    const draftFromOlderRevision = initialPayload.desktopReview && pendingReviewDraft?.originalPlan !== undefined &&
+        pendingReviewDraft.originalPlan !== reviewBasePlan;
+
     function restoreReviewDraft() {
-        if (!pendingReviewDraft) return;
+        if (!pendingReviewDraft || draftFromOlderRevision) return;
         setQuestionAnswers(pendingReviewDraft.questionAnswers ?? []);
         setAnnotations(pendingReviewDraft.annotations);
         setCodeAnnotations(pendingReviewDraft.codeAnnotations);
@@ -1221,6 +1318,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     }
 
     function clearReviewDraft() {
+        persistOnLeave.current = null;
         try {
             globalThis.localStorage?.removeItem(reviewDraftKey);
         } catch {
@@ -1340,6 +1438,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         reviewGroup?.busy
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
                                     sequenceCount={reviewGroup?.count}
                                     runFirstChildOnly={attachedSequence}
                                     onApprove={submitApprove}
@@ -1379,6 +1479,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     reviewGroup?.busy
                                 }
                                 primaryApprovalAction={primaryApprovalAction}
+                                delivery={delivery}
+                                epic={classification === "PROJECT" && !reviewGroup}
                                 sequenceCount={reviewGroup?.count}
                                 runFirstChildOnly={attachedSequence}
                                 onApprove={submitApprove}
@@ -1405,15 +1507,29 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                         >
                             <div>
                                 <strong id="rw-plan-review-draft-title">Unfinished review found</strong>
-                                <p>
+                                {draftFromOlderRevision ? <>
+                                    <p>The saved Plan changed. The draft below is separate from the current review.</p>
+                                    <details>
+                                        <summary>View earlier draft</summary>
+                                        <h4>Original Plan</h4>
+                                        <pre>{pendingReviewDraft.originalPlan}</pre>
+                                        {pendingReviewDraft.editedPlan !== null && <>
+                                            <h4>Proposed edits</h4>
+                                            <pre>{pendingReviewDraft.editedPlan}</pre>
+                                        </>}
+                                        {pendingReviewDraft.annotations.map((annotation) => <p key={annotation.id}>
+                                            {annotation.originalText}{annotation.text ? ` — ${annotation.text}` : ""}
+                                        </p>)}
+                                    </details>
+                                </> : <p>
                                     Restore {planReviewDraftDescription(pendingReviewDraft)} from this browser, or
                                     discard it and start fresh.
-                                </p>
+                                </p>}
                             </div>
                             <div className="rw-plan-review-draft-actions">
-                                <Button size="xs" type="button" onClick={restoreReviewDraft}>
+                                {!draftFromOlderRevision && <Button size="xs" type="button" onClick={restoreReviewDraft}>
                                     Restore draft
-                                </Button>
+                                </Button>}
                                 <Button size="xs" type="button" variant="ghost" onClick={discardReviewDraft}>
                                     Discard
                                 </Button>
@@ -1458,6 +1574,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                             ) : null}
                         </section>
                     ) : null}
+                    <ImageResolverContext.Provider value={resolveReviewImage || null}>
                     <ScrollViewportContext.Provider value={scrollViewport}>
                         <div
                             className="rw-plannotator-plan-layout"
@@ -1898,6 +2015,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                             )}
                         </div>
                     </ScrollViewportContext.Provider>
+                    </ImageResolverContext.Provider>
                     {pendingApproval !== null && (
                         <PlanApprovalWarning
                             agentLabel={agentLabel}
@@ -1906,7 +2024,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 setPendingApproval(null);
                                 sendPlannerMessage({
                                     fixedMessage:
-                                        "Please update the Plan to reflect our review conversation. Revise the Plan and call plan_written.",
+                                        "Please update the Plan to reflect our review conversation. Read the Plan with read_plan, revise with write_plan, and submit with mode: review.",
                                 });
                             }}
                             onApprove={() => {
@@ -1976,6 +2094,17 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         }
         setError("");
         setRecoveryRequest(null);
+        if (initialPayload.desktopReview) {
+            try {
+                const result = await initialPayload.desktopReview.submit(body, initialPayload.planId);
+                if (result.status !== "accepted") throw new Error(result.message || "The review outcome is unknown. Refresh before trying again.");
+                if (!body.conversationTurn) initialPayload.desktopReview.finish();
+                return result;
+            } catch (error) {
+                setError(error instanceof Error ? error.message : "The Plan review decision failed.");
+                throw error;
+            }
+        }
         if (initialPayload.mode === "dev") {
             console.log("Plan review dev decision", { endpoint, body });
             return { status: "accepted" };
@@ -2139,6 +2268,8 @@ function PlanReviewHeaderActions({
     setExecutionPolicy,
     disabled,
     primaryApprovalAction,
+    delivery,
+    epic,
     onApprove,
     isLoading,
     sequenceCount,
@@ -2188,6 +2319,7 @@ function PlanReviewHeaderActions({
                 ) : (
                     executionControls
                 ))}
+            {delivery && <PlanDeliveryNote delivery={delivery} epic={epic} />}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
                 runFirstChildOnly={runFirstChildOnly}
@@ -2197,6 +2329,18 @@ function PlanReviewHeaderActions({
                 isLoading={isLoading}
             />
         </div>
+    );
+}
+
+function PlanDeliveryNote({ delivery, epic }) {
+    const merge =
+        delivery.merge === "user"
+            ? `You’ll merge the finished ${epic ? "Epic" : "Plan"} branch yourself`
+            : "RunWield will merge the finished work into this branch";
+    return (
+        <p className="rw-plan-review-delivery" title={`Target: ${delivery.target} · ${merge}`}>
+            <span>Target:</span> <code>{delivery.target}</code> <span aria-hidden="true">·</span> <span>{merge}</span>
+        </p>
     );
 }
 

@@ -188,7 +188,7 @@ The folder name lets me find a Plan in my editor. Each Plan has two permanent fi
 - **`body.md`** contains the entire Plan. Context, validation instructions, manual QA, and integration notes
   belong in that file when needed.
 - **`<plan-id>.json`** contains all Plan metadata. Its filename uses the same ID recorded inside the file.
-  It records the initial settings, dependencies, approved hash, Plan Deviations, lifecycle status, execution progress,
+  It records the settings, dependencies, approved hash, Plan Deviations, lifecycle status, execution progress,
   validation status, publication status, and final publication details.
 
 I can tell whether validation passed and whether publication finished independently. For example, a Plan can
@@ -211,6 +211,18 @@ plans/
             ├── body.md
             └── 93cd.json
 ```
+
+### Planning edits
+
+Planning writes can change Plans in `draft`, `approved`, `ready_for_work`, or `ready_for_decomposition`. Only the ID is
+permanent. Rename, dependency, and partial settings edits preserve status and approval. An empty settings value clears
+its key. A meaningful body revision, type change, or parent change returns the Plan to `draft` and clears approval.
+Formatting-only revisions preserve approval. Replacement bodies require the exact revision returned by `read_plan`.
+
+A root change can become an Epic or Sequence. An Epic or Sequence can become a change after its children are removed or
+moved. Only a change can set, move, or clear its parent; a parent must be an Epic or Sequence. Moves preserve the Plan ID
+and use the next free numeric suffix if the destination has a sibling with the same name. After execution starts, use
+Plan Deviations or pair checkpoints for changes to active work. Lifecycle-owned writes can still record progress.
 
 ### Identity scenarios
 
@@ -282,8 +294,7 @@ period, measured from when they entered the archive.
 ## Approval and Plan Deviations
 
 Approval covers only the normalized Markdown body (`body.md` on disk). The hash excludes metadata, run settings, and the
-contents of attached files. RunWield reads current run settings when it needs them. The initial settings in
-metadata describe how the Plan started. Changing settings alone requires no new approval.
+contents of attached files. RunWield reads current run settings when it needs them. Plan settings can change before execution without new approval.
 
 RunWield keeps the current Plan and its approved hash. It keeps no Plan revision history and offers no rollback
 to older versions.

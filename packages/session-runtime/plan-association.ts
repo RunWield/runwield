@@ -65,7 +65,8 @@ function normalizePurpose(value: JsonValue | undefined): AssociationPurpose | nu
 
 function normalizeSegmentKind(value: JsonValue | undefined): string {
     const kind = normalizeString(value);
-    if (kind === "planning" || kind === "execution" || kind === "semantic_repair") return kind;
+    if (kind === "planning" || kind === "execution" || kind === "semantic_repair" || kind === "validation_repair")
+        return kind;
     return "session";
 }
 

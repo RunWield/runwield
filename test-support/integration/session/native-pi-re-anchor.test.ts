@@ -2,7 +2,7 @@ import { projects } from "@runwield/projects";
 import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import { planTriage, type ReviewLedger } from "@runwield/workflow/state";
 import { after, test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
@@ -181,7 +181,7 @@ async function hostedSession(
 ## Verification Plan
 
 Run tests.`,
-            initialSettings: { summary: "SECRET FRONT MATTER" },
+            settings: { summary: "SECRET FRONT MATTER" },
         });
         await plans.approve(draft.id, approvalHash(draft.body));
         const writer = await plans.lock(draft.id, "test execution");
@@ -226,13 +226,14 @@ test("a settled compaction injects the Plan body without Front Matter", async ()
 
 test("execution re-anchor withholds Plan text after the approved body changes", async () => {
     const session = await hostedSession({ planName: "edited-plan" });
-    const { plans } = openPlanStore(await projects.open(session.cwd));
+    const project = await projects.open(session.cwd);
+    const { plans } = openPlanStore(project);
     const plan = await plans.get("edited-plan");
     const harness = setup({ agentName: "plan-engineer", hostedSession: session });
     await harness.compact();
     assertStringIncludes(await harness.injected(), "# Approved body for edited-plan");
 
-    await plans.write({ id: plan.id, body: "# Later unreviewed body" });
+    writeFileSync(join(project.path, "plans", plan.name, "body.md"), "# Later unreviewed body");
     await harness.compact();
     assertEquals(await harness.injected(), "");
 });

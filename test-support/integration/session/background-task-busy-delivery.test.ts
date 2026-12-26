@@ -150,3 +150,111 @@ test("a busy root receives task output rather than its foreground delegated chil
         }
     });
 });
+
+test("five intervals while the root cannot consume steering produce one wake, then the next interval delivers once", async (t) => {
+    await withRuntimeCommandFixture(
+        "background-recurring-delivery-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            const store = openFileSessionStore();
+            const runtime = createSessionRuntime({ ownerProcessKind: "test", sessionStore: store });
+            const busy = Promise.withResolvers<void>();
+            const release = Promise.withResolvers<void>();
+            const contexts: string[] = [];
+            const receipts: string[] = [];
+            let parent: ReturnType<typeof runtime.promptUserTurn> | undefined;
+            t.mock.timers.enable({ apis: ["setInterval"] });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                await runtime.switchAgent(sessionId, { agentName: "engineer" });
+                runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (
+                        event.type === RuntimeEventTypes.USER_MESSAGE &&
+                        event.origin === "background_task_result" &&
+                        event.receiptId
+                    ) {
+                        receipts.push(event.receiptId);
+                    }
+                });
+                setModelResponseFactories([
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("background_task", { action: "timer", seconds: 1, repeat: true }),
+                        ),
+                    async () => {
+                        busy.resolve();
+                        await release.promise;
+                        return fauxAssistantMessage(fauxText("First turn ends."));
+                    },
+                    ({ messages }) => {
+                        contexts.push(JSON.stringify(messages));
+                        return fauxAssistantMessage(fauxText("Wake received as steering."));
+                    },
+                    ({ messages }) => {
+                        contexts.push(JSON.stringify(messages));
+                        return fauxAssistantMessage(fauxText("Next wake received."));
+                    },
+                ]);
+                parent = runtime.promptUserTurn(sessionId, { initialRequest: "Start periodic checks." });
+                await Promise.race([
+                    busy.promise,
+                    Bun.sleep(3000).then(() => {
+                        throw new Error("Root never reached the held model call");
+                    }),
+                ]);
+                for (let interval = 0; interval < 5; interval++) t.mock.timers.tick(1000);
+                assertEquals(runtime.getSessionBackgroundTaskState(sessionId), { active: 1, pending: 1 });
+                // Give the real streaming root time to queue the wake while the model is held.
+                await Bun.sleep(150);
+                release.resolve();
+                assertEquals((await parent)?.ok, true);
+                for (
+                    let attempt = 0;
+                    attempt < 300 && runtime.getSessionBackgroundTaskState(sessionId)?.pending;
+                    attempt++
+                ) {
+                    await Bun.sleep(10);
+                }
+                assertEquals(receipts, [], "The held turn must consume the first wake as steering");
+                assertEquals(contexts.length, 1);
+                assertEquals(contexts[0].match(/Wake receipt:/g)?.length, 1);
+                assertEquals(runtime.getSessionBackgroundTaskState(sessionId), { active: 1, pending: 0 });
+                t.mock.timers.tick(1000);
+                for (
+                    let attempt = 0;
+                    attempt < 300 && (contexts.length < 2 || runtime.getSessionSnapshot(sessionId)?.busy);
+                    attempt++
+                ) {
+                    await Bun.sleep(10);
+                }
+                assertEquals(contexts.length, 2);
+                assertEquals(contexts[1].match(/Wake receipt:/g)?.length, 2);
+                assertEquals(receipts.length, 1);
+                const saved = store.getSessionById(
+                    runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId || "",
+                );
+                assert(saved);
+                const replay = createReplayEvents(
+                    "recurring",
+                    (await fsReadFile(saved.transcriptPath, "utf8"))
+                        .trim()
+                        .split("\n")
+                        .map((line) => JSON.parse(line)),
+                );
+                const wakes = replay.filter(
+                    (event) =>
+                        event.type === RuntimeEventTypes.USER_MESSAGE && event.origin === "background_task_result",
+                );
+                assertEquals(wakes.length, 2);
+                assert(wakes[0].receiptId && wakes[0].receiptId !== wakes[1].receiptId);
+                assertEquals(wakes[1].receiptId, receipts[0]);
+                assertEquals(wakes[0].taskId, wakes[1].taskId);
+            } finally {
+                release.resolve();
+                await parent?.catch(() => {});
+                await runtime.closeAllSessions();
+                store.close();
+                t.mock.timers.reset();
+            }
+        },
+    );
+});

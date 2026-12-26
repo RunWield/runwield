@@ -42,7 +42,7 @@
             "thinkingLevel": "high"
         },
         "reviewer": {
-            "model": "opencode/gpt-6-astra",
+            "model": "opencode/gpt-6.3-astra",
             "thinkingLevel": "medium"
         }
     }

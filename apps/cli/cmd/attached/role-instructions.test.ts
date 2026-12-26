@@ -2,6 +2,7 @@ import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { locateAttachedWorkflows, type AttachedWorkflowRecord } from "@runwield/workflow/attached-record-store";
 import { join } from "node:path";
 import { resolveAttachedRoleInstructions } from "@runwield/connect/role-instructions";
 import { readAttachedAction, applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
@@ -9,7 +10,7 @@ import {
     EVIDENCE,
     activateInput,
     pendingTriage,
-    planWrittenInput,
+    writePlanInput,
     reachPlanning,
     readRecordBytes,
     runOperation,
@@ -70,10 +71,10 @@ test("Codex planning workers return structured outcomes and leave lifecycle subm
             const worker = text.split("## Attached planning worker")[1];
             assert(worker);
             assertStringIncludes(worker, "Fetch your own current get_instructions and context");
-            assertStringIncludes(worker, "For revisions include the current expectedRevision");
+            assertStringIncludes(worker, "pass planRevision as expectedHash");
             assertStringIncludes(worker, "structured triage_report outcome");
-            assertStringIncludes(worker, "contextMarkdown");
-            assertStringIncludes(worker, "planName");
+            assertStringIncludes(worker, "body");
+            assertStringIncludes(worker, "name");
             assertStringIncludes(worker, "Make no lifecycle calls");
             assertStringIncludes(worker, "The coordinator submits your result");
             assertEquals(
@@ -111,7 +112,7 @@ test("after a PLANNED_CHANGE Triage, status omits instructions and the Planner f
         });
         assert(content.ok && "instructions" in content);
         assertEquals(content.instructions.role, "planner");
-        assertEquals(content.instructions.contractVersion, "runwield.attached.planner/1");
+        assertEquals(content.instructions.contractVersion, "runwield.attached.planner/2");
         assertStringIncludes(content.instructions.text, BUNDLED_PLANNER_TEXT);
         assertStringIncludes(content.instructions.text, "- `write`, `write_docs` -> `Write`");
         assertEquals(content.instructions.text.includes("{{"), false, "No template placeholder may reach the host.");
@@ -143,7 +144,7 @@ test("Planner instructions keep initial submission and feedback review in Claude
             assertStringIncludes(text, "show `review.url` and wait with MCP `status`");
             assertStringIncludes(text, "waitForRevision");
             assertStringIncludes(text, "timeoutMs: 30000");
-            assertStringIncludes(text, "send the returned `planRevision` as `expectedRevision`");
+            assertStringIncludes(text, "pass `read_plan`'s `planRevision` as `expectedHash`");
             assertStringIncludes(text, "read its feedback, image paths, and note");
             assertStringIncludes(text, "Browser edits are already saved; do not apply them twice.");
             assertStringIncludes(text, "Stay in Claude Code and the browser; use no RunWield CLI or TUI commands.");
@@ -168,13 +169,14 @@ test("Planner instructions keep initial submission and feedback review in Claude
                 });
                 assert(started.ok);
                 const submitted = await runOperation(
-                    "plan_written",
+                    "write_plan",
                     projectRoot,
-                    planWrittenInput({
+                    writePlanInput({
                         workflowId: workflow.workflowId,
                         actionId: handoff.workflow.nextAction.actionId,
                         expectedRevision: started.workflow.revision,
                         operationId: "resubmit",
+                        mode: "review",
                     }),
                 );
                 assert(submitted.ok);
@@ -246,5 +248,33 @@ test("Attached roles resolve the current project Skill override without adding S
             }
         }
         assertEquals((await resolveAttachedRoleInstructions(projectRoot, "reviewer")).includes("## Skills"), false);
+    });
+});
+
+test("live Planner actions use the current contract without rewriting pending records or receipts", async () => {
+    await withProject(async (root) => {
+        const { planning } = await reachPlanning(root);
+        const record: AttachedWorkflowRecord = JSON.parse(await readRecordBytes(root, planning.workflowId));
+        assert(record.pendingAction);
+        record.pendingAction.contractVersion = "runwield.attached.planner/1";
+        const historical = record.acceptedOperations["op-triage-report"].result;
+        assert(historical.ok && historical.workflow.nextAction.kind === "plan");
+        historical.workflow.nextAction.contractVersion = "runwield.attached.planner/1";
+        const original = JSON.stringify(record);
+        await fsWriteFile(join(locateAttachedWorkflows(root).workflowsDir, `${planning.workflowId}.json`), original);
+
+        const status = await runOperation("status", root, { workflowId: planning.workflowId, inspectOnly: true });
+        assert(status.ok && status.workflow.nextAction.kind === "plan");
+        assertEquals(status.workflow.nextAction.contractVersion, "runwield.attached.planner/2");
+        const instructions = await readAttachedAction({
+            evidence: EVIDENCE,
+            projectRoot: root,
+            workflowId: planning.workflowId,
+            actionId: planning.actionId,
+            content: "instructions",
+        });
+        assert(instructions.ok && "instructions" in instructions);
+        assertEquals(instructions.instructions.contractVersion, "runwield.attached.planner/2");
+        assertEquals(await readRecordBytes(root, planning.workflowId), original);
     });
 });

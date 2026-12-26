@@ -59,5 +59,6 @@ export async function writeDeliveryRecord(
     const result = await recording.delivery(plan);
     if (result.status === "failed") throw new Error(result.error);
     if (result.status === "skipped" || result.status === "disabled") throw new Error(result.message);
-    if (result.status === "generated" || result.status === "linked") return store.workRecords.get(result.recordId);
+    if (result.status === "generated" || result.status === "linked")
+        return { outcome: result, record: await store.workRecords.get(result.recordId) };
 }

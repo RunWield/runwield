@@ -1,54 +1,12 @@
 // @ts-nocheck: browser tests install happy-dom globals around React.
 import { test } from "node:test";
-import { importTestBundle } from "../../test-support/import-test-bundle.ts";
+import { loadReaderIslands } from "./testing/reader-islands.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { fileURLToPath as fromFileUrl } from "node:url";
-import { build, stop } from "esbuild";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
-
-// Run the real island, including its document viewer, with the same React as the test root.
-const bundle = await build({
-    tsconfig: fromFileUrl(new URL("./tsconfig.json", import.meta.url)),
-    stdin: {
-        contents:
-            'export { ArtifactReadSurface } from "@runwield/browser-review/react/ArtifactReadSurface"; export { PlanHomeSurface } from "./react/PlanHomeSurface.tsx";',
-        resolveDir: fromFileUrl(new URL(".", import.meta.url)),
-        sourcefile: "reader-test-entry.tsx",
-    },
-    bundle: true,
-    write: false,
-    format: "esm",
-    banner: {
-        js: `import { createRequire } from "node:module"; const require = createRequire(${JSON.stringify(
-            import.meta.url,
-        )});`,
-    },
-    jsx: "automatic",
-    loader: { ".css": "empty", ".png": "dataurl" },
-    alias: {
-        "@plannotator/ui": fromFileUrl(new URL("../../third_party/plannotator/packages/ui", import.meta.url)),
-        "@plannotator/core": fromFileUrl(new URL("../../third_party/plannotator/packages/core", import.meta.url)),
-    },
-    plugins: [
-        {
-            name: "shared-react",
-            setup(builder) {
-                builder.onResolve({ filter: /^react(?:-dom)?(?:\/.*)?$/ }, (args) => ({
-                    path:
-                        args.kind === "require-call"
-                            ? fromFileUrl(import.meta.resolve(args.path))
-                            : import.meta.resolve(args.path),
-                    external: true,
-                }));
-            },
-        },
-    ],
-});
-stop();
 
 /**
  * @typedef {Object} ReaderPayload
@@ -130,7 +88,7 @@ async function withReader(payload, check, { exitStatus = 200, home = false, stor
                         }),
                 );
             };
-            const { ArtifactReadSurface, PlanHomeSurface } = await importTestBundle(bundle.outputFiles[0].text);
+            const { ArtifactReadSurface, PlanHomeSurface } = await loadReaderIslands();
             root = createRoot(container);
             await act(() =>
                 root.render(

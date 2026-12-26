@@ -59,7 +59,7 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                     name,
                     type: epic ? "epic" : "change",
                     body,
-                    initialSettings: { executionAgent: "engineer", targetBranch: "main", humanReviewMode: "ask" },
+                    settings: { executionAgent: "engineer", targetBranch: "main", humanReviewMode: "ask" },
                 });
                 const planId = plan.id;
                 await plans.approve(planId, approvalHash(plan.body));
@@ -88,20 +88,21 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                             head: { kind: "worktree" },
                         });
                         const checkpoint: ValidationAttemptCheckpoint = {
-                            version: 1,
+                            version: 2,
                             attemptId: reviewed.state.executionId!,
                             approval: reviewed.state.approvedHash!,
                             generation: crypto.randomUUID(),
                             step: "offer",
                             state: "ready",
+                            nextPhase: "delivery",
                             expectedStatus: "reviewed",
                             updatedAt: new Date().toISOString(),
                             rounds: 1,
-                            repairs: 0,
                             tree,
                             head,
                             ancestor,
                             ledger: { items: [], sequence: 0 },
+                            deliveryEvidence: [],
                         };
                         await plans.saveValidationCheckpoint(
                             writer,

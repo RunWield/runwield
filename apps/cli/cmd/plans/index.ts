@@ -5,6 +5,7 @@ import { runPlansImportCommand } from "./import.ts";
 import { parseStoreArgs } from "./local-store.ts";
 import { runPlansPruneCommand } from "./prune.ts";
 import { runPlansReadCommand } from "./read.ts";
+import { runPlansReportCommand } from "./report.ts";
 
 export async function runPlansCommand(argv: string[]): Promise<void> {
     const [subcommand, ...rest] = argv;
@@ -21,6 +22,8 @@ export async function runPlansCommand(argv: string[]): Promise<void> {
             return runPlansPruneCommand(rest);
         case "read":
             return runPlansReadCommand(rest);
+        case "report":
+            return runPlansReportCommand(rest);
         case "doctor":
             return (await import("./doctor.ts")).runPlansDoctorCommand(rest);
         case "unlock":

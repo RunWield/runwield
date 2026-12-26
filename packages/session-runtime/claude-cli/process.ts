@@ -40,10 +40,8 @@ export interface ClaudeCliProcessResult {
     kill(): void;
 }
 
-// EOF and EPIPE can arrive before the OS and macOS owned foreground-group cleanup
-// (`stop_deadline=$((SECONDS + 1))`) publish child exit status. Some children close
-// a pipe and stay alive, so allow 2 seconds for genuine exits to settle under CI
-// load without waiting indefinitely on lingering children.
+// EOF and EPIPE can arrive before the command exits. Some commands close a
+// pipe and stay alive, so bound the wait for an exit after a closed stream.
 const CLAUDE_EXIT_AFTER_STREAM_GRACE_MS = 2_000;
 
 /** Await a pending observation after a pipe closes without depending on a lingering child. */
@@ -146,8 +144,11 @@ export function spawnClaudeCliProcess(
         stdout: process.stdout,
         stderrText: new Response(process.stderr).text(),
         completed,
-        waitForExitAfterStreamClosed() {
-            return waitForClaudeStreamSettlement(completed);
+        async waitForExitAfterStreamClosed() {
+            const status = await waitForClaudeStreamSettlement(completed);
+            if (status) return status;
+            // The stream deadline bounds the command, not cleanup after it exits.
+            return (await process.hasCommandExited()) ? completed : null;
         },
         kill() {
             if (!exited) process.kill();

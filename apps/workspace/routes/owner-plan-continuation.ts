@@ -3,9 +3,9 @@
 import { executePlanAction, loadPlanActionEvidence, type PlanActionRequest } from "@runwield/workflow/plan-actions";
 import { loadRegisteredWorkspaceDetail, runWorkspaceResumeCheck } from "../server/plan-adapter.ts";
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
+import { findAssociatedPlanSessions } from "../server/owner-plan-progress.ts";
 import { requireOwnerProjectRoot } from "../server/owner-projects.ts";
 import {
-    associatedPlanSession,
     ownerErrorJson,
     ownerJson,
     type OwnerRouteContext,
@@ -23,6 +23,7 @@ type PlanContinuationRequest = {
     requestId: string;
     action: string;
     expectedRevision?: string;
+    runwieldSessionId?: string;
     expectedGeneration?: number | null;
     acceptResumeWarnings?: boolean;
 };
@@ -37,6 +38,36 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
         }
         const root = requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
         const projectId = ctx.params.projectId;
+        if (body.action === "resume_planning" || body.action === "review_draft") {
+            if (
+                typeof body.expectedRevision !== "string" ||
+                !body.expectedRevision ||
+                body.expectedRevision.length > 128
+            ) {
+                throw new Error("A current Plan revision is required. Refresh the Plan and try again.");
+            }
+            if (
+                body.runwieldSessionId !== undefined &&
+                (typeof body.runwieldSessionId !== "string" ||
+                    !body.runwieldSessionId ||
+                    body.runwieldSessionId.length > 200 ||
+                    (ctx.params.runwieldSessionId && ctx.params.runwieldSessionId !== body.runwieldSessionId))
+            ) {
+                throw new Error("The Session selection is invalid. Refresh the Plan and try again.");
+            }
+            return ownerJson(
+                await ctx.state.sessionContinuation.startSavedDraftAction({
+                    requestId: body.requestId,
+                    deviceId: ctx.state.ownerDevice?.deviceId || null,
+                    projectId,
+                    planId: ctx.params.planId,
+                    runwieldSessionId: ctx.params.runwieldSessionId || body.runwieldSessionId,
+                    expectedRevision: body.expectedRevision,
+                    action: body.action,
+                }),
+                202,
+            );
+        }
         const plan = await loadRegisteredWorkspaceDetail(projectId, ctx.state.store.projects, ctx.params.planId);
         if (body.action === "resume_from_hold") {
             const evidence = await loadPlanActionEvidence(root, plan.planId);
@@ -57,7 +88,7 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
             };
             const sessionId =
                 ctx.params.runwieldSessionId ||
-                (await associatedPlanSession(ctx.state.store, ctx.params.projectId, plan.planId));
+                (await findAssociatedPlanSessions(ctx.state.store, ctx.params.projectId, plan.planId)).historyId;
             if (sessionId) {
                 const result = await runOwnerPlanAction(ctx.state.store, {
                     projectId: ctx.params.projectId,

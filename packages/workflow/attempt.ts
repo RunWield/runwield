@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, type PlanWriter } from "@runwield/plan-store";
 import { executionRoles } from "./execution-roles.ts";
 import {
@@ -132,7 +133,7 @@ export async function resumeAttempt(
     const { project, plan, attemptId } = source;
     if (!attemptId || (options.attemptId && options.attemptId !== attemptId)) throw new WorkflowAttemptChangedError();
     const triageMeta = planTriage(plan);
-    const settled = plan.state.status === "verified" || plan.state.status === "user_verified";
+    const settled = plan.state.status === PlanStatuses.VERIFIED || plan.state.status === PlanStatuses.USER_VERIFIED;
     const checkpoint = readValidationCheckpoint(plan);
     const acceptedRepair = checkpoint?.step === "publish" && checkpoint.publicationRepair?.commit;
     const evidence = settled || acceptedRepair ? {} : await executionLocation(project, plan);

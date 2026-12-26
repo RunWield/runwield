@@ -12,7 +12,10 @@ test("artifact conversation keeps the user message and optional review context d
     assertStringIncludes(feedback, "## Architect conversation");
     assertStringIncludes(feedback, "### User message\nTighten the verification section.");
     assertStringIncludes(feedback, "### Attached review annotations\nVerification Plan: Add one browser annotation.");
-    assertStringIncludes(feedback, "Revise the Plan and call `plan_written`");
+    assertStringIncludes(
+        feedback,
+        "Read the Plan with `read_plan`, revise with `write_plan`, and submit in review mode",
+    );
     assertStringIncludes(feedback, "A reply without a revision keeps the review open.");
     assertEquals(feedback.includes("even when"), false);
 });

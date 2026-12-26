@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile } from "node:fs/promises";
+import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
+import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
 import { executionGit } from "./execution-git.ts";
 import {
     executionGitWithSignal,
@@ -24,6 +26,7 @@ export interface PublicationRepairEvidence {
     landingBranch: string;
     targetHead: string;
     sourceCommit: string;
+    previousRepairCommit?: string;
     remote?: PublicationRemote;
     remoteConfiguration?: string;
     createRemote: boolean;
@@ -43,6 +46,12 @@ export class PublicationRepairIncomplete extends Error {}
 export interface PublicationRepairReceipt {
     evidence: PublicationRepairEvidence;
     commit: string;
+}
+
+export class PublicationReintegrationRequired extends Error {
+    constructor(readonly evidence: PublicationRepairEvidence) {
+        super("Integrate the accepted publication repair with the updated landing branch.");
+    }
 }
 
 export interface StagedPublicationInput extends PublicationTarget {
@@ -80,23 +89,233 @@ function targetCheckout(worktrees: string, ref: string) {
     }
 }
 
+const settingsPath = ".wld/settings.json";
+const stagedSettings = `A  ${settingsPath}`;
+
+async function matchingPendingSettings(cwd: string, commit: string, status: string) {
+    if (status !== stagedSettings) {
+        const pending = await executionGit(cwd, "status", "--porcelain", "--untracked-files=all", "--", settingsPath);
+        if (pending !== `?? ${settingsPath}`) return;
+    }
+    const entry = await executionGit(cwd, "ls-tree", commit, "--", settingsPath);
+    const blob = /^100644 blob ([0-9a-f]+)\t/.exec(entry)?.[1];
+    if (!blob) return;
+    const file = join(cwd, settingsPath);
+    await assertContainedPath(cwd, file);
+    const info = await lstat(file);
+    if (!info.isFile() || info.mode & 0o111) return;
+    if ((await executionGit(cwd, "hash-object", "--no-filters", "--", settingsPath)) !== blob) return;
+    if (status === stagedSettings && (await readSettingsIndexEntry(cwd)) !== settingsIndexEntry(blob)) return;
+    return blob;
+}
+
+function readSettingsIndexEntry(cwd: string) {
+    return executionGit(cwd, "ls-files", "--stage", "--", settingsPath);
+}
+
+function settingsIndexEntry(blob: string) {
+    return `100644 ${blob} 0\t${settingsPath}`;
+}
+
+function readIndex(index: string) {
+    try {
+        return readFileSync(index);
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+}
+
+// Call under the per-index guard. Only remove a Git lock that is a hard link to our marker.
+function clearLandingIndexLock(index: string) {
+    const prepared = `${index}.runwield-prepared`;
+    const owner = lstatSync(prepared, { bigint: true, throwIfNoEntry: false });
+    if (!owner) return;
+    const lock = `${index}.lock`;
+    const held = lstatSync(lock, { bigint: true, throwIfNoEntry: false });
+    if (held?.dev === owner.dev && held.ino === owner.ino) unlinkSync(lock);
+    unlinkSync(prepared);
+}
+
+async function verifyLandingSignature(cwd: string, commit: string, signal?: AbortSignal) {
+    const verify = await executionGit(
+        cwd,
+        "config",
+        "--type=bool",
+        "--default=false",
+        "--get",
+        "merge.verifySignatures",
+    );
+    if (verify === "false") return;
+    if (verify !== "true") throw new Error(`Git could not determine the merge signature policy at ${cwd}.`);
+    // Merge requires marginal trust by default; verify-commit has a lower default.
+    const trust = await executionGit(cwd, "config", "--null", "--default=marginal", "--get", "gpg.minTrustLevel");
+    if (!trust.endsWith("\0")) throw new Error(`Git could not determine the minimum signature trust at ${cwd}.`);
+    try {
+        await executionGitWithSignal(
+            cwd,
+            signal,
+            "-c",
+            `gpg.minTrustLevel=${trust.slice(0, -1)}`,
+            "verify-commit",
+            commit,
+        );
+    } catch (error) {
+        if (signal?.aborted) throw error;
+        throw new Error(`Could not verify the landing commit ${commit}.`, { cause: error });
+    }
+}
+
+async function updateLandingCheckout(
+    cwd: string,
+    index: string,
+    targetRef: string,
+    targetHead: string,
+    commit: string,
+    signal?: AbortSignal,
+) {
+    const changed = `The landing checkout at ${cwd} changed or has local edits. Preserve or finish those changes before retrying publication.`;
+    if (
+        (await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef ||
+        (await executionGit(cwd, "rev-parse", "HEAD")) !== targetHead
+    )
+        throw new Error(changed);
+    const status = await executionGit(cwd, "status", "--porcelain", "--untracked-files=no");
+    if (status && status !== stagedSettings) throw new Error(changed);
+    const blob = await matchingPendingSettings(cwd, commit, status);
+    if (status && !blob) throw new Error(changed);
+    await verifyLandingSignature(cwd, commit, signal);
+
+    const original = readIndex(index);
+    const directory = await mkdtemp(join(dirname(index), "runwield-index-"));
+    try {
+        const scratch = join(directory, "index");
+        if (original) await writeFile(scratch, original);
+        const scratchGit = async (...args: string[]) => {
+            const result = await captureForegroundProcess("git", {
+                cwd,
+                args,
+                env: { GIT_INDEX_FILE: scratch, LC_ALL: "C" },
+            });
+            const decoder = new TextDecoder();
+            if (!result.success)
+                throw new Error(
+                    decoder.decode(result.stderr).trim() || `git ${args[0]} exited with code ${result.code}.`,
+                );
+            return decoder.decode(result.stdout).trimEnd();
+        };
+        // read-tree can adopt a matching settings entry without overwriting the working file.
+        if (blob && !status) {
+            if (await scratchGit("ls-files", "--stage", "--", settingsPath)) throw new Error(changed);
+            await scratchGit("update-index", "--add", "--cacheinfo", `100644,${blob},${settingsPath}`);
+        }
+
+        // Keep Git writers out until the checkout and ref agree. The marker proves ownership after interruption.
+        const prepared = `${index}.runwield-prepared`;
+        const lock = `${index}.lock`;
+        await writeFile(prepared, "", { flag: "wx" });
+        try {
+            linkSync(prepared, lock);
+            const current = readIndex(index);
+            if (original ? !current?.equals(original) : current !== undefined) throw new Error(changed);
+            if ((await executionGit(cwd, "rev-parse", "--symbolic-full-name", "HEAD")) !== targetRef)
+                throw new Error(changed);
+            signal?.throwIfAborted();
+            await withPreparedFastForward(cwd, targetHead, commit, async () => {
+                if ((await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef) throw new Error(changed);
+                for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD"]) {
+                    const path = await executionGit(cwd, "rev-parse", "--path-format=absolute", "--git-path", ref);
+                    if (lstatSync(path, { throwIfNoEntry: false })) throw new Error(changed);
+                }
+                signal?.throwIfAborted();
+                await scratchGit("read-tree", "-m", "-u", targetHead, commit);
+                renameSync(scratch, index);
+            });
+        } finally {
+            clearLandingIndexLock(index);
+        }
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+}
+
+async function withPreparedFastForward(
+    cwd: string,
+    targetHead: string,
+    commit: string,
+    updateCheckout: () => Promise<void>,
+) {
+    // Preparing an update through HEAD locks both HEAD and its resolved branch. Check the saved
+    // branch only after prepare succeeds, then commit the same transaction without resolving HEAD again.
+    const child = spawnForegroundProcess({
+        command: "git",
+        cwd,
+        args: ["update-ref", "-m", "RunWield publication: Fast-forward", "--stdin"],
+        stdin: "piped",
+        env: { LC_ALL: "C" },
+    });
+    const input = child.stdin?.getWriter();
+    if (!input) throw new Error("Git did not open its ref transaction input.");
+    const output = child.stdout.getReader();
+    const stderr = new Response(child.stderr).text();
+    const encode = new TextEncoder();
+    const decode = new TextDecoder();
+    const prepared = "start: ok\nprepare: ok\n";
+    let reply = "";
+    try {
+        await input.write(
+            encode.encode(
+                `start\nupdate HEAD ${commit} ${targetHead}\noption no-deref\nupdate ORIG_HEAD ${targetHead}\nprepare\n`,
+            ),
+        );
+        while (reply.length < prepared.length) {
+            const result = await output.read();
+            if (result.done) break;
+            reply += decode.decode(result.value);
+        }
+        if (reply === prepared) {
+            await updateCheckout();
+            await input.write(encode.encode("commit\n"));
+        }
+    } finally {
+        // EOF aborts any transaction that has not received commit.
+        try {
+            await input.close();
+        } finally {
+            while (!(await output.read()).done) {
+                // Drain the commit reply before checking Git's exit status.
+            }
+            await child.done;
+            await stderr;
+        }
+    }
+    if (reply !== prepared || (await child.done).exitCode !== 0)
+        throw new Error((await stderr).trim() || "Git could not update the landing ref.");
+}
+
 async function publishLocal(input: StagedPublicationInput, targetRef: string, targetHead: string, commit: string) {
     const { project, signal } = input;
     const checkouts = await executionGit(project.root, "worktree", "list", "--porcelain", "-z");
     const cwd = targetCheckout(checkouts, targetRef);
-    await input.assertCurrent();
-    if (cwd) {
-        if (
-            (await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef ||
-            (await executionGit(cwd, "rev-parse", "HEAD")) !== targetHead ||
-            (await executionGit(cwd, "status", "--porcelain", "--untracked-files=no"))
-        )
-            throw new Error(
-                `The landing checkout at ${cwd} changed or has local edits. Preserve or finish those changes before retrying publication.`,
-            );
-        await executionGitWithSignal(cwd, signal, "merge", "--ff-only", "--", commit);
-    } else {
+    if (!cwd) {
+        await input.assertCurrent();
         await executionGitWithSignal(project.root, signal, "update-ref", targetRef, commit, targetHead);
+        return;
+    }
+    const index = await executionGit(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const guard = openNativeFileLock(`${index}.runwield-guard`);
+    try {
+        await guard.lock(true);
+        await input.assertCurrent();
+        clearLandingIndexLock(index);
+        await updateLandingCheckout(cwd, index, targetRef, targetHead, commit, signal);
+    } finally {
+        guard.close();
+    }
+    // Like a native fast-forward, run the hook after releasing Git's locks. It cannot veto publication.
+    try {
+        await executionGit(cwd, "hook", "run", "--ignore-missing", "post-merge", "--", "0");
+    } catch (error) {
+        console.warn(`Could not run the post-merge hook at ${cwd}: ${String(error)}`);
     }
 }
 
@@ -192,9 +411,10 @@ export async function verifyAcceptedPublicationRepair(
         : await gitContains(project.root, repair.commit, `refs/heads/${landingBranch}`);
 }
 
-function assertOriginalLanding(landing: Landing, repair: PublicationRepairEvidence) {
-    if (landing.targetHead !== repair.targetHead || landing.createRemote !== repair.createRemote)
-        throw new Error("The landing branch changed during publication repair. The staging files are preserved.");
+function repairParents(repair: PublicationRepairEvidence): [string, string] {
+    return repair.previousRepairCommit
+        ? [repair.previousRepairCommit, repair.targetHead]
+        : [repair.targetHead, repair.sourceCommit];
 }
 
 async function mergeSource(stage: string) {
@@ -207,7 +427,12 @@ async function mergeSource(stage: string) {
     }
 }
 
-async function repairCheckout(project: Project, planId: string, repair: PublicationRepairEvidence) {
+/** Verify the local staging checkout and merge parents without contacting the landing remote. */
+export async function readPublicationRepairCheckout(
+    project: Project,
+    planId: string,
+    repair: PublicationRepairEvidence,
+) {
     const cwd = stagingPath(project, planId);
     if (
         !(await stagingExists(project, planId)) ||
@@ -216,31 +441,54 @@ async function repairCheckout(project: Project, planId: string, repair: Publicat
         throw new Error(`The saved publication repair checkout is unavailable. Its files are preserved at ${cwd}.`);
     const head = await executionGit(cwd, "rev-parse", "HEAD");
     const merging = await mergeSource(cwd);
-    if (merging === repair.sourceCommit && head === repair.targetHead) return { cwd, merging: true, head };
-    if (
-        !merging &&
-        (await executionGit(cwd, "show", "-s", "--format=%P", head)) === `${repair.targetHead} ${repair.sourceCommit}`
-    )
+    const parents = repairParents(repair);
+    if (merging === parents[1] && head === parents[0]) return { cwd, merging: true, head };
+    if (!merging && (await executionGit(cwd, "show", "-s", "--format=%P", head)) === parents.join(" "))
         return { cwd, merging: false, head };
     throw new Error(`The publication repair checkout changed. Its files are preserved at ${cwd}.`);
 }
 
 export async function inspectPublicationRepair(destination: PublicationTarget, repair: PublicationRepairEvidence) {
     await assertRepairConfiguration(destination, repair);
-    return await withLanding(destination, async (landing) => {
-        assertOriginalLanding(landing, repair);
-        return await repairCheckout(destination.project, destination.planId, repair);
-    });
+    return await readPublicationRepairCheckout(destination.project, destination.planId, repair);
+}
+
+/** Start the recorded reintegration, or reopen the merge that a previous call started. */
+export async function preparePublicationRepair(input: StagedPublicationInput, repair: PublicationRepairEvidence) {
+    await assertRepairConfiguration(input, repair);
+    const { project, planId, signal } = input;
+    const cwd = stagingPath(project, planId);
+    if (
+        repair.previousRepairCommit &&
+        (await stagingExists(project, planId)) &&
+        (await executionGit(cwd, "rev-parse", "--abbrev-ref", "HEAD")) === "HEAD" &&
+        (await executionGit(cwd, "rev-parse", "HEAD")) === repair.previousRepairCommit &&
+        !(await mergeSource(cwd)) &&
+        !(await executionGit(cwd, "status", "--porcelain", "--untracked-files=all")) &&
+        (await captureWorktreeTree(cwd)) === (await executionGit(cwd, "rev-parse", "HEAD^{tree}"))
+    ) {
+        await input.assertCurrent();
+        try {
+            await executionGitWithSignal(cwd, signal, "merge", "--no-ff", "--no-edit", "--", repair.targetHead);
+        } catch (error) {
+            if (
+                signal?.aborted ||
+                (await mergeSource(cwd)) !== repair.targetHead ||
+                !(await executionGit(cwd, "ls-files", "-u"))
+            )
+                throw error;
+        }
+    }
+    return await readPublicationRepairCheckout(project, planId, repair);
 }
 
 /** Seal staged resolutions, or accept an existing clean merge commit with the recorded parents. */
 export async function sealPublicationRepair(input: StagedPublicationInput, repair: PublicationRepairEvidence) {
     await assertRepairConfiguration(input, repair);
-    return await withLanding(input, async (landing) => {
-        assertOriginalLanding(landing, repair);
+    return await withLanding(input, async () => {
         await input.assertCurrent();
         const { project, planId, signal } = input;
-        const stage = await repairCheckout(project, planId, repair);
+        const stage = await readPublicationRepairCheckout(project, planId, repair);
         const incomplete = new PublicationRepairIncomplete(
             `Finish and stage the conflict resolutions at ${stage.cwd} before reporting completion.`,
         );
@@ -253,7 +501,7 @@ export async function sealPublicationRepair(input: StagedPublicationInput, repai
         }
         await input.assertCurrent();
         await executionGitWithSignal(stage.cwd, signal, "commit", "--no-edit");
-        const sealed = await repairCheckout(project, planId, repair);
+        const sealed = await readPublicationRepairCheckout(project, planId, repair);
         if (
             sealed.merging ||
             (await executionGit(sealed.cwd, "rev-parse", "HEAD^{tree}")) !== tree ||
@@ -298,13 +546,13 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             if (
                 repair.evidence.sourceCommit !== sourceCommit ||
                 (await executionGit(project.root, "show", "-s", "--format=%P", repair.commit)) !==
-                    `${repair.evidence.targetHead} ${sourceCommit}`
+                    repairParents(repair.evidence).join(" ") ||
+                !(await gitContains(project.root, sourceCommit, repair.commit))
             )
                 throw new Error("The confirmed publication repair does not match the reviewed work.");
             // A push may have succeeded before its receipt was saved. Never send it again in that case.
             if (!createRemote && (await gitContains(project.root, repair.commit, targetHead))) return repair.commit;
-            assertOriginalLanding(landing, repair.evidence);
-            const checkout = await repairCheckout(project, planId, repair.evidence);
+            const checkout = await readPublicationRepairCheckout(project, planId, repair.evidence);
             if (
                 checkout.merging ||
                 checkout.head !== repair.commit ||
@@ -312,6 +560,21 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
                 (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
             )
                 throw new Error(`The accepted publication repair changed. Its files are preserved at ${stage}.`);
+            if (createRemote && !repair.evidence.createRemote)
+                throw new Error(`The upstream branch was removed. The publication repair is preserved at ${stage}.`);
+            if (targetHead !== repair.evidence.targetHead) {
+                if (!(await gitContains(project.root, repair.evidence.targetHead, targetHead)))
+                    throw new Error(
+                        `The landing branch history was rewritten. The publication repair is preserved at ${stage}.`,
+                    );
+                // Checkpoint the new merge parents before changing the staging checkout.
+                throw new PublicationReintegrationRequired({
+                    ...repair.evidence,
+                    targetHead,
+                    createRemote,
+                    previousRepairCommit: repair.commit,
+                });
+            }
         }
         const exists = await stagingExists(project, planId);
         if (!repair && (await gitContains(project.root, sourceCommit, targetHead))) {
@@ -350,10 +613,11 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             commit = await executionGit(stage, "rev-parse", "HEAD");
         }
         const expectedParents = `${targetHead} ${sourceCommit}`;
-        const candidateMatches =
-            commit === sourceCommit
-                ? await gitContains(stage, targetHead, commit)
-                : (await executionGit(stage, "show", "-s", "--format=%P", commit)) === expectedParents;
+        const candidateMatches = repair
+            ? commit === repair.commit && (await gitContains(stage, targetHead, commit))
+            : commit === sourceCommit
+              ? await gitContains(stage, targetHead, commit)
+              : (await executionGit(stage, "show", "-s", "--format=%P", commit)) === expectedParents;
         if (!candidateMatches)
             throw new Error(
                 `The landing branch or reviewed source changed. The publication checkout is preserved at ${stage}.`,

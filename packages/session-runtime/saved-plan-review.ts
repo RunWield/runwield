@@ -1,6 +1,10 @@
 import { reviewLoadedPlanDirectly as openDirectReview, type DirectReviewOptions } from "./direct-plan-review.ts";
 
-export { getDirectPlanReviewEligibility, type DirectPlanReviewEligibility } from "./direct-plan-review.ts";
+export {
+    getDirectPlanReviewEligibility,
+    type DirectPlanReviewEligibility,
+    type DirectReviewIntent,
+} from "./direct-plan-review.ts";
 
 /** Inputs for opening a Plan directly from the load-plan command. */
 export type LoadedPlanReviewOptions = Omit<DirectReviewOptions, "activatePlanningAgent" | "deferExecution">;

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
-import { isComplete, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
+import { isComplete, type PlanDelivery, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import { PlanReviewConflict, planRevision, type Plan, type PlanStore, type PlanWriter } from "@runwield/plan-store";
+import type { Project } from "@runwield/projects";
+import { planTakeoverPrompt, takeoverConfirmed } from "@runwield/workflow/plan-takeover";
+import { resolvePlanDelivery } from "@runwield/workflow/plan-target";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 import {
     RuntimeInteractionOutcomes,
@@ -29,12 +32,18 @@ export function buildPlanConversationRequest({ planName, feedback }: PlanConvers
         "",
         feedback || "(no message provided)",
         "",
-        "Reply in chat to explain, clarify, or ask a question. If the answer changes the Plan, revise the saved Plan and call plan_written again.",
+        "Reply in chat to explain, clarify, or ask a question. If the answer changes the Plan, read it with read_plan, revise with write_plan, and submit with write_plan in review mode.",
     ].join("\n");
 }
 
-export function buildReReviewRevisionRequest(planName: string, feedback: string | undefined): string {
-    return [`## Review feedback for ${planName}`, "", feedback || "(no specific feedback provided)"].join("\n");
+export function buildReReviewRevisionRequest({ id, name }: Pick<Plan, "id" | "name">, feedback?: string): string {
+    return [
+        `## Review feedback for ${name}`,
+        "",
+        feedback || "(no specific feedback provided)",
+        "",
+        `Read this Plan with read_plan using id: "${id}". Revise with write_plan and submit with write_plan using mode: "review".`,
+    ].join("\n");
 }
 
 export interface ReviewImage {
@@ -44,6 +53,7 @@ export interface ReviewImage {
 
 export interface PlanReviewOutcome {
     planReviewChanged?: boolean;
+    reviewStateRevision?: string;
     outcome?: string;
     conversationTurn?: boolean;
     canceled: boolean;
@@ -81,6 +91,7 @@ export function decodePlanReview(response: PlanReviewInteractionResult): PlanRev
     return {
         outcome: response.outcome,
         planReviewChanged: meta.planReviewChanged,
+        reviewStateRevision: meta.reviewStateRevision,
         canceled: response.outcome === RuntimeInteractionOutcomes.CANCELED || meta.canceled === true,
         cancellationReason: meta.cancellationReason,
         conversationTurn: meta.conversationTurn === true || sequenceDecision?.conversationTurn === true,
@@ -116,9 +127,10 @@ export async function requestSessionPlanReview(
 }
 
 type Plans = PlanStore["plans"];
-type PlanSnapshot = Awaited<ReturnType<Plans["review"]>>;
+type PlanSnapshot = Awaited<ReturnType<Plans["review"]>> & { delivery?: PlanDelivery };
 
 export interface PlanReviewSnapshot {
+    project?: Project;
     documents: PlanSnapshot[];
     version: PlanReviewVersion;
 }
@@ -142,8 +154,8 @@ export async function sequenceChildren(plans: Plans, plan: Plan): Promise<Plan[]
         const available = [...remaining.values()]
             .filter((child) => child.dependencies.every((dependency) => !remaining.has(dependency)))
             .sort((left, right) => {
-                const a = left.initialSettings.order;
-                const b = right.initialSettings.order;
+                const a = left.settings.order;
+                const b = right.settings.order;
                 return (
                     (typeof a === "number" ? a : Infinity) - (typeof b === "number" ? b : Infinity) ||
                     left.name.localeCompare(right.name)
@@ -161,19 +173,53 @@ export function nextSequenceChild(children: Plan[]) {
     return children.find(({ state }) => !isComplete(state.status));
 }
 
-export async function capturePlanReview(plans: Plans, id: string): Promise<PlanReviewSnapshot> {
+/**
+ * Read the Plan, and a Sequence's children, exactly as review will show them. With the Project, each
+ * document also carries its saved target and who merges it, read from the same rule execution uses.
+ */
+export async function capturePlanReview(plans: Plans, id: string, project?: Project): Promise<PlanReviewSnapshot> {
     const first = await plans.review(id);
     const children = await sequenceChildren(plans, first.plan);
-    const documents = [first, ...(await Promise.all(children.map(({ id }) => plans.review(id))))];
+    const reviewed = [first, ...(await Promise.all(children.map(({ id }) => plans.review(id))))];
+    // A Sequence's children can have different targets, so only each child shows one.
+    const documents = project
+        ? await Promise.all(
+              reviewed.map(async (document) => {
+                  if (document.plan.type === "sequence") return document;
+                  const resolved = await resolvePlanDelivery(project, document.plan);
+                  const delivery: PlanDelivery =
+                      resolved.kind === "git"
+                          ? { kind: "git", target: resolved.target, merge: resolved.merge }
+                          : { kind: "in_place" };
+                  return { ...document, delivery };
+              }),
+          )
+        : reviewed;
+    // Include what the user is approving. A changed target or merge policy invalidates the old decision.
+    const hasGitDelivery = documents.some((document: PlanSnapshot) => document.delivery?.kind === "git");
     const documentRevision =
-        documents.length === 1
+        documents.length === 1 && !hasGitDelivery
             ? first.hash
             : createHash("sha256")
-                  .update(JSON.stringify(documents.map(({ plan, hash }) => [plan.id, hash])))
+                  .update(
+                      JSON.stringify(
+                          documents.map(({ plan, hash, delivery }: PlanSnapshot) =>
+                              hasGitDelivery ? [plan.id, hash, delivery] : [plan.id, hash],
+                          ),
+                      ),
+                  )
                   .digest("hex");
     return {
+        project,
         documents,
-        version: { planId: first.plan.id, operationId: crypto.randomUUID(), documentRevision },
+        version: {
+            planId: first.plan.id,
+            operationId: crypto.randomUUID(),
+            documentRevision,
+            stateRevision: createHash("sha256")
+                .update(JSON.stringify([documentRevision, documents.map(({ plan }) => planRevision(plan))]))
+                .digest("hex"),
+        },
     };
 }
 
@@ -182,8 +228,8 @@ export function reviewRequest(
     agentName: string,
     cwd: string,
     triageMeta?: TriageMeta,
-): PlanReviewRequest {
-    const [{ plan, hash, previousBody }] = snapshot.documents;
+): PlanReviewRequest & { triageMeta: TriageMeta } {
+    const [{ plan, hash, previousBody, delivery }] = snapshot.documents;
     const presentation = (document: PlanSnapshot) => ({
         planId: document.plan.id,
         planName: document.plan.name,
@@ -193,7 +239,7 @@ export function reviewRequest(
         revision: document.hash,
         previousPlan: document.previousBody,
         changed: document.changed,
-        frontmatter: planTriage(document.plan),
+        frontmatter: { ...planTriage(document.plan), ...(document.delivery && { delivery: document.delivery }) },
     });
     return {
         cwd,
@@ -207,20 +253,18 @@ export function reviewRequest(
         expectedStatus: plan.state.status,
         displayedVersion: snapshot.version,
         planningAgentName: agentName,
-        triageMeta: planTriage(plan, triageMeta),
+        triageMeta: { ...planTriage(plan, triageMeta), ...(delivery && { delivery }) },
         classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
         ...(plan.type === "sequence" && { sequenceDocuments: snapshot.documents.map(presentation) }),
     };
 }
 
 export function planTakeoverRequest(planName: string, owner: string): RuntimeInteractionRequest {
+    const { prompt, options } = planTakeoverPrompt(planName, owner);
     return {
         type: RuntimeInteractionTypes.APPROVAL,
-        prompt: `"${planName}" is in use by ${owner}. Take over this Plan?`,
-        options: [
-            { value: "confirm", label: "Take over", _meta: { accepted: true } },
-            { value: "cancel", label: "Cancel", _meta: { accepted: false } },
-        ],
+        prompt,
+        options: options.map((option) => ({ ...option, _meta: { accepted: takeoverConfirmed(option.value) } })),
     };
 }
 
@@ -283,6 +327,10 @@ export function withSequenceWriters<T>(
     return acquire(0);
 }
 
+export async function checkPlanReviewWriters(plans: Plans, writers: ReadonlyMap<string, PlanWriter>) {
+    for (const writer of writers.values()) await plans.checkWriter(writer);
+}
+
 export async function saveReviewDecision(
     plans: Plans,
     snapshot: PlanReviewSnapshot,
@@ -290,20 +338,24 @@ export async function saveReviewDecision(
     writers: ReadonlyMap<string, PlanWriter>,
 ): Promise<Plan> {
     const [{ plan: primary }] = snapshot.documents;
-    const latest = await capturePlanReview(plans, primary.id);
+    const latest = await capturePlanReview(plans, primary.id, snapshot.project);
     if (
         latest.version.documentRevision !== snapshot.version.documentRevision ||
-        (answer.documentRevision && answer.documentRevision !== snapshot.version.documentRevision)
+        (answer.documentRevision && answer.documentRevision !== snapshot.version.documentRevision) ||
+        (answer.reviewStateRevision !== undefined &&
+            (answer.reviewStateRevision !== snapshot.version.stateRevision ||
+                answer.reviewStateRevision !== latest.version.stateRevision))
     )
         throw new ReviewChanged();
 
-    const documents = latest.documents.map(({ plan }) => {
+    const documents = latest.documents.map(({ plan, delivery }) => {
         const writer = writers.get(plan.id);
         if (!writer || writer.id !== plan.id) throw new ReviewChanged();
-        const body =
-            answer.sequenceDecision?.documents?.find(({ planId }) => planId === plan.id)?.plan ??
-            (plan.id === primary.id ? answer.plan : undefined);
-        return { writer, expectedRevision: planRevision(plan), body };
+        const body = answer.reviewStateRevision && answer.approved !== true
+            ? undefined
+            : answer.sequenceDecision?.documents?.find(({ planId }) => planId === plan.id)?.plan ??
+              (plan.id === primary.id ? answer.plan : undefined);
+        return { writer, expectedRevision: planRevision(plan), body, delivery };
     });
     try {
         return await plans.saveReview({
@@ -329,13 +381,22 @@ export function reviewAnswerReference(snapshot: PlanReviewSnapshot, answer: Plan
             }),
         )
         .digest("hex");
-    return { ...snapshot.version, decisionDigest };
+    const { planId, operationId, documentRevision } = snapshot.version;
+    return { planId, operationId, documentRevision, decisionDigest };
 }
 
 export function reviewFeedback(answer: PlanReviewOutcome): string | undefined {
     const feedback = [
         answer.feedback,
         ...(answer.sequenceDecision?.documents?.map(({ feedback }) => feedback) || []),
+        ...(answer.reviewStateRevision && answer.approved !== true
+            ? [
+                  answer.plan && `Suggested Plan body:\n\n${answer.plan}`,
+                  ...(answer.sequenceDecision?.documents?.flatMap(({ planId, plan }) =>
+                      plan === undefined ? [] : [`Suggested body for Plan ${planId}:\n\n${plan}`],
+                  ) ?? []),
+              ]
+            : []),
     ].filter(Boolean);
     return feedback.length ? [...new Set(feedback)].join("\n\n") : undefined;
 }

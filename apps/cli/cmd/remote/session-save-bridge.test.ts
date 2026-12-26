@@ -451,8 +451,8 @@ test("real HostedSession workflow waiter cannot advance before accepted event sa
         assertStringIncludes(f.read(), '"state":"accepted"');
         await assertRejects(() => fsStat(client.marker), Error, "ENOENT");
         release.resolve();
-        assertEquals(await client.result(), { kind: "plan_written", pending: 0, file: null });
-        assertEquals(await fsReadFile(client.marker, "utf8"), "plan_written:remote-plan-call");
+        assertEquals(await client.result(), { kind: "plan_review", pending: 0, file: null });
+        assertEquals(await fsReadFile(client.marker, "utf8"), "plan_review:remote-plan-call");
         assertStringIncludes(f.read(), '"state":"settled"');
         await assertFileFree(f, true);
     } finally {

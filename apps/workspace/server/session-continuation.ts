@@ -3,7 +3,6 @@ import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import { getCommandDefinition, getSlashCommandDefinitions } from "../../cli/cmd/registry.ts";
 
 export type {
-    CodeReviewRefreshContext,
     CreateSessionResult,
     LiveCodeReviewOptions,
     SessionListOptions,
@@ -18,7 +17,11 @@ export type {
     WorkspaceSteeringRequest,
     WorkspaceThinkingLevel,
 } from "@runwield/owner-coordination/session-continuation";
-export { ImageSubmissionValidationError, readSessionName } from "@runwield/owner-coordination/session-continuation";
+export {
+    findActivePlanOperation,
+    ImageSubmissionValidationError,
+    readSessionName,
+} from "@runwield/owner-coordination/session-continuation";
 
 export class WorkspaceSessionContinuationService extends SessionContinuationService {
     constructor({ store }: { store: OwnerCoordinationStore }) {

@@ -9,11 +9,29 @@ interface WorkflowSidebarLinks {
     planHref?: string;
 }
 
+type DraftActionKind = "resume_planning" | "review_draft";
+type DraftAction = { kind: DraftActionKind; label: string };
+
+interface DraftChild {
+    id: string;
+    title: string;
+    href: string;
+}
+
 interface WorkflowSidebarProps {
     presentation: WorkflowPresentation;
     payload?: WorkflowSidebarLinks;
     title?: string;
     embedded?: boolean;
+    planHome?: {
+        status: string;
+        guidance?: string;
+        draft?: {
+            agent: string;
+            children: DraftChild[];
+            run: (action: DraftAction) => Promise<string | undefined>;
+        };
+    };
     onAction?: ((action: WorkflowPresentationAction) => string | undefined | Promise<string | undefined>) | null;
     onOpenSession?: (() => void) | null;
     onAnswerAgent?: (() => void) | null;
@@ -24,7 +42,11 @@ interface WorkflowSidebarFeedback {
     error: boolean;
 }
 
-export function workflowActionHref(payload: WorkflowSidebarLinks, action: WorkflowPresentationAction | null) {
+export function workflowActionHref(
+    payload: WorkflowSidebarLinks,
+    action: WorkflowPresentationAction | null,
+    fallback = true,
+) {
     if (!action) return "";
     if (
         (action.kind === "open_session" ||
@@ -40,7 +62,7 @@ export function workflowActionHref(payload: WorkflowSidebarLinks, action: Workfl
     if ((action.kind === "review_plan" || action.kind === "review_code") && payload.reviewHref) {
         return payload.reviewHref;
     }
-    return payload.planHref || "";
+    return fallback || action.kind === "open_plan" ? payload.planHref || "" : "";
 }
 
 export function WorkflowSidebar({
@@ -48,6 +70,7 @@ export function WorkflowSidebar({
     payload = {},
     title = "Plan workflow",
     embedded = false,
+    planHome,
     onAction = null,
     onOpenSession = null,
     onAnswerAgent = null,
@@ -55,14 +78,16 @@ export function WorkflowSidebar({
     const actionInFlight = useRef(false);
     const [pending, setPending] = useState(false);
     const [feedback, setFeedback] = useState<WorkflowSidebarFeedback | null>(null);
-    async function runAction(action: WorkflowPresentationAction) {
+    const [childrenOpen, setChildrenOpen] = useState(false);
+    const childToggle = useRef<HTMLButtonElement>(null);
+    async function runAction(label: string, submit: () => string | undefined | Promise<string | undefined>) {
         if (actionInFlight.current) return;
         actionInFlight.current = true;
         setPending(true);
-        setFeedback({ message: `${action.label} in progress…`, error: false });
+        setFeedback({ message: `${label} in progress…`, error: false });
         try {
-            const message = await onAction!(action);
-            setFeedback({ message: message || "Workflow updated.", error: false });
+            const message = await submit();
+            setFeedback(message ? { message, error: false } : null);
         } catch (error) {
             setFeedback({ message: error instanceof Error ? error.message : String(error), error: true });
         } finally {
@@ -70,7 +95,27 @@ export function WorkflowSidebar({
             setPending(false);
         }
     }
-    const actionHref = workflowActionHref(payload, presentation.action);
+    const action = planHome && presentation.action?.kind === "open_plan" ? null : presentation.action;
+    const actionHref = workflowActionHref(payload, action, !planHome);
+    const actionButton =
+        onAction &&
+        action &&
+        (["run", "resume", "recover", "resume_from_hold"].includes(action.kind) ||
+            (action.kind === "review_plan" && !payload.reviewHref));
+    const draft = planHome?.draft;
+    function draftButton(kind: DraftActionKind, label: string) {
+        return (
+            <button
+                className="rw-toolbar-button"
+                type="button"
+                aria-disabled={pending}
+                aria-busy={pending}
+                onClick={() => runAction(label, () => draft!.run({ kind, label }))}
+            >
+                {label}
+            </button>
+        );
+    }
     const stageLabels = new Map(presentation.stages.map((stage) => [stage.id, stage.label]));
     const repairReturns = new Map(
         presentation.connections
@@ -88,6 +133,7 @@ export function WorkflowSidebar({
                     {presentation.epic ? <p>{presentation.epic}</p> : null}
                 </header>
             )}
+            {planHome?.status && !draft && <p className="session-context-empty">Status: {planHome.status}</p>}
             {embedded && presentation.epic ? <p className="session-context-empty">{presentation.epic}</p> : null}
             <ol
                 className="session-workflow-stage-list workflow-diagram workflow-diagram-connected"
@@ -126,37 +172,96 @@ export function WorkflowSidebar({
                     <p>{presentation.blocker}</p>
                 </section>
             ) : null}
-            {presentation.action ? (
+            {draft ? (
+                <section className="workflow-next-card" aria-label="Workflow action">
+                    <h3>Next action · {planHome?.status}</h3>
+                    {draftButton("resume_planning", "Resume planning")}
+                    <p>Start a conversation with {draft.agent} about the draft.</p>
+                    {draft.children.length > 0 && (
+                        <>
+                            <button
+                                className="rw-toolbar-button"
+                                type="button"
+                                ref={childToggle}
+                                aria-expanded={childrenOpen}
+                                disabled={pending}
+                                onClick={() => setChildrenOpen(!childrenOpen)}
+                            >
+                                Open a child Plan <span aria-hidden="true">▾</span>
+                            </button>
+                            {childrenOpen && (
+                                <div
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Escape") {
+                                            event.stopPropagation();
+                                            setChildrenOpen(false);
+                                            childToggle.current?.focus();
+                                        }
+                                    }}
+                                >
+                                    <ul aria-label="Child Plans">
+                                        {draft.children.map((child) => (
+                                            <li key={child.id}>
+                                                <a href={child.href}>{child.title}</a>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <button
+                                        className="rw-toolbar-button"
+                                        type="button"
+                                        onClick={() => {
+                                            setChildrenOpen(false);
+                                            childToggle.current?.focus();
+                                        }}
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            )}
+                        </>
+                    )}
+                    {draftButton("review_draft", "Review Plan")}
+                    <p>Open the saved text for review and approval.</p>
+                    {payload.sessionHref && (
+                        <a className="rw-toolbar-button" href={payload.sessionHref}>
+                            Open Session
+                        </a>
+                    )}
+                </section>
+            ) : action && (actionButton || actionHref || !planHome) ? (
                 <section className="workflow-next-card" aria-label="Workflow action">
                     <h3>Next action</h3>
-                    <p>{presentation.action.detail}</p>
-                    {onAnswerAgent && presentation.action.kind === "answer_agent" ? (
+                    <p>{action.detail}</p>
+                    {onAnswerAgent && action.kind === "answer_agent" ? (
                         <button className="rw-toolbar-button" type="button" onClick={onAnswerAgent}>
                             Answer agent
                         </button>
-                    ) : onOpenSession && presentation.action.kind === "open_session" ? (
+                    ) : onOpenSession && action.kind === "open_session" ? (
                         <button className="rw-toolbar-button" type="button" onClick={onOpenSession}>
                             Open Session
                         </button>
-                    ) : onAction &&
-                      (["run", "resume", "recover", "resume_from_hold"].includes(presentation.action.kind) ||
-                          (presentation.action.kind === "review_plan" && !payload.reviewHref)) ? (
+                    ) : actionButton ? (
                         <button
                             className="rw-toolbar-button"
                             type="button"
                             disabled={pending}
                             aria-busy={pending}
-                            onClick={() => runAction(presentation.action!)}
+                            onClick={() => runAction(action.label, () => onAction!(action))}
                         >
-                            {presentation.action.label}
+                            {action.label}
                         </button>
                     ) : actionHref ? (
                         <a className="rw-toolbar-button" href={actionHref}>
-                            {presentation.action.label}
+                            {action.label}
                         </a>
                     ) : null}
                 </section>
             ) : null}
+            {planHome?.guidance && (
+                <p className="session-surface-status" role="status">
+                    {planHome.guidance}
+                </p>
+            )}
             {feedback && (
                 <p className="session-surface-status" role={feedback.error ? "alert" : "status"}>
                     {feedback.message}

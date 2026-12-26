@@ -17,7 +17,7 @@
     "homebrewDependencies": {
         "cymbal": {
             "formula": "1broseidon/tap/cymbal",
-            "testedVersion": "v0.7.7"
+            "testedVersion": "v0.19.0"
         },
         "ketch": {
             "formula": "ketch",

@@ -34,3 +34,34 @@ test("review excludes target changes incorporated after execution began and incl
     git("branch", "-D", "main");
     await expect(getWorktreeReviewDiff(root, "stale", "refs/heads/main")).rejects.toThrow("unavailable");
 });
+
+test("review rejects a local target that diverged from the fetched execution base", async () => {
+    const root = await mkdtemp(join(tmpdir(), "review-target-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    git("commit", "--allow-empty", "-qm", "start");
+    git("switch", "-qc", "execution");
+    await writeFile(join(root, "incoming.txt"), "Fetched target change\n");
+    git("add", "incoming.txt");
+    git("commit", "-qm", "Fetched target tip");
+    const initialTargetCommit = git("rev-parse", "HEAD");
+    const review = () => getWorktreeReviewDiff(root, "main", "refs/heads/main", initialTargetCommit);
+    expect(await review()).toBe("");
+
+    git("switch", "-q", "main");
+    await writeFile(join(root, "local.txt"), "Local target change\n");
+    git("add", "local.txt");
+    git("commit", "-qm", "Advance local target independently");
+    git("switch", "-q", "execution");
+    await expect(review()).rejects.toThrow(
+        "The review target has diverged from the upstream commit used to start execution.",
+    );
+
+    git("switch", "-q", "main");
+    git("merge", "-q", "--no-edit", initialTargetCommit);
+    git("switch", "-q", "execution");
+    git("merge", "-q", "--ff-only", "main");
+    expect(await review()).toBe("");
+});

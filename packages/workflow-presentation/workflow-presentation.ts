@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import type { RuntimeValidationProgressPresentationInput } from "./validation-progress-presentation.ts";
 
@@ -105,6 +106,20 @@ const BLOCKED_STATES = new Set(["needs_attention", "failed"]);
 const PAUSED_STATES = new Set(["paused"]);
 const DONE_STATES = new Set(["passed", "completed"]);
 const SKIPPED_STATES = new Set(["not_required", "skipped"]);
+const PLANNED_STATUSES = new Set<string>([
+    PlanStatuses.READY_FOR_WORK,
+    PlanStatuses.IN_PROGRESS,
+    PlanStatuses.IMPLEMENTED,
+    "validated_ci",
+    PlanStatuses.REVIEWED,
+    "validated",
+]);
+const FINISHED_STATUSES = new Set<string>([
+    PlanStatuses.VERIFIED,
+    PlanStatuses.USER_VERIFIED,
+    PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
+]);
+const APPROVED_STATUSES = new Set<string>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]);
 
 function clean(value?: string | null): string {
     return typeof value === "string" ? value.trim() : "";
@@ -152,32 +167,35 @@ function baseStates(input: WorkflowPresentationInput, stages: StageDefinition[])
         return states;
     }
     if (isProject(input)) {
-        if (status === "failed") states.set("review", "needs_attention");
-        else if (status === "ready_for_decomposition") states.set("decomposition", "running");
-        else if (status === "ready_for_work" || status === "in_progress") {
+        if (status === PlanStatuses.FAILED) states.set("review", "needs_attention");
+        else if (status === PlanStatuses.READY_FOR_DECOMPOSITION) states.set("decomposition", "running");
+        else if (status === PlanStatuses.READY_FOR_WORK || status === PlanStatuses.IN_PROGRESS) {
             states.set("review", "completed");
             states.set("decomposition", "completed");
             states.set("child_work", "running");
-        } else if (["validated", "verified", "user_verified", "closed_without_verification"].includes(status)) {
+        } else if (status === "validated" || FINISHED_STATUSES.has(status)) {
             for (const stage of stages) states.set(stage.id, "completed");
         } else states.set("review", "running");
         return states;
     }
 
-    if (["ready_for_work", "in_progress", "implemented", "validated_ci", "reviewed", "validated"].includes(status)) {
+    if (PLANNED_STATUSES.has(status)) {
         states.set("planning", "completed");
     }
-    if (status === "failed") states.set("planning", "needs_attention");
-    else if (status === "ready_for_work") states.set("execution", "pending");
-    else if (status === "in_progress") states.set("execution", "running");
-    else if (status === "implemented" && input.validationPhase !== "semantic") {
+    if (status === PlanStatuses.FAILED) states.set("planning", "needs_attention");
+    else if (status === PlanStatuses.READY_FOR_WORK) states.set("execution", "pending");
+    else if (status === PlanStatuses.IN_PROGRESS) states.set("execution", "running");
+    else if (status === PlanStatuses.IMPLEMENTED && input.validationPhase !== "semantic") {
         states.set("execution", "completed");
         states.set("mechanical", "running");
-    } else if (status === "validated_ci" || (status === "implemented" && input.validationPhase === "semantic")) {
+    } else if (
+        status === "validated_ci" ||
+        (status === PlanStatuses.IMPLEMENTED && input.validationPhase === "semantic")
+    ) {
         states.set("execution", "completed");
         states.set("mechanical", "completed");
         states.set("semantic", "running");
-    } else if (status === "reviewed") {
+    } else if (status === PlanStatuses.REVIEWED) {
         states.set("execution", "completed");
         states.set("mechanical", "completed");
         states.set("semantic", "completed");
@@ -188,7 +206,7 @@ function baseStates(input: WorkflowPresentationInput, stages: StageDefinition[])
         states.set("mechanical", "completed");
         states.set("semantic", "completed");
         states.set("delivery", "running");
-    } else if (["verified", "user_verified", "closed_without_verification"].includes(status)) {
+    } else if (FINISHED_STATUSES.has(status)) {
         for (const stage of stages) states.set(stage.id, stage.id === "repair" ? "not_required" : "completed");
     } else states.set("planning", "running");
     return states;
@@ -225,8 +243,9 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
     const awaitingResult = live?.outcome === "running" || live?.outcome === "paused";
     const status = clean(input.status);
     if (
-        (status === "verified" && !awaitingResult) ||
-        ["user_verified", "closed_without_verification"].includes(status) ||
+        (status === PlanStatuses.VERIFIED && !awaitingResult) ||
+        status === PlanStatuses.USER_VERIFIED ||
+        status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
         live?.outcome === "verified"
     ) {
         for (const stage of stages) states.set(stage.id, stage.id === "repair" ? "not_required" : "completed");
@@ -263,7 +282,7 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
             if (status === "validation_failed") {
                 const planStatus = clean(input.status).toLowerCase();
                 states.set(
-                    planStatus === "implemented" && input.validationPhase !== "semantic"
+                    planStatus === PlanStatuses.IMPLEMENTED && input.validationPhase !== "semantic"
                         ? "mechanical"
                         : planStatus === "validated_ci" || input.validationPhase === "semantic"
                           ? "semantic"
@@ -271,7 +290,11 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
                     "needs_attention",
                 );
             }
-            if (status === "active" && states.has("execution") && clean(input.status).toLowerCase() === "in_progress") {
+            if (
+                status === "active" &&
+                states.has("execution") &&
+                clean(input.status).toLowerCase() === PlanStatuses.IN_PROGRESS
+            ) {
                 states.set("execution", "running");
             }
         } else if (kind === "session" && clean(fact.state) === "active" && states.has("execution")) {
@@ -347,9 +370,13 @@ function repairReturnTarget(input: WorkflowPresentationInput): string {
     }
     const status = clean(input.status).toLowerCase();
     if ((input.progressFacts || []).some((fact) => fact.kind === "registry" && fact.status === "validation_failed")) {
-        return status === "implemented" ? "mechanical" : status === "validated_ci" ? "semantic" : "code_review";
+        return status === PlanStatuses.IMPLEMENTED
+            ? "mechanical"
+            : status === "validated_ci"
+              ? "semantic"
+              : "code_review";
     }
-    return status === "implemented" ? "mechanical" : status === "validated_ci" ? "semantic" : "";
+    return status === PlanStatuses.IMPLEMENTED ? "mechanical" : status === "validated_ci" ? "semantic" : "";
 }
 
 function currentStageIndex(stages: StageDefinition[], rawStates: Map<string, string>): number {
@@ -434,7 +461,7 @@ function detailFor(stage: WorkflowPresentationStage, input: WorkflowPresentation
         if (stage.id === "execution") return "Implement the quick fix in this Session.";
         if (stage.id === "completion") return "The quick fix checks finished.";
     }
-    if (stage.id === "execution" && clean(input.status) === "ready_for_work") {
+    if (stage.id === "execution" && clean(input.status) === PlanStatuses.READY_FOR_WORK) {
         return "Ready to implement. Continue from the Session to start work.";
     }
     const descriptions: Record<string, string> = {
@@ -475,23 +502,21 @@ function actionFor(
     if (clean(input.intent) === "QUICK_FIX") {
         return { kind: "open_session", label: "Open Session", detail: "Open the working Session." };
     }
-    const completed =
-        ["verified", "user_verified", "closed_without_verification"].includes(status) ||
-        (isProject(input) && status === "validated");
-    if (status === "on_hold" && input.canResume && clean(input.sessionState) !== "active") {
+    const completed = FINISHED_STATUSES.has(status) || (isProject(input) && status === "validated");
+    if (status === PlanStatuses.ON_HOLD && input.canResume && clean(input.sessionState) !== "active") {
         return {
             kind: "resume_from_hold",
             label: "Resume from hold",
             detail: "Check the saved work and restore this Plan to its previous stage.",
         };
     }
-    if (clean(input.sessionState) === "active" || completed || status === "on_hold") {
+    if (clean(input.sessionState) === "active" || completed || status === PlanStatuses.ON_HOLD) {
         return input.hasWorkingSession || clean(input.sessionState) === "active"
             ? { kind: "open_session", label: "Open Session", detail: "Open the working Session." }
             : { kind: "open_plan", label: "Open Plan", detail: "Open the Plan home." };
     }
     if (
-        ["approved", "ready_for_work"].includes(clean(input.status)) &&
+        APPROVED_STATUSES.has(clean(input.status)) &&
         clean(input.sessionState) !== "active" &&
         (input.canResume || input.canRun)
     ) {

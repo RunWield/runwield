@@ -138,7 +138,7 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
             {
                 name: "remote-delivery-followup",
                 body: "Follow up on the delivered change.",
-                initialSettings: { classification: "PLANNED_CHANGE", targetBranch: "main" },
+                settings: { classification: "PLANNED_CHANGE", targetBranch: "main" },
             },
             true,
         );

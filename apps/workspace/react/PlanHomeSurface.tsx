@@ -1,5 +1,9 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { CodeFilePopout } from "@plannotator/ui/components/CodeFilePopout.tsx";
+import type { ReactNode } from "react";
+import type { WorkspacePlanDocument } from "@runwield/owner-coordination/plan-presentation-contract";
+import type { PlanBodyEditorPlan } from "../islands/PlanBodyEditor.tsx";
 import { PlanBodyEditor } from "../islands/PlanBodyEditor.tsx";
 import { submitWorkflowAction } from "../browser/workflow-action.ts";
 
@@ -44,7 +48,8 @@ function buildPresentation(payload, progress) {
         intent: payload.classification,
         classification: payload.classification,
         projectPlanType: payload.type || payload.attrs?.type,
-        status: progress?.overall?.state === "completed" ? "verified" : progress?.plan?.status || payload.status,
+        status:
+            progress?.overall?.state === "completed" ? PlanStatuses.VERIFIED : progress?.plan?.status || payload.status,
         validationPhase: progress?.plan?.validationPhase || payload.attrs?.validationPhase,
         progressFacts: progressFacts(progress || payload.workflow),
         degradedMessage:
@@ -53,9 +58,8 @@ function buildPresentation(payload, progress) {
                 : typeof payload.workflow?.degradedMessage === "string"
                   ? payload.workflow.degradedMessage
                   : "",
-        hasWorkingSession: Boolean(
-            valueFromProgress(payload, progress, "sessionHref") || progress?.session?.runwieldSessionId,
-        ),
+        hasWorkingSession: Boolean(valueFromProgress(payload, progress, "sessionHref")),
+        sessionState: progress?.sessionState,
         hasLiveQuestion: Boolean(valueFromProgress(payload, progress, "interactionHref")),
         hasPlanReview: valueFromProgress(payload, progress, "reviewKind") === "plan",
         hasCodeReview: valueFromProgress(payload, progress, "reviewKind") === "code",
@@ -65,7 +69,27 @@ function buildPresentation(payload, progress) {
     });
 }
 
-export function PlanHomeSurface({ payload, presentation = "standalone" }) {
+interface PlanHomePayload {
+    planId: string;
+    packageDocument?: WorkspacePlanDocument;
+    planName?: string;
+    title?: string;
+    status?: string;
+    classification?: string;
+    parentPlan?: string;
+    returnLabel?: string;
+}
+
+interface PlanHomeDesktopHost {
+    workspaceKey: string;
+    readDocument(): Promise<WorkspacePlanDocument | undefined>;
+    saveBody: PlanBodyEditorPlan["saveBody"];
+    onReturn(): void;
+    onSaved?(): void;
+    actions: ReactNode;
+}
+
+export function PlanHomeSurface({ payload, presentation = "standalone", desktop }: { payload: PlanHomePayload; presentation?: string; desktop?: PlanHomeDesktopHost }) {
     const [document, setDocument] = useState(payload.packageDocument || null);
     const [fragment, setFragment] = useState("");
     const [linkedFile, setLinkedFile] = useState(null);
@@ -75,7 +99,9 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
         setDocumentLoading(true);
         setDocumentError("");
         try {
-            setDocument(await ownerFetch(`${payload.documentUrl}/${encodeURIComponent(name)}`));
+            setDocument(desktop
+                ? await desktop.readDocument()
+                : await ownerFetch(`${payload.documentUrl}/${encodeURIComponent(name)}`));
         } catch (error) {
             setDocumentError(error.message);
         } finally {
@@ -83,6 +109,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
         }
     }
     useEffect(() => {
+        if (desktop) return;
         const url = new URL(globalThis.location.href);
         const resource = url.searchParams.get("document");
         if (payload.documentUrl && resource) void selectDocument(resource);
@@ -116,7 +143,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
             setDocumentLoading(false);
         }
     }
-    const [progress, setProgress] = useState(payload.workflow || null);
+    const [progress, setProgress] = useState(null);
     useEffect(() => {
         if (!payload.progressApiUrl) return;
         let cancelled = false;
@@ -129,7 +156,11 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                 if (!cancelled) setProgress(next);
             } catch (error) {
                 if (!cancelled) {
-                    setProgress((current) => ({ ...current, degraded: { message: error.message || String(error) } }));
+                    setProgress((current) => ({
+                        ...current,
+                        degraded: { message: error.message || String(error) },
+                        refreshFailed: true,
+                    }));
                 }
             } finally {
                 inFlight = false;
@@ -143,29 +174,36 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
         };
     }, [payload.progressApiUrl]);
 
+    const displayedRevision = payload.packageDocument?.revision;
+    const draftRevisionBlocker =
+        !displayedRevision || !progress?.expectedRevision
+            ? "The displayed Plan revision could not be confirmed. Reload this page and try again."
+            : displayedRevision !== progress.expectedRevision
+              ? "The saved draft changed. Reload this page before starting a draft action."
+              : "";
+
     async function runAction(action) {
+        const draft = action.kind === "resume_planning" || action.kind === "review_draft";
+        if (draft && draftRevisionBlocker) throw new Error(draftRevisionBlocker);
         const actionPayload = {
             requestId: crypto.randomUUID(),
-            expectedRevision: progress?.expectedRevision ?? payload.expectedRevision,
+            expectedRevision: draft ? displayedRevision : (progress?.expectedRevision ?? payload.expectedRevision),
             planId: payload.planId,
             action: action.kind,
         };
-        const workflowUrl = progress?.planWorkflowUrl || payload.planWorkflowUrl;
-        if (["run", "resume", "recover", "review_plan", "resume_from_hold"].includes(action.kind) && workflowUrl) {
-            const result = await submitWorkflowAction(workflowUrl, actionPayload);
-            if (result.canceled) return "Plan remains on hold.";
-            if (action.kind === "resume_from_hold") {
-                setProgress(await ownerFetch(payload.progressApiUrl, { method: "GET" }));
-                return result.result?.message || "Plan resumed from hold.";
-            }
-            if (result.reviewUrl) {
-                location.assign(result.reviewUrl);
-                return;
-            }
+        const workflowUrl = draft ? payload.draftWorkflowUrl : valueFromProgress(payload, progress, "planWorkflowUrl");
+        if (!workflowUrl) throw new Error("This action is unavailable. Refresh the Plan and try again.");
+        if (draft && progress?.draftSessionId) actionPayload.runwieldSessionId = progress.draftSessionId;
+        const result = await submitWorkflowAction(workflowUrl, actionPayload);
+        if (result.canceled) return "Plan remains on hold.";
+        if (action.kind === "resume_from_hold") {
+            setProgress(await ownerFetch(payload.progressApiUrl, { method: "GET" }));
+            return result.result?.message || "Plan resumed from hold.";
         }
-        if (progress?.sessionHref || payload.sessionHref) {
-            location.assign(progress?.sessionHref || payload.sessionHref);
-        }
+        const destination =
+            result.reviewUrl || result.sessionUrl || (!draft && action.kind !== "review_plan" && progress?.sessionHref);
+        if (!destination) throw new Error("No working Session or review was returned. Refresh the Plan and try again.");
+        location.assign(destination);
     }
 
     const artifactPayload = useMemo(
@@ -191,6 +229,30 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
         [payload, progress, document],
     );
     const workflow = useMemo(() => buildPresentation(payload, progress), [payload, progress]);
+    const status = progress?.plan?.status || payload.status;
+    const draft =
+        status === PlanStatuses.DRAFT &&
+        progress?.draftActions &&
+        !draftRevisionBlocker &&
+        !progress.degraded &&
+        !progress.sessionState &&
+        !["answer_agent", "review_plan", "review_code"].includes(workflow.action?.kind);
+    const guidance = progress?.refreshFailed
+        ? "Plan progress could not be refreshed. Reload this page and try again."
+        : progress?.plan &&
+            (payload.status === PlanStatuses.DRAFT || status === PlanStatuses.DRAFT) &&
+            draftRevisionBlocker
+          ? draftRevisionBlocker
+          : progress?.draftBlocker ||
+            (!draft &&
+                workflow.action?.kind === "open_plan" &&
+                progress?.overall?.state !== "completed" &&
+                ![PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED, PlanStatuses.CLOSED_WITHOUT_VERIFICATION].includes(
+                    status,
+                ) &&
+                !workflow.blocker &&
+                progress?.plan &&
+                "No working Session is available for this Plan. Refresh to check for changes.");
 
     return (
         <ArtifactReadSurface
@@ -204,7 +266,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                         className="rw-plan-documents"
                         aria-label="Plan documents"
                         onClick={(event) => {
-                            if (event.defaultPrevented) return;
+                            if (event.defaultPrevented || desktop) return;
                             const target = event.target.closest?.("a")?.getAttribute("href");
                             if (!target || /^(?:#|\/\/|[a-z][a-z0-9+.-]*:)/i.test(target)) return;
                             event.preventDefault();
@@ -234,6 +296,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                                 Refresh
                             </button>
                         </div>
+                        {desktop?.actions}
                         <p role="status">
                             {documentLoading ? "Loading document…" : `Revision ${document.revision.slice(0, 12)}`}
                         </p>
@@ -250,14 +313,19 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                             key={`${document.resource}:${document.revision}`}
                             plan={{
                                 planId: `${payload.planId}:${document.resource}`,
-                                workspaceKey: payload.documentUrl,
+                                workspaceKey: desktop?.workspaceKey || payload.documentUrl,
                                 body: document.body,
                                 bodyHash: document.bodyHash || document.revision,
                                 revision: document.revision,
                                 capabilities: { bodyEditing: document.writable },
-                                documentUrl: `${payload.documentUrl}/${encodeURIComponent(document.resource)}`,
-                                onSaved: setDocument,
-                                resolveLocalLink: (target) => ({
+                                documentUrl: desktop ? undefined : `${payload.documentUrl}/${encodeURIComponent(document.resource)}`,
+                                saveBody: desktop?.saveBody,
+                                onSaved: (next) => {
+                                    setDocument((prior) => ({ ...prior, ...next }));
+                                    desktop?.onSaved?.();
+                                },
+                                resolveImage: desktop ? () => ({ kind: "unavailable", title: "Image unavailable in Plan Home" }) : undefined,
+                                resolveLocalLink: desktop ? () => ({ kind: "unavailable", title: "File preview unavailable in Plan Home" }) : (target) => ({
                                     kind: "open",
                                     open: () => void openDocumentLink(target),
                                 }),
@@ -267,11 +335,27 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
                     </section>
                 )
             }
+            onReturn={desktop?.onReturn}
+            scrollKey={desktop ? `${desktop.workspaceKey}:${payload.planId}:${document?.resource}:${document?.revision}` : undefined}
             workflowSidebar={
-                <WorkflowSidebar
+                desktop ? null : <WorkflowSidebar
                     presentation={workflow}
                     embedded
                     payload={{ ...payload, ...(progress || {}) }}
+                    planHome={{
+                        status:
+                            status === payload.status && payload.statusLabel
+                                ? payload.statusLabel
+                                : status && status[0].toUpperCase() + status.slice(1).replaceAll("_", " "),
+                        guidance,
+                        draft: draft
+                            ? {
+                                  agent: payload.type === "epic" ? "Architect" : "Planner",
+                                  children: payload.children || [],
+                                  run: runAction,
+                              }
+                            : undefined,
+                    }}
                     onAction={runAction}
                 />
             }

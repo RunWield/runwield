@@ -134,6 +134,76 @@ test("cancelling review policy selection preserves persisted choices", async () 
     });
 });
 
+test("Manual QA settings show the effective choice and keep Project overrides when saving globally", async () => {
+    await withRuntimeCommandFixture("runwield-manual-qa-policy-", async ({ projectRoot, alternateRoot }) => {
+        const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
+        const key = "generateManualQaChecklist";
+        const edits = makeUiHarness([key, "global", "on", key, "project", "off", key, "global", "on", "done"]);
+        try {
+            await runSettingsCommand([], { uiAPI: edits.uiAPI, sessionRuntime: runtime, sessionId });
+            assertEquals(
+                edits.selects[2].options.map(({ label }) => label),
+                ["Off (default) (current)", "On"],
+            );
+            assertEquals(
+                edits.selects[5].options.map(({ label }) => label),
+                ["Off (default)", "On (current)"],
+            );
+            assert(edits.selects[1].options.some(({ label }) => label === "All projects"));
+            assert(edits.selects[4].options.some(({ label }) => label === "This project"));
+            assert(edits.messages.some((message) => message.includes("explicit override remains in effect")));
+            assertEquals(getCustomSetting(key, "global", projectRoot), true);
+            assertEquals(getCustomSetting(key, "project", projectRoot), false);
+            const manager = getSettingsManager(projectRoot);
+            manager.setCompactionEnabled(false);
+            await manager.flush();
+            assertEquals(getCustomSetting(key, "global", projectRoot), true);
+
+            const reopened = makeUiHarness(["done"]);
+            await runSettingsCommand([], { uiAPI: reopened.uiAPI, sessionRuntime: runtime, sessionId });
+            assertEquals(
+                reopened.selects[0].options.find(({ value }) => value === key)?.label,
+                "Generate Manual QA checklist: off",
+            );
+
+            const other = await createPromptReadyRuntime(alternateRoot);
+            try {
+                const inherited = makeUiHarness(["done"]);
+                await runSettingsCommand([], {
+                    uiAPI: inherited.uiAPI,
+                    sessionRuntime: other.runtime,
+                    sessionId: other.sessionId,
+                });
+                assertEquals(
+                    inherited.selects[0].options.find(({ value }) => value === key)?.label,
+                    "Generate Manual QA checklist: on",
+                );
+            } finally {
+                other.runtime.closeAllSessions();
+            }
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("canceling Manual QA edits or submitting an invalid choice leaves settings unchanged", async () => {
+    await withRuntimeCommandFixture("runwield-manual-qa-cancel-", async ({ projectRoot, settingsPath }) => {
+        const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
+        const key = "generateManualQaChecklist";
+        const harness = makeUiHarness([key, null, key, "project", null, key, "global", "invalid", "done"]);
+        try {
+            const before = await fsReadFile(settingsPath, "utf8");
+            await runSettingsCommand([], { uiAPI: harness.uiAPI, sessionRuntime: runtime, sessionId });
+            assertEquals(harness.messages, []);
+            assertEquals(await fsReadFile(settingsPath, "utf8"), before);
+            assertEquals(getCustomSetting(key, "project", projectRoot), undefined);
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
 interface SettingsUiHarness {
     editor: SettingsEditor;
     messages: string[];

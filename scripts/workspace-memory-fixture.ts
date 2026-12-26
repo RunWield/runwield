@@ -45,7 +45,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
             const plan = await plans.write({
                 name: `fixture-${n}`,
                 body: `# Fixture Plan ${n}\n\n## Context\n\nMemory plan body ${n}`,
-                initialSettings: { summary: `Memory plan body ${n}` },
+                settings: { summary: `Memory plan body ${n}` },
             });
             if (index === 0) planIds.push(plan.id);
         }

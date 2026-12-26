@@ -99,7 +99,8 @@ async function mustRun(
     console.log(`\n==> ${label}`);
     const result = await runner(command, args, options);
     if (!result.success) {
-        throw new Error(`${label} failed with exit code ${result.code}.`);
+        const diagnostics = `${result.stdout}${result.stderr}`.trim();
+        throw new Error(`${label} failed with exit code ${result.code}.${diagnostics ? `\n${diagnostics}` : ""}`);
     }
     return result;
 }

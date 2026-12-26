@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { env, execPath } from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import { openRegistry, projects, type Project } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
@@ -169,7 +169,11 @@ for (const copyMarker of [true, false])
                 } finally {
                     catalog.close();
                 }
-                await store.plans.write({ id: draft.id, body: "edited\n" });
+                await store.plans.write({
+                    id: draft.id,
+                    expectedHash: planBodyHash((await store.plans.get(draft.id)).body),
+                    body: "edited\n",
+                });
                 const created = await store.plans.write({ name: "new", body: "after move" });
                 equal(run("plans", "read", draft.id, "--stdout"), "edited\n");
                 ok(run("plans", "list").includes(created.id));

@@ -644,6 +644,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         "delegate-agent",
         "multi-file-edit",
         "plan-deviation",
+        "read-plan",
+        "write-plan",
         "see-image",
         "set-session-name",
         "task-completed",
@@ -715,13 +717,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ownerPath: "packages/session-runtime/interactive-epic-continuation.ts",
         },
         {
-            paths: [
-                "tools/plan-written",
-                "shared/workflow/sequence-review-handoff",
-                "shared/workflow/planned-verification-command",
-            ],
+            paths: ["shared/workflow/sequence-review-handoff"],
             entry: nativePlanSubmissionEntry,
-            ownerPath: "packages/session-runtime/plan-written-tool.ts",
+            ownerPath: "packages/session-runtime/plan-review-submission.ts",
         },
         {
             paths: ["read", "grep", "edit", "docs-file-tools", "bash"].map((tool) => `tools/${tool}`),
@@ -869,8 +867,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const isNativeFileShellFile = (file: string) =>
         file === nativeFileShellEntryFile ||
         Boolean(nativeFileShellDirectory && contains(nativeFileShellDirectory, file));
-    const nativePlanSubmissionFile = session && join(session.directory, "plan-written-tool.ts");
-    const nativePlanSubmissionDirectory = session && join(session.directory, "plan-written-tool");
+    const nativePlanSubmissionFile = session && join(session.directory, "plan-review-submission.ts");
+    const nativePlanSubmissionDirectory = session && join(session.directory, "plan-review-submission");
     const isNativePlanSubmissionFile = (file: string) =>
         file === nativePlanSubmissionFile ||
         Boolean(nativePlanSubmissionDirectory && contains(nativePlanSubmissionDirectory, file));

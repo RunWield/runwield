@@ -1,4 +1,4 @@
-/** Capture literal subprocess output without a shell or a fixed output-size ceiling. */
+/** Capture literal subprocess output without a shell, with an optional limit per stream. */
 import { spawnForegroundProcess } from "./foreground-process.ts";
 
 export interface CapturedProcessOptions {
@@ -8,6 +8,7 @@ export interface CapturedProcessOptions {
     stdinText?: string;
     signal?: AbortSignal;
     timeoutMs?: number;
+    maxOutputBytes?: number;
 }
 export interface CapturedProcessOutput {
     code: number;
@@ -25,8 +26,8 @@ export async function captureForegroundProcess(
     try {
         const [result, stdout, stderr] = await Promise.all([
             child.done,
-            new Response(child.stdout).arrayBuffer(),
-            new Response(child.stderr).arrayBuffer(),
+            readOutput(child.stdout, options.maxOutputBytes),
+            readOutput(child.stderr, options.maxOutputBytes),
         ]);
         options.signal?.throwIfAborted();
         if (result.exitCode === null) throw new Error(`Command was terminated before producing a result: ${command}`);
@@ -40,4 +41,20 @@ export async function captureForegroundProcess(
         child.kill();
         throw error;
     }
+}
+
+async function readOutput(stream: ReadableStream<Uint8Array>, limit?: number) {
+    if (limit === undefined) return await new Response(stream).arrayBuffer();
+    let bytes = 0;
+    return await new Response(
+        stream.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+                transform(chunk, controller) {
+                    bytes += chunk.byteLength;
+                    if (bytes > limit) throw new Error("Command output exceeded its size limit.");
+                    controller.enqueue(chunk);
+                },
+            }),
+        ),
+    ).arrayBuffer();
 }

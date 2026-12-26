@@ -209,7 +209,7 @@ each surface document owns its detailed behavior. A reference adds context, not 
 
 Workspace owns [Personal usage and outcomes](runwield-workspace-prd.md#personal-usage-and-outcomes), including its
 owner-only browser report and Project access. Core owns the
-[measurement and reporting rules](runwield-core-prd.md#usage-measurement-and-export).
+[measurement and reporting rules](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage).
 
 When behavior changes, update the owning capability and its acceptance scenarios in the same implementation change.
 Other PRDs and Plans link to that owner. Proposed additions, changes, and removals stay labeled until reconciled with
@@ -295,7 +295,7 @@ conversion to proprietary document-only storage. Work Records distill results an
 review logs or replacing Git’s commit history. Operational memory remains separate from these durable artifacts.
 
 Detailed owners:
-[Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements),
+[Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd),
 [Work records](runwield-core-prd.md#work-records), and
 [project context](runwield-core-prd.md#project-context-and-initialization). Workspace owns
 [durable knowledge search](runwield-workspace-prd.md#durable-knowledge-search).

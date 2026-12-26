@@ -53,7 +53,11 @@ function savedSessionDirectory(
     requestedCwd?: string,
 ): string {
     const location = currentSegment ?? cataloged;
-    if (currentSegment?.kind === "execution" || currentSegment?.kind === "semantic_repair")
+    if (
+        currentSegment?.kind === "execution" ||
+        currentSegment?.kind === "semantic_repair" ||
+        currentSegment?.kind === "validation_repair"
+    )
         return location.transcriptCwd;
     if (requestedCwd) return requestedCwd;
     if (!store) return location.transcriptCwd;

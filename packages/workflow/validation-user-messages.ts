@@ -41,7 +41,8 @@ export type ValidationMessageRequest =
     | { kind: "repair_feedback_default" }
     | { kind: "reviewer_nudge"; round: number; attempt: number }
     | { kind: "integration_notes_saved"; count: number; epicPlanName: string }
-    | { kind: "semantic_limit"; planName: string; rounds: number; openCount: number; testsPass: boolean }
+    | { kind: "ci_limit"; repairs: number }
+    | { kind: "semantic_limit"; planName: string; rounds: number; openCount: number }
     | { kind: "human_review_offer" }
     | { kind: "human_review_wait"; reviewUrl?: string }
     | { kind: "human_review_prompt"; planName: string }
@@ -51,39 +52,39 @@ export type ValidationMessageRequest =
     | { kind: "qa_prepare"; planName: string }
     | { kind: "qa_ready"; path?: string; existed?: boolean }
     | {
-        kind: "publication_progress";
-        phase:
-            | "preparing"
-            | "reading_target"
-            | "using_local_target"
-            | "updating_target"
-            | "combining_work"
-            | "publishing"
-            | "verifying"
-            | "cleanup";
-        targetBranch: string;
-    }
+          kind: "publication_progress";
+          phase:
+              | "preparing"
+              | "reading_target"
+              | "using_local_target"
+              | "updating_target"
+              | "combining_work"
+              | "publishing"
+              | "verifying"
+              | "cleanup";
+          targetBranch: string;
+      }
     | { kind: "merge_dispatch" }
     | { kind: "publication_target_changed"; targetBranch: string; savedTargetBranch: string }
     | { kind: "publication_files_preserved"; path: string }
     | {
-        kind: "publication_blocked";
-        planName: string;
-        blockedByPlanLock?: boolean;
-        stage:
-            | "artifact_preparation"
-            | "candidate_checkpoint"
-            | "lifecycle_staging"
-            | "candidate_sealing"
-            | "git_publication";
-    }
+          kind: "publication_blocked";
+          planName: string;
+          blockedByPlanLock?: boolean;
+          stage:
+              | "artifact_preparation"
+              | "candidate_checkpoint"
+              | "lifecycle_staging"
+              | "candidate_sealing"
+              | "git_publication";
+      }
     | {
-        kind: "publication_cleanup_incomplete";
-        targetBranch: string;
-        worktreePath?: string;
-        worktreeBranch?: string;
-        details: string[];
-    }
+          kind: "publication_cleanup_incomplete";
+          targetBranch: string;
+          worktreePath?: string;
+          worktreeBranch?: string;
+          details: string[];
+      }
     | { kind: "verified"; planName: string; targetBranch?: string }
     | { kind: "context_blocked"; planName: string }
     | { kind: "validation_command_missing" }
@@ -95,10 +96,10 @@ export type ValidationMessageRequest =
     | { kind: "manual_qa_start" }
     | { kind: "work_record_start" }
     | {
-        kind: "work_record_result";
-        status: "disabled" | "skipped" | "generated" | "linked" | "failed";
-        reason?: string;
-    }
+          kind: "work_record_result";
+          status: "disabled" | "skipped" | "generated" | "linked" | "failed";
+          reason?: string;
+      }
     | { kind: "quick_fix_start" }
     | { kind: "quick_fix_running"; attempt: number; maxAttempts: number }
     | { kind: "quick_fix_canceled" }
@@ -194,10 +195,10 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             return `AI review saved ${request.count} integration note${
                 request.count === 1 ? "" : "s"
             } for Epic ${request.epicPlanName}. These are for its later check. They do not ask for a fix.`;
+        case "ci_limit":
+            return `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
         case "semantic_limit":
-            return `AI review checked ${request.planName} ${request.rounds} times. ${request.openCount} item(s) stay open. Tests and CI ${
-                request.testsPass ? "pass" : "do not pass"
-            }. Look once more, read it, or stop.`;
+            return `The Verification Command passed. AI review checked ${request.planName} ${request.rounds} times. Open Review Issues: ${request.openCount}. Choose how to continue.`;
         case "human_review_offer":
             return "AI review passed. Do you want code review before merge?";
         case "human_review_wait":
@@ -270,15 +271,18 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             const facts = request.details.map((detail) => `- ${detail}`).join("\n");
             const checks = [
                 request.worktreePath
-                    ? `Inspect remaining files with \`git -C "${
-                        request.worktreePath.replaceAll('"', '\\"')
-                    }" status --short\`.`
+                    ? `Inspect remaining files with \`git -C "${request.worktreePath.replaceAll(
+                          '"',
+                          '\\"',
+                      )}" status --short\`.`
                     : "",
                 request.worktreeBranch
                     ? `After saving anything you need, verify and delete the source branch with \`git branch -d ${request.worktreeBranch}\`.`
                     : "",
                 "Run `wld plans doctor` to confirm no recovery record remains.",
-            ].filter(Boolean).join(" ");
+            ]
+                .filter(Boolean)
+                .join(" ");
             return `The commits are on ${request.targetBranch}, but Git cleanup is incomplete.\n${facts}\n\n${checks}`;
         }
         case "verified":
@@ -353,10 +357,7 @@ export function validationPhasePauseMessage(phase?: "mechanical" | "semantic" | 
     return `The check stopped before the ${names[phase]}. Your work is safe.`;
 }
 
-export function validationMergeRepairMessage(
-    planName: string,
-    problem: "target_update" | "work_combination",
-): string {
+export function validationMergeRepairMessage(planName: string, problem: "target_update" | "work_combination"): string {
     return problem === "target_update"
         ? `The latest target branch changed in the same files as ${planName}. The commits are safe.`
         : `The source and target branches changed the same files in ${planName}. The commits are safe.`;
@@ -413,23 +414,23 @@ export type PlanRecoveryMessageRequest =
     | { kind: "worktree_cleanup_result"; detail: string; failed?: boolean }
     | { kind: "abandon_definition_missing" }
     | {
-        kind: "publication_cleanup_resumed";
-        planName: string;
-        targetBranch: string;
-        complete: boolean;
-        details: string[];
-        preservedFiles?: string;
-    }
+          kind: "publication_cleanup_resumed";
+          planName: string;
+          targetBranch: string;
+          complete: boolean;
+          details: string[];
+          preservedFiles?: string;
+      }
     | {
-        kind: "recovery_report";
-        summary: string;
-        lastRunStopped: boolean;
-        worktree?: { status?: string; path?: string; branch?: string; target?: string };
-        gitStatus?: string;
-        diff?: string;
-        inspectionFailed?: boolean;
-        noBaseline?: boolean;
-    };
+          kind: "recovery_report";
+          summary: string;
+          lastRunStopped: boolean;
+          worktree?: { status?: string; path?: string; branch?: string; target?: string };
+          gitStatus?: string;
+          diff?: string;
+          inspectionFailed?: boolean;
+          noBaseline?: boolean;
+      };
 
 export function buildPlanRecoveryUserMessage(request: PlanRecoveryMessageRequest): string {
     switch (request.kind) {
@@ -516,9 +517,9 @@ export function buildPlanRecoveryUserMessage(request: PlanRecoveryMessageRequest
         case "publication_cleanup_resumed": {
             const message = request.complete
                 ? `Cleanup is done for ${request.planName}. The commits are on ${request.targetBranch}.`
-                : `Cleanup stopped for ${request.planName}. ${
-                    request.details.join(" ")
-                } Your files are kept. Load the Plan to check again.`;
+                : `Cleanup stopped for ${request.planName}. ${request.details.join(
+                      " ",
+                  )} Your files are kept. Load the Plan to check again.`;
             return request.preservedFiles
                 ? `${message} Leftover files were saved at ${request.preservedFiles}.`
                 : message;
@@ -527,12 +528,14 @@ export function buildPlanRecoveryUserMessage(request: PlanRecoveryMessageRequest
             const parts = [request.summary];
             if (request.lastRunStopped) parts.push("The last run stopped before it was done.");
             if (request.worktree) {
-                parts.push([
-                    `Worktree status: ${request.worktree.status || "unknown"}`,
-                    `Worktree path: ${request.worktree.path || "unknown"}`,
-                    `Worktree branch: ${request.worktree.branch || "unknown"}`,
-                    `Target branch: ${request.worktree.target || "unknown"}`,
-                ].join("\n"));
+                parts.push(
+                    [
+                        `Worktree status: ${request.worktree.status || "unknown"}`,
+                        `Worktree path: ${request.worktree.path || "unknown"}`,
+                        `Worktree branch: ${request.worktree.branch || "unknown"}`,
+                        `Target branch: ${request.worktree.target || "unknown"}`,
+                    ].join("\n"),
+                );
             }
             if (request.inspectionFailed) parts.push("RunWield could not check the saved Git work.");
             else if (request.gitStatus !== undefined) parts.push(`Git status:\n${request.gitStatus || "clean"}`);

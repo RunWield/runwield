@@ -4,10 +4,11 @@ import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { runEngineerWithPlan } from "@runwield/session-runtime/host/execution-agent";
@@ -50,14 +51,15 @@ function createAgentSession(
     return { hostedSession, sessionManager };
 }
 
-test("planning runs the real plan_written machinery with the supplied triage context", async () => {
+test("planning runs the real Plan review with the supplied triage context", async () => {
     await withRuntimeCommandFixture("planning-agent-runner-", async ({ projectRoot, setModelMessages }) => {
         const { plans } = openPlanStore(await projects.open(projectRoot));
         setModelMessages([
             fauxAssistantMessage(
-                fauxToolCall("plan_written", {
-                    planName: "fixture-plan",
-                    contextMarkdown: "# Fixture Plan",
+                fauxToolCall("write_plan", {
+                    name: "fixture-plan",
+                    body: "# Fixture Plan",
+                    mode: "review",
                 }),
             ),
         ]);
@@ -91,6 +93,43 @@ test("planning runs the real plan_written machinery with the supplied triage con
             assertEquals(fixture.hostedSession.getRootAgentName(), "planner");
         } finally {
             await fixture.hostedSession.dispose();
+        }
+    });
+});
+
+test("Pi Planner and Architect advertise the same two Plan tools and can read with the native handler", async () => {
+    await withRuntimeCommandFixture("pi-plan-tool-split-", async ({ projectRoot, setModelResponseFactories }) => {
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const plan = await plans.write({ name: "scope", body: "# Saved scope" });
+        for (const agentName of ["planner", "architect"]) {
+            setModelResponseFactories([
+                (context) => {
+                    const tools = getCurrentTools(context.messages).map(({ name }) => name);
+                    assert(tools.includes("read_plan"));
+                    assert(tools.includes("write_plan"));
+                    assert(!tools.includes("plan_written"));
+                    assert(!tools.includes("runwield_plan_written"));
+                    if (agentName === "planner") assert(tools.includes("init_save_verification_command"));
+                    return fauxAssistantMessage(fauxToolCall("read_plan", { id: plan.id }));
+                },
+                () => fauxAssistantMessage(fauxText("Read the Plan.")),
+            ]);
+            const { hostedSession, sessionManager } = createAgentSession(projectRoot);
+            try {
+                const messages = await runIsolatedAgentSession({
+                    hostedSession,
+                    sessionManager,
+                    agentName,
+                    userRequest: "Read scope",
+                });
+                const result = messages.find(
+                    (message) => message.role === "toolResult" && message.toolName === "read_plan",
+                );
+                assert(result?.role === "toolResult" && !result.isError);
+                assert(result.content.some((part) => part.type === "text" && part.text.includes(plan.body)));
+            } finally {
+                await hostedSession.dispose();
+            }
         }
     });
 });

@@ -5,7 +5,11 @@ import type { DeliveryReport, DeliveryReportArtifact } from "@runwield/workflow/
 
 import type { CurrentPairCheckpoint, PairCheckpointReport } from "@runwield/session-runtime/pair-checkpoints";
 import type { RuntimeInteractionOption, RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
-import type { RuntimeUsage, RuntimeValidationProgress } from "@runwield/session-runtime/events";
+import type {
+    RuntimeStatusArtifactLink,
+    RuntimeUsage,
+    RuntimeValidationProgress,
+} from "@runwield/session-runtime/events";
 import { DeliveryReportCard } from "./DeliveryReportCard.tsx";
 import { useEffect, useRef, useState } from "react";
 import { WORKFLOW_TOOL_NAMES } from "@runwield/workflow-presentation/tools";
@@ -93,6 +97,7 @@ export interface TimelineEvent {
     message?: string;
     outcome?: string;
     validationProgress?: TimelineValidationProgress;
+    artifactLink?: RuntimeStatusArtifactLink;
     header?: string;
     messageAlreadyReported?: boolean;
     level?: string;
@@ -171,6 +176,7 @@ export interface TimelineItem {
     reviewUrl?: string | null;
     onAnswer?: (response: TimelineAnswer) => Promise<void> | void;
     report?: DeliveryReport;
+    artifactLink?: RuntimeStatusArtifactLink;
     header?: string;
     level?: string;
     segmentKind?: string;
@@ -318,6 +324,8 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
         const previous = items.at(-1);
         if (
             previous?.kind === "system-event" &&
+            !previous.artifactLink &&
+            !item.artifactLink &&
             previous.header === item.header &&
             previous.level === item.level &&
             previous.source === item.source
@@ -359,7 +367,9 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
                       ? "Plan Engineer"
                       : segmentKind === "semantic_repair"
                         ? "Semantic Repair"
-                        : "Session");
+                        : segmentKind === "validation_repair"
+                          ? "Validation Repair"
+                          : "Session");
             appendSystemEvent({
                 kind: "system-event",
                 key: `segment:${segmentKey}`,
@@ -539,13 +549,14 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
             type === "recovery_event"
         ) {
             if (event.validationProgress?.deliveryReport) {
-                ensure(`delivery:${id}`, {
+                const item = ensure(`delivery:${id}`, {
                     kind: "delivery-report",
-                    key: event.eventId || `delivery:${id}`,
-                    report: event.validationProgress.deliveryReport,
+                    key: `delivery:${id}`,
                     timestamp,
                     source,
                 });
+                item.report = event.validationProgress.deliveryReport;
+                item.timestamp = timestamp;
                 return;
             }
             if (event.header === "Triage") {
@@ -572,6 +583,7 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
                 header,
                 level,
                 text: text(event.message || type.replaceAll("_", " ")),
+                artifactLink: event.artifactLink,
                 timestamp,
                 source,
             });
@@ -613,10 +625,21 @@ export function mergeSessionTimelineItems(committed: TimelineItem[], transient: 
     const saved = flatten(committed);
     const live = flatten(transient);
     const savedCalls = new Map(saved.flatMap((item, index) => (item.toolCallId ? [[item.toolCallId, index]] : [])));
+    const savedReports = new Map(
+        saved.flatMap((item, index) => (item.kind === "delivery-report" ? [[item.key, index]] : [])),
+    );
     const savedEnd = Math.max(0, ...saved.map((item) => Date.parse(item.timestamp!) || 0));
     const matched = new Set<number>();
     const remaining = live.filter((item) => {
-        if (item.kind === "delivery-report" && saved.some((candidate) => candidate.key === item.key)) return false;
+        if (item.kind === "delivery-report") {
+            const index = savedReports.get(item.key);
+            if (index === undefined) return true;
+            const previous = saved[index];
+            if (Date.parse(item.timestamp!) > Date.parse(previous.timestamp!)) {
+                saved[index] = { ...item, orderTimestamp: previous.orderTimestamp };
+            }
+            return false;
+        }
         if (item.toolCallId && savedCalls.has(item.toolCallId)) {
             const index = savedCalls.get(item.toolCallId)!;
             const previous = saved[index];
@@ -1188,7 +1211,16 @@ export function SessionTimeline({
                                     ))}
                                 </ul>
                             ) : (
-                                <p>{item.text}</p>
+                                <p>
+                                    {item.text}{" "}
+                                    {item.artifactLink && sessionPath ? (
+                                        <a
+                                            href={`${sessionPath}/artifacts/${encodeURIComponent(item.artifactLink.artifactId)}`}
+                                        >
+                                            {item.artifactLink.title}
+                                        </a>
+                                    ) : null}
+                                </p>
                             )}
                         </article>
                     ) : item.kind === "interruption" ? (

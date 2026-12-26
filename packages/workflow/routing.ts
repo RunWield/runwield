@@ -1,5 +1,6 @@
 import { executionRoles } from "./execution-roles.ts";
 import { agentRegistry } from "@runwield/agents";
+import type { PlanType } from "@runwield/plan-store";
 import { toolRegistry, type RoutingIntent, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
 
 const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
@@ -31,6 +32,11 @@ export type AttachedTriageDecision = { report: TriageOutcome } & (
     | { kind: "planning"; agentName: typeof agents.PLANNER }
     | { kind: "unsupported_in_preview" }
 );
+
+/** Choose the Agent that plans saved work: Architect for Epics, Planner for Planned Changes and Sequences. */
+export function planningAgentFor(type: PlanType) {
+    return type === "epic" ? agents.ARCHITECT : agents.PLANNER;
+}
 
 /** Choose the interactive agent and action from a valid triage report, or return null for invalid input. */
 export function routeInteractiveTriage(input: TriageOutcomeInput): InteractiveTriageDecision | null {

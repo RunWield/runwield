@@ -43,10 +43,12 @@ test("Workspace Resume continues a paused validation repair in its existing work
             const plan = await plans.write({
                 name,
                 body,
-                initialSettings: { executionAgent: "engineer", targetBranch: "main" },
+                settings: { executionAgent: "engineer", targetBranch: "main" },
             });
             await plans.approve(plan.id, approvalHash(plan.body));
             await workflowValidationCommand.save(root, "true");
+            await git(root, ["add", "-f", ".wld/settings.json"]);
+            await git(root, ["commit", "-m", "Set the fixture's verification command"]);
             const workflow = await startActiveExecutionWorkflow({ project: saved, planId: plan.id });
             const { executionCwd, writer } = workflow;
             assertExists(writer);
@@ -105,6 +107,7 @@ test("Workspace Resume continues a paused validation repair in its existing work
             assertEquals(
                 segments.map((segment) => segment.kind),
                 ["planning", "semantic_repair"],
+                JSON.stringify(result),
             );
             await runtime.closeAllSessionsWhenIdle();
             const service = new WorkspaceSessionContinuationService({ store });

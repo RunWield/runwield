@@ -89,14 +89,19 @@ close action to stop the selected agent. Archive hides saved history from ordina
 
 ## Background tasks
 
-Agents can run long commands, such as a test suite, in the background and keep working while they run. They can also ask
-a read-only helper Agent to investigate something in the background.
+Agents can run a test suite, a shell watcher, or a read-only helper Agent in the background. The Agent can do other
+work or end its turn normally. A finished task can send a result during the current turn or start a later turn without
+another user message. Long output goes to a log file listed in the result.
 
-- Up to five background tasks can run at once in a Session.
-- The Agent gets each result when it finishes, during its current turn or a later one. Long output is saved to a log
-  file that the result points to.
-- Closing a browser tab, disconnecting an ACP client, or finishing a turn does not stop background tasks while the
-  execution process remains alive. Stop or explicit RunWield shutdown cancels them.
-- Background tasks belong to the RunWield process that started them. If that process exits, they can't be resumed.
-- When an Agent tries to finish while tasks are still running, RunWield warns it first. If it finishes anyway, the
-  remaining tasks are cancelled. A cancelled test run is not a passing test run.
+Use a watcher if a command can report when a check finishes. Start it once with `background_task(action: "start", command: …)`.
+If time is the trigger, use `background_task(action: "timer", seconds: 60)` for a single wake after 60 seconds. Add
+`repeat: true` for periodic wakes when there is no completion signal. A timer does not run a command. A recurring timer
+holds at most one undelivered wake, even if several intervals pass. A wake tells the Agent when to check, not the outcome.
+
+- A Session can run up to five background tasks at once. Use `status` or `cancel` with the `task_id`. Running status
+  does not consume a pending wake. Cancellation removes a pending wake but does not undo work already done.
+- Closing a browser tab or ending an Agent turn leaves tasks running. Closing input to the owning `wld acp` process
+  cancels recurring timers and discards their undelivered wakes. One-shot timers and other finite work can still finish.
+- Stop or explicit RunWield shutdown cancels tasks. Tasks do not survive exit of the RunWield process that owns them.
+- When an Agent calls `task_completed` while tasks are running, RunWield warns it first. If the Agent calls again,
+  RunWield cancels the remaining tasks and suppresses pending results. A cancelled test is not a passing test.

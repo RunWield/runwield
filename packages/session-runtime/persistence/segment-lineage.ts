@@ -4,7 +4,7 @@ export interface SessionSegmentLineageEvidence {
     parentSegmentId?: string | null;
     parentPiSessionId?: string | null;
     lineageGroupKey?: string | null;
-    kind?: "planning" | "execution" | "semantic_repair";
+    kind?: "planning" | "execution" | "semantic_repair" | "validation_repair";
 }
 
 /** Laptop Project and Pi segment identity embedded in a saved remote transcript. */
@@ -37,7 +37,8 @@ export function normalizeSegmentLineageEvidence(
                 ? lineage.lineageGroupKey.trim()
                 : null,
         kind:
-            typeof lineage.kind === "string" && ["planning", "execution", "semantic_repair"].includes(lineage.kind)
+            typeof lineage.kind === "string" &&
+            ["planning", "execution", "semantic_repair", "validation_repair"].includes(lineage.kind)
                 ? lineage.kind
                 : undefined,
     };

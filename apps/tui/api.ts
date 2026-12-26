@@ -95,7 +95,13 @@ interface ValidationReport extends Pick<EngineerReport, "agentName" | "markdown"
 
 export interface UiAPI {
     appendThinkingStart?: () => ThinkingAppender;
-    appendSystemMessage: (text: string, isError?: boolean, header?: string, style?: SystemMessageStyle) => void;
+    appendSystemMessage: (
+        text: string,
+        isError?: boolean,
+        header?: string,
+        style?: SystemMessageStyle,
+        messageId?: string,
+    ) => void;
     appendAgentMessageStart: (agentName: string) => AgentMessageAppender;
     appendUserMessage?: (text: string) => void;
     appendImage?: (base64: string, mimeType: string) => void;
@@ -647,10 +653,21 @@ export function createUiApi(
             tui.requestRender();
         },
 
-        appendSystemMessage: (text, isError = false, header = "", style = {}) => {
+        appendSystemMessage: (text, isError = false, header = "", style = {}, messageId) => {
             if (outputSuppressed) return;
-            closeCurrentToolGroup();
             const children = messageList.children;
+            if (messageId) {
+                const existing = children.find(
+                    (child) => child instanceof SystemMessageBlock && child.messageId === messageId,
+                );
+                if (existing instanceof SystemMessageBlock) {
+                    existing.replaceText(text, header);
+                    invalidateMessageBlock(existing);
+                    tui.requestRender();
+                    return;
+                }
+            }
+            closeCurrentToolGroup();
             let lastBlockIndex = children.length - 1;
             while (lastBlockIndex >= 0 && children[lastBlockIndex] instanceof Spacer) {
                 lastBlockIndex--;
@@ -659,7 +676,9 @@ export function createUiApi(
             const lastBlock = lastBlockIndex >= 0 ? children[lastBlockIndex] : null;
 
             if (
+                !messageId &&
                 lastBlock instanceof SystemMessageBlock &&
+                !lastBlock.messageId &&
                 lastBlock.isError === isError &&
                 JSON.stringify(lastBlock.style) === JSON.stringify(style)
             ) {
@@ -676,7 +695,7 @@ export function createUiApi(
                 return;
             }
 
-            const block = new SystemMessageBlock(text, isError, header, style);
+            const block = new SystemMessageBlock(text, isError, header, style, messageId);
             appendMessageListChild(block);
             appendMessageListChild(new Spacer(1));
             tui.requestRender();

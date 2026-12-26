@@ -29,6 +29,7 @@ test("a partial task log write reports stored bytes and a visible failure", asyn
             const result = await session.backgroundTasks.wait(
                 session.backgroundTasks.startShell({ command: "printf 'partial output'", cwd }).task_id,
             );
+            if (result.kind !== "shell") throw new Error("Expected shell status");
             assertEquals(result.state, "failed");
             assertStringIncludes(result.error || "", "disk full");
             assertEquals(result.byte_count, 3);

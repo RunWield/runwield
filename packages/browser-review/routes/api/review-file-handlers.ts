@@ -5,7 +5,23 @@ import { realpath } from "node:fs/promises";
 import { isPathInside, readContainedTextFile } from "@runwield/resources/fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { readWorktreeReviewBaseFile, WorktreeReviewComparisonError } from "@runwield/projects";
+import {
+    isReviewTreePath,
+    readReviewBlob,
+    readWorktreeReviewBaseFile,
+    WorktreeReviewComparisonError,
+    type ReviewTrees,
+} from "@runwield/projects";
+import { classifyMatch, type CodeNavLocation } from "@plannotator/shared/code-nav.ts";
+import {
+    createLocalLfsImageReader,
+    handleReviewImageRequest,
+    handleReviewImageSizesRequest,
+    reviewImageErrorResponse,
+    type ReviewImageRequest,
+} from "@plannotator/shared/review-image.ts";
+import { parseLfsPointer } from "@plannotator/shared/diff-paths.ts";
+import { MAX_PACKAGE_FILE_BYTES } from "@plannotator/shared/package-changes-service.ts";
 import { getCwd } from "@runwield/resources/home";
 
 export interface WorkspaceFile {
@@ -63,6 +79,7 @@ export interface ReviewFileContentOptions {
     cwd?: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
     headRef?: string;
 }
 
@@ -82,32 +99,33 @@ export async function reviewFileContentApi(
     const url = new URL(request.url);
     const filePath = stripLineReference(url.searchParams.get("path")?.trim() || "");
     const oldPath = url.searchParams.get("oldPath")?.trim();
-    const baseDir = url.searchParams.get("base")?.trim() || "";
+    const baseDirs = url.searchParams.getAll("base").map((base) => base.trim());
     if (!filePath) return Response.json({ error: "File path required." }, { status: 400 });
 
     const cwd = resolve(options.cwd || getCwd());
     if (
-        !hasSafeCandidate(filePath, baseDir, cwd) ||
-        (oldPath && !hasSafeCandidate(stripLineReference(oldPath), baseDir, cwd))
+        !hasSafeCandidate(filePath, baseDirs, cwd) ||
+        (oldPath && !hasSafeCandidate(stripLineReference(oldPath), baseDirs, cwd))
     ) {
         return Response.json({ error: "File path is outside this review workspace." }, { status: 403 });
     }
 
     try {
         const file = options.headRef
-            ? await readRefTextFile(cwd, options.headRef, filePath, baseDir)
-            : await readWorkspaceTextFile(cwd, filePath, baseDir);
+            ? await readRefTextFile(cwd, options.headRef, filePath, baseDirs)
+            : await readWorkspaceTextFile(cwd, filePath, baseDirs);
         let oldContent: string | null = null;
         if (options.targetBranch) {
             try {
                 const basePath = oldPath ? stripLineReference(oldPath) : file?.path || filePath;
-                for (const candidate of candidatePaths(cwd, basePath, baseDir)) {
+                for (const candidate of candidatePaths(cwd, basePath, baseDirs)) {
                     if (!isPathInside(candidate, cwd)) continue;
                     oldContent = await readWorktreeReviewBaseFile(
                         cwd,
                         options.targetBranch,
                         relative(cwd, candidate).replaceAll("\\", "/"),
                         options.targetBaseRef,
+                        options.initialTargetCommit,
                     );
                     if (oldContent !== null) break;
                 }
@@ -135,6 +153,201 @@ export async function reviewFileContentApi(
         }
         return Response.json({ error: "Unable to read file content." }, { status: 500 });
     }
+}
+
+export interface DisplayedReviewSource {
+    cwd: string;
+    trees: ReviewTrees;
+    patch: string;
+    revision: string;
+    isCurrent(): boolean;
+}
+
+export async function reviewSnapshotFileApi(request: Request, source?: DisplayedReviewSource): Promise<Response> {
+    const headers = { "cache-control": "no-store" };
+    const { searchParams } = new URL(request.url);
+    const error = (message: string, status: number) => Response.json({ error: message }, { status, headers });
+    if (!source) return error("Source is unavailable for this review.", 404);
+    const stale = () => error("The review changed. Reload Code Review to read its source.", 409);
+    const revision = searchParams.get("revision");
+    const snapshot = searchParams.get("snapshot"); // Plannotator's full-file edit request calls the revision a snapshot.
+    if (
+        (revision ?? snapshot) !== source.revision ||
+        (snapshot !== null && snapshot !== source.revision) ||
+        !source.isCurrent()
+    )
+        return stale();
+    const path = searchParams.get("path");
+    const oldPath = searchParams.get("oldPath") ?? path;
+    if (!path || !oldPath) return error("File path required.", 400);
+    if (!isReviewTreePath(path) || !isReviewTreePath(oldPath)) return error("File path is outside this review.", 403);
+    const side = searchParams.get("side");
+    if (side !== null && side !== "old" && side !== "new") return error("Invalid review side.", 400);
+    const symbol = searchParams.get("definition");
+    if (symbol !== null) {
+        if (!/^[\p{L}_$][\p{L}\p{N}_$]{0,127}$/u.test(symbol) || (side !== "old" && side !== "new"))
+            return error("Invalid definition lookup.", 400);
+        try {
+            const tree = side === "old" ? source.trees.ancestor : source.trees.tree;
+            const definitions = await findReviewDefinitions(
+                source.cwd,
+                tree,
+                symbol,
+                searchParams.get("language") || undefined,
+                request.signal,
+            );
+            return source.isCurrent() ? Response.json({ definitions }, { headers }) : stale();
+        } catch (cause) {
+            if (request.signal.aborted) throw cause;
+            return source.isCurrent() ? error("Unable to find definitions in this review.", 503) : stale();
+        }
+    }
+    const read = (tree: string, path: string) =>
+        readReviewBlob(source.cwd, tree, path, MAX_PACKAGE_FILE_BYTES, request.signal);
+    try {
+        const [oldBlob, newBlob] = await Promise.all([
+            side === "new" ? null : read(source.trees.ancestor, oldPath),
+            side === "old" ? null : read(source.trees.tree, path),
+        ]);
+        if (!source.isCurrent()) return stale();
+        if (oldBlob?.kind === "too-large" || newBlob?.kind === "too-large")
+            return error("File is too large to read.", 413);
+        const text = (blob: typeof newBlob) => (blob?.kind === "blob" ? new TextDecoder().decode(blob.bytes) : null);
+        const oldContent = text(oldBlob);
+        const newContent = text(newBlob);
+        if (oldContent?.includes("\0") || newContent?.includes("\0")) return error("File is not text.", 415);
+        return Response.json(
+            { oldContent, newContent, filepath: path, contents: newContent, codeFile: newContent !== null },
+            { headers },
+        );
+    } catch (cause) {
+        if (request.signal.aborted) throw cause;
+        if (!source.isCurrent()) return stale();
+        return error("Unable to read the captured review source.", 500);
+    }
+}
+
+/** Search the captured Git objects without checking them out or invoking an external resolver. */
+async function findReviewDefinitions(
+    cwd: string,
+    tree: string,
+    symbol: string,
+    language: string | undefined,
+    signal: AbortSignal,
+) {
+    const options = {
+        cwd,
+        env: { GIT_NO_LAZY_FETCH: "1" },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+        maxOutputBytes: 4 * 1024 * 1024,
+    };
+    const listing = await captureForegroundProcess("git", {
+        ...options,
+        args: ["--no-replace-objects", "ls-tree", "-r", "--full-tree", "-l", "-z", tree],
+    });
+    if (!listing.success) throw new Error("Unable to list the captured review tree.");
+    const excluded = [];
+    for (const entry of new TextDecoder("utf-8", { fatal: true }).decode(listing.stdout).split("\0")) {
+        const blob = /^100(?:644|755) blob [a-f0-9]+ +(\d+)\t/.exec(entry);
+        if (blob && Number(blob[1]) > MAX_PACKAGE_FILE_BYTES)
+            excluded.push(`:(top,literal,exclude)${entry.slice(blob[0].length)}`);
+    }
+    if (new TextEncoder().encode(excluded.join("\0")).byteLength > 64 * 1024)
+        throw new Error("Too many large files to search the captured review tree.");
+    const result = await captureForegroundProcess("git", {
+        ...options,
+        args: [
+            "--no-replace-objects",
+            "grep",
+            "--full-name",
+            "--no-color",
+            "--no-textconv",
+            "--no-recurse-submodules",
+            "--threads=1",
+            "-n",
+            "-I",
+            "-z",
+            "-F",
+            "-e",
+            symbol,
+            tree,
+            "--",
+            ...excluded,
+        ],
+    });
+    if (result.code === 1) return [];
+    if (!result.success) throw new Error("Git could not search the captured review tree.");
+    const definitions: CodeNavLocation[] = [];
+    const output = new TextDecoder().decode(result.stdout);
+    for (const [, source, line, snippet] of output.matchAll(/([^\0]+)\0(\d+)\0([^\n]*)\n/g)) {
+        const path = source.slice(tree.length + 1);
+        if (
+            !source.startsWith(`${tree}:`) ||
+            !isReviewTreePath(path) ||
+            classifyMatch(snippet, symbol, language) !== "definition"
+        )
+            continue;
+        definitions.push({
+            kind: "definition",
+            confidence: "likely",
+            filePath: path,
+            line: Number(line),
+            column: snippet.indexOf(symbol),
+            snippet: snippet.trim().slice(0, 240),
+        });
+    }
+    return definitions;
+}
+
+const readLocalReviewLfs = createLocalLfsImageReader({
+    async runGit(args, options) {
+        const result = await captureForegroundProcess("git", { cwd: options?.cwd ?? getCwd(), args });
+        const decoder = new TextDecoder();
+        return { stdout: decoder.decode(result.stdout), stderr: decoder.decode(result.stderr), exitCode: result.code };
+    },
+    readTextFile: () => Promise.resolve(null),
+    getFileInfo: () => Promise.resolve(null),
+    readLink: () => Promise.resolve(null),
+});
+
+export async function reviewSnapshotImageApi(request: Request, source?: DisplayedReviewSource): Promise<Response> {
+    const url = new URL(request.url);
+    const sizes = url.pathname === "/api/review-image-sizes";
+    const readSide: ReviewImageRequest["readSide"] = async (side, path, oldPath, maxBytes, signal) => {
+        if (!source) return { kind: "unavailable" };
+        const blob = await readReviewBlob(
+            source.cwd,
+            side === "old" ? source.trees.ancestor : source.trees.tree,
+            side === "old" ? (oldPath ?? path) : path,
+            maxBytes,
+            signal,
+        );
+        if (blob.kind !== "blob") return blob;
+        const pointer = blob.bytes.length <= 1024 ? parseLfsPointer(new TextDecoder().decode(blob.bytes)) : null;
+        if (pointer) {
+            const object = await readLocalReviewLfs({ cwd: source.cwd, pointer, signal });
+            if (object.kind !== "missing") return object;
+        }
+        return { kind: "ok", bytes: blob.bytes };
+    };
+    const options: ReviewImageRequest = {
+        params: url.searchParams,
+        signal: request.signal,
+        available: Boolean(source),
+        patch: source?.patch ?? "",
+        isCurrentSnapshot: (snapshot) => source?.revision === snapshot && source.isCurrent(),
+        readSide,
+        readLfsSide: (pointer, _side, _path, _oldPath, signal) =>
+            source
+                ? readLocalReviewLfs({ cwd: source.cwd, pointer, signal })
+                : Promise.resolve({ kind: "unavailable" }),
+    };
+    const result = sizes ? await handleReviewImageSizesRequest(options) : await handleReviewImageRequest(options);
+    const current = !source || options.isCurrentSnapshot(url.searchParams.get("snapshot") ?? "");
+    const { body, status, headers } = current
+        ? result
+        : reviewImageErrorResponse(409, { reason: "stale", error: "The review changed." });
+    return new Response(body instanceof Uint8Array ? new Uint8Array(body).buffer : body, { status, headers });
 }
 
 /** Plannotator hides its open-in control when the host reports unavailable. */
@@ -165,15 +378,15 @@ function stripLineReference(value: string): string {
     return value.replace(/#.*$/, "").replace(/:\d+(?:-\d+)?$/, "");
 }
 
-function hasSafeCandidate(path: string, baseDir: string, cwd: string): boolean {
+function hasSafeCandidate(path: string, baseDirs: string[], cwd: string): boolean {
     if (!path || path.includes("\0") || isAbsolute(path)) return false;
-    return candidatePaths(cwd, path, baseDir).some((candidate) => isPathInside(candidate, cwd));
+    return candidatePaths(cwd, path, baseDirs).some((candidate) => isPathInside(candidate, cwd));
 }
 
-function candidatePaths(cwd: string, filePath: string, baseDir: string): string[] {
+function candidatePaths(cwd: string, filePath: string, baseDirs: string[]): string[] {
     const candidates = [resolve(cwd, filePath)];
-    if (baseDir && !baseDir.includes("\0") && !isAbsolute(baseDir)) {
-        candidates.push(resolve(cwd, baseDir, filePath));
+    for (const base of baseDirs) {
+        if (base && !base.includes("\0") && !isAbsolute(base)) candidates.push(resolve(cwd, base, filePath));
     }
     return [...new Set(candidates)];
 }
@@ -182,9 +395,9 @@ async function readRefTextFile(
     cwd: string,
     headRef: string,
     filePath: string,
-    baseDir: string,
+    baseDirs: string[],
 ): Promise<WorkspaceTextFile | null> {
-    for (const candidate of candidatePaths(cwd, filePath, baseDir)) {
+    for (const candidate of candidatePaths(cwd, filePath, baseDirs)) {
         if (!isPathInside(candidate, cwd)) continue;
         const path = relative(cwd, candidate).replaceAll("\\", "/");
         const result = await captureForegroundProcess("git", {
@@ -199,10 +412,10 @@ async function readRefTextFile(
 async function readWorkspaceTextFile(
     cwd: string,
     filePath: string,
-    baseDir: string,
+    baseDirs: string[],
 ): Promise<WorkspaceTextFile | null> {
     const realCwd = await realpath(cwd);
-    for (const candidate of candidatePaths(realCwd, filePath, baseDir)) {
+    for (const candidate of candidatePaths(realCwd, filePath, baseDirs)) {
         if (!isPathInside(candidate, realCwd)) continue;
         const file = await readCandidate(realCwd, candidate);
         if (file) return file;

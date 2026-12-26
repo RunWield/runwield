@@ -26,7 +26,7 @@ async function withPlansUiFixture(run: (projectRoot: string, planId: string) => 
             const plan = await plans.write({
                 name: "workspace-fixture",
                 body: "# Workspace Fixture Plan\n\n## Context\n\nVisible through the real Workspace server\n",
-                initialSettings: { summary: "Visible through the real Workspace server" },
+                settings: { summary: "Visible through the real Workspace server" },
             });
             process.chdir(projectRoot);
             await run(projectRoot, plan.id);

@@ -1,4 +1,4 @@
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { rejects } from "node:assert/strict";
 import { serveHttp } from "@runwield/resources/http-server";
@@ -381,12 +381,20 @@ test("nested and execution-worktree Plan writes refresh searchable content befor
         const parent = await plans.write({ name: "epic", body: "# Epic", type: "epic" });
         const child = await plans.write({ name: "child", body: "# Fallow refresh", parentId: parent.id });
         assertEquals(await found("Fallow refresh"), true);
-        await plans.write({ id: child.id, body: "# Marigold refresh" });
+        await plans.write({
+            id: child.id,
+            expectedHash: planBodyHash((await plans.get(child.id)).body),
+            body: "# Marigold refresh",
+        });
         assertEquals(await found("Marigold refresh"), true);
         await git(fixture.root, ["worktree", "add", "-b", "execution", executionRoot, "main"]);
         const linked = await projects.open(executionRoot);
         assertEquals(linked.id, project.id);
-        await openPlanStore(linked).plans.write({ id: child.id, body: "# Mica refresh" });
+        await openPlanStore(linked).plans.write({
+            id: child.id,
+            expectedHash: planBodyHash((await openPlanStore(linked).plans.get(child.id)).body),
+            body: "# Mica refresh",
+        });
         assertEquals(await found("Mica refresh"), true);
     } finally {
         await fixture.close();

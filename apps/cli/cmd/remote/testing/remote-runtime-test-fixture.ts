@@ -146,12 +146,14 @@ async function startProcess(
     remoteHome: string,
     remotePath: string,
 ): Promise<RuntimeProcess> {
+    // Match the SSH supervisor: each remote view has a private temporary directory.
+    const connectionDirectory = await fsMkdtemp(join(remoteHome, "tmp", "connection-"));
     const child = spawnNativeProcess(process.execPath, {
         args: bunRunArgs(new URL("./remote-runtime-test-client.ts", import.meta.url).pathname),
         cwd: input.cwd,
         env: {
             HOME: remoteHome,
-            TMPDIR: join(remoteHome, "tmp"),
+            TMPDIR: connectionDirectory,
             WLD_TEST_SANDBOX_HOME: remoteHome,
             MNEMOTECA_DB_PATH: join(remoteHome, "memory.db"),
             PATH: remotePath,
@@ -167,6 +169,11 @@ async function startProcess(
         await writer.write(new TextEncoder().encode(JSON.stringify(value) + "\n"));
     }
     await send(input);
+    async function cleanUpConnection() {
+        // The parent removes transient diagnostics even when SIGKILL skips the view's exit handlers.
+        await child.status;
+        await fsRm(connectionDirectory, { recursive: true });
+    }
     let stopped = false;
     return {
         send,
@@ -180,7 +187,7 @@ async function startProcess(
             if (stopped) return;
             stopped = true;
             child.kill("SIGKILL");
-            await child.status;
+            await cleanUpConnection();
             await reader.cancel().catch(() => {});
             reader.releaseLock();
             await writer.close().catch(() => {});
@@ -202,7 +209,7 @@ async function startProcess(
                 } catch {
                     /* Already exited. */
                 }
-                await child.status;
+                await cleanUpConnection();
                 await reader.cancel().catch(() => {});
                 reader.releaseLock();
                 await stderr;

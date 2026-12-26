@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 import { projects } from "@runwield/projects";
-import { openPlanStore, approvalHash } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore, approvalHash } from "@runwield/plan-store";
 import {
     capturePlanReview,
     ReviewChanged,
@@ -55,7 +55,11 @@ test("answering an older question cannot replace later instructions", async () =
     const { plans } = openPlanStore(project);
     const draft = await plans.write({ name: "questions", body });
     const snapshot = await capturePlanReview(plans, draft.id);
-    const latest = await plans.write({ id: draft.id, body: body + "\nNew requirement." });
+    const latest = await plans.write({
+        id: draft.id,
+        expectedHash: planBodyHash((await plans.get(draft.id)).body),
+        body: body + "\nNew requirement.",
+    });
     await withReviewWriter(
         plans,
         draft,

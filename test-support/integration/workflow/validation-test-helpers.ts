@@ -21,7 +21,7 @@ import {
     type ValidationLoopArgs,
 } from "@runwield/session-runtime/host/validation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { initialPlanSettings, type TriageMeta } from "@runwield/workflow/state";
+import { planSettingsFromTriage, type TriageMeta } from "@runwield/workflow/state";
 export async function git(cwd: string, args: string[]) {
     const output = await captureForegroundProcess("git", { cwd, args });
     const text = new TextDecoder().decode(output.stdout);
@@ -203,7 +203,7 @@ Validation fixture.
         name: planName,
         type: type ?? (triage.classification === "PROJECT" ? "epic" : "change"),
         dependencies,
-        initialSettings: initialPlanSettings(triage),
+        settings: planSettingsFromTriage(triage),
         body,
     });
     if (input.humanReviewMode) setExactProjectCustomSetting("codereview", input.humanReviewMode, project.root);
@@ -227,7 +227,7 @@ Validation fixture.
             await plans.saveValidationCheckpoint(
                 writer,
                 JSON.stringify({
-                    version: 1,
+                    version: 2,
                     attemptId: implemented.state.executionId,
                     approval: reviewed.state.approvedHash,
                     generation: crypto.randomUUID(),
@@ -236,8 +236,8 @@ Validation fixture.
                     expectedStatus: "reviewed",
                     updatedAt: new Date().toISOString(),
                     rounds: 1,
-                    repairs: 0,
                     ledger: { items: [], sequence: 0 },
+                    deliveryEvidence: [],
                 }),
                 planRevision(reviewed),
             );

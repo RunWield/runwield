@@ -58,7 +58,7 @@ for (const scenario of [
                         {
                             name: "effect-gate",
                             body: "# Effect gate\n\nKeep project effects bounded.\n",
-                            initialSettings: { classification: "QUICK_FIX", executionAgent: "engineer" },
+                            settings: { classification: "QUICK_FIX", executionAgent: "engineer" },
                         },
                         true,
                     );
@@ -129,7 +129,7 @@ for (const scenario of [
                 assertEquals(report.scenario, scenario);
                 if (scenario === "logs") {
                     assert(report.directory);
-                    assert(report.status);
+                    assert(report.status?.kind === "shell");
                     assertEquals(report.mode, 0o700);
                     assertEquals(report.sessionMode, 0o700);
                     assert(relative(join(f.remoteHome, ".wld"), report.directory).startsWith(".."));
@@ -187,6 +187,8 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
     test(`a local Session still performs ${boundary} effects through the same workflow boundary`, async () => {
         await withRemoteWorkflowFixture(async (f) => {
             await setCustomSetting("codereview", "none", "project", f.remoteProject);
+            await git(f.remoteProject, ["add", "-f", ".wld/settings.json"]);
+            await git(f.remoteProject, ["commit", "-m", "Set the fixture's code review policy"]);
             const { Type } = await import("typebox");
             const { InteractiveSessionRuntime: SessionRuntime } = await import("@runwield/session-runtime/services");
             const { SessionHost } = await import("@runwield/session-runtime/host");
@@ -203,7 +205,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                 {
                     name: "effect-gate",
                     body: "# Local effect gate\n",
-                    initialSettings: { classification: "QUICK_FIX", executionAgent: "engineer" },
+                    settings: { classification: "QUICK_FIX", executionAgent: "engineer" },
                 },
                 true,
             );
@@ -296,7 +298,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                                             throw new Error("Local publication context unavailable");
                                         await runPublicationPhase(engine, phase.context);
                                         const result = await runPublicationPhase(engine, phase.context);
-                                        assertEquals(result.kind, "verified");
+                                        assertEquals(result.kind, "verified", JSON.stringify(result));
                                     }
                                 }
                                 completed = true;

@@ -27,6 +27,7 @@ export interface RequestAttemptEntry {
     promptMode: RequestPromptMode;
     requestRecorded: boolean;
     taskId?: string;
+    receiptId?: string;
 }
 
 export interface PreparedRequestDispatch {
@@ -39,6 +40,7 @@ export interface PreparedRequestDispatch {
     backend: string;
     requestRecorded: boolean;
     taskId?: string;
+    receiptId?: string;
 }
 
 export interface PrepareRequestDispatchOptions {
@@ -46,6 +48,7 @@ export interface PrepareRequestDispatchOptions {
     dispatchKind: RequestDispatchKind;
     backend: string;
     taskId?: string;
+    receiptId?: string;
     /** True only when the caller explicitly continues the preceding unfinished request. */
     resumePreviousRequest?: boolean;
     /**
@@ -82,6 +85,7 @@ export function prepareRequestDispatch(
     const userRequestHash = hashRequest(options.userRequest);
     const previous = options.controllerRequestId ? null : readLatestUnfinishedAttempt(sessionManager);
     const matchesPreviousScope =
+        previous?.attempt.receiptId === options.receiptId &&
         previous?.attempt.dispatchKind === options.dispatchKind &&
         (options.taskId
             ? previous.attempt.taskId === options.taskId ||
@@ -111,6 +115,7 @@ export function prepareRequestDispatch(
         backend: options.backend,
         ...(options.taskId || continuedAttempt?.taskId ? { taskId: options.taskId || continuedAttempt?.taskId } : {}),
     };
+    if (options.receiptId) prepared.receiptId = options.receiptId;
     appendAttempt(sessionManager, prepared, "started", requestRecorded);
     return prepared;
 }
@@ -180,6 +185,7 @@ function appendAttempt(
         promptMode: prepared.promptMode,
         requestRecorded,
         ...(prepared.taskId ? { taskId: prepared.taskId } : {}),
+        ...(prepared.receiptId ? { receiptId: prepared.receiptId } : {}),
     } satisfies RequestAttemptEntry);
 }
 

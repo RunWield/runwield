@@ -3,9 +3,10 @@ import { projects } from "@runwield/projects";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { planTriage } from "@runwield/workflow/state";
-import { readFile as fsReadFile } from "node:fs/promises";
+import { readFile as fsReadFile, writeFile } from "node:fs/promises";
 
 import { test } from "node:test";
+import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -81,7 +82,7 @@ test("managed execution rollover writes one fresh successor and rejects stale Pl
                 const runtimeHandle = fixture.openRuntime("test", "execution-handoff-owner");
                 handle = runtimeHandle;
                 const before = runtimeHandle.store.listSessionTranscriptSegments(fixture.session.runwieldSessionId);
-                await plans.write({ id: plan.id, body: "# Execution Handoff\n\nChanged", expectedBody: plan.body });
+                await writeFile(join(project.path, "plans", plan.name, "body.md"), "# Execution Handoff\n\nChanged");
                 const rejected = await runtimeHandle.runtime.executePlan(runtimeHandle.adoptedSessionId, {
                     planName: plan.name,
                     planContent: plan.body,

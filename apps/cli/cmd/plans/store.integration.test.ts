@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { env, execPath, platform } from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { openRegistry, projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
@@ -146,7 +146,7 @@ test("wld deletes directly, previews transitive dependents, and preserves indepe
         assert.equal((await run(root, ["wr", "read", record.id, "--stdout"])).stdout, "# Kept record");
 
         const newBase = await plans.write({ name: "new-base", body: "# New base" });
-        await plans.write({ id: first.id, body: first.body, dependencies: [newBase.id, other.id] });
+        await plans.write({ id: first.id, dependencies: [newBase.id, other.id] });
         await run(root, ["plans", "delete", newBase.id, "--cascade", "--yes"]);
         assert.deepEqual(
             (await plans.list()).map(({ id }) => id),
@@ -307,7 +307,7 @@ test("doctor reads without creating a marker and keeps damaged Plans visible", a
     const a = await plans.write({ name: "first", body: "draft" });
     const b = await plans.write({ name: "second", body: "proposal" });
     await plans.approve(b.id, (await plans.review(b.id)).hash);
-    await plans.write({ id: b.id, body: "external" });
+    await writeFile(join(project.path, "plans", b.name, "body.md"), "external");
     const file = join(project.path, "plans", a.name, a.id + ".json");
     await writeFile(file, "broken");
     const marker = join(root, ".wld", "project.json");
@@ -331,9 +331,18 @@ test(
         const writer = await plans.lock(plan.id, "Desktop");
         const args = ["plans", "unlock", plan.id];
         await runInteractive(root, args, [{ prompt: "Desktop will lose write access", reply: "\r" }]);
-        await plans.write({ id: plan.id, body: "saved" }, writer);
+        await plans.write(
+            { id: plan.id, expectedHash: planBodyHash((await plans.get(plan.id)).body), body: "saved" },
+            writer,
+        );
         await runInteractive(root, args, [{ prompt: "Desktop will lose write access", reply: "y\r" }]);
-        await assert.rejects(plans.write({ id: plan.id, body: "late" }, writer), /lock lost/);
+        await assert.rejects(
+            plans.write(
+                { id: plan.id, expectedHash: planBodyHash((await plans.get(plan.id)).body), body: "late" },
+                writer,
+            ),
+            /lock lost/,
+        );
         assert.equal((await plans.get(plan.id)).body, "saved");
         await plans.unlock(await plans.lock(plan.id, "TUI"));
     },

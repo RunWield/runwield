@@ -2,7 +2,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import type { PRRuntime } from "@plannotator/shared/pr-types.ts";
-import { postForgeReview } from "./forge-review.ts";
+import { createReviewWorkspaceApp } from "../server/review-server.ts";
 import { type PRReviewTarget, resolveReviewTargetWithForge } from "./review-target.ts";
 import { defineGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { makeForgeFixture } from "../../../test-support/browser-review/forge-fixture.ts";
@@ -29,12 +29,30 @@ async function reviewFixture(cwd: string) {
     return { ...forge, target };
 }
 
+async function postReview(
+    target: PRReviewTarget,
+    options: Parameters<NonNullable<ReturnType<typeof createReviewWorkspaceApp>["forgeReview"]>["submit"]>[1],
+) {
+    const review = createReviewWorkspaceApp({
+        cwd: target.projectRoot,
+        token: "forge-review",
+        reviewType: "code",
+        reviewPayload: { standaloneReview: { mode: "pr" } },
+    });
+    try {
+        if (!review.forgeReview) throw new Error("Expected a PR review.");
+        return await review.forgeReview.submit(target, options);
+    } finally {
+        await review.cleanup();
+    }
+}
+
 for (const action of ["comment", "approve"] as const) {
     test(`${action} submits its matching Forge action`, async () => {
         const cwd = await fixture.checkout();
         try {
             const { target, submissions } = await reviewFixture(cwd);
-            const result = await postForgeReview(target, { action, feedback: "notes", annotations: [] });
+            const result = await postReview(target, { action, feedback: "notes", annotations: [] });
             assertEquals(result.status, "posted");
             assertStringIncludes(submissions[0], action === "comment" ? '"event":"COMMENT"' : '"event":"APPROVE"');
             assertStringIncludes(submissions[0], `"commit_id":"${target.metadata.headSha}"`);
@@ -43,12 +61,46 @@ for (const action of ["comment", "approve"] as const) {
         }
     });
 }
+for (const { label, replacement, fence } of [
+    { label: "plain replacement", replacement: "replacement", fence: "```" },
+    {
+        label: "fenced Markdown example",
+        replacement: "````md\n```js\nexample()\n```\n````\nAfter the example.",
+        fence: "`````",
+    },
+])
+    test(`approval includes the complete ${label} without comment text`, async () => {
+        const cwd = await fixture.checkout();
+        try {
+            const { target, submissions } = await reviewFixture(cwd);
+            const result = await postReview(target, {
+                action: "approve",
+                feedback: "",
+                annotations: [{ filePath: "change.txt", lineStart: 1, lineEnd: 2, suggestedCode: replacement }],
+            });
+            assertEquals(result.status, "posted");
+            const submission = JSON.parse(submissions[0]);
+            assertEquals(submission.event, "APPROVE");
+            assertEquals(submission.comments, [
+                {
+                    path: "change.txt",
+                    start_line: 1,
+                    start_side: "RIGHT",
+                    line: 2,
+                    side: "RIGHT",
+                    body: `${fence}suggestion\n${replacement}\n${fence}`,
+                },
+            ]);
+        } finally {
+            await rm(cwd, { recursive: true });
+        }
+    });
 test("changed PR head refuses posting", async () => {
     const cwd = await fixture.checkout();
     try {
         const { target, submissions, moveHead } = await reviewFixture(cwd);
         moveHead(await git(cwd, ["rev-parse", "main"]));
-        const result = await postForgeReview(target, { action: "approve", feedback: "", annotations: [] });
+        const result = await postReview(target, { action: "approve", feedback: "", annotations: [] });
         assertEquals(result.status, "refused");
         assertStringIncludes(result.message, "head changed");
         assertEquals(submissions, []);
@@ -83,7 +135,7 @@ test("GitLab partial review retains failed comment text", async () => {
                 Promise.resolve({
                     exitCode: args[1].endsWith("discussions") ? 1 : 0,
                     stderr: "discussion refused",
-                    stdout: "{}",
+                    stdout: args[1].endsWith("discussions") ? "HTTP/2.0 422 Refused\r\n\r\n{}" : "{}",
                 }),
         };
         const glTarget: PRReviewTarget = {
@@ -104,7 +156,7 @@ test("GitLab partial review retains failed comment text", async () => {
                 url: "https://gitlab.com/org/repo/-/merge_requests/1",
             },
         };
-        const result = await postForgeReview(glTarget, {
+        const result = await postReview(glTarget, {
             action: "comment",
             feedback: "body posted",
             annotations: [{ filePath: "a.ts", lineEnd: 2, text: "Do not lose this text" }],
@@ -126,7 +178,7 @@ test("local PR worktree edits prevent Forge posting even when remote head is unc
         const branchTarget = { ...target, mode: "branch" as const, branch: "topic", worktree: undefined };
         target.worktree = await ensureReviewWorktree(branchTarget);
         await writeFile(`${cwd}/change.txt`, "local Engineer edit\n");
-        const result = await postForgeReview(target, { action: "comment", feedback: "notes", annotations: [] });
+        const result = await postReview(target, { action: "comment", feedback: "notes", annotations: [] });
         assertEquals(result.status, "refused");
         assertStringIncludes(result.message, "Push the Engineer changes");
         assertEquals(submissions, []);
@@ -151,7 +203,7 @@ test("cancel during metadata lookup prevents Forge submission", async () => {
         };
         const { assertRejects } = await import("../../../test-support/assertions.ts");
         await assertRejects(() =>
-            postForgeReview(target, {
+            postReview(target, {
                 action: "approve",
                 feedback: "",
                 annotations: [],
@@ -197,10 +249,7 @@ test("AI findings post as inline, file-level, and general comments through the r
         if (!result.ok) throw new Error(result.error);
         // JSON is the same boundary used by the page when it sends annotations to the review loop.
         const annotations = JSON.parse(JSON.stringify(result.value.annotations));
-        assertEquals(
-            (await postForgeReview(target, { action: "comment", feedback: "", annotations })).status,
-            "posted",
-        );
+        assertEquals((await postReview(target, { action: "comment", feedback: "", annotations })).status, "posted");
         assertEquals(submissions.length, 3);
         const pending = JSON.parse(submissions[0]);
         assertEquals(pending.comments, [

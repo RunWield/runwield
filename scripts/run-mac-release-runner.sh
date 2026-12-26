@@ -4,7 +4,7 @@ set -euo pipefail
 HOST="${RUNWIELD_MAC_RUNNER_HOST:-10.1.1.6}"
 REPO="RunWield/runwield"
 LABELS="runwield-release"
-COUNT="2"
+COUNT="4"
 PARALLEL=0
 CPUS="8"
 MEMORY="16384"
@@ -22,8 +22,8 @@ Options:
   --host <host>       SSH host (default: $RUNWIELD_MAC_RUNNER_HOST or 10.1.1.6)
   --repo <owner/repo> GitHub repository (default: RunWield/runwield)
   --labels <csv>      Runner labels (default: runwield-release)
-  --count <n>         Number of single-job runners to run (default: 2)
-  --parallel          Run up to 2 VMs concurrently (default: sequential)
+  --count <n>         Number of single-job runners to run (default: 4 for Candidate; 5 for Stable; 2 for release-unix.yml)
+  --parallel          Run up to 2 VMs concurrently across all requested slots (default: sequential)
   --cpus <n>          vCPUs per VM (default: 8)
   --memory <mb>       Memory per VM in MB (default: 16384)
   --no-softnet        Disable Softnet LAN isolation (for local debugging)
@@ -53,18 +53,18 @@ done
 is_positive_int "${COUNT}" || { echo "--count must be a positive integer: ${COUNT}" >&2; exit 2; }
 is_positive_int "${CPUS}" || { echo "--cpus must be a positive integer: ${CPUS}" >&2; exit 2; }
 is_positive_int "${MEMORY}" || { echo "--memory must be a positive integer: ${MEMORY}" >&2; exit 2; }
-if [[ "${PARALLEL}" -eq 1 && "${COUNT}" -gt 2 ]]; then
-    echo "--parallel supports at most 2 concurrent macOS VMs under Apple Virtualization.framework (requested ${COUNT})." >&2
-    exit 2
-fi
 
 gh auth status >/dev/null
 
 PIDS=()
+POOL_DIR=""
 cleanup() {
     for pid in "${PIDS[@]:-}"; do
         kill "${pid}" >/dev/null 2>&1 || true
     done
+    if [[ -n "${POOL_DIR}" ]]; then
+        rm -rf "${POOL_DIR}"
+    fi
 }
 trap cleanup INT TERM
 
@@ -95,8 +95,21 @@ run_slot() {
 }
 
 if [[ "${PARALLEL}" -eq 1 ]]; then
-    for slot in $(seq 1 "${COUNT}"); do
-        run_slot "${slot}" &
+    POOL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/runwield-mac-runner.XXXXXX")"
+    workers=2
+    if [[ "${COUNT}" -lt 2 ]]; then
+        workers="${COUNT}"
+    fi
+    run_worker() {
+        local slot
+        for slot in $(seq 1 "${COUNT}"); do
+            if mkdir "${POOL_DIR}/slot-${slot}" 2>/dev/null; then
+                run_slot "${slot}" || return 1
+            fi
+        done
+    }
+    for _ in $(seq 1 "${workers}"); do
+        run_worker &
         PIDS+=("$!")
     done
     status=0
@@ -105,6 +118,8 @@ if [[ "${PARALLEL}" -eq 1 ]]; then
             status=1
         fi
     done
+    rm -rf "${POOL_DIR}"
+    POOL_DIR=""
     exit "${status}"
 else
     for slot in $(seq 1 "${COUNT}"); do

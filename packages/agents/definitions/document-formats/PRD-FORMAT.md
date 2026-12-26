@@ -57,6 +57,22 @@ their scenarios into discriminating verification, and includes required PRD upda
 preserves those outcomes across the Epic and identifies which child work must fulfill and update them. None should
 require the user to rewrite unrelated PRDs before a bounded change can proceed.
 
+### Scenario IDs
+
+Projects that do not use scenario IDs can omit them. When a Plan changes a capability that uses IDs or adopts them,
+assign IDs only to scenarios the Plan adds or changes. Leave IDs and text of unaffected scenarios as they are.
+
+- An ID combines a capability prefix and a number, such as `CORE-VAL-3`. Declare the prefix once on the capability
+  heading: `### Validation (ID prefix: CORE-VAL)`. Start each identified scenario bullet with its bold ID:
+  `- **CORE-VAL-3** Given ..., when ..., then ...`.
+- Use the highest scenario number in the file that declares the scenarios plus one. Start at 1 if that file has no
+  scenario IDs. In a Gherkin project, check the `.feature` file. If the scenarios are written in the PRD, check the
+  PRD file. Do not reuse a number the Plan can see was used before.
+- An ID matches only if no letter, digit, or hyphen comes directly before it and no letter, digit, or hyphen followed
+  by a digit comes directly after it. `CORE-VAL-3` does not match `XCORE-VAL-3`, `CORE-VAL-30`, or `CORE-VAL-3-1`.
+- In a Gherkin project, the `.feature` files own the scenarios. Link from the PRD to those files without copying the
+  scenarios into the PRD.
+
 ## Template
 
 ```md
@@ -95,7 +111,7 @@ producing a prototype an automatic prerequisite.
 
 ## Capability Requirements
 
-### <Stable capability name>
+### <Stable capability name> (ID prefix: EXPORT)
 
 **Scope and maturity:** Current, target, or deferred; identify mixed scope explicitly.
 
@@ -103,8 +119,8 @@ producing a prototype an automatic prerequisite.
 
 **Acceptance scenarios:**
 
-- Given <starting condition>, when <action or event>, then <observable result>.
-- Given <consequential boundary>, when <action or event>, then <expected refusal, preservation, or recovery>.
+- **EXPORT-1** Given <starting condition>, when <action or event>, then <observable result>.
+- **EXPORT-2** Given <consequential boundary>, when <action or event>, then <expected refusal, preservation, or recovery>.
 
 **Shared requirements:** Link the owning capability for behavior this capability depends on; omit if unnecessary.
 

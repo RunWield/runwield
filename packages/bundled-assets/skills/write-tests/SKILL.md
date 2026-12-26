@@ -1,6 +1,6 @@
 ---
 name: write-tests
-description: Decide whether automated tests contribute meaningful protection, then write, update, repair, or prune them. Use for test coverage, flaky tests, regression tests, and test-value reviews. Language/framework-agnostic. For an explicitly requested test-driven workflow, also use a TDD skill if available.
+description: Decide whether automated tests contribute meaningful protection, keep suites fast, and write, update, repair, or prune them. Use for test coverage, flaky or slow tests, regression tests, and test-value reviews. Language/framework-agnostic. For an explicitly requested test-driven workflow, also use a TDD skill if available.
 license: MIT; complete terms in LICENSE
 ---
 
@@ -37,11 +37,10 @@ Check four things:
   expresses the missing protection clearly.
 
 **You may skip creating a test when it adds no meaningful protection.** A changed function, more assertions, a coverage
-percentage, or the ease of generating a test is not sufficient justification. Trivial delegation, implementation-only
-refactors already covered through a public contract, and duplicate happy paths usually need no new test. Briefly state
-the reason and identify existing protection when relying on it; no approval is needed for this judgment unless the
-user explicitly requires that test. Skipping a new test does not waive applicable validation or justify leaving a
-meaningful new behavior unverified because its fixture is difficult.
+percentage, or the ease of generating a test is not sufficient justification. Briefly state the reason and identify
+existing protection when relying on it; no approval is needed for this judgment unless the user explicitly requires that
+test. Skipping a new test does not waive applicable validation or justify leaving a meaningful new behavior unverified
+because its fixture is difficult.
 
 Small tests can earn their place by protecting a substantive contract. Large end-to-end tests must earn theirs too;
 test size, abstraction height, and the unit/integration label are not measures of value.
@@ -49,6 +48,40 @@ test size, abstraction height, and the unit/integration label are not measures o
 When pruning tests within the requested scope, apply the same questions. Delete tests with no meaningful contribution.
 If a poorly structured test is the only protection for an important behavior, replace that protection through the
 appropriate interface before removing it. Preserve distinct failure conditions when consolidating tests.
+
+### When not to write a test
+
+Skip adding a test (and cite existing protection briefly when applicable) for:
+
+- **Minutiae and low-stakes cosmetics:** Exact error or help wording (unless callers parse it), formatting, layout or
+  spacing, label strings, log formats, or prompt phrasing that breaks on harmless edits.
+- **Static declarations and compiler-enforced invariants:** Asserting that config tables, constants, or schema keys match
+  the literals just written in source, or testing type errors already caught by the compiler, type checker, or linter.
+- **Implementation details and trivial delegation:** Private helpers, internal state hidden behind a public API, thin
+  pass-through wrappers, implementation-only refactors already covered through a public contract, and mock call-order or
+  call-count assertions.
+- **Redundant layering (single-owner rule):** Verify each rule once at the fastest layer that exercises the real
+  contract. Do not re-test the same rule across unit, integration, and end-to-end layers.
+- **Exhaustive permutations without distinct behavior:** Adding a test for every flag combination or failure cause when
+  one representative case per genuinely distinct observable outcome covers the contract.
+- **Low-signal end-to-end or golden sprawl:** Heavyweight UI, terminal, or transcript scenarios that stub out real
+  persistence or loading underneath or assert brittle transcripts while missing real user-facing bugs. When a slow
+  golden test burns CI minutes without catching defects that lower layers miss, cover the real gap at the right boundary
+  and delete the golden test.
+- **Third-party library and runtime behavior:** Testing that an external library or OS primitive works as documented
+  instead of testing how your code uses it.
+
+### Where to invest your test budget
+
+Spend most of your test time where defects actually hide, and keep slow layers small:
+
+- **Fast unit tests (milliseconds):** Pure logic, parsers, validation rules, state transitions, edge cases, and narrow
+  regressions with no subprocesses or network I/O.
+- **Focused integration tests (tens to hundreds of milliseconds):** Real storage, transactions, locks, IPC, and
+  cross-module contracts through public interfaces. This is the main layer for catching real defects.
+- **Critical-path user journeys (small, fixed budget):** Curated end-to-end journeys covering essential flows and real
+  entry-point wiring that lower layers cannot catch. Treat slow end-to-end tests as a fixed budget: before adding one,
+  check whether a lower layer catches the failure or an existing journey can be extended or consolidated.
 
 ### Signs of a good test
 
@@ -62,8 +95,6 @@ appropriate interface before removing it. Preserve distinct failure conditions w
 ### Signs of a bad test
 
 - Mocks internal collaborators of the module under test
-- Tests private methods or internal state
-- Asserts on call counts or call order of mocks
 - Test name describes _how_ (e.g., "calls paymentService.process") not _what_ (e.g., "charges the user's card")
 - Test breaks when you refactor without changing observable behavior
 - Verifies through external means instead of the module's own interface (e.g., querying a database directly after
@@ -79,25 +110,14 @@ appropriate interface before removing it. Preserve distinct failure conditions w
       load them for detailed guidance.
 
 2. **Understand what to test**
-    - Apply the warrant questions above before writing. Establish expectations, then inspect the implementation to
-      locate the supported interface and build realistic fixtures.
-    - Prioritize meaningful uncovered outcomes and failure conditions, not a test for every function or branch.
+    - Derive expectations before inspecting the implementation, then locate the supported interface and build realistic
+      fixtures.
     - Do not invent tests for behaviors that were not requested unless they protect against evidenced regression risk.
-    - One test = one focused behavior. Do not combine multiple scenarios into a single assertion block.
 
 3. **Shape the test module around one behavioral domain**
-    - Before appending to an existing file, inspect what contracts it already owns and whether it is becoming a
-      mixed-responsibility or serial-critical module.
-    - Group tests by behavioral/domain contract, not by convenience of shared setup.
-    - If unrelated behaviors are colocated or one module is concentrating the runner's critical path, split the module
-      first and extract only fixtures that are safe to use in parallel.
-    - This step is complete when every changed test has one clear domain home and unrelated behavior is not colocated
-      merely to reuse setup.
-
-4. **Know what not to test**
-    - Implementation details (private functions, internal state transitions not exposed through the interface)
-    - Trivial delegation (a function that simply passes through to another function)
-    - Third-party library behavior (assume the library works, test that your code uses it correctly)
+    - Before appending to an existing file, inspect what contracts it already owns and avoid turning it into a
+      mixed-responsibility module.
+    - Group tests by behavioral/domain contract, not merely to reuse shared setup.
 
 ## How to Write Tests
 
@@ -234,7 +254,7 @@ test("createUser makes user retrievable", async () => {
 ### Make tests deterministic
 
 - Do not depend on shared mutable state between tests.
-- Each test should create its own fixtures from scratch.
+- Isolate mutable state per test; shared read-only or seed fixtures are fine when copied or reset cleanly.
 - For code that uses clocks or random numbers, inject those values explicitly.
 
 ### Name tests by behavior, not implementation
@@ -252,8 +272,9 @@ test("calls validateExpiry on the payment service");
 **Reproduce the bug with a failing test, then fix the bug and make that test pass.** A confirmed bug is concrete evidence
 of regression risk; the contribution check chooses the right coverage rather than excusing reproduction. First run an
 existing test that should expose it. If none does, extend a scenario or add a regression test through the smallest
-meaningful public boundary that reproduces the failure. An existing test that already fails on the bug supplies the
-red phase; a duplicate adds nothing.
+meaningful public boundary that reproduces the failure — do not spin up a new slow file or fixture when an existing
+scenario or fast lower-layer test reproduces the bug. An existing test that already fails on the bug supplies the red
+phase; a duplicate adds nothing.
 
 Establish the expected outcome from the bug report and intended contract, and confirm the failure is caused by the bug,
 not broken setup. Preserve the assertion while fixing the implementation. If an automated reproduction is infeasible,
@@ -267,9 +288,40 @@ The regression coverage should:
 3. Remain while the contract is relevant and the coverage contributes distinct protection; consolidate or replace it
    when equivalent protection exists elsewhere
 
+## Keep the Suite Fast, Not Just Each Test
+
+A test that feels quick on its own can balloon CI when multiplied across hundreds of tests or serialized on a critical
+path. Design for aggregate suite runtime:
+
+- **Count aggregate cost, not single-test time:** A 300ms setup repeated across 400 tests adds two minutes per run.
+  Track subprocess spawns, server boots, database initializations, and repository creations per file.
+- **Share immutable setup; isolate mutable state:** Build expensive read-only fixtures (seed repositories, compiled
+  binaries, bundled UI assets, initialized databases) once per module or once before the suite, then copy or snapshot
+  per test. Never rebuild bundles or recreate heavy repositories from scratch in every test case.
+- **Never sleep to wait for async work:** Replace fixed sleeps (`sleep`, `setTimeout`) with explicit readiness signals,
+  completion promises, or short-interval condition polling with a clear timeout.
+- **Await teardown and bound child processes:** Always `await` cleanup (`dispose`, `close`, server shutdown, child
+  exit). Unawaited teardown leaks processes across tests, starves parallel workers, and causes timeouts or flakes in
+  unrelated files.
+- **Keep network downloads out of tests:** Never download models, packages, binaries, or remote assets inside test runs.
+  Use local fixtures, boundary fakes, or pre-fetched artifacts prepared once outside the test loop.
+- **Cache deliberately in CI and locally:** Cache immutable, content-addressed inputs across runs keyed on lockfiles or
+  exact version pins: package caches, compiler or build outputs, external helper binaries, and test timing history for
+  balanced sharding. Include OS/architecture and lockfile/version hashes in cache keys, never cache mutable test state,
+  and ensure cold-cache runs still pass.
+- **Design for parallelism and shrink the critical path:** A parallel suite is only as fast as its slowest file. Split
+  straggler files by behavioral domain before adding more CI runners. Avoid process-global mutations (`HOME`, working
+  directory, global environment variables, fixed ports) that force serial locks; pass paths, environment, and ephemeral
+  ports (`0`) explicitly whenever possible.
+- **Measure and prune continuously:** Check total suite runtime and the slowest files periodically. Profile setup vs
+  execution, subprocess counts, and waits before accepting slow files, and delete tests that no longer earn their CI
+  rent.
+
 ## After Writing
 
-1. **Run the new tests** — verify they pass (or fail as expected for a bug reproduction).
+1. **Run the new tests and check runtime** — verify they pass (or fail as expected for a bug reproduction) and check the
+   runtime of touched files. If a unit test takes seconds or a changed integration file becomes a suite straggler, fix
+   its setup, waits, or boundary choice before finishing.
 2. **Confirm each new behavior's test can fail.** Break the behavior on purpose — invert a condition, drop the call,
    return the wrong value — and check that this test, specifically, goes red. Then undo it.
 
@@ -292,7 +344,7 @@ The regression coverage should:
 
 This skill does not dictate a language, framework, or test runner. Adapt its principles:
 
-- **JavaScript/TypeScript**: `vitest`, `jest`, `mocha`, `node:test`, `deno test`
+- **JavaScript/TypeScript**: `bun test`, `vitest`, `jest`, `mocha`, `node:test`, `deno test`
 - **Python**: `pytest`, `unittest`
 - **Go**: `testing` package, `testify`
 - **Rust**: `cargo test`, `rstest`

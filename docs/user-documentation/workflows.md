@@ -27,25 +27,35 @@ When an idea from Ideator is ready to build, send the build request through the 
 
 Engineer makes the change directly. RunWield then runs your project's verification command (`verification_command` in
 [settings](settings.md)). If the checks fail, a fresh Engineer Session fixes them and the checks run again, up to three
-times. Quick fixes have no Plan, no AI review, and no separate worktree.
+times. Quick fixes have no Plan, no AI review, and no separate worktree. With
+[Generate Manual QA checklist](settings.md#manual-qa-checklist) on, RunWield suggests manual checks in the Session
+before handing control back to Engineer. The setting is off by default.
 
 ## Planned changes
 
 1. **Planner writes a Plan.** Plans have editable Markdown documents in your personal home Project store. Core keeps identity and workflow metadata separately.
 2. **You review it** in the browser. Chat with Planner: it can reply without editing, or revise when the Plan must
-   change. The same review stays open. Approve & Run starts work; Approve for Later saves it without starting. You can
-   choose who builds it (Engineer, or Frontend Engineer for browser UI work) and whether to work in **Pair** mode.
-3. **Engineer builds it** in a separate Git worktree, so your checkout stays untouched. In Pair mode (terminal only),
-   Engineer stops at checkpoints so you can approve each step, ask for changes, switch to autonomous, or stop.
+   change. The same review stays open. Approve & Run starts work when its dependencies are complete. If a dependency
+   blocks execution, RunWield saves the approval and names the blocker. Approve for Later saves the approval without
+   starting work. You can choose who builds the Plan (Engineer, or Frontend Engineer for browser UI work) and whether
+   to work in **Pair** mode.
+3. **Engineer builds it** in the Plan’s worktree, so your checkout stays untouched. RunWield starts planning from
+   committed files on your starting branch and refreshes the Plan’s worktree from its saved target before execution.
+   In Pair mode (terminal only), Engineer stops at checkpoints so you can approve each step, ask for changes, switch
+   to autonomous, or stop.
 4. **RunWield validates it:**
-    - Your verification command runs. Failures go to a fresh Engineer Session to fix, up to three rounds.
-    - An AI reviewer compares the change with the Plan. Its findings are fixed and checked again, for a limited number of
-      rounds.
+    - Your Verification Command runs. RunWield can start up to three CI repairs automatically per Plan. The full check
+      runs after each repair, including the third. If CI still fails, RunWield asks before another repair.
+    - AI review checks the change against the Plan. Each Plan gets three automatic AI reviews and their repairs,
+      separate from CI repairs. RunWield asks before doing more. See [Plan recovery](#plan-recovery).
     - If you turned on [`codereview`](settings.md#codereview), you review the code yourself before it's merged.
 5. **RunWield delivers it** to the recorded landing branch, confirms delivery, and marks the Plan verified. By default,
    standalone Plans land on `plan/<plan-name>`; you then merge that branch or open a PR to the intended target. To deliver
-   directly to the target, enable [Auto-merge into target branch](settings.md#plan-delivery). Until delivery is confirmed,
-   the Plan stays reviewed and publication can be retried.
+   directly to the target, enable [Auto-merge into target branch](settings.md#plan-delivery). Review shows the target and
+   who merges before you approve. Until delivery is confirmed,
+   the Plan stays reviewed and publication can be retried. After verified delivery, RunWield can suggest manual checks
+   in the Session if [Generate Manual QA checklist](settings.md#manual-qa-checklist) is on. The checklist does not
+   affect the Delivery Report or automatic Work Record recording.
 
 In review chat, annotations, images, edits, and question answers queue automatically. X excludes a type from one send
 without deleting its items. Send accepts a message, queued context, or both. **Submit answer** sends only that question's
@@ -73,8 +83,10 @@ Large work becomes an **Epic**: a container Plan that holds the design and a lis
    Planned Change.
 
 After one is verified, RunWield starts the next in a fresh Session automatically. It stops at the first Plan that's on
-hold, needs recovery, or depends on a Plan that isn't done. RunWield saves generated Manual QA checklists as Plan attachments.
-The checklist is yours to use and does not affect verification.
+hold, needs recovery, or depends on a Plan that isn't done. If
+[Generate Manual QA checklist](settings.md#manual-qa-checklist) is on, RunWield saves the child's checklist as a Plan
+attachment after verified delivery. Turning the setting off keeps earlier checklists available. The checklist does not
+affect verification or continuation.
 
 An Epic with its own branch receives an integration check after its children are delivered. A passing Epic stays
 **reviewed** until you merge its checked work into the final target; loading the Epic reconciles that delivery.
@@ -114,6 +126,7 @@ checked it. User Verified Plans count as done for dependencies and Epic progress
 wld plans                          # list active Plans
 wld load-plan <name-or-id>         # review, run, continue, or recover a Plan
 wld plans read <name-or-id>        # open a read-only view in the browser
+wld plans report <name-or-id>      # print the saved Delivery Report
 wld plans ui                       # open the Plan Board
 wld plans archive <name-or-id>     # move a Plan and its children to the archive
 wld plans archive                  # list archived Plans
@@ -121,6 +134,12 @@ wld plans restore <name-or-id>     # return an archived Plan to the active list
 wld plans delete <name-or-id>      # permanently delete a Plan
 wld plans doctor                   # check Plans, dependencies, and worktrees
 ```
+
+After confirmed publication, the TUI and Workspace show the Delivery Report. Use `wld plans report <plan> --json`
+to print the saved JSON. The report stays with the Plan after RunWield removes the execution worktree and when you
+rename or archive the Plan. The report shows CI runs and repairs, full and short AI reviews, AI repairs, and the new,
+still failing, and reopened blocking findings. Logs and review outcomes stay with the report. Counts do not depend on
+Usage recording. Older Plans can have no saved report.
 
 Edit `body.md` directly in your editor. Find the file under `~/.wld/projects/<projectId>/plans/<name>/`.
 RunWield manages the accompanying `<plan-id>.json`. Children live in the parent's `children/` folder. Use the
@@ -135,12 +154,55 @@ delete them too. Check for unpublished changes before confirming. Work Records a
 
 To share a Plan with reviewers, see [Self-hosted collaboration](collaboration.md).
 
+## Scenario evidence
+
+To claim a scenario in a Plan, start a bullet with its bold ID under `### Scenarios` in `## Verification Plan`.
+Start the name of each test that exercises the scenario with the same ID, for example
+`test("EXPORT-1: a completed export includes every selected row", ...)`. An ID must be distinct: `EXPORT-1`
+does not match `XEXPORT-1`, `EXPORT-10`, or `EXPORT-1-2`.
+
+For Gherkin, start the `Scenario:` title with the ID. A tag such as `@EXPORT-1` alone is not enough: Cucumber's
+JUnit output includes the title, but not the tag.
+
+To show individual test results, make the Verification Command write JUnit XML. Set `test_results_path` in the
+execution checkout's `.wld/settings.json` to the XML file or to a directory of XML files. Use a relative path inside
+the checkout. For example, configure the command for your runner and set `test_results_path` to `scenario-results.xml`:
+
+| Runner                | Example command                                                     |
+| --------------------- | ------------------------------------------------------------------- |
+| Bun                   | `bun test --reporter=junit --reporter-outfile=scenario-results.xml` |
+| Vitest                | `vitest run --reporter=junit --outputFile=scenario-results.xml`     |
+| pytest                | `pytest --junitxml=scenario-results.xml`                            |
+| Cucumber (JavaScript) | `cucumber-js --format "junit":"scenario-results.xml"`               |
+
+The RunWield source repository uses its own test runner. The runner writes JUnit files to `.ci-cache/tests-report`.
+
+The Delivery Report shows one row per claim after the Verification Command passes. RunWield ignores reports from
+earlier runs. When no fresh JUnit results are available, an ID in a tracked non-Markdown file at the checked commit
+shows as `tagged; suite passed`. If fresh JUnit results are available but neither the test name nor the class name
+contains the ID, the tracked tag shows as `tagged; not in results`. A `no tagged test` result does not stop delivery.
+A test that carries the ID without exercising the scenario can block AI review.
+
 ## Plan recovery
 
 Run `wld load-plan <name-or-id>` to inspect an interrupted attempt or continue validation. You can work on
 another Plan or child while this one is open. If a client crashed, confirm takeover to release its lock.
 The earlier client will no longer be able to save. Use `wld plans doctor --repair` to restore a missing Project
 marker when the saved Project can be identified.
+
+If validation already paused at a repair or review limit, **Continue validation and publication** shows the saved
+choice before running any checks or starting an Agent:
+
+- **Continue validation** allows one extra CI repair, one extra AI review, and its repair when their automatic
+  allowances are spent. Engineer receives the latest saved failure before CI runs again.
+- **Send follow-up to Engineer** asks what to try. Engineer receives your instructions with the latest failure or open
+  Review Issues. RunWield checks the requested repair when it completes.
+- **Come back later** or Escape keeps the decision for the next time. A blank follow-up or a typed message does not
+  approve another cycle.
+
+At the AI review limit, **Open code review** is available after CI passes. A Session restart or reapproval with retained
+work does not restore either automatic allowance. A completed destructive worktree reset that returns the Plan to draft
+clears its counts. Reset and deletion do not erase previously collected Usage observations.
 
 A failed push can leave validation complete and publication unfinished. An unchanged candidate can reuse
 completed checks. If you edit the code, RunWield checks the changed work before publishing it.

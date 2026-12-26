@@ -271,7 +271,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
         field(record("plan-review"), "state") === "awaiting_review" &&
             !!state("plan-review") &&
             field(record("plan-review"), "review", "status") === "pending" &&
-            hasOperation("plan-review", "plan_written"),
+            (hasOperation("plan-review", "write_plan") || hasOperation("plan-review", "plan_written")),
         ...phasePointers("plan-review"),
     );
     const chatAnswered = (phase: Phase, section: string) =>
@@ -933,7 +933,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
                   limits: [
                       "Claude Code FEATURE Preview only",
                       "MCP_TOOL_TIMEOUT=600000",
-                      "No /runwield:init",
+                      "No /wld:init",
                       "No hooks or tool restrictions",
                       "Role boundaries are instructions, not enforcement",
                       "Headless permissions bypassed only in the throwaway world",

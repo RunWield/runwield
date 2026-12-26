@@ -144,7 +144,8 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("attached activate < input.json")}`,
             `${bin("attached triage_report < input.json")}`,
             `${bin("attached status < input.json")}`,
-            `${bin("attached plan_written < input.json")}`,
+            `${bin("attached read_plan < input.json")}`,
+            `${bin("attached write_plan < input.json")}`,
             `${bin("attached mcp")}`,
         ],
         notes: [
@@ -503,6 +504,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("plans")}`,
             `${bin("plans list [--archived]")}`,
             `${bin("plans read <plan-name-or-id> [--stdout | --no-open]")}`,
+            `${bin("plans report <plan-name-or-id> [--json]")}`,
             `${bin("plans unlock <plan-name-or-id>")}`,
             `${bin("plans doctor [--check | --repair] [--help]")}`,
             `${bin("plans share <plan-name-or-id> [--plan-server <url>] [--help]")}`,
@@ -720,7 +722,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         usage: [`${bin("init")}`, `${bin("init --help")}`, "/init"],
         notes: [
             "Runs a one-time agent that explores the codebase and writes docs/domain-language.md.",
-            "Safe to run multiple times — subsequent runs in the same directory will warn and exit.",
+            "RunWield skips Init when this Project already has its glossary and setup command.",
             "This command is also available as /init inside the interactive TUI.",
         ],
         execute: async (argv, options) => {
@@ -734,7 +736,6 @@ export const commandRegistry: Record<string, CommandDefinition> = {
                       sessionPort: SYSTEM_INTERACTIVE_SESSION_PORT,
                       sessionRuntime: options.sessionRuntime,
                       sessionId: options.sessionId,
-                      projectRoot: options.sessionRuntime.getSessionSnapshot(options.sessionId)?.cwd,
                   })
                 : runInitCommand(argv, {
                       uiAPI: options?.uiAPI,

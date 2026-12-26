@@ -944,7 +944,7 @@ test("collector retains review reply arguments from the actual MCP message block
                         {
                             type: "tool_use",
                             id: "reply-tool",
-                            name: "mcp__plugin_runwield_runwield__review_reply",
+                            name: "mcp__plugin_wld_runwield__review_reply",
                             input,
                         },
                     ],

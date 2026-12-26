@@ -77,6 +77,7 @@ test("Claude CLI command pre-authorizes project and workflow tools", async () =>
         ],
     });
     try {
+        assertEquals(command.args.includes("--tools"), false);
         const allowedIndex = command.args.indexOf("--allowedTools");
         assertEquals(allowedIndex >= 0, true);
         const allowedTools = command.args.slice(allowedIndex + 1);

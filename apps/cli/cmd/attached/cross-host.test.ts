@@ -6,7 +6,7 @@ import {
     activateInput,
     EVIDENCE,
     pendingTriage,
-    planWrittenInput,
+    writePlanInput,
     preparePlanning,
     readRecordBytes,
     runOperation,
@@ -176,15 +176,20 @@ for (const [origin, caller] of [
                 },
                 callerEvidence,
             );
-            const submitted = await runOperation("plan_written", root, {
-                ...planWrittenInput({ ...prepared, contextMarkdown: "# Toggle\n\nAdd a toggle." }),
+            const submitted = await runOperation("write_plan", root, {
+                ...writePlanInput({
+                    ...prepared,
+                    name: "dark-mode-toggle",
+                    mode: "review",
+                    body: "# Toggle\n\nAdd a toggle.",
+                }),
                 evidence: callerEvidence,
             });
             assert(submitted.ok);
             const record: AttachedWorkflowRecord = JSON.parse(await readRecordBytes(root, triage.workflowId));
             equal(record.evidence.host, origin);
             const receipt = Object.values(record.acceptedOperations).find(
-                (entry) => entry.result.operation === "plan_written",
+                (entry) => entry.result.operation === "write_plan",
             );
             equal(receipt?.evidence.host, caller);
 

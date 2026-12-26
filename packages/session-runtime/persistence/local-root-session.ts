@@ -676,7 +676,7 @@ export async function findLatestSavedSession(cwd: string) {
     });
     for (const locator of sorted) {
         const saved = manifestsByTranscript.get(sessionStoragePath(locator.sessionPath, baseDir));
-        if (!saved?.manifest.archivedAt && saved?.kind !== "semantic_repair") {
+        if (!saved?.manifest.archivedAt && saved?.kind !== "semantic_repair" && saved?.kind !== "validation_repair") {
             return { locator, manifest: saved?.manifest };
         }
     }

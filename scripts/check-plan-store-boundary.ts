@@ -12,6 +12,9 @@ const dependencies = new Map([
     ["plan-store", new Set(["resources", "projects", "plan-lifecycle"])],
 ]);
 
+// Browser code needs the status constants without the main entry's Node and Markdown imports.
+const publicSubpaths = new Set(["@runwield/plan-lifecycle/status"]);
+
 interface Violation {
     file: string;
     line: number;
@@ -28,7 +31,8 @@ function checkImport(file: string, specifier: string) {
     if (name === "plans" || name === "project-runtime")
         return `Removed package ${name}. Use the public Project or Plan Store API.`;
     if (name === owner && local) return;
-    if (dependencies.has(name) && (local || subpath)) return `Import @runwield/${name} through its public entry point.`;
+    if (dependencies.has(name) && (local || subpath) && !publicSubpaths.has(specifier))
+        return `Import @runwield/${name} through its public entry point.`;
     const allowed = owner && dependencies.get(owner);
     if (allowed && !allowed.has(name)) return `${owner} must not depend on ${name}.`;
 }

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { parseProjectId, projects, type Project, type ProjectId } from "@runwield/projects";
 import type { ExecutionStartOptions } from "./execution-start.ts";
 import type { ImplementationCompletionHost } from "./implementation-checkpoint.ts";
@@ -48,16 +49,16 @@ export function openHostProjectWorkflows(projectId: ProjectId, selected?: Projec
                     if (!source) return { admission: "unavailable" };
                     const { plan } = source;
                     const { status, heldFromStatus } = plan.state;
-                    const runnable = status === "on_hold" ? heldFromStatus : status;
+                    const runnable = status === PlanStatuses.ON_HOLD ? heldFromStatus : status;
                     if (plan.archived || plan.type !== "change" || !plan.state.approvedHash)
                         return { status, admission: "unavailable" };
                     if (
-                        runnable === "approved" ||
-                        runnable === "ready_for_work" ||
-                        (runnable === "failed" && !source.attemptId)
+                        runnable === PlanStatuses.APPROVED ||
+                        runnable === PlanStatuses.READY_FOR_WORK ||
+                        (runnable === PlanStatuses.FAILED && !source.attemptId)
                     )
                         return { status, admission: "ready" };
-                    if (runnable === "in_progress" || runnable === "failed") {
+                    if (runnable === PlanStatuses.IN_PROGRESS || runnable === PlanStatuses.FAILED) {
                         const location = await executionLocation(source.project, plan).catch(() => undefined);
                         if (location) return { status, admission: "resume" };
                     }

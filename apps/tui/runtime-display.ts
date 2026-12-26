@@ -1,4 +1,6 @@
 /** Shared conversation renderer. It consumes live or replay events, never a Runtime. */
+import { formatReviewLink } from "./blocks.ts";
+import { deliveryReportText, sessionArtifactLink } from "./delivery-report-text.ts";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { AgentMessageAppender, UiAPI } from "./api.ts";
@@ -45,7 +47,22 @@ function collectRuntimeDisplayImages(event: ToolResult): RuntimeDisplayImage[] {
     return images;
 }
 
-export function createTuiDisplayConsumer(uiAPI: UiAPI) {
+function interviewSummary(details: ToolResult["details"]): string {
+    if (!details || Array.isArray(details) || !Array.isArray(details.answers)) return "";
+    return details.answers
+        .flatMap((answer) => {
+            if (!answer || typeof answer !== "object" || Array.isArray(answer) || typeof answer.prompt !== "string")
+                return [];
+            const { prompt, value, valueLabel, otherText } = answer;
+            if (typeof value !== "string" && typeof value !== "boolean") return [];
+            const selection = typeof valueLabel === "string" ? valueLabel : String(value);
+            const response = typeof otherText === "string" ? `Other: ${otherText}` : selection;
+            return [`${prompt}\nAnswer: ${response}`];
+        })
+        .join("\n\n");
+}
+
+export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
     const assistantMessages = new Map<string, AgentMessageAppender>();
     const thinkingMessages = new Map<string, ReturnType<NonNullable<UiAPI["appendThinkingStart"]>>>();
     return {
@@ -92,15 +109,40 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI) {
                 }
                 case RuntimeEventTypes.TOOL_START: {
                     if (!uiAPI.startToolExecution || HIDDEN_TOOL_BLOCK_NAMES.has(value.toolName)) break;
-                    uiAPI.startToolExecution(value.toolCallId, value.toolName, value.title);
+                    const { toolCallId, toolName, args } = value;
+                    let title = value.title;
+                    if (toolName === "plan_written") title = title.replace(/^plan_written\b/, "write_plan");
+                    if (
+                        toolName === "write_plan" &&
+                        args &&
+                        typeof args === "object" &&
+                        !Array.isArray(args) &&
+                        args.mode === "review"
+                    ) {
+                        title = `write_plan · ${title}`;
+                    }
+                    uiAPI.startToolExecution(toolCallId, toolName, title);
                     break;
                 }
                 case RuntimeEventTypes.TOOL_UPDATE: {
                     const block = uiAPI.getActiveToolBlock?.(value.toolCallId);
-                    block?.setOutput(value.output);
+                    if (!block) break;
+                    const details = Array.isArray(value.details) ? null : value.details;
+                    const url = value.toolName === "write_plan" && !value._meta?.replay ? details?.reviewUrl : null;
+                    if (typeof url === "string" && url) {
+                        block.setOutput(formatReviewLink("Review Plan", url));
+                        uiAPI.requestRender();
+                    } else {
+                        block.setOutput(value.output);
+                    }
                     break;
                 }
                 case RuntimeEventTypes.TOOL_END: {
+                    if (value.toolName === "user_interview") {
+                        const summary = interviewSummary(value.details);
+                        if (summary) uiAPI.appendSystemMessage(summary);
+                        break;
+                    }
                     const block = uiAPI.getActiveToolBlock?.(value.toolCallId);
                     const images = collectRuntimeDisplayImages(value);
                     if (
@@ -126,9 +168,22 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI) {
                     for (const appender of thinkingMessages.values()) appender.end();
                     thinkingMessages.clear();
                     break;
-                case RuntimeEventTypes.SYSTEM_STATUS:
-                    uiAPI.appendSystemMessage(value.message, value.level === "error", value.header);
+                case RuntimeEventTypes.SYSTEM_STATUS: {
+                    const report = value.validationProgress?.deliveryReport;
+                    const link = value.artifactLink;
+                    uiAPI.appendSystemMessage(
+                        report
+                            ? deliveryReportText(report, sessionId)
+                            : link
+                              ? `${value.message} ${sessionArtifactLink(link.title, link.artifactId, sessionId)}`
+                              : value.message,
+                        value.level === "error",
+                        value.header,
+                        undefined,
+                        report ? value.messageId : undefined,
+                    );
                     break;
+                }
                 case RuntimeEventTypes.CANCELLATION:
                     if (value.message) uiAPI.appendSystemMessage(value.message, false, "RunWield");
                     break;

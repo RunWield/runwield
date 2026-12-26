@@ -62,7 +62,9 @@ export async function listRecentResumableSessions(
             const isRepairSegment = sessionStore
                 .listSessionTranscriptSegments(session.runwieldSessionId)
                 .some(
-                    (segment) => segment.transcriptPath === locator.sessionPath && segment.kind === "semantic_repair",
+                    (segment) =>
+                        segment.transcriptPath === locator.sessionPath &&
+                        (segment.kind === "semantic_repair" || segment.kind === "validation_repair"),
                 );
             if (isRepairSegment || seenSessions.has(session.runwieldSessionId)) return false;
             seenSessions.add(session.runwieldSessionId);

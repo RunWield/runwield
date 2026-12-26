@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import {
     captureWorktreeTree,
+    captureWorktreeReview,
     captureReviewCandidate,
     diffTrees,
     getWorktreeReviewDiff,
@@ -15,7 +16,7 @@ import { git } from "../../test-support/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { startCodeReviewSurface } from "@runwield/browser-review/review-launcher";
-import { reviewFileContentApi } from "@runwield/browser-review/routes/api/review-file-handlers";
+import { reviewSnapshotFileApi } from "@runwield/browser-review/routes/api/review-file-handlers";
 interface ReviewFileContentFixture {
     oldContent: string | null;
     newContent: string | null;
@@ -84,8 +85,8 @@ for (const mode of ["local", "remote"]) {
                     rawPatch: "stale patch",
                     gitRef: "target-relative",
                     agentCwd: projectRoot,
-                    targetBranch: "target",
-                    targetBaseRef,
+                    sourceTrees: candidate,
+                    readCodeReviewSnapshot: () => captureWorktreeReview(projectRoot, "target", targetBaseRef),
                     browser: { open: () => Promise.resolve(false) },
                 });
                 let standalonePatch: string | undefined;
@@ -93,20 +94,21 @@ for (const mode of ["local", "remote"]) {
                     const html = await (await fetch(standalone.url)).text();
                     const embedded =
                         html.match(/<script[^>]*data-code-review-payload[^>]*>([\s\S]*?)<\/script>/)?.[1] || "{}";
-                    standalonePatch = JSON.parse(embedded).rawPatch;
+                    const payload = JSON.parse(embedded);
+                    standalonePatch = payload.rawPatch;
                     const fileUrl = new URL("/api/file-content", standalone.url);
                     fileUrl.searchParams.set("path", "shared.md");
+                    fileUrl.searchParams.set("revision", String(payload.reviewRevision));
                     fileUrl.searchParams.set("token", new URL(standalone.url).searchParams.get("token") || "");
                     const fileResponse: ReviewFileContentFixture = await (await fetch(fileUrl)).json();
                     assertEquals(fileResponse.oldContent, expectedBefore);
                     assertEquals(fileResponse.newContent, "current review proposal\n");
                     if (mode === "remote") {
                         await git(projectRoot, ["remote", "remove", "origin"]);
-                        // The page and before-file route must retain the recorded remote
-                        // requirement, rather than silently switching to the stale local target.
+                        // The failed refresh does not change the previously displayed Git objects.
                         assertEquals((await fetch(standalone.url)).status, 500);
                         const missingBase: ReviewFileContentFixture = await (await fetch(fileUrl)).json();
-                        assertEquals(missingBase.oldContent, null);
+                        assertEquals(missingBase.oldContent, expectedBefore);
                         assertEquals(missingBase.newContent, "current review proposal\n");
                         await git(projectRoot, ["remote", "add", "origin", `${projectRoot}/.git/review-remote.git`]);
                         await git(projectRoot, ["fetch", "origin"]);
@@ -149,17 +151,19 @@ for (const mode of ["local", "remote"]) {
                         interactionId: "interaction-review",
                     });
                     const workspacePatch = liveReview?.request?.codeReview?.rawPatch;
-                    const checkout = await workspace.getLiveCodeReviewCheckout({
+                    const source = await workspace.getLiveCodeReviewSource({
                         projectId: "project-1",
                         runwieldSessionId: "session-1",
                         operationId: "operation-review",
                         interactionId: "interaction-review",
                     });
-                    assertEquals(checkout, { cwd: projectRoot, targetBranch: "target", targetBaseRef });
+                    assertEquals(source?.revision, liveReview?.request.codeReview.documentRevision);
                     const workspaceFile: ReviewFileContentFixture = await (
-                        await reviewFileContentApi(
-                            new Request("http://localhost/api/file-content?path=shared.md"),
-                            checkout || {},
+                        await reviewSnapshotFileApi(
+                            new Request(
+                                `http://localhost/api/file-content?path=shared.md&revision=${source?.revision}`,
+                            ),
+                            source,
                         )
                     ).json();
                     assertEquals(workspaceFile.oldContent, expectedBefore);
@@ -177,12 +181,14 @@ for (const mode of ["local", "remote"]) {
                             WorktreeReviewComparisonError,
                         );
                         const missingBase: ReviewFileContentFixture = await (
-                            await reviewFileContentApi(
-                                new Request("http://localhost/api/file-content?path=shared.md"),
-                                checkout || {},
+                            await reviewSnapshotFileApi(
+                                new Request(
+                                    `http://localhost/api/file-content?path=shared.md&revision=${source?.revision}`,
+                                ),
+                                source,
                             )
                         ).json();
-                        assertEquals(missingBase.oldContent, null);
+                        assertEquals(missingBase.oldContent, expectedBefore);
                         assertEquals(missingBase.newContent, "current review proposal\n");
                     }
                     workspace.operations.get("operation-review")?.answer?.resolve({ outcome: "canceled" });

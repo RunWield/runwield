@@ -383,6 +383,12 @@ export async function openClaudeMcpTurn(options: ClaudeMcpTurnOptions): Promise<
         }
 
         recordToolCall(entry.internalName, callId, args ?? {});
+        if (entry.internalName === "write_plan" && args?.mode === "review") {
+            emitHostedSessionRuntimeEvent(options.hostedSession, {
+                type: RuntimeEventTypes.ATTENTION_REQUESTED,
+                reason: "planWritten",
+            });
+        }
 
         let result: DelegatedToolResult;
         try {

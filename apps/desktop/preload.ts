@@ -1,3 +1,6 @@
+import type { DesktopPlanClient } from "../workspace/client/plan-client.ts";
+import type { WorkspacePlanOperation } from "@runwield/acp/workspace-contract";
+import { PLAN_CHANNEL, validatePlanRequest, type DesktopPlanRequest } from "./plan-bridge.ts";
 import type { DesktopWorkbenchClient } from "../workspace/client/desktop-workbench.ts";
 import type { WorkspaceDraftClient } from "../workspace/client/session-drafts.ts";
 import { DRAFT_CHANNEL } from "./draft-bridge.ts";
@@ -107,6 +110,32 @@ const projects: DesktopProjectClient = {
     pickDirectory: () => ipcRenderer.invoke(`${PROJECT_CHANNEL}pick`, { connectionId: binding().connectionId }),
     candidate: () => ipcRenderer.invoke(`${PROJECT_CHANNEL}candidate`, { connectionId: binding().connectionId }),
 };
+async function requestPlan(operation: WorkspacePlanOperation, request: DesktopPlanRequest) {
+    const { connectionId } = binding();
+    const payload = { ...request, connectionId };
+    validatePlanRequest(operation, payload, connectionId);
+    const channel = `${PLAN_CHANNEL}${operation}`;
+    try {
+        return await ipcRenderer.invoke(channel, payload);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : "The Plan request failed.";
+        const prefix = `Error invoking remote method '${channel}': `;
+        throw new Error(message.startsWith(prefix) ? message.slice(prefix.length).replace(/^(?:RequestError|Error): /, "") : message);
+    }
+}
+const plans: DesktopPlanClient = {
+    board: (projectId, view) => requestPlan("board", { projectId, view }),
+    detail: (request) => requestPlan("detail", request),
+    saveBody: (request) => requestPlan("saveBody", request),
+    resolveSave: (request) => requestPlan("resolveSave", request),
+    openDraftReview: (request) => requestPlan("openDraftReview", request),
+    readReview: (request) => requestPlan("readReview", request),
+    readReviewResource: (request) => requestPlan("readReviewResource", request),
+    refreshReview: (request) => requestPlan("refreshReview", request),
+    decideReview: (request) => requestPlan("decideReview", request),
+    resolveDecision: (request) => requestPlan("resolveDecision", request),
+    reopenReview: (request) => requestPlan("reopenReview", request),
+};
 const newSessionListeners = new Set<() => void>();
 let pendingNewSession = false;
 const flushListeners = new Set<() => Promise<void>>();
@@ -150,6 +179,7 @@ if (process.isMainFrame) {
     contextBridge.exposeInMainWorld("runwieldSession", client);
     contextBridge.exposeInMainWorld("runwieldWorkbench", workbench);
     contextBridge.exposeInMainWorld("runwieldProjects", projects);
+    contextBridge.exposeInMainWorld("runwieldPlans", plans);
     contextBridge.exposeInMainWorld("runwieldLinks", {
         open(href: string): Promise<void> {
             if (!navigator.userActivation.isActive) return Promise.reject(new Error("Activate a link to open it."));

@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projects } from "@runwield/projects";
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { prepareAttachedPlanning, resolvePlanningSelection } from "./planning.ts";
 import {
     attachedWorkflowIdFor,
@@ -55,14 +55,14 @@ test("an Attached workflow follows a moved Project but a different Project canno
 test("planning rechecks a host's stable Plan ID, body and target before continuing", async () => {
     const root = await mkdtemp(join(tmpdir(), "planning-"));
     const { plans } = openPlanStore(await projects.open(root));
-    const plan = await plans.write({ name: "Example", body: "one", initialSettings: { targetBranch: "main" } });
+    const plan = await plans.write({ name: "Example", body: "one", settings: { targetBranch: "main" } });
     const selection = { planName: plan.name, planId: plan.id, targetBranch: "main" };
     await expect(resolvePlanningSelection(root, { ...selection, targetBranch: "elsewhere" })).rejects.toThrow(
         "target branch",
     );
     const chosen = await resolvePlanningSelection(root, selection);
     expect(await prepareAttachedPlanning(root, chosen)).toEqual({ planName: plan.name, planId: plan.id });
-    await plans.write({ id: plan.id, body: "two" });
+    await plans.write({ id: plan.id, expectedHash: planBodyHash((await plans.get(plan.id)).body), body: "two" });
     await expect(prepareAttachedPlanning(root, chosen)).rejects.toThrow("changed");
     await plans.archive(plan.id);
     await plans.write({ name: plan.name, body: "replacement" });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { equal, match, rejects, deepEqual } from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 import { projects } from "@runwield/projects";
@@ -14,10 +14,12 @@ test("only accepted changes appear in delivery evidence, in the order the user a
     await plans.approve(draft.id, approvalHash(draft.body));
     const writer = await plans.lock(draft.id, "test");
     await plans.start(writer);
-    const first = await plans.write({ id: draft.id, body: "Support macOS and Windows." }, writer);
-    const firstHash = approvalHash(first.body);
+    const bodyPath = join(project.path, "plans", draft.name, "body.md");
+    await writeFile(bodyPath, "Support macOS and Windows.");
+    const firstHash = approvalHash((await plans.get(draft.id)).body);
     await plans.decideDeviation(draft.id, firstHash, "Add Windows.", writer);
-    const current = await plans.write({ id: draft.id, body: "Support Windows." }, writer);
+    await writeFile(bodyPath, "Support Windows.");
+    const current = await plans.get(draft.id);
     await rejects(plans.decideDeviation(draft.id, firstHash, "stale answer", writer));
     const latest = approvalHash(current.body);
     const accepted = await plans.decideDeviation(draft.id, latest, "Remove macOS.", writer);

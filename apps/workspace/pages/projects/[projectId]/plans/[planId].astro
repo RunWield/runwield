@@ -5,10 +5,12 @@ import OwnerReviewLayout from "../../../../layouts/OwnerReviewLayout.astro";
 import { PlanDetail, type PlanDetailData } from "../../../../components/PlanDetail.tsx";
 import { PlanReviewSurface } from "@runwield/browser-review/react/PlanReviewSurface";
 import { PlanHomeSurface } from "../../../../react/PlanHomeSurface.tsx";
+import { sessionBelongsToOwnerProject } from "../../../../server/owner-projects.ts";
 import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-data.ts";
 import type { WorkspaceSessionContinuationService } from "../../../../server/session-continuation.ts";
 import {
     getAstroOwnerWorkspaceSessionContinuation,
+    getAstroOwnerWorkspaceStore,
     loadOwnerProjectPlanDetail,
 } from "../../../../server/astro-owner-data.ts";
 
@@ -61,11 +63,14 @@ try {
 } catch {
     searchReturnHref = "";
 }
-const sessionId = provenSessionId;
-const sessionHref = sessionId
-    ? `/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`
-    : `/projects/${encodeURIComponent(projectId)}/sessions?plan=${encodeURIComponent(planId)}`;
-const canRecover = false;
+const store = getAstroOwnerWorkspaceStore();
+const requestedSession = store && requestedSessionId ? store.getSessionById(requestedSessionId) : null;
+const sessionId = liveReview || (store && requestedSession && sessionBelongsToOwnerProject(store, requestedSession, projectId) &&
+    store.listSessionPlanAssociations(requestedSessionId, projectId).some((entry) => entry.planId === planId))
+    ? requestedSessionId
+    : "";
+const projectHref = `/projects/${encodeURIComponent(projectId)}`;
+const sessionHref = sessionId ? `${projectHref}/sessions/${encodeURIComponent(sessionId)}` : "";
 const planHomePayload = plan
     ? {
         mode: "workspace",
@@ -75,6 +80,7 @@ const planHomePayload = plan
         planName: plan.planName,
         title: plan.title || plan.planName || planId,
         status: plan.status || plan.attrs?.status,
+        statusLabel: plan.statusLabel,
         classification: plan.classification || plan.attrs?.classification,
         type: plan.type || plan.attrs?.type,
         parentPlan: plan.parentPlan || plan.attrs?.parentPlan,
@@ -84,19 +90,22 @@ const planHomePayload = plan
         returnLabel: searchReturnHref ? "Back to Search" : fromDashboard ? "Back to Dashboard" : "Back to Plans",
         planHref: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}`,
         sessionHref,
-        reviewHref: operationId && interactionId && sessionId
+        reviewHref: liveReview && sessionId
             ? `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${encodeURIComponent(sessionId)}&operation=${encodeURIComponent(operationId)}&interaction=${encodeURIComponent(interactionId)}`
             : "",
         reviewKind: liveReview ? "plan" : "",
-        interactionHref: operationId && interactionId && sessionId
-            ? `${sessionHref}#interaction-${encodeURIComponent(interactionId)}`
-            : "",
+        interactionHref: "",
         progressApiUrl: documentName ? "" : `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}/progress${sessionId ? `?session=${encodeURIComponent(sessionId)}` : ""}`,
         continueUrl: "",
         planWorkflowUrl: sessionId
             ? `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/plan-workflow`
             : "",
-        canRecover,
+        draftWorkflowUrl: `/api/owner${projectHref}/plans/${encodeURIComponent(planId)}/workflow`,
+        children: plan.children?.map((child) => ({
+            id: child.planId,
+            title: child.title || child.planName,
+            href: `${projectHref}/plans/${encodeURIComponent(child.planId)}`,
+        })),
         workflow: {
             sessionState: "",
             degradedMessage: plan.readAvailability?.kind === "pending" ? plan.readAvailability.message || "Workflow details pending." : "",

@@ -17,21 +17,21 @@ test("Epic continuation uses saved child status, order and dependencies", async 
             name: "second",
             parentId: parent.id,
             dependencies: [first.id],
-            initialSettings: { order: 2 },
+            settings: { order: 2 },
             body: "# Second",
         });
         const last = await plans.write({
             name: "last",
             parentId: parent.id,
             dependencies: [second.id],
-            initialSettings: { order: 3 },
+            settings: { order: 3 },
             body: "# Last",
         });
         const blocked = await plans.write({
             name: "blocked",
             parentId: parent.id,
             dependencies: [last.id],
-            initialSettings: { order: 1 },
+            settings: { order: 1 },
             body: "# Earlier but blocked",
         });
         const continuation = (plan: typeof first) =>

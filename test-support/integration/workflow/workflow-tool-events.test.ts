@@ -141,20 +141,52 @@ test("write-only and read-only transcript adapters preserve workflow report jour
     assertEquals(workflowEvents(settled).pending(), []);
 });
 
+test("an unsettled pre-upgrade Plan decision is claimed as plan_review and settles once", () => {
+    const manager = SessionManager.inMemory(PROJECT_ROOT);
+    manager.appendCustomEntry(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, {
+        version: 1,
+        state: "accepted",
+        eventId: "legacy-decision",
+        toolCallId: "legacy-call",
+        kind: "plan_written",
+        owner: "root",
+        turnId: "legacy-turn",
+        acceptedAtMs: 42,
+        payload: { outcome: "saved", planName: "legacy", executionBlocker: "Prerequisite is incomplete" },
+        workflow: null,
+        workflowAttemptKey: "",
+    });
+    const { hostedSession, root } = makeHostedSession("upgraded", manager);
+    const queue = workflowEvents(hostedSession);
+    const claimed = queue.claim({ kinds: ["plan_review"], owningSession: root });
+    assertExists(claimed);
+    assertEquals(claimed.kind, "plan_review");
+    assertEquals(claimed.eventId, "legacy-decision");
+    assertEquals(claimed.payload, {
+        outcome: "saved",
+        planName: "legacy",
+        executionBlocker: "Prerequisite is incomplete",
+    });
+    assertEquals(queue.claim({ kinds: ["plan_review"], owningSession: root }), null);
+    queue.settle(claimed);
+    const reopened = makeHostedSession("reopened-upgraded", manager);
+    assertEquals(workflowEvents(reopened.hostedSession).pending(), []);
+});
+
 test("Workflow Tool Event waiters receive events published before turn completion", async () => {
     const { hostedSession, root } = makeHostedSession("workflow-event-waiter");
-    const waited = workflowEvents(hostedSession).wait({ kinds: ["plan_written"], owningSession: root });
+    const waited = workflowEvents(hostedSession).wait({ kinds: ["plan_review"], owningSession: root });
     workflowEvents(hostedSession).publish({
         toolCallId: "plan-call",
-        kind: "plan_written",
+        kind: "plan_review",
         payload: { outcome: "approved_execute", planName: "event-plan" },
     });
 
     const claimed = await waited;
-    assertEquals(claimed.kind, "plan_written");
-    const payload = claimed.payload as import("@runwield/workflow/events").PlanWrittenEventPayload;
+    assertEquals(claimed.kind, "plan_review");
+    const payload = claimed.payload as import("@runwield/workflow/events").PlanReviewEventPayload;
     assertEquals(payload.planName, "event-plan");
-    assertEquals(workflowEvents(hostedSession).claim({ kinds: ["plan_written"], owningSession: root }), null);
+    assertEquals(workflowEvents(hostedSession).claim({ kinds: ["plan_review"], owningSession: root }), null);
 });
 
 test("Workflow Tool Event rejects duplicate tool calls after settlement", () => {
@@ -162,10 +194,10 @@ test("Workflow Tool Event rejects duplicate tool calls after settlement", () => 
     hostedSession.beginTurn("turn-1");
     const event = workflowEvents(hostedSession).publish({
         toolCallId: "duplicate-call",
-        kind: "plan_written",
+        kind: "plan_review",
         payload: { outcome: "approved_execute", planName: "event-plan" },
     });
-    const claimed = workflowEvents(hostedSession).claim({ kinds: ["plan_written"], owningSession: root });
+    const claimed = workflowEvents(hostedSession).claim({ kinds: ["plan_review"], owningSession: root });
     assertExists(claimed);
     workflowEvents(hostedSession).settle(claimed);
 
@@ -183,7 +215,7 @@ test("Workflow Tool Event rejects duplicate tool calls after settlement", () => 
         Error,
         "Duplicate Workflow Tool Event tool call: duplicate-call",
     );
-    assertEquals(event.eventId, "plan_written:turn-1:duplicate-call");
+    assertEquals(event.eventId, "plan_review:turn-1:duplicate-call");
 });
 
 test("Workflow Tool Event rejects stale workflow attempts", () => {

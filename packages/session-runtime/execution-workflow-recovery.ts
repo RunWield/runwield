@@ -1,10 +1,12 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { projects, projectGit } from "@runwield/projects";
 import type { HostedSession } from "./hosted-session.ts";
 import { openPlanStore } from "@runwield/plan-store";
 import { planTriage } from "@runwield/workflow/state";
 import { readExecutionWorkflowSnapshot, type ExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
-import { readPersistedActiveAgentName } from "./session-agent-selection.ts";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { readPersistedPendingSegmentContinuationEntry } from "./workflow-context-session.ts";
 import { formatPairCheckpointContext, restorePairExecutionState } from "./pair-checkpoints.ts";
 import { agentRegistry } from "@runwield/agents";
 
@@ -32,7 +34,9 @@ export async function normalizeExecutionWorkflowSnapshot({ workflow }: Execution
     if (
         !workflow.executionId ||
         workflow.executionId !== plan.state.executionId ||
-        !["in_progress", "implemented", "reviewed"].includes(plan.state.status)
+        !new Set<string>([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED]).has(
+            plan.state.status,
+        )
     )
         return null;
     const tree = await projectGit.worktree(project, id).catch(() => undefined);
@@ -47,16 +51,27 @@ export async function normalizeExecutionWorkflowSnapshot({ workflow }: Execution
     };
 }
 
+/** The marker identifies this segment's repair. The Plan checkpoint authorizes its use. */
+export function readSavedRepairSegment(session: HostedSession) {
+    const marker = readPersistedPendingSegmentContinuationEntry(session.getRootSessionManager());
+    const repair = marker && workflowSegmentHandoffs.readRecorded(marker.payload);
+    return marker && repair && repair.kind !== "execution" ? { marker, repair } : undefined;
+}
+
 export function resolvePersistedExecutionRootConfiguration(hostedSession: HostedSession) {
     const checkpoint = restorePairExecutionState(hostedSession);
     const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
-    const persistedAgent = readPersistedActiveAgentName(hostedSession.getRootSessionManager());
-    // Semantic repair owns this root until its focused repair turn is complete.
-    const agentName =
-        persistedAgent === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER
-            ? persistedAgent
-            : executionRoles.activeRuntimeAgent(workflow) || "";
-    if (!workflow || !agentName) return null;
+    if (!workflow) return null;
+    const saved = readSavedRepairSegment(hostedSession)?.repair;
+    if (saved && saved.repair.repairGeneration === workflow.validationRepairGeneration)
+        return {
+            agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
+            cwd: saved.repair.cwd ?? workflow.executionCwd,
+            projectStateContext: undefined,
+            usePairCheckpointTool: undefined,
+        };
+    const agentName = executionRoles.activeRuntimeAgent(workflow);
+    if (!agentName) return null;
     const existingProjectState = hostedSession.getProjectStateContext?.() || "";
     const checkpointContext = checkpoint ? formatPairCheckpointContext(checkpoint) : "";
     return {

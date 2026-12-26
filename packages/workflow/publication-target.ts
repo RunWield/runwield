@@ -6,7 +6,7 @@ export interface PublicationRemote {
     ref: string;
 }
 
-async function upstreamRemote(cwd: string, branch: string): Promise<string | undefined> {
+export async function branchUpstream(cwd: string, branch: string): Promise<PublicationRemote | undefined> {
     const ref = `refs/heads/${branch}`;
     const tracking = await executionGit(
         cwd,
@@ -18,15 +18,15 @@ async function upstreamRemote(cwd: string, branch: string): Promise<string | und
     for (const row of tracking.split("\n")) {
         const [localRef, name, remoteRef] = row.split("\0");
         if (localRef === ref && name && name !== "." && remoteRef?.startsWith("refs/heads/")) {
-            return name;
+            return { name, ref: remoteRef };
         }
     }
 }
 
 /** Tracking selects the remote. Delivery keeps the recorded landing branch name. */
 export async function publicationUpstream(cwd: string, landing: string, base: string) {
-    const target = await upstreamRemote(cwd, landing);
-    const name = target ?? (landing !== base ? await upstreamRemote(cwd, base) : undefined);
+    const target = await branchUpstream(cwd, landing);
+    const name = target?.name ?? (landing !== base ? (await branchUpstream(cwd, base))?.name : undefined);
     return name ? { name, ref: `refs/heads/${landing}` } : undefined;
 }
 

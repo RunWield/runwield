@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import {
     openPlanStore,
     type Plan,
@@ -64,13 +65,16 @@ export function formatWorkRecordRetryCommand(planName: string): string {
 export function isInPlaceDelivery(plan: Plan) {
     return (
         plan.state.execution?.mode === "non_git_in_place" &&
-        plan.state.status === "reviewed" &&
+        plan.state.status === PlanStatuses.REVIEWED &&
         plan.state.validation.status === "passed"
     );
 }
 
 function completionMode(plan: Plan): WorkRecord["completionMode"] {
-    return plan.state.status === "verified" || plan.state.status === "user_verified" ? plan.state.status : undefined;
+    if (plan.state.completion?.kind === "sequence") return undefined;
+    return plan.state.status === PlanStatuses.VERIFIED || plan.state.status === PlanStatuses.USER_VERIFIED
+        ? plan.state.status
+        : undefined;
 }
 
 function formatCompletion(plan: Plan): string {
@@ -80,7 +84,7 @@ function formatCompletion(plan: Plan): string {
         return `RunWield verified on ${completion.at}.`;
     }
     if (isInPlaceDelivery(plan)) return "Validation passed in place.";
-    return plan.state.status === "user_verified" ? "User verified." : "RunWield verified.";
+    return plan.state.status === PlanStatuses.USER_VERIFIED ? "User verified." : "RunWield verified.";
 }
 
 function recorderPrompt(plan: Plan): string {
@@ -179,6 +183,8 @@ export function openWorkRecordRecording(
             const { plans, workRecords } = opened;
             const plan = await plans.get(planRef);
             planName = plan.name;
+            if (plan.state.completion?.kind === "sequence")
+                return skip(planName, "the child Plans own their Work Records");
             const mode = completionMode(plan);
             if (!mode && !(action === "delivery" && isInPlaceDelivery(plan)))
                 return skip(planName, "the Plan has not been verified");

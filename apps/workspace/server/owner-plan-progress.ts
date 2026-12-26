@@ -1,10 +1,16 @@
-import { openPlanStore } from "@runwield/plan-store";
-import { openRegisteredWorkspaceProject, readWorkspacePlan, type PlanReadAvailability } from "./plan-adapter.ts";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { openPlanStore, planRevision } from "@runwield/plan-store";
+import {
+    draftPlanActionBlocker,
+    openRegisteredWorkspaceProject,
+    readWorkspacePlan,
+    type PlanReadAvailability,
+} from "./plan-adapter.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 
-import { readSavedTranscriptSegments } from "@runwield/session-runtime/transcript";
+import { readPlanSessionProjection, type PlanSessionProjection } from "@runwield/owner-coordination/plan-access";
+export { draftSessionProjectionBlocker, findAssociatedPlanSessions } from "@runwield/owner-coordination/plan-access";
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
-import { sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import { validationStageLabel } from "@runwield/workflow-presentation/validation-progress";
 import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 
@@ -55,13 +61,6 @@ type ProgressStage = {
     updatedAt: string | null;
 };
 
-type SafeSessionSegment = {
-    ordinal: number;
-    kind: string;
-    label: string;
-    current: boolean;
-};
-
 export type OwnerPlanProgress = {
     ok: boolean;
     readAvailability?: PlanReadAvailability;
@@ -86,13 +85,7 @@ export type OwnerPlanProgress = {
     };
     stages: ProgressStage[];
     progressFacts?: WorkflowProgressFact[];
-    session: {
-        runwieldSessionId: string;
-        displayName: string;
-        projectionState: "ok" | "degraded";
-        segments: SafeSessionSegment[];
-        progressUrl: string;
-    } | null;
+    session: (PlanSessionProjection & { progressUrl: string }) | null;
     degraded: { code: string; message: string } | null;
     sessionHref?: string;
     interactionHref?: string;
@@ -103,6 +96,10 @@ export type OwnerPlanProgress = {
     canRecover?: boolean;
     canResume?: boolean;
     canRun?: boolean;
+    draftActions?: boolean;
+    draftBlocker?: string | null;
+    expectedRevision?: string | null;
+    sessionState?: string;
 };
 
 function text(value: JsonValue | undefined, fallback = "") {
@@ -140,7 +137,7 @@ function toProgressStageState(id: string, state: string): ProgressStageState {
 }
 
 function progressFromSharedPresentation(evidence: PlanEvidence, facts: WorkflowProgressFact[], published: boolean) {
-    const status = published ? "verified" : text(evidence.attrs.status, "draft");
+    const status = published ? PlanStatuses.VERIFIED : text(evidence.attrs.status, PlanStatuses.DRAFT);
     const updatedAt = text(evidence.attrs.updatedAt) || text(evidence.attrs.verifiedAt) || null;
     const presentation = buildWorkflowPresentation({
         planName: evidence.planName,
@@ -186,26 +183,16 @@ function progressFromSharedPresentation(evidence: PlanEvidence, facts: WorkflowP
     return { stages, overallState, updatedAt, progressFacts: facts };
 }
 
-async function sessionProjection(store: OwnerStore, projectId: string, planId: string, runwieldSessionId: string) {
-    if (!runwieldSessionId) return null;
-    const session = store.getSessionById(runwieldSessionId);
-    if (!session || !sessionBelongsToOwnerProject(store, session, projectId)) throw new Error("Session not found.");
-    let segments: SafeSessionSegment[] = [];
-    let projectionState: "ok" | "degraded" = "degraded";
-    try {
-        const manifest = store.readSessionManifest(runwieldSessionId, session.projectId);
-        if (!manifest) throw new Error("Saved Session metadata is missing.");
-        const transcript = await readSavedTranscriptSegments(manifest);
-        segments = transcript.map(({ ordinal, kind, label, current }) => ({ ordinal, kind, label, current }));
-        projectionState = "ok";
-    } catch {
-        // A saved transcript can be missing or invalid. Keep the independent Plan progress.
-    }
+export async function sessionProjection(
+    store: OwnerStore,
+    projectId: string,
+    planId: string,
+    runwieldSessionId: string,
+) {
+    const projection = await readPlanSessionProjection(store, projectId, runwieldSessionId);
+    if (!projection) return null;
     return {
-        runwieldSessionId,
-        displayName: session.displayName || "Session",
-        projectionState,
-        segments,
+        ...projection,
         progressUrl: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${encodeURIComponent(
             runwieldSessionId,
         )}`,
@@ -225,6 +212,7 @@ export async function loadOwnerPlanProgress(
     const project = openRegisteredWorkspaceProject(options.projectId, store.projects);
     const plan = await readWorkspacePlan(openPlanStore(project), options.planId);
     const { state } = plan;
+    const draftBlocker = state.status === PlanStatuses.DRAFT ? draftPlanActionBlocker(plan) : null;
     const published = state.completion?.kind === "runwield";
     const primary: PlanEvidence = {
         planId: plan.id,
@@ -236,14 +224,14 @@ export async function loadOwnerPlanProgress(
             status: state.status,
             classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
             type: plan.type,
-            executionAgent: plan.initialSettings.executionAgent,
+            executionAgent: typeof plan.settings.executionAgent === "string" ? plan.settings.executionAgent : undefined,
             updatedAt: state.completion?.at ?? state.closedAt ?? state.heldAt,
             validationPhase:
-                state.status === "implemented"
+                state.status === PlanStatuses.IMPLEMENTED
                     ? state.validation.status === "passed"
                         ? "semantic"
                         : "mechanical"
-                    : state.status === "reviewed"
+                    : state.status === PlanStatuses.REVIEWED
                       ? "delivery"
                       : undefined,
         },
@@ -258,7 +246,7 @@ export async function loadOwnerPlanProgress(
             failure: true,
             message: state.validation.reason,
         });
-    } else if (state.validation.status === "passed" && state.status === "implemented") {
+    } else if (state.validation.status === "passed" && state.status === PlanStatuses.IMPLEMENTED) {
         facts.push({ kind: "validation_checkpoint", phase: "semantic", state: "ready" });
     }
     if (state.publication.status !== "pending") {
@@ -285,7 +273,7 @@ export async function loadOwnerPlanProgress(
             planId: primary.planId,
             planName: primary.planName,
             title: planTitle(primary),
-            status: published ? "verified" : text(primary.attrs.status, "draft"),
+            status: published ? PlanStatuses.VERIFIED : text(primary.attrs.status, PlanStatuses.DRAFT),
             validationPhase: savedValidationPhase(primary.attrs),
             classification: text(primary.attrs.classification, "PLANNED_CHANGE"),
             executionAgent: text(primary.attrs.executionAgent) || null,
@@ -306,5 +294,8 @@ export async function loadOwnerPlanProgress(
         progressFacts: derived.progressFacts,
         session,
         degraded: null,
+        draftActions: state.status === PlanStatuses.DRAFT && !draftBlocker,
+        draftBlocker,
+        expectedRevision: planRevision(plan),
     };
 }

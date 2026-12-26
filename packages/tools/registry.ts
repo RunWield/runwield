@@ -30,8 +30,16 @@ import { initVerificationCommandDefinition } from "./definitions/init-verificati
 import { manualQaCompletedDefinition } from "./definitions/manual-qa-completed.ts";
 import { pairCheckpointDefinition } from "./definitions/pair-checkpoint.ts";
 import { planDeviationDefinition } from "./definitions/plan-deviation.ts";
-import { writePlanDefinition } from "./definitions/write-plan.ts";
-import { planWrittenDefinition } from "./definitions/plan-written.ts";
+import {
+    PLAN_CLEANUP_ID_PATTERN,
+    PLAN_CLEANUP_MODES,
+    PLAN_COLLABORATION_MODES,
+    PLAN_EXECUTION_AGENTS,
+    USER_VERIFICATION_NOTE,
+    preparePlanCleanup,
+    writePlanDefinition,
+} from "./definitions/write-plan.ts";
+import { readPlanDefinition } from "./definitions/read-plan.ts";
 import { qaChecklistGeneratedDefinition } from "./definitions/qa-checklist-generated.ts";
 import { reviewDiffDefinition } from "./definitions/review-diff.ts";
 import {
@@ -89,7 +97,6 @@ import {
     resolvePairCheckpointAction,
 } from "./pair-checkpoint.ts";
 import { preparePlanDeviation } from "./plan-deviation.ts";
-import { collectExecutionPolicyOverrides, normalizeSubmittedPlanName } from "./plan-written.ts";
 import { prepareReviewCompletion } from "./review-complete.ts";
 import { resolveImageQuestion } from "./see-image.ts";
 import { validateWorkRecordSections } from "./work-record-completed.ts";
@@ -204,14 +211,16 @@ const entries = freezeDescriptor({
         /** Trim the confirmation text, dropping an omitted or blank reason. */
         prepare: preparePlanDeviation,
     },
-    [writePlanDefinition.name]: fixedTool(writePlanDefinition),
-    [planWrittenDefinition.name]: {
-        ...fixedTool(planWrittenDefinition),
-        /** Accept a filename or docs/plans path before the Plan store checks the canonical name. */
-        normalizeName: normalizeSubmittedPlanName,
-        /** Collect only the policy values explicitly supplied. Existing Plan fields can survive an omission. */
-        executionPolicyOverrides: collectExecutionPolicyOverrides,
+    [writePlanDefinition.name]: {
+        ...fixedTool(writePlanDefinition),
+        executionAgents: PLAN_EXECUTION_AGENTS,
+        collaborationModes: PLAN_COLLABORATION_MODES,
+        cleanupModes: PLAN_CLEANUP_MODES,
+        cleanupIdPattern: PLAN_CLEANUP_ID_PATTERN,
+        userVerificationNote: USER_VERIFICATION_NOTE,
+        prepareCleanup: preparePlanCleanup,
     },
+    [readPlanDefinition.name]: fixedTool(readPlanDefinition),
     [qaChecklistGeneratedDefinition.name]: fixedTool(qaChecklistGeneratedDefinition),
     [reviewCompleteDefinition.name]: {
         ...fixedTool(reviewCompleteDefinition),

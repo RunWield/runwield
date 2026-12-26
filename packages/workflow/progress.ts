@@ -1,4 +1,4 @@
-import { approvalHash, type PlanStatus } from "@runwield/plan-lifecycle";
+import { approvalHash, type PlanStatus, PlanStatuses } from "@runwield/plan-lifecycle";
 import type { ValidationHostRequest, VerifiedHostValidationResult } from "./host-contract.ts";
 import type { WorkflowProgressFact } from "./state.ts";
 import type { ValidationCheckpoint } from "./validation-checkpoint.ts";
@@ -80,7 +80,7 @@ export async function readProjectWorkflowProgress(
             updatedAt: validation.updatedAt,
         });
     if (attemptId) facts.push({ kind: "registry", status });
-    if (status === "reviewed" || status === "verified" || publication.status !== "pending")
+    if (status === PlanStatuses.REVIEWED || status === PlanStatuses.VERIFIED || publication.status !== "pending")
         facts.push({
             kind: "publication",
             status: publication.status,
@@ -95,11 +95,11 @@ export async function readProjectWorkflowProgress(
         validation,
         facts,
         publication:
-            completed && status === "verified"
+            completed && status === PlanStatuses.VERIFIED
                 ? options?.confirmDelivery && !confirmedDelivery
                     ? "unconfirmed"
                     : "confirmed"
-                : status === "reviewed"
+                : status === PlanStatuses.REVIEWED
                   ? "pending"
                   : "none",
         confirmedDelivery,

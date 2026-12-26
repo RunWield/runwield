@@ -57,7 +57,7 @@ prompt with `promptOverride: true` also removes lower-layer reminders.
 
 Some tools are **protected**: if the bundled Agent has one, a narrower tool list in an override gets it back anyway.
 They cover memory, code exploration (`code_*`), web access (`web_*`), and workflow tools such as `task_completed`,
-`plan_written`, and `user_interview`, which RunWield needs to move work forward.
+`read_plan`, `write_plan`, and `user_interview`, which RunWield needs to move work forward.
 
 Model, thinking level, and temperature in an Agent file are defaults. [`agents`](settings.md#agents) and
 `defaultModel` in settings win over them, so use settings to pick models.

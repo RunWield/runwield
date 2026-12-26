@@ -3,7 +3,7 @@ import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { runRootTurn } from "@runwield/session-runtime/host/native-session";
 import {
     workflowEvents,
-    type PlanWrittenEventPayload,
+    type PlanReviewEventPayload,
     WorkflowStepCompleted,
     type WorkflowToolEvent,
     type WorkflowToolEventKind,
@@ -46,7 +46,7 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
         owningSession: RootAgentSessionState | null;
         excludeEventIds: string[];
     } = {
-        kinds: ["triage_report", "plan_written"],
+        kinds: ["triage_report", "plan_review"],
         owningSession: args.rootAgentSession,
         excludeEventIds: workflowEvents(args.hostedSession)
             .pending()
@@ -87,8 +87,8 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
         };
         if (first.kind === "event") {
             if (
-                first.event.kind === "plan_written" &&
-                ["feedback", "conversation"].includes((first.event.payload as PlanWrittenEventPayload).outcome)
+                first.event.kind === "plan_review" &&
+                ["feedback", "conversation"].includes((first.event.payload as PlanReviewEventPayload).outcome)
             ) {
                 let feedbackEvent = first.event;
                 const excludedEventIds = [...claimOptions.excludeEventIds, feedbackEvent.eventId];
@@ -105,7 +105,7 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
                             turnPromise
                                 .then((messages) => ({ kind: "turn" as const, messages }))
                                 .catch((error: Error) => {
-                                    if ((feedbackEvent.payload as PlanWrittenEventPayload).outcome !== "conversation")
+                                    if ((feedbackEvent.payload as PlanReviewEventPayload).outcome !== "conversation")
                                         throw error;
                                     emitSystemStatus(args.hostedSession, error.message || "The Agent turn failed.", {
                                         level: "error",
@@ -114,7 +114,7 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
                                 }),
                         ]);
                         if (next.kind === "turn") {
-                            const payload = feedbackEvent.payload as PlanWrittenEventPayload;
+                            const payload = feedbackEvent.payload as PlanReviewEventPayload;
                             if (payload.outcome === "conversation" && payload.planName) {
                                 workflowEvents(args.hostedSession).settle(feedbackEvent);
                                 const { rearmPlanReviewConversation } =
@@ -126,7 +126,7 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
                                 );
                                 const accepted = workflowEvents(args.hostedSession).publish({
                                     toolCallId: `rearmed-review-${crypto.randomUUID()}`,
-                                    kind: "plan_written",
+                                    kind: "plan_review",
                                     payload: outcome,
                                 });
                                 return { messages: next.messages, event: accepted };
@@ -135,9 +135,9 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
                         }
                         excludedEventIds.push(next.event.eventId);
                         if (
-                            next.event.kind === "plan_written" &&
+                            next.event.kind === "plan_review" &&
                             ["feedback", "conversation"].includes(
-                                (next.event.payload as PlanWrittenEventPayload).outcome,
+                                (next.event.payload as PlanReviewEventPayload).outcome,
                             )
                         ) {
                             workflowEvents(args.hostedSession).settle(feedbackEvent);

@@ -43,9 +43,11 @@ document folders directly, so an independent catalog cannot fall out of sync. Th
 to their worktrees and Sessions. A draft can exist before it has either.
 
 A Plan has one Markdown body and separate metadata for settings, dependencies, approval, progress,
-validation and publication. An Epic or Sequence can contain one level of children. Archiving moves the
-whole family together. Sessions and Work Records have independent lifetimes so deleting a Plan leaves
-the conversation and evidence available.
+validation and publication. An Epic or Sequence can contain one level of children. Archiving a parent moves its
+current children with it. The store can also move a child directly to the archive root, without first detaching it
+in the active list. Restore returns that child as a standalone Plan with the same ID. When the operation records User
+Verification and archives together, the archive move makes the completion visible. Sessions and Work Records have
+independent lifetimes so deleting a Plan leaves the conversation and evidence available.
 
 ### Protect the user's decision and edits
 

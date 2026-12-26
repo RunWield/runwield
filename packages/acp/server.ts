@@ -53,6 +53,8 @@ import {
     WORKSPACE_EXTENSION,
     WORKSPACE_PROJECT_OPERATIONS,
     WORKSPACE_PROJECT_PREFIX,
+    WORKSPACE_PLAN_OPERATIONS,
+    WORKSPACE_PLAN_PREFIX,
     WORKSPACE_SESSION_OPERATIONS,
     WORKSPACE_SESSION_PREFIX,
 } from "./workspace-contract.ts";
@@ -1090,6 +1092,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
     async function openSaved(
         request: Pick<ReturnType<typeof validateExistingSessionParams>, "cwd" | "runwieldMcpServers" | "sessionPath">,
         persistedId: string,
+        independentOperation = false,
     ) {
         try {
             const opened = await runtime.resumeSession({
@@ -1097,6 +1100,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                 sessionId: normalizeAcpSessionIdForLoad(persistedId),
                 sessionPath: request.sessionPath,
                 mcpServers: request.runwieldMcpServers,
+                independentOperation,
             });
             if (!opened) throwUnknownSession(persistedId);
             // Keep a saved selection even when its provider is unavailable. An empty selection needs setup.
@@ -1144,6 +1148,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         const response = createInitializeResponse(context.params, server);
         const capability = workspace?.projects.initialize(
             parseWorkspaceRequest(JSON.stringify(clientCapabilities ?? {})),
+            !!workspace.plans,
         );
         if (capability) {
             response._meta = { ...response._meta, [WORKSPACE_EXTENSION]: capability };
@@ -1168,7 +1173,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         const record = await trackSessionChange(async () => {
             const persistedId = request.persistedSessionId;
             const created = persistedId
-                ? await openSaved({ ...request, sessionPath: undefined }, persistedId)
+                ? await openSaved({ ...request, sessionPath: undefined }, persistedId, true)
                 : await runtime
                       .createSession({
                           cwd: request.cwd,
@@ -1762,6 +1767,16 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         );
     }
 
+    if (workspace?.plans) {
+        const plans = workspace.plans;
+        for (const operation of WORKSPACE_PLAN_OPERATIONS) {
+            app.onRequest(
+                `${WORKSPACE_PLAN_PREFIX}${operation}`,
+                (params) => params,
+                (context) => plans.dispatch(operation, JSON.stringify(context.params)),
+            );
+        }
+    }
     if (workspace) {
         for (const operation of WORKSPACE_PROJECT_OPERATIONS) {
             app.onRequest(

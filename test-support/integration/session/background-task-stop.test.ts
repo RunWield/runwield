@@ -134,3 +134,55 @@ test("Stop during generated turn acquisition prevents a late model request", asy
         },
     );
 });
+
+test("host shutdown suppresses a one-shot wake during managed acquisition", async () => {
+    await withRuntimeCommandFixture(
+        "background-shutdown-acquisition-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            let modelCalls = 0;
+            setModelResponseFactories([
+                () => {
+                    modelCalls++;
+                    return fauxAssistantMessage(fauxToolCall("background_task", { action: "timer", seconds: 1 }));
+                },
+                () => {
+                    modelCalls++;
+                    return fauxAssistantMessage(fauxText("Parent finished."));
+                },
+                () => {
+                    modelCalls++;
+                    return fauxAssistantMessage(fauxText("Shutdown must suppress this turn."));
+                },
+            ]);
+            const runtime = createSessionRuntime({ ownerProcessKind: "test" });
+            const closed = Promise.withResolvers<void>();
+            let parentEnded = false;
+            let beganShutdown = false;
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                await runtime.switchAgent(sessionId, { agentName: "engineer" });
+                runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (!parentEnded || beganShutdown || event.type !== RuntimeEventTypes.BUSY_CHANGED || !event.busy)
+                        return;
+                    beganShutdown = true;
+                    void runtime.closeAllSessionsWhenIdle().then(() => closed.resolve(), closed.reject);
+                });
+                assertEquals(
+                    (await runtime.promptUserTurn(sessionId, { initialRequest: "Start a one-shot timer." })).ok,
+                    true,
+                );
+                parentEnded = true;
+                await Promise.race([
+                    closed.promise,
+                    Bun.sleep(5000).then(() => {
+                        throw new Error("Host did not close at acquisition");
+                    }),
+                ]);
+                assertEquals(runtime.listSessions(), []);
+                assertEquals(modelCalls, 2);
+            } finally {
+                if (!beganShutdown) await runtime.closeAllSessions();
+            }
+        },
+    );
+});

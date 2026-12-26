@@ -1,3 +1,4 @@
+import { PlanStatuses, type PlanStatus } from "@runwield/plan-lifecycle";
 import { openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { ExistingPlanningPlan } from "./operations.ts";
@@ -19,11 +20,16 @@ export async function resolvePlanningSelection(
     if (location.id !== planId || location.name !== planName || location.archived) {
         throw new Error(`The selected Plan ${planName} is missing or has a different Plan ID. Nothing was changed.`);
     }
-    const settings = location.initialSettings;
+    const settings = location.settings;
     if (targetBranch && (settings.deliveryBranch || settings.targetBranch) !== targetBranch) {
         throw new Error(`The selected Plan ${planName} has a different target branch. Nothing was changed.`);
     }
-    if (!["draft", "approved", "ready_for_work"].includes(location.state.status) || location.type !== "change") {
+    if (
+        !new Set<PlanStatus>([PlanStatuses.DRAFT, PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(
+            location.state.status,
+        ) ||
+        location.type !== "change"
+    ) {
         throw new Error(`The selected Plan ${planName} is not available for FEATURE planning.`);
     }
     return { plan: selection, location };

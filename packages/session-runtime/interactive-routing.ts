@@ -24,7 +24,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
  * fresh routed thread with /new, or explicitly return to routing with
  * /agent router.
  *
- * Plan-feedback loops stay inside the planning session because plan_written
+ * Plan-feedback loops stay inside the planning session because Plan review
  * returns `feedback` non-terminating — the planner sees the tool result and
  * iterates without rebuilding LLM context.
  */
@@ -59,7 +59,7 @@ import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
 import { executePlan } from "./interactive-execution.ts";
 import { runPlanningAgent } from "./interactive-planning.ts";
-import { runMechanicalValidation } from "./interactive-validation.ts";
+import { runMechanicalValidation, skipQuickFixMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { projectGit } from "@runwield/projects";
@@ -257,7 +257,11 @@ export async function dispatchPostTriage({
     applyAutoSessionName(sessionManager, normalizedTriage, hostedSession);
 
     checkCanceled();
-    const decoratedRequest = workflowPrompts.postTriageRequest({ userRequest, triage: normalizedTriage });
+    const decoratedRequest = workflowPrompts.postTriageRequest({
+        userRequest,
+        triage: normalizedTriage,
+        origin: hostedSession.generatedTaskTurn ? "background_task_result" : undefined,
+    });
     await recordMetric({
         category: "routing",
         event: "dispatch_selected",
@@ -286,7 +290,6 @@ export async function dispatchPostTriage({
     }
 
     if (route.kind === "operation") {
-        const operatorDisplay = agentRegistry.displayName(route.agentName, projectRoot);
         await activateAgent(route.agentName);
 
         const { completion: acceptedCompletion } = await runRootTurnUntilTaskCompletion({
@@ -304,18 +307,10 @@ export async function dispatchPostTriage({
             agentName: route.agentName,
             details: { taskCompletedObserved: Boolean(completed), mechanicalValidationRan: false },
         });
-        if (!completed) {
-            emitSystemStatus(
-                hostedSession,
-                `${operatorDisplay} stopped before reporting the operation complete. Read its last message for the blocker; the operation is unfinished.`,
-                { header: "RunWield" },
-            );
-        }
         return;
     }
 
     if (route.kind === "quick_fix") {
-        const engineerDisplay = agentRegistry.displayName(route.agentName, projectRoot);
         const manualQaName = normalizedTriage.sessionName || "quick-fix";
         const initialManualQaContext = buildQuickFixManualQaContext(decoratedRequest);
         const gitAvailable = await isGitCheckout(projectRoot);
@@ -364,17 +359,28 @@ export async function dispatchPostTriage({
                 agentName: route.agentName,
                 details: { taskCompletedObserved: false, mechanicalValidationRan: false },
             });
-            emitSystemStatus(
-                hostedSession,
-                `${engineerDisplay} stopped before reporting the task complete, so Mechanical Validation did not run. Read its last message for the blocker. Staying with ${engineerDisplay}; validation resumes once the work is reported complete.`,
-                { header: "RunWield" },
-            );
             return;
         }
 
-        const manualQaContext = buildQuickFixManualQaContext(decoratedRequest, messages);
         const quickFixWorkflow = hostedSession.getActiveExecutionWorkflow();
+        if (acceptedCompletion.noRepoChanges === true && quickFixWorkflow?.validationContinuation !== true) {
+            skipQuickFixMechanicalValidation(hostedSession, quickFixWorkflow, () =>
+                acknowledgeTaskCompletion(hostedSession, acceptedCompletion),
+            );
+            await recordMetric({
+                category: "execution",
+                event: "quick_fix_completed_observed",
+                agentName: route.agentName,
+                details: {
+                    taskCompletedObserved: true,
+                    mechanicalValidationRan: false,
+                },
+            });
+            return;
+        }
+
         hostedSession.clearActiveExecutionWorkflow();
+        const manualQaContext = buildQuickFixManualQaContext(decoratedRequest, messages);
         const mechanicalResult = await runMechanicalValidation(
             {
                 completingWorkflow: quickFixWorkflow ?? undefined,
@@ -490,10 +496,8 @@ export async function dispatchPostTriage({
         }
 
         const planName = String(decision.payload.planName);
-        const decisionTriageMeta: import("@runwield/workflow/state").TriageMeta = {
-            ...normalizedTriage,
-            ...decision.payload.triageMeta,
-        };
+        const decisionTriageMeta: import("@runwield/workflow/state").TriageMeta =
+            decision.payload.triageMeta ?? normalizedTriage;
         const approval = decision.payload.approval;
         const { reviewFeedback, reviewImages } = decision.payload;
         const observed = approval && (await loadPlanActionEvidence(projectRoot, approval.planId));
@@ -635,7 +639,7 @@ export async function dispatchPostTriage({
                     localCI,
 
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                    supportsSemanticRepairHandoff: true,
+                    supportsValidationRepairHandoff: true,
                 });
                 await recordMetric({
                     category: "execution",

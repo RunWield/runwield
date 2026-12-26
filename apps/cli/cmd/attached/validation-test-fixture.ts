@@ -75,7 +75,7 @@ async function hostFixture(options: HostFixtureOptions) {
         const plan = await plans.write({
             name: "p",
             body: options.planMarkdown ?? "# Approved Plan\n\nImplement the value.",
-            initialSettings: {
+            settings: {
                 workKind: options.attrs?.workKind ?? "REFACTOR",
                 executionAgent: "engineer",
                 ...(options.deliveryBranch && { deliveryBranch: options.deliveryBranch }),

@@ -1,3 +1,4 @@
+import { planBodyHash } from "@runwield/plan-store";
 import { test, expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -53,6 +54,14 @@ test("a damaged credential file stays intact, reports no secret and leaves local
         await expect(sharing.push(plan.id)).rejects.toThrow(/sharing state/i);
         await expect(sharing.share(plan.id, serverUrl)).rejects.not.toThrow(secret);
         expect(await readFile(path, "utf8")).toBe(damaged);
-        expect((await plans.write({ id: plan.id, body: "independent" })).body).toBe("independent");
+        expect(
+            (
+                await plans.write({
+                    id: plan.id,
+                    expectedHash: planBodyHash((await plans.get(plan.id)).body),
+                    body: "independent",
+                })
+            ).body,
+        ).toBe("independent");
     });
 });

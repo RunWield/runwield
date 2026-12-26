@@ -1,5 +1,6 @@
 /** @module ui/workspace/routes/owner-session-api */
 
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { ownerPlanContinuationApi } from "./owner-plan-continuation.ts";
 import {
     ImageSubmissionValidationError,
@@ -471,7 +472,7 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
     try {
         const body = await readJson(ctx.req);
         const planId = requireBoundedString(body.planId, "planId", 300);
-        if (body.action === "resume_from_hold") {
+        if (body.action === "resume_from_hold" || body.action === "resume_planning" || body.action === "review_draft") {
             return await ownerPlanContinuationApi({
                 ...ctx,
                 params: { ...ctx.params, planId },
@@ -479,7 +480,11 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
             });
         }
         const plan = await loadRegisteredWorkspaceDetail(ctx.params.projectId, ctx.state.store.projects, planId);
-        if (body.action === "retry_work_record" && plan.status !== "verified" && plan.status !== "user_verified") {
+        if (
+            body.action === "retry_work_record" &&
+            plan.status !== PlanStatuses.VERIFIED &&
+            plan.status !== PlanStatuses.USER_VERIFIED
+        ) {
             throw new Error("Work Record recording requires a completed Plan.");
         }
         const result: WorkflowHandoffResult = await ctx.state.sessionContinuation.startPlanWorkflowHandoff({

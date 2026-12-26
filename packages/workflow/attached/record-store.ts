@@ -108,6 +108,8 @@ export interface AttachedWorkflowRecord {
     sequence?: Pick<AttachedSequenceView, "parent">;
     /** Marks explicit preparation of this Planner action; paths remain Core-resolved. */
     planningActionId?: string;
+    /** A new import identity after cleanup removes the workflow's linked Plan. */
+    replacementPlanRevision?: number;
     review: StoredAttachedReviewRound | null;
     execution: AttachedExecution | null;
     executionWriter?: PlanWriter;

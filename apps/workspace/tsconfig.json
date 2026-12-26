@@ -6,7 +6,6 @@
         "jsxImportSource": "react",
         "baseUrl": "../..",
         "paths": {
-            "@tanstack/react-table": ["apps/workspace/react/plannotator-table-compat.ts"],
             "@plannotator/ui/*": ["third_party/plannotator/packages/ui/*"],
             "@plannotator/shared/*": ["third_party/plannotator/packages/shared/*"],
             "@plannotator/ai": ["third_party/plannotator/packages/ai/index.ts"],

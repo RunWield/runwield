@@ -42,7 +42,7 @@ test("completion settles a read-only delegate and releases its reader capacity",
             assertEquals(accepted.details.outcome, "task_completed");
             assertEquals(session.backgroundTasks.activeCount, 0);
             assertEquals(session.getDelegatedAgentLeaseState().readers, 0);
-            assertEquals(session.backgroundTasks.pendingCompletions(), []);
+            assertEquals(session.backgroundTasks.pendingDeliveries(), []);
         } finally {
             await session.dispose();
         }

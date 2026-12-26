@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
 import { openPlanStore, type PlanStatus } from "@runwield/plan-store";
-import { isComplete } from "@runwield/plan-lifecycle";
+import { isComplete, PlanStatuses } from "@runwield/plan-lifecycle";
 import { planTriage } from "./state.ts";
 import type { EpicContinuationResolution } from "./host-contract.ts";
 
@@ -25,24 +25,28 @@ export async function resolveEpicContinuation({
     if (!completed.parentId || completed.archived || !isComplete(completed.state.status)) return none;
     const parent = await plans.get(completed.parentId);
     const context = { completedPlanName: completed.name, parentPlanName: parent.name };
-    if (parent.archived || isComplete(parent.state.status) || parent.state.status === "closed_without_verification")
+    if (
+        parent.archived ||
+        isComplete(parent.state.status) ||
+        parent.state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION
+    )
         return none;
-    if (parent.state.status === "on_hold") return { ...context, kind: "blocked", reason: "parent_on_hold" };
+    if (parent.state.status === PlanStatuses.ON_HOLD) return { ...context, kind: "blocked", reason: "parent_on_hold" };
     const family = (await plans.list()).filter((entry) => entry.parentId === parent.id);
     const children = await Promise.all(family.map((entry) => plans.get(entry.id)));
     const remaining = children.filter(
-        (child) => !isComplete(child.state.status) && child.state.status !== "closed_without_verification",
+        (child) => !isComplete(child.state.status) && child.state.status !== PlanStatuses.CLOSED_WITHOUT_VERIFICATION,
     );
     if (!remaining.length) return { ...context, kind: "none", reason: "no_remaining_children" };
     remaining.sort((a, b) => (planTriage(a).order ?? Infinity) - (planTriage(b).order ?? Infinity));
     for (const child of remaining) {
         const status = child.state.status;
         const kind =
-            status === "draft"
+            status === PlanStatuses.DRAFT
                 ? "plan"
-                : status === "approved"
+                : status === PlanStatuses.APPROVED
                   ? "readiness_execute"
-                  : status === "ready_for_work"
+                  : status === PlanStatuses.READY_FOR_WORK
                     ? "execute"
                     : null;
         if (!kind) continue;

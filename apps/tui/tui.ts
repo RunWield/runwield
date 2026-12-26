@@ -92,6 +92,8 @@ export function getTUI(): TuiPair {
     return tuiManager.getTUI();
 }
 
+export const getTuiProgramStatus = tuiManager.getProgramStatus;
+
 /** Stop the TUI and clean up terminal state. */
 export function stopTUI(): void {
     tuiManager.stopTUI();

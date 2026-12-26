@@ -13,15 +13,83 @@ export interface Entry {
     archived: boolean;
 }
 
+export interface PlanTicket {
+    url: string;
+}
+
+export type PlanSettings = Record<string, string | number | boolean | string[] | PlanTicket[]> & {
+    affectedPaths?: string | string[];
+    tickets?: string | PlanTicket[];
+};
+
+export interface ReviewIssueCounts {
+    newIssues: number;
+    stillFailing: number;
+    reopened: number;
+    findings: number;
+    recurring: number;
+}
+
+export interface ReviewRoundCounts extends ReviewIssueCounts {
+    id: string;
+    round: number;
+    scope: "full" | "repair";
+}
+
+export interface ValidationCounts extends ReviewIssueCounts {
+    ciRuns: number;
+    ciRepairs: number;
+    fullReviews: number;
+    shortReviews: number;
+    aiRepairs: number;
+    reviewRounds: ReviewRoundCounts[];
+}
+
+export type ValidationMeasurement = "ciRuns" | "ciRepairs" | "aiRepairs" | ReviewRoundCounts;
+
+export function addValidationMeasurements(
+    previous: ValidationCounts | undefined,
+    measurements: readonly ValidationMeasurement[],
+): ValidationCounts {
+    const counts = previous
+        ? { ...previous, reviewRounds: [...previous.reviewRounds] }
+        : {
+              ciRuns: 0,
+              ciRepairs: 0,
+              fullReviews: 0,
+              shortReviews: 0,
+              aiRepairs: 0,
+              newIssues: 0,
+              stillFailing: 0,
+              reopened: 0,
+              findings: 0,
+              recurring: 0,
+              reviewRounds: [],
+          };
+    for (const measurement of measurements) {
+        if (typeof measurement === "string") {
+            counts[measurement]++;
+        } else {
+            counts[measurement.scope === "full" ? "fullReviews" : "shortReviews"]++;
+            counts.reviewRounds.push(measurement);
+            for (const key of ["newIssues", "stillFailing", "reopened", "findings", "recurring"] as const)
+                counts[key] += measurement[key];
+        }
+    }
+    return counts;
+}
+
 export interface Plan extends Entry {
     kind: "plan";
     body: string;
     type: PlanType;
     dependencies: string[];
-    initialSettings: Record<string, string | number | boolean>;
+    settings: PlanSettings;
     state: PlanState;
     validationCheckpoint?: string;
+    validationCounts?: ValidationCounts;
     manualQaAttachment?: string;
+    deliveryReportAttachment?: string;
     archivedAt?: string;
     sourceKey?: string;
 }
@@ -47,7 +115,7 @@ export function planTitle(body: string, name: string) {
 }
 
 export function planSummary(entry: Entry, metadata: Omit<Plan, "body">, title: string): PlanSummary {
-    const order = metadata.initialSettings?.order;
+    const order = metadata.settings?.order;
     return {
         ...entry,
         kind: "plan",
@@ -58,12 +126,13 @@ export function planSummary(entry: Entry, metadata: Omit<Plan, "body">, title: s
     };
 }
 
-export function reviewDigest(body: string) {
+export function planBodyHash(body: string): string {
     return createHash("sha256").update(body).digest("hex");
 }
 
-export function planRevision(plan: Plan): string {
-    return reviewDigest(canonicalJson(JSON.stringify(plan)));
+export function planRevision({ settings, ...plan }: Plan): string {
+    // Preserve the revision recorded by existing reviews and execution handoffs.
+    return planBodyHash(canonicalJson(JSON.stringify({ ...plan, initialSettings: settings })));
 }
 
 export interface WorkRecordProposal {

@@ -15,7 +15,7 @@ function draft(id: string, name: string): Plan {
         body: "# Draft\n",
         type: "change",
         dependencies: [],
-        initialSettings: {},
+        settings: {},
         state: initialState(),
     };
 }

@@ -71,6 +71,7 @@ export interface SessionClientView {
     configuration?: import("@runwield/acp/workspace-contract").WorkspaceConfiguration;
     queued?: SessionQueuedDraft[];
     operationId?: string;
+    planReview?: import("./plan-client.ts").PlanReviewAddress;
     bindings?: SessionBindingSummary[];
     /** Canonical live evidence, separate from unsent client drafts. */
     sessionInfo?: import("@runwield/acp/workspace-contract").WorkspaceJsonRecord | null;

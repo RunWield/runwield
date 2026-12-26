@@ -1,7 +1,11 @@
 /** Boot summary printed at the top of an interactive session. */
 
 import { getCwd, getHomeDir } from "@runwield/resources/home";
-import { recordSnipMissingWarningShown, shouldShowSnipMissingWarning } from "../cli/cmd/init/init-state.ts";
+import {
+    InitStateReadError,
+    recordSnipMissingWarningShown,
+    shouldShowSnipMissingWarning,
+} from "../cli/cmd/init/init-state.ts";
 import { hasSnipBinary } from "@runwield/resources/runtime-binaries";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
@@ -117,14 +121,19 @@ export async function renderBootBanner({
         );
     }
 
-    if (!snipAvailable && (await shouldShowSnipMissingWarning())) {
-        uiAPI.appendSystemMessage(
-            [
-                "[RunWield] Snip is not installed. RunWield will still work, but agent shell command output will be noisier.",
-                "Install Snip with `brew install edouard-claude/tap/snip` or see https://github.com/edouard-claude/snip#installation.",
-            ].join("\n"),
-            true,
-        );
+    if (snipAvailable) return;
+    try {
+        if (!(await shouldShowSnipMissingWarning())) return;
         await recordSnipMissingWarningShown();
+    } catch (error) {
+        if (!(error instanceof InitStateReadError)) throw error;
+        uiAPI.appendSystemMessage(`Could not check the Snip warning limit: ${error.message}`, true);
     }
+    uiAPI.appendSystemMessage(
+        [
+            "[RunWield] Snip is not installed. RunWield will still work, but agent shell command output will be noisier.",
+            "Install Snip with `brew install edouard-claude/tap/snip` or see https://github.com/edouard-claude/snip#installation.",
+        ].join("\n"),
+        true,
+    );
 }

@@ -2,7 +2,7 @@ import { capturePlanReview, reviewRequest, saveReviewDecision } from "@runwield/
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { BrowserPort } from "@runwield/resources/browser";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
@@ -55,8 +55,8 @@ test("the browser returns the displayed hash and edited text for Runtime to appl
         });
         await plans.write({
             id: plan.id,
+            expectedHash: planBodyHash((await plans.get(plan.id)).body),
             body: "# Plan\n\nSecond draft.\n",
-            review: true,
         });
         const displayed = await plans.review(plan.id);
         const bytes = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
@@ -134,7 +134,11 @@ test("a reused review serves one previous draft and clears it for an outside edi
         reviewConversation: conversation,
     });
     try {
-        await plans.write({ id: plan.id, body: "Second draft.\n", review: true });
+        await plans.write({
+            id: plan.id,
+            expectedHash: planBodyHash((await plans.get(plan.id)).body),
+            body: "Second draft.\n",
+        });
         const second = round(await plans.review(plan.id));
         const firstAnswer = await submitPlanForReview({
             ...second,
@@ -158,7 +162,11 @@ test("a reused review serves one previous draft and clears it for an outside edi
             }),
         });
         assertEquals(firstAnswer.conversationTurn, true);
-        await plans.write({ id: plan.id, body: "Third draft.\n", review: true });
+        await plans.write({
+            id: plan.id,
+            expectedHash: planBodyHash((await plans.get(plan.id)).body),
+            body: "Third draft.\n",
+        });
         const third = round(await plans.review(plan.id));
         let opened = false;
         const thirdAnswer = await submitPlanForReview({

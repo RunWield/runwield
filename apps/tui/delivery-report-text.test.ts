@@ -11,8 +11,15 @@ test("TUI delivery reports show the landing branch and missing check totals", ()
         codeReview: "always",
         workRecordFailed: false,
         semanticRequired: true,
+        scenarioEvidence: {
+            resultsSource: "none",
+            rows: [{ id: "PLAN-2", result: "tagged; suite passed", matches: ["checks.test.ts"] }],
+            duplicateDeclarations: [{ id: "PLAN-2", paths: ["guide.md", "notes.md"] }],
+        },
     });
     const text = deliveryReportText(report);
     assertStringIncludes(text, "Landing branch: plan/example");
     assertStringIncludes(text, "totals unavailable");
+    assertStringIncludes(text, "Duplicate declaration of PLAN-2: guide.md, notes.md.");
+    assertStringIncludes(text, "PLAN-2 | tagged; suite passed | checks.test.ts");
 });

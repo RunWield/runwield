@@ -7,7 +7,7 @@
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { isPlanExecutionWorkflow, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { HostedSession } from "../hosted-session.ts";
 import { agentRegistry } from "@runwield/agents";
 import { executionRoles } from "@runwield/workflow/decisions";
@@ -21,6 +21,8 @@ import {
 } from "@runwield/session-runtime/pair-checkpoints";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { readSavedRepairSegment } from "../execution-workflow-recovery.ts";
 
 import {
     toolRegistry,
@@ -39,6 +41,7 @@ export type TaskCompletedDetails =
               | "execution_not_started"
               | "pair_execution_paused"
               | "wrong_execution_owner"
+              | "stale_validation_repair"
               | "pair_final_checkpoint_pending"
               | "pair_checkpoint_context_unavailable"
               | "background_tasks_pending"
@@ -53,6 +56,7 @@ export type TaskCompletedDetails =
     | {
           outcome: "task_completed";
           message: string;
+          noRepoChanges?: boolean;
           browserPreflightOutcome?: BrowserPreflightOutcome;
       };
 
@@ -82,8 +86,10 @@ function isValidationRepairAgent(agentName: string): boolean {
 }
 
 function reportKindForAgent(agentName: string): TaskCompletedReportKind {
-    if (normalizeAgentName(agentName) === "frontend-engineer") return "frontend-implementation";
-    if (isExecutionAgent(agentName) || isValidationRepairAgent(agentName)) return "implementation";
+    const normalized = normalizeAgentName(agentName);
+    if (normalized === "frontend-engineer") return "frontend-implementation";
+    if (normalized === executionRoles.quickFixAgent) return "quick-fix-implementation";
+    if (isExecutionAgent(normalized) || isValidationRepairAgent(normalized)) return "implementation";
     return "summary";
 }
 
@@ -151,6 +157,14 @@ export function createTaskCompletedTool({
                 };
             }
             const report = taskCompleted.normalizeReport(params.message);
+            const noRepoChanges =
+                normalizedAgentName === executionRoles.quickFixAgent &&
+                !isPlanExecutionWorkflow(activeWorkflow) &&
+                activeWorkflow?.validationContinuation !== true &&
+                "noRepoChanges" in params &&
+                params.noRepoChanges === true
+                    ? true
+                    : undefined;
             const browserPreflightOutcome =
                 "browserPreflightOutcome" in params ? params.browserPreflightOutcome : undefined;
             if (
@@ -268,6 +282,39 @@ export function createTaskCompletedTool({
                     terminate: false,
                 };
             }
+            if (
+                completingOnBehalfOfOwner &&
+                targetHostedSession.getRootAgentName() === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER
+            ) {
+                const saved = readSavedRepairSegment(targetHostedSession)?.repair;
+                if (saved) {
+                    try {
+                        if (
+                            !activeWorkflow?.writer ||
+                            activeWorkflow.validationRepairGeneration !== saved.repair.repairGeneration ||
+                            saved.session.runwieldSessionId !==
+                                targetHostedSession.getManagedMetadata()?.runwieldSessionId
+                        )
+                            throw new Error("This Session no longer owns the saved repair.");
+                        await workflowSegmentHandoffs.repairCheckout(
+                            activeWorkflow.projectRoot || targetHostedSession.cwd,
+                            saved,
+                            activeWorkflow.writer,
+                        );
+                    } catch (error) {
+                        return {
+                            content: [
+                                {
+                                    type: "text",
+                                    text: `task_completed rejected: ${error instanceof Error ? error.message : String(error)}`,
+                                },
+                            ],
+                            details: { outcome: "rejected", reason: "stale_validation_repair" },
+                            terminate: false,
+                        };
+                    }
+                }
+            }
             targetHostedSession.resetBackgroundCompletionWarning();
             const timestampMs = now();
             recordAcceptedTaskCompletion({
@@ -275,6 +322,7 @@ export function createTaskCompletedTool({
                 toolCallId: _toolCallId,
                 agentName: normalizedAgentName,
                 report,
+                ...(noRepoChanges ? { noRepoChanges: true } : {}),
                 timestampMs,
             });
             if (isInitialPairCompletionCheckpoint(activeWorkflow)) {
@@ -286,7 +334,10 @@ export function createTaskCompletedTool({
                     category: "execution",
                     event: "task_completed",
                     agentName,
-                    details: { hasMessage: Boolean(params.message) },
+                    details: {
+                        hasMessage: Boolean(params.message),
+                        ...(noRepoChanges ? { noRepoChanges: true } : {}),
+                    },
                 },
                 targetHostedSession.cwd,
             );
@@ -323,6 +374,7 @@ export function createTaskCompletedTool({
                 details: {
                     outcome: "task_completed",
                     message: report,
+                    ...(noRepoChanges ? { noRepoChanges: true } : {}),
                     ...(normalizedAgentName === "frontend-engineer" ? { browserPreflightOutcome } : {}),
                 },
                 terminate: true,

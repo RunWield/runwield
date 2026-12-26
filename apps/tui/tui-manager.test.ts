@@ -1,6 +1,10 @@
+import { closeSync, openSync, readFileSync, unlinkSync } from "node:fs";
+import { stdout } from "node:process";
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
+import { makeTempFile } from "../../test-support/temp-file.ts";
 import { createTuiManager } from "./tui-manager.ts";
+import { readTerminalStatusReports, withTerminalStatusEnvironment } from "./testing/terminal-status-environment.ts";
 import { createTuiCrashGuards } from "./tui-crash-guards.ts";
 import { RunWieldTui } from "./tui.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
@@ -30,6 +34,58 @@ function makeManager(TerminalCtor = VirtualTerminal) {
     });
     return { manager, events, guards };
 }
+
+test("stopping a started TUI restores its title and clears its terminal status once", () =>
+    withTerminalStatusEnvironment(() => {
+        const terminal = new VirtualTerminal();
+        const manager = createTuiManager({
+            TerminalCtor: VirtualTerminal,
+            TuiCtor: RunWieldTui,
+            installCrashGuards: () => {},
+            uninstallCrashGuards: () => {},
+            restoreTitle: () => terminal.write("title restored"),
+        });
+        manager.stopTUI();
+        assertEquals(terminal.writes, "");
+        try {
+            manager.initTUIWithPair({ terminal, tui: new RunWieldTui(terminal) });
+        } finally {
+            manager.stopTUI();
+        }
+        manager.stopTUI();
+        assertEquals(terminal.writes.split("title restored").length, 2);
+        assertStringIncludes(terminal.writes, "title restored\x1b]7501;state=clear\x1b\\");
+        assertEquals(readTerminalStatusReports(terminal.writes), ["\x1b]7501;state=clear\x1b\\"]);
+    }));
+
+test("a process TUI writes complete status reports to stdout before shutdown returns", async () => {
+    const output = await makeTempFile();
+    try {
+        await withTerminalStatusEnvironment(() => {
+            const { manager } = makeManager();
+            const originalFd = stdout.fd;
+            const fd = openSync(output, "w");
+            Object.defineProperty(stdout, "fd", { value: fd });
+            try {
+                manager.initTUI();
+                manager.getProgramStatus()?.reset();
+            } finally {
+                try {
+                    manager.stopTUI();
+                } finally {
+                    Object.defineProperty(stdout, "fd", { value: originalFd });
+                    closeSync(fd);
+                }
+            }
+            assertEquals(
+                readFileSync(output, "utf8"),
+                "\x1b]7501;state=idle:app=runwield\x1b\\\x1b]7501;state=clear\x1b\\",
+            );
+        });
+    } finally {
+        unlinkSync(output);
+    }
+});
 
 test("TUI manager keeps one live terminal, restores it on crash, and can restart", async () => {
     const { manager, events, guards } = makeManager();

@@ -5,7 +5,7 @@ import { projects } from "@runwield/projects";
 import { applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
 import {
     EVIDENCE,
-    planWrittenInput,
+    writePlanInput,
     runOperation,
     submitReview,
     withProject,
@@ -38,13 +38,14 @@ test("Core records approval against the same saved Plan after feedback and resub
         });
         assert(started.ok);
         const resubmitted = await runOperation(
-            "plan_written",
+            "write_plan",
             root,
-            planWrittenInput({
+            writePlanInput({
                 workflowId: workflow.workflowId,
                 actionId: fresh.workflow.nextAction.actionId,
                 expectedRevision: started.workflow.revision,
                 operationId: "resubmit-after-feedback",
+                mode: "review",
             }),
         );
         assert(resubmitted.ok);

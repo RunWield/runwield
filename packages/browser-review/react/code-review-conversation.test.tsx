@@ -23,7 +23,7 @@ async function withCodeReview(verify, overrides = {}) {
         write: false,
         format: "esm",
         jsx: "automatic",
-        loader: { ".css": "empty", ".png": "dataurl" },
+        loader: { ".css": "empty", ".png": "dataurl", ".wasm": "empty" },
         alias: {
             "@plannotator/shared": fileURLToPath(
                 new URL("../../../third_party/plannotator/packages/shared", import.meta.url),
@@ -66,6 +66,7 @@ async function withCodeReview(verify, overrides = {}) {
         "navigator",
         "location",
         "localStorage",
+        "sessionStorage",
         "matchMedia",
         "getComputedStyle",
         "HTMLButtonElement",
@@ -86,6 +87,9 @@ async function withCodeReview(verify, overrides = {}) {
         "HTMLElement",
         "Element",
         "Node",
+        "Text",
+        "Range",
+        "MouseEvent",
         "CustomEvent",
         "MutationObserver",
         "ResizeObserver",
@@ -116,6 +120,8 @@ async function withCodeReview(verify, overrides = {}) {
             Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
         }
         globalThis.fetch = (url, options) => {
+            const response = overrides.network?.(url, options);
+            if (response) return Promise.resolve(response);
             if (options?.method === "POST") {
                 const body = JSON.parse(options.body);
                 submitted.push({ url: String(url), ...(body.response?._meta || body) });
@@ -156,7 +162,7 @@ async function withCodeReview(verify, overrides = {}) {
                                           type: "code_review",
                                           codeReview: {
                                               rawPatch: (revision && overrides.revisedRawPatch) || patch,
-                                              documentRevision: `displayed-code-${revision}`,
+                                              documentRevision: `displayed-code-${overrides.revisedRawPatch ? revision : 0}`,
                                               conversationEvents: [],
                                           },
                                       },
@@ -170,34 +176,38 @@ async function withCodeReview(verify, overrides = {}) {
         const container = browser.document.createElement("div");
         browser.document.body.append(container);
         const { createRoot } = await import("react-dom/client");
-        root = createRoot(container);
-        await act(
-            async () =>
-                await root.render(
-                    <CodeReviewSurface
-                        payload={{
-                            mode: "workspace",
-                            token: "fixture",
-                            rawPatch: patch,
-                            documentRevision: "displayed-code-0",
-                            gitRef: "old-head",
-                            operationStatusUrl: "/operation",
-                            interactionId: "review-0",
-                            interactionAnswerUrl: "/interactions/review-0/answer",
-                            interactionAnswerBaseUrl: "/interactions",
-                            agentLabel: "Engineer",
-                            guidedReview: { mode: "manual" },
-                            guidedReviewFixture: {
-                                schemaVersion: "1.0",
-                                title: "Retained guide",
-                                sections: [],
-                                everythingElse: [],
-                            },
-                            ...overrides,
-                        }}
-                    />,
-                ),
-        );
+        const reload = async () => {
+            if (root) await act(() => root.unmount());
+            root = createRoot(container);
+            await act(
+                async () =>
+                    await root.render(
+                        <CodeReviewSurface
+                            payload={{
+                                mode: "workspace",
+                                token: "fixture",
+                                rawPatch: patch,
+                                documentRevision: "displayed-code-0",
+                                gitRef: "old-head",
+                                operationStatusUrl: "/operation",
+                                interactionId: "review-0",
+                                interactionAnswerUrl: "/interactions/review-0/answer",
+                                interactionAnswerBaseUrl: "/interactions",
+                                agentLabel: "Engineer",
+                                guidedReview: { mode: "manual" },
+                                guidedReviewFixture: {
+                                    schemaVersion: "1.0",
+                                    title: "Retained guide",
+                                    sections: [],
+                                    everythingElse: [],
+                                },
+                                ...overrides,
+                            }}
+                        />,
+                    ),
+            );
+        };
+        await reload();
         const button = (text) =>
             [...container.querySelectorAll("button")].find(
                 (node) => node.textContent.trim() === text || node.getAttribute("aria-label") === text,
@@ -243,7 +253,7 @@ async function withCodeReview(verify, overrides = {}) {
             emptyPolls = skipPoll ? 1 : 0;
             await act(() => releaseReply());
         };
-        await verify({ browser, container, button, submitted, enter, addNote, send, holdReply, resumeReply });
+        await verify({ browser, container, button, submitted, enter, addNote, send, holdReply, resumeReply, reload });
         await act(() => root.unmount());
         root = null;
     } finally {
@@ -321,6 +331,118 @@ for (const excluded of ["annotations", "attachments", null]) {
     });
 }
 
+const proseGuide = {
+    title: "Guide",
+    sections: [{ title: "The guide chapter", blocks: [{ type: "prose", markdown: "Original guide prose" }] }],
+};
+
+async function saveProseComment({ browser, container, enter }, picture) {
+    const block = container.querySelector('[data-guide-prose-comments="0"]');
+    const paragraph = block.querySelector("p");
+    const range = browser.document.createRange();
+    range.setStart(paragraph.firstChild, 0);
+    range.setEnd(paragraph.firstChild, paragraph.textContent.length);
+    browser.getSelection().removeAllRanges();
+    browser.getSelection().addRange(range);
+    assertEquals(browser.getSelection().toString(), "Original guide prose");
+    await act(() => block.dispatchEvent(new browser.MouseEvent("mouseup", { bubbles: true, cancelable: true })));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    const popover = browser.document.querySelector("[data-comment-popover]");
+    await enter(popover.querySelector("textarea"), "Check the guide text");
+    if (picture) {
+        await act(() => popover.querySelector('button[aria-label="Attachments"]').click());
+        const path = browser.document.querySelector('input[placeholder="Paste path or URL..."]');
+        await enter(path, picture);
+        await act(() => path.dispatchEvent(new browser.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+        await act(() => popover.querySelector('button[aria-label="Attachments"]').click());
+    }
+    await act(() => [...popover.querySelectorAll("button")].find((node) => node.textContent.trim() === "Save").click());
+}
+
+test("excluding a guide prose comment sends its picture without the quote or chapter", async () => {
+    await withCodeReview(
+        async (fixture) => {
+            const { button, submitted, send } = fixture;
+            await act(() => button("Guided Review ready").click());
+            await saveProseComment(fixture, "/tmp/guide-picture.png");
+            await act(() => button("Exclude annotations").click());
+            await send();
+            assertEquals(submitted[0].annotations[0].guideProse, undefined);
+            assertStringIncludes(submitted[0].feedback, "guide-picture.png");
+            assertEquals(submitted[0].feedback.includes("Original guide prose"), false);
+            assertEquals(submitted[0].feedback.includes("The guide chapter"), false);
+            await send();
+            assertEquals(submitted[1].annotations[0].guideProse.originalText, "Original guide prose");
+            assertEquals(submitted[1].annotations[0].guideProse.chapter, "The guide chapter");
+            assertStringIncludes(submitted[1].feedback, "Check the guide text");
+            assertEquals(submitted[1].feedback.includes("guide-picture.png"), false);
+        },
+        { guidedReviewFixture: proseGuide },
+    );
+});
+
+test("reloading a guide preserves the saved quote, chapter, draft text, and picture reference", async () => {
+    await withCodeReview(
+        async (fixture) => {
+            const { button, submitted, send, reload, container } = fixture;
+            await act(() => button("Guided Review ready").click());
+            await saveProseComment(fixture, "/tmp/reload-picture.png");
+            await reload();
+            await act(() => button("Guided Review ready").click());
+            assertEquals(
+                container.querySelector('[data-guide-prose-comments="0"] mark')?.textContent,
+                "Original guide prose",
+            );
+            await send();
+            const [note] = submitted[0].annotations;
+            assertEquals(note.guideProse.originalText, "Original guide prose");
+            assertEquals(note.guideProse.chapter, "The guide chapter");
+            assertEquals(note.text, "Check the guide text");
+            assertEquals(note.images[0].path, "/tmp/reload-picture.png");
+        },
+        { guidedReviewFixture: proseGuide },
+    );
+});
+
+test("a failed regeneration keeps new comments on the old guide that is still visible", async () => {
+    const result = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const nextJob = { id: "replacement", status: "running", provider: "guide" };
+    await withCodeReview(
+        async (fixture) => {
+            const { button, send, submitted, container } = fixture;
+            await act(() => button("Guided Review ready").click());
+            await send("Change the value");
+            await act(() => button("Regenerate").click());
+            await started.promise;
+            await saveProseComment(fixture);
+            const mark = () => container.querySelector('[data-guide-prose-comments="0"] mark')?.textContent;
+            assertEquals(mark(), "Original guide prose");
+            await act(async () => {
+                result.resolve(Response.json({ jobs: [{ ...nextJob, status: "failed", error: "Provider refused" }] }));
+                await new Promise((resolve) => setTimeout(resolve, 800));
+            });
+            assertStringIncludes(container.textContent, "Provider refused");
+            assertEquals(mark(), "Original guide prose");
+            await send();
+            assertEquals(submitted[1].annotations[0].guideIdentity, "displayed-code-0:original");
+        },
+        {
+            guideAvailable: true,
+            guidedReviewFixture: proseGuide,
+            devGuideJob: { id: "original", status: "done", provider: "guide" },
+            revisedRawPatch: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+revised\n",
+            network: (url, options) => {
+                if (url.startsWith("/api/agents/capabilities")) return Response.json({ available: true });
+                if (!url.startsWith("/api/agents/jobs")) return;
+                if (options?.method !== "POST") return result.promise;
+                started.resolve();
+                return Response.json({ job: nextJob });
+            },
+        },
+    );
+});
+
 test("Code Review keeps feedback submission when chat is disabled", async () => {
     await withCodeReview(
         async ({ button, addNote, submitted }) => {
@@ -342,7 +464,7 @@ test("an unchanged reopened patch keeps viewed files and the current guide", asy
         await send("Why a Set?");
         assertStringIncludes(container.textContent, "A Set removes duplicate paths.");
         assertStringIncludes(container.textContent, "Retained guide");
-        assertEquals(container.textContent.includes("Generated on a different version of this branch"), false);
+        assertEquals(container.textContent.includes("Earlier revision"), false);
         await act(() => button("Files").click());
         assertEquals(container.querySelector("button[data-file-header-viewed]").getAttribute("aria-pressed"), "true");
         await act(() => button("Collapse annotations sidebar").click());
@@ -387,7 +509,7 @@ test("a changed reopened patch makes the retained guide stale and clears viewed 
             await act(() => button("Guided Review ready").click());
             await send("Change the value");
             assertEquals(submitted[0].documentRevision, "displayed-code-0");
-            assertStringIncludes(container.textContent, "Generated on a different version of this branch");
+            assertStringIncludes(container.textContent, "Earlier revision");
             await act(() => button("Files").click());
             assertEquals(
                 container.querySelector("button[data-file-header-viewed]").getAttribute("aria-pressed"),

@@ -6,6 +6,8 @@ export type PlanReviewFrontmatter = {
     executionAgent?: string;
     collaborationRecommendation?: string;
     frontend?: boolean;
+    /** Target and merge behavior the workflow resolved from saved facts. */
+    delivery?: { kind?: string; target?: string; merge?: string };
 };
 
 /** Execution policy already resolved by the workflow side and handed to the surface. */
@@ -100,6 +102,17 @@ function normalizePlanReviewExecutionPolicy(policy: PlanReviewExecutionPolicy): 
         collaborationRecommendation:
             readCollaborationRecommendation(policy.collaborationRecommendation) || "autonomous",
     };
+}
+
+/** Where approved work lands and who merges it, as shown next to approval. */
+export type PlanReviewDelivery = { target: string; merge: "runwield" | "user" };
+
+/** Read the resolved Git delivery. Non-Git work and Plans without a saved target show none. */
+export function readPlanReviewDelivery(payload: { frontmatter?: PlanReviewFrontmatter } | null | undefined) {
+    const delivery = payload?.frontmatter?.delivery;
+    if (delivery?.kind !== "git" || typeof delivery.target !== "string" || !delivery.target) return null;
+    if (delivery.merge !== "runwield" && delivery.merge !== "user") return null;
+    return { target: delivery.target, merge: delivery.merge } satisfies PlanReviewDelivery;
 }
 
 /** Front Matter values reach the browser quoted; strip one matching pair of quotes. */

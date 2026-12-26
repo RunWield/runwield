@@ -1,19 +1,20 @@
 import { truncateToWidth, type SelectListLayoutOptions } from "@earendil-works/pi-tui";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { PlanStatus, PlanSummary, PlanType } from "@runwield/plan-store";
 
 const priority: Record<PlanStatus, number> = {
-    failed: 0,
-    implemented: 1,
-    reviewed: 2,
-    ready_for_work: 3,
-    ready_for_decomposition: 4,
-    draft: 5,
-    approved: 6,
-    in_progress: 7,
-    verified: 8,
-    user_verified: 8,
-    closed_without_verification: 9,
-    on_hold: 10,
+    [PlanStatuses.FAILED]: 0,
+    [PlanStatuses.IMPLEMENTED]: 1,
+    [PlanStatuses.REVIEWED]: 2,
+    [PlanStatuses.READY_FOR_WORK]: 3,
+    [PlanStatuses.READY_FOR_DECOMPOSITION]: 4,
+    [PlanStatuses.DRAFT]: 5,
+    [PlanStatuses.APPROVED]: 6,
+    [PlanStatuses.IN_PROGRESS]: 7,
+    [PlanStatuses.VERIFIED]: 8,
+    [PlanStatuses.USER_VERIFIED]: 8,
+    [PlanStatuses.CLOSED_WITHOUT_VERIFICATION]: 9,
+    [PlanStatuses.ON_HOLD]: 10,
 };
 
 const classification: Record<PlanType, string> = {

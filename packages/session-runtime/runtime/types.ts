@@ -1,3 +1,4 @@
+import type { BackgroundTaskReceipt } from "../background-tasks.ts";
 import type { RuntimeAgentSession } from "./support.ts";
 import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { McpRequestServer } from "../mcp/host.ts";
@@ -24,7 +25,7 @@ import type { SessionHost } from "../host.ts";
 export type OwnerProcessKind = NonNullable<SessionRuntimeOptions["ownerProcessKind"]>;
 
 export interface RuntimeSteeringResult {
-    taskId: string;
+    receipt: BackgroundTaskReceipt;
     text: string;
     target: RuntimeAgentSession;
     queueIndex: number | null;
@@ -76,8 +77,7 @@ export type CreateSessionOptions = PublicCreateSessionOptions &
     };
 
 export interface PromptSessionOptions extends UserPromptOptions {
-    generatedTaskId?: string;
-    onGeneratedTurnAccepted?: () => void;
+    generatedTask?: BackgroundTaskReceipt;
     toolNames?: string[];
     customTools?: ToolDefinition[];
     includeEditFallback?: boolean;

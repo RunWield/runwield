@@ -1,5 +1,5 @@
 // @ts-nocheck: Owner-service result records have implicit types.
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { capturePlanReview, reviewRequest } from "@runwield/session-runtime/plan-review";
 import { submitPlanForReview } from "@runwield/browser-review/plan-review";
@@ -40,7 +40,7 @@ async function withRemoteReview(changePlan, expectDecision) {
         const plan = await plans.write({
             name: "saved",
             body: "# Saved\n\n## Context\n\nThe original review body.\n",
-            initialSettings: { executionAgent: "engineer", collaborationRecommendation: "autonomous" },
+            settings: { executionAgent: "engineer", collaborationRecommendation: "autonomous" },
         });
         const readPlan = () => plans.get(plan.id);
         const serviceStore = fixture.openStore();
@@ -246,7 +246,7 @@ test("Core browser review rejects stale Sequence and child revisions", async () 
             fileUrl.searchParams.set("path", "../outside.md");
             assertEquals((await fetch(fileUrl)).status, 403);
 
-            await plans.write({ id: child.id, body: "# Changed verification", expectedBody: child.body });
+            await plans.write({ id: child.id, body: "# Changed verification", expectedHash: planBodyHash(child.body) });
             const url = new URL(surface.url);
             url.pathname = "/api/review/decision";
             const decide = (revision) =>
@@ -266,7 +266,11 @@ test("Core browser review rejects stale Sequence and child revisions", async () 
             assert(current.documentRevision !== original.documentRevision);
             assertStringIncludes(JSON.stringify(current.sequenceDocuments), "Changed verification");
 
-            await plans.write({ id: sequence.id, body: "# Sequence revised", expectedBody: sequence.body });
+            await plans.write({
+                id: sequence.id,
+                body: "# Sequence revised",
+                expectedHash: planBodyHash(sequence.body),
+            });
             assertEquals((await decide(current.documentRevision)).status, 409);
             const refreshed = await readReviewPagePayload(surface.url);
             assert(refreshed.documentRevision !== current.documentRevision);

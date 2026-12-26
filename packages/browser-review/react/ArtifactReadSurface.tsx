@@ -40,6 +40,8 @@ export function ArtifactReadSurface({
     workflowSidebar = null,
     documentContent = null,
     onOpenLinkedDoc = undefined,
+    onReturn = undefined,
+    scrollKey = undefined,
     showLogo = true,
     contentsInitiallyOpen = true,
     embedded = false,
@@ -57,6 +59,14 @@ export function ArtifactReadSurface({
     const sourceLinks = Array.isArray(initialPayload.sourceLinks) ? initialPayload.sourceLinks : [];
     const [activeSection, setActiveSection] = useState(null);
     const [scrollViewport, setScrollViewport] = useState(null);
+    useEffect(() => {
+        if (!scrollViewport || !scrollKey) return;
+        const key = `runwield:plan-position:${scrollKey}`;
+        scrollViewport.scrollTop = Number(localStorage.getItem(key) || 0);
+        const remember = () => localStorage.setItem(key, String(scrollViewport.scrollTop));
+        scrollViewport.addEventListener("scroll", remember, { passive: true });
+        return () => scrollViewport.removeEventListener("scroll", remember);
+    }, [scrollViewport, scrollKey]);
     const [closing, setClosing] = useState(false);
     const [closed, setClosed] = useState(false);
     const [closeBlocked, setCloseBlocked] = useState(false);
@@ -132,7 +142,7 @@ export function ArtifactReadSurface({
         <button
             className="rw-artifact-close-button rw-review-action-button"
             type="button"
-            onClick={closeReadSurface}
+            onClick={onReturn || closeReadSurface}
             disabled={closing || closed}
         >
             {initialPayload.returnHref || initialPayload.launch === "project" ? (

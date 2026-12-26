@@ -276,8 +276,8 @@ historical FEATURE evidence.
 
 **Requirement: Offer direct and routed entry to the same current role.**
 
-- Dedicated source commands are `/runwield:ideator` and `/runwield:guide` in Claude Code, and `$runwield:ideator` and
-  `$runwield:guide` in Codex. They skip activation, status, and Router. Distribution retains the existing `wld` namespace.
+- Dedicated source commands are `/wld:ideator` and `/wld:guide` in Claude Code, and `$wld:ideator` and
+  `$wld:guide` in Codex. They skip activation, status, and Router.
 - Normal `/wld:request` or `$wld:run` requests retain Router. `IDEATION` hands off to Ideator; `INQUIRY` hands off to
   Guide. The host retains the original request and answers it as the selected role.
 - Both paths fetch `get_role_instructions`. It accepts only `role: ideator | guide` and host evidence; MCP supplies the
@@ -313,8 +313,9 @@ entrypoints instead of invented Agent switches.
 
 A saved document or conversational answer starts no Plan, implementation, commit, or publication. An explicit planning
 request starts a new normal Connect request with the agreed task and relevant artifact references, never the host
-transcript. Preserve Router, `start_planning`, Plan review, and execution gates; do not submit an `INQUIRY` or `IDEATION`
-outcome to `plan_written`.
+transcript. Preserve Router, `start_planning`, Plan review, and execution gates. Agents use `read_plan` for authorized
+reads and `write_plan` to save a draft. Draft saves keep the pending planning action. Only `write_plan` with
+`mode: "review"` submits a linked Plan or new Plan for review. Inquiry and Ideation do not write Plans.
 
 **Acceptance scenarios: Role conversations.**
 
@@ -428,6 +429,12 @@ permitted Work Records for the current action. Search shows whether a record is 
 If a document changes during a read, the host asks for a fresh read. If the host refuses access and no permitted
 route remains, the worker stops the affected work.
 
+**Remove obsolete Plans during planning.** Connect uses the [Core cleanup rules](runwield-core-prd.md#listing-direct-deletion-archiving-and-pruning)
+for `delete`, `archive`, and `verify_and_archive`. The current prepared planning action authorizes the call. A stable
+ID selects the cleanup target in the same Project, even when the workflow is linked to a different Plan. A cleanup
+receipt lists the affected IDs. Retrying an accepted operation returns the same receipt. Cleanup preserves an active
+linked Plan. If cleanup removes the linked Plan, the workflow clears that selection and can save a new Plan.
+
 **Acceptance scenarios**
 
 - A Plan saved through one client opens in another with the same ID and current text, including when the
@@ -436,6 +443,9 @@ route remains, the worker stops the affected work.
   Rejected requests reveal no content and leave saved documents and workflow untouched. Recorder can find
   archived and superseded records. Roles limited to current records see only those records.
 - After reconnecting, the host opens the same Project and sees the latest saved edits.
+- With an active planning action linked to Plan A, Planner deletes an obsolete child B by ID. The host receives B's
+  ID and the next planning action still points to A. Planner archives A and retries the accepted operation. The host
+  receives the same receipt. Planner can save and submit a new Plan for review without reopening A.
 
 **Scope and maturity:** The Claude FEATURE Preview delivers Plan review, Feedback, approval, and readiness through
 Plannotator and Core. Review decisions are durable before browser acknowledgment. Claude retrieves Feedback and image
@@ -687,7 +697,7 @@ QUICK_FIX, and safe-handoff fallback beyond non-Git consent remain targets.
 
 - `start_validation` runs the shared Core attempt owner and validation engine without a Core Session or model turn. Core
   owns CI, semantic convergence, finding identities, recovery, and all gate predicates. These remain authoritative under
-  [Core semantic review and repair](runwield-core-prd.md#semantic-review-and-repair).
+  [Core semantic review and repair](runwield-core-prd.md#semantic-review-and-repair-id-prefix-core-rev).
 - The Attached record persists each reviewer, repair, or user-decision request and its action identity. An outcome is
   saved before Core runs CI, outside the Attached record lock. A fresh process can restore the request or resume the
   saved outcome. Concurrent calls report that validation is running instead of starting competing host workers.
@@ -788,12 +798,12 @@ use. The earlier record remains current until explicit confirmation.
 
 Attached delivery starts no Core Operator or Manual QA model turn and saves no Epic-child Manual QA artifact. After
 `delivered`, `/wld:validate` instructs Claude to suggest manual checks from the Plan in the conversation. These
-checks are not saved as documents, Memories, or Work Records and do not claim user verification. Core's own Recorder and
-Manual QA turns remain unchanged.
+checks are not saved as documents, Memories, or Work Records and do not claim user verification. Core's
+[Manual QA checklist setting](runwield-core-prd.md#manual-qa-checklist) does not control these suggestions.
 
 Shared requirements: [Core Work records](runwield-core-prd.md#work-records) and
-[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements). Attached planning
-uses the same guidance within each user project’s own PRD structure.
+[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd).
+Attached planning uses the same guidance within each user project’s own PRD structure.
 
 **Acceptance scenarios:**
 
@@ -858,7 +868,7 @@ cannot take over its execution attempt. Compatibility, consent, current-action, 
 validation operation as running, with its operation identity, start time, and available checkpoint progress. It does
 not suggest starting another validation operation. Recovery guidance appears after the operation has settled or its
 owner is gone; elapsed time alone does not establish interruption. Shared Core owns
-[latest-failure repair context](runwield-core-prd.md#validation) and full validation before publication.
+[latest-failure repair context](runwield-core-prd.md#validation-id-prefix-core-val) and full validation before publication.
 
 **Requirement: Start with necessary setup and preserve work after interruption.**
 
@@ -1354,6 +1364,6 @@ evidence under the [compatibility policy](#compatibility-and-honest-availability
   an acceptance question. Other host/version ranges need their own evidence.
 - **Claude installation and update:** Use the `runwield` marketplace and `wld@runwield` plugin, with Core installed
   separately through its installer or package manager. Core owns compatibility checks and exact update guidance. Stable
-  packages come from `RunWield/plugins`; local source-checkout packages retain `runwield@runwield` for development.
+  packages come from `RunWield/plugins`; local source-checkout packages also use `wld@runwield`.
 
 Transport, internal workflow contracts, and worker coordination belong in architecture and implementation planning.

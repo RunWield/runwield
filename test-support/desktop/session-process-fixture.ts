@@ -33,6 +33,7 @@ export interface ProviderStep {
     text?: string;
     chunks?: string[];
     question?: InterviewQuestion;
+    writePlan?: { id?: string; name?: string; body?: string; mode?: "review" };
     background?: string;
     hold?: boolean;
 }
@@ -63,7 +64,7 @@ export async function startSessionProvider() {
             }
             response.writeHead(200, { "content-type": "text/event-stream" });
             const write = (delta: ProviderDelta, finish: string | null = null) => writeChunk(response, delta, finish);
-            if (step.question || step.background) {
+            if (step.question || step.background || step.writePlan) {
                 write({
                     role: "assistant",
                     tool_calls: [
@@ -72,11 +73,11 @@ export async function startSessionProvider() {
                             id: `interview-${requests.length}`,
                             type: "function",
                             function: {
-                                name: step.background ? "background_task" : "user_interview",
+                                name: step.writePlan ? "write_plan" : step.background ? "background_task" : "user_interview",
                                 arguments: JSON.stringify(
-                                    step.background
+                                    step.writePlan || (step.background
                                         ? { action: "start", command: step.background }
-                                        : { question: step.question },
+                                        : { question: step.question }),
                                 ),
                             },
                         },
@@ -89,7 +90,7 @@ export async function startSessionProvider() {
             const finish = () => {
                 held.delete(finish);
                 if (!response.destroyed) {
-                    write({}, step.question || step.background ? "tool_calls" : "stop");
+                    write({}, step.question || step.background || step.writePlan ? "tool_calls" : "stop");
                     response.end("data: [DONE]\n\n");
                 }
             };

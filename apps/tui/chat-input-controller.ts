@@ -32,7 +32,6 @@ export interface ChatInputControllerOptions {
     sessionStartedAt: string;
     isModelSetupRecoveryCommand(userRequest: string): boolean;
     shouldBlockForModelSetup(): boolean;
-    isInitCommandAvailable(): boolean;
     replaceRuntimeSession(nextSessionId: string, options?: { oldRetired?: boolean }): void;
     markCtrlCPendingExit(): void;
     isCtrlCPendingExit(): boolean;
@@ -309,7 +308,6 @@ export function createChatInputController(options: ChatInputControllerOptions): 
                   tui: view.tui,
                   sessionStartedAt: options.sessionStartedAt,
                   originalHandleInput,
-                  initCommandAvailable: options.isInitCommandAvailable(),
                   dispatchExpandedUserRequest: (request, images) =>
                       submitToActiveRoot(request, images, preparedModelOverride),
                   beginOnboarding: options.beginOnboarding,

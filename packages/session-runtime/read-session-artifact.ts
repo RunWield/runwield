@@ -2,6 +2,8 @@ import { readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { projects } from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
+import { formatDeliveryReportText, parseDeliveryReport } from "@runwield/workflow/delivery-report";
+import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 
 interface RegisteredProject {
     projectId: string;
@@ -10,13 +12,29 @@ interface RegisteredProject {
 export async function readProjectArtifact(
     root: string,
     path: string,
-    kind: "plan" | "work-record" | "epic-artifact",
+    kind: "plan" | "work-record" | "epic-artifact" | "report",
     registration?: RegisteredProject,
 ) {
     const project = projects.inspect(root);
     if (!project || (registration && registration.projectId !== project.id))
         throw new Error("The Session Project is unavailable.");
     const { plans, workRecords } = openPlanStore(project);
+    if (kind === "report") {
+        const id = path.slice("delivery/".length);
+        const json = await plans.deliveryReport(id);
+        if (json === undefined) throw new Error(`No delivery report recorded for ${id}.`);
+        const text = formatDeliveryReportText(parseDeliveryReport(json));
+        return {
+            sessionPath: path,
+            relativePath: `${path}.md`,
+            markdown:
+                text
+                    .split("\n")
+                    .map((line) => `    ${line}`)
+                    .join("\n") + "\n",
+            imageBaseDir: project.root,
+        };
+    }
     const ref = path.replace(/^(?:docs\/plans|docs\/work-records|plans|work-records|qa)\//, "").replace(/\.md$/i, "");
     const document = kind === "work-record" ? await workRecords.get(ref) : await plans.get(ref);
     const markdown = kind === "epic-artifact" ? await plans.manualQa(document.id) : document.body;
@@ -30,8 +48,6 @@ export async function readProjectArtifact(
     };
 }
 
-import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
-
 /** Load a registered artifact without following links outside its Project. */
 export async function readSessionArtifact(
     root: string,
@@ -39,7 +55,12 @@ export async function readSessionArtifact(
     registration?: RegisteredProject,
 ) {
     const { kind, path } = artifact;
-    if (kind === "plan" || kind === "work-record" || (kind === "epic-artifact" && path.startsWith("qa/"))) {
+    if (
+        kind === "plan" ||
+        kind === "work-record" ||
+        (kind === "epic-artifact" && path.startsWith("qa/")) ||
+        (kind === "report" && path.startsWith("delivery/"))
+    ) {
         const { markdown, imageBaseDir } = await readProjectArtifact(root, path, kind, registration);
         return { ...artifact, markdown, imageBaseDir };
     }

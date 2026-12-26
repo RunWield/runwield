@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { executionRoles } from "@runwield/workflow/decisions";
@@ -130,7 +131,7 @@ async function readVerifiedTutorialPlan(snapshot: SessionSnapshot, planId: strin
     const plan = await openPlanStore(project)
         .plans.get(planId)
         .catch(() => null);
-    if (!plan || plan.id !== planId || plan.state.status !== "verified") return null;
+    if (!plan || plan.id !== planId || plan.state.status !== PlanStatuses.VERIFIED) return null;
     const publication = plan.state.publication.status;
     return plan.state.validation.status === "passed" && (publication === "published" || publication === "in_place")
         ? plan

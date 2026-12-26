@@ -11,6 +11,8 @@ import type { SessionClientView } from "../workspace/client/session-client.ts";
 import { DESKTOP_URL, SESSION_CHANNEL, validateDesktopRequest } from "./bridge.ts";
 import { PROJECT_CHANNEL, validateProjectRequest, type DesktopProjectRequest } from "./bridge.ts";
 import type { DesktopRequest } from "./bridge.ts";
+import { PLAN_CHANNEL, validatePlanRequest, type DesktopPlanEnvelope } from "./plan-bridge.ts";
+import { WORKSPACE_PLAN_OPERATIONS } from "@runwield/acp/workspace-contract";
 import {
     SAVED_CHANNEL,
     SAVED_OPERATIONS,
@@ -74,8 +76,9 @@ export async function startDesktopSupervisor({
     await app.whenReady();
     const preferences = await DesktopPreferences.open(app.getPath("userData"));
     const rendererRoot = await realpath(fileURLToPath(new URL("./renderer/", import.meta.url)));
+    // The pinned review highlighter installs this static stylesheet. No other inline styles are allowed.
     const csp =
-        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
+        "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-urmBk1S1iPqwoYniOMwnIGetCN0K/WbBhIECscxR4bo='; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
     protocol.handle("runwield", async (request) => {
         try {
             const url = new URL(request.url);
@@ -611,6 +614,18 @@ export async function startDesktopSupervisor({
                     return client.removeQueued(payload, payload.requestId!);
                 }
             }
+        });
+    }
+    for (const operation of WORKSPACE_PLAN_OPERATIONS) {
+        ipcMain.handle(`${PLAN_CHANNEL}${operation}`, async (event, payload: DesktopPlanEnvelope) => {
+            trusted(event);
+            validatePlanRequest(operation, payload, view.connectionId);
+            if (view.connection !== "ready" || shutdown || recovering || restart)
+                throw new Error("Wait for the runtime connection. Plan input was not sent.");
+            const { connectionId, projectId, ...input } = payload;
+            const context = readContexts.get(projectId);
+            if (!context || context.connectionId !== connectionId) throw new Error("This Project was not admitted.");
+            return client.planRequest(operation, { context, ...input });
         });
     }
     for (const operation of [

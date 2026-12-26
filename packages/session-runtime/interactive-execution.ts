@@ -1,3 +1,4 @@
+import { planTakeoverPrompt, takeoverConfirmed } from "@runwield/workflow/plan-takeover";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { WorkflowAttempt } from "@runwield/workflow";
@@ -248,14 +249,10 @@ export async function executePreparedPlanSegmentHandoff(
     writer ??= await plans.lock(continuation.plan.planId, "execution continuation", async (owner) => {
         const response = await host.requestInteraction({
             type: "select",
-            prompt: `Plan ${continuation.plan.planName} is in use by ${owner}. Take over its writer?`,
-            options: [
-                { value: "proceed", label: "Take over Plan" },
-                { value: "cancel", label: "Cancel execution" },
-            ],
+            ...planTakeoverPrompt(continuation.plan.planName, owner),
         });
         host.assertLive();
-        return response.outcome === "selected" && response.value === "proceed";
+        return response.outcome === "selected" && takeoverConfirmed(response.value);
     });
     let adopted = false;
     try {

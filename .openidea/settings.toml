@@ -1,2 +1,5 @@
 [vcs.git]
 updateMethod = "rebase"
+
+[languages.python]
+interpreter = "/Users/gandazgul/.local/share/uv/python/cpython-3.13-macos-aarch64-none/bin/python3"

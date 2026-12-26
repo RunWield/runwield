@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { env, execPath } from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 
@@ -45,7 +45,11 @@ test("wld reimport keeps local edits and the stable ID when a Project moves", as
         assert.ok(entry);
         assert.equal((await plans.get(entry.id)).sourceKey, "project:archived/decision.md");
         await plans.restore(entry.id);
-        await plans.write({ id: entry.id, body: "# Local edits" });
+        await plans.write({
+            id: entry.id,
+            expectedHash: planBodyHash((await plans.get(entry.id)).body),
+            body: "# Local edits",
+        });
         await rename(projectRoot, movedRoot);
         await writeFile(join(movedRoot, "archived", "decision.md"), "# Changed source");
         assert.match(await runImport(movedRoot, join(movedRoot, "archived")), /Already imported Plan decision/);
@@ -122,7 +126,7 @@ test(
             `[Download](./attachments/${download})`,
             `[Other](attachments/${foreign})`,
         ].join("\n\n");
-        await plans.write({ id: plan.id, body });
+        await plans.write({ id: plan.id, expectedHash: planBodyHash((await plans.get(plan.id)).body), body });
         await plans.archive(plan.id);
 
         const child = spawnCli(root, "plans", "read", plan.id, "--no-open");

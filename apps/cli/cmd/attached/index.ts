@@ -7,7 +7,7 @@ import process from "node:process";
 import type { AttachedAdapterManifest } from "./mcp.ts";
 /**
  * @module cmd/attached
- * `wld attached` supports activate, triage_report, status, plan_written,
+ * `wld attached` supports activate, triage_report, status, read_plan, write_plan,
  * start_execution, task_completed, start_validation, review_diff, review_complete,
  * review_reply, validation_decision, work_record_completed, get_instructions,
  * get_role_instructions, get_artifact, get_pending_chat, and mcp. It is the CLI carrier for the Attached

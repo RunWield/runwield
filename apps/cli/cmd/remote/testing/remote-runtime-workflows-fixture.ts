@@ -71,7 +71,7 @@ export async function prepareDelivery(f: RuntimeFixture) {
     await openPlanStore(project).plans.write({
         name: "remote-delivery",
         body: `${deliveryContextMarkdown.trim()}\n\n${deliveryValidationMarkdown}`,
-        initialSettings: {
+        settings: {
             classification: "PLANNED_CHANGE",
             workKind: "FEATURE",
             complexity: "LOW",
@@ -105,14 +105,9 @@ export async function prepareDeliveryProject(f: RuntimeFixture) {
 }
 
 export async function planDelivery(f: RuntimeFixture, client: RuntimeProcess) {
+    const draft = await deliveryStore(f).plans.get("remote-delivery");
     f.setModelMessages([
-        fauxAssistantMessage(
-            fauxToolCall("plan_written", {
-                planName: "remote-delivery",
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
-            }),
-        ),
+        fauxAssistantMessage(fauxToolCall("write_plan", { id: draft.id, mode: "review" })),
         fauxAssistantMessage(fauxText("Plan approved for remote execution.")),
     ]);
     await client.send({ kind: "workflow-plan" });

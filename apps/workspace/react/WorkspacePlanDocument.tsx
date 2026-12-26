@@ -3,6 +3,7 @@ import { RunWieldThinkingDots } from "@runwield/design-system/components/react/R
 
 import { lazy, Suspense, useEffect } from "react";
 import type { LocalLinkResolver } from "@plannotator/ui/components/LocalLinkContext";
+import type { ImageResolver } from "@plannotator/ui/components/ImageResolverContext.tsx";
 import type { MarkdownEditorProps } from "@plannotator/markdown-editor";
 
 export type { MarkdownEditorHandle } from "@plannotator/markdown-editor";
@@ -14,6 +15,7 @@ export interface WorkspacePlanDocumentProps extends Pick<
 > {
     mode: WorkspacePlanDocumentMode;
     resolveLocalLink?: LocalLinkResolver;
+    resolveImage?: ImageResolver;
     fragment?: string;
 }
 import { RenderedMarkdown } from "@plannotator/ui/components/RenderedMarkdown.tsx";
@@ -28,6 +30,7 @@ export default function WorkspacePlanDocument({
     editorHandleRef,
     onMarkdownChange,
     resolveLocalLink,
+    resolveImage,
     fragment,
 }: WorkspacePlanDocumentProps) {
     useEffect(() => {
@@ -57,6 +60,7 @@ export default function WorkspacePlanDocument({
         <RenderedMarkdown
             markdown={markdown}
             resolveLocalLink={resolveLocalLink}
+            resolveImage={resolveImage}
             headingAnchors
             className="markdown-view plannotator-plan-body rw-workspace-rendered-markdown"
         />

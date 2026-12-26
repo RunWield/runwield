@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
@@ -112,9 +112,15 @@ test("Workspace refreshes a stale Plan review and approves the current hash thro
         const plan = await plans.write({ name: "scope", body: "# Original agreement\n" });
         await plans.approve(plan.id, approvalHash(plan.body));
         const revision = "# Proposed scope\n";
-        const revised = await plans.write({ id: plan.id, body: revision, review: true });
+        const editor = await plans.lock(plan.id, "Workspace review");
+        const saveReviewEdit = async (body: string) =>
+            plans.saveReview({
+                documents: [{ writer: editor, expectedRevision: planRevision(await plans.checkWriter(editor)), body }],
+            });
+        const revised = await saveReviewEdit(revision);
         const current = "# Revised scope\n";
-        await plans.write({ id: plan.id, body: current, review: true });
+        await saveReviewEdit(current);
+        await plans.unlock(editor);
         const reference = await openReview(fixture, plan.id);
         const { service, projectId, post } = fixture;
         const first = service.getOperation(reference.operationId).liveInteraction;

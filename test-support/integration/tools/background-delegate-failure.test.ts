@@ -33,6 +33,7 @@ test("a failed background model turn reports failure and releases its reader lea
                 const id = response.details?.task_id;
                 assert(id);
                 const result = await session.backgroundTasks.wait(id);
+                assert(result.kind === "delegate");
                 assertEquals(result.state, "failed");
                 assertStringIncludes(result.error || "", "model failed");
                 assertEquals(session.backgroundTasks.activeCount, 0);

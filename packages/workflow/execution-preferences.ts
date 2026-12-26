@@ -22,6 +22,7 @@ interface ExecutionPublicationPolicy {
 export interface WorkflowExecutionPreferenceSnapshot {
     readonly cleanupMergedWorktrees: boolean;
     readonly autoMergePlansIntoTargetBranch: boolean;
+    readonly generateManualQaChecklist: boolean;
     readonly publication: Readonly<ExecutionPublicationPolicy>;
 }
 
@@ -30,6 +31,7 @@ export interface WorkflowExecutionPreferenceUpdate {
     readonly key:
         | "cleanupMergedWorktrees"
         | "autoMergePlansIntoTargetBranch"
+        | "generateManualQaChecklist"
         | "planDeliveryCopies"
         | "workRecordDeliveryCopies"
         | "autoGenerateWorkRecords";
@@ -83,6 +85,10 @@ export const workflowExecutionPreferences: WorkflowExecutionPreferences = {
                     ? personal.cleanupMergedWorktrees
                     : project.cleanupMergedWorktrees) !== false,
             autoMergePlansIntoTargetBranch: plans?.autoMergeIntoTargetBranch === true,
+            generateManualQaChecklist:
+                (project.generateManualQaChecklist === undefined
+                    ? personal.generateManualQaChecklist
+                    : project.generateManualQaChecklist) === true,
             publication: {
                 plans: plans?.deliveryCopies === true,
                 workRecords: records?.deliveryCopies !== false,
@@ -99,6 +105,7 @@ export const workflowExecutionPreferences: WorkflowExecutionPreferences = {
         requireProjectRoot(projectRoot);
         switch (key) {
             case "cleanupMergedWorktrees":
+            case "generateManualQaChecklist":
                 await updateCustomSetting({ kind: "set", key, value: enabled }, scope, projectRoot);
                 break;
             case "autoMergePlansIntoTargetBranch":

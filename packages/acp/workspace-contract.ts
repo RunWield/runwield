@@ -32,6 +32,60 @@ export interface WorkspaceCapability {
     connectionId: string;
     projects: WorkspaceProjectCapability;
     sessions?: WorkspaceSessionCapability;
+    plans?: { version: 1 };
+}
+
+export const WORKSPACE_PLAN_PREFIX = "_dev.runwield/workspace/plans/";
+export const WORKSPACE_PLAN_OPERATIONS = [
+    "board", "detail", "saveBody", "resolveSave", "openDraftReview", "readReview", "refreshReview",
+    "readReviewResource", "decideReview", "reopenReview", "resolveDecision",
+] as const;
+export type WorkspacePlanOperation = (typeof WORKSPACE_PLAN_OPERATIONS)[number];
+export type WorkspacePlanBoardView = "active" | "closed" | "onHold";
+export interface WorkspacePlanBoardRequest {
+    context: WorkspaceProjectContext;
+    view: WorkspacePlanBoardView;
+}
+export interface WorkspacePlanDetailRequest {
+    context: WorkspaceProjectContext;
+    planId: string;
+}
+export interface WorkspacePlanSaveIdentity extends WorkspacePlanDetailRequest {
+    requestId: string;
+}
+export interface WorkspacePlanSaveRequest extends WorkspacePlanSaveIdentity {
+    body: string;
+    expectedBodyHash: string;
+    expectedRevision: string;
+}
+export interface WorkspacePlanDraftReviewRequest extends WorkspacePlanSaveIdentity {
+    expectedRevision: string;
+}
+export interface WorkspacePlanReviewAddress extends WorkspacePlanDetailRequest {
+    sessionId: string;
+    operationId: string;
+    interactionId: string;
+}
+export interface WorkspacePlanReviewDecisionDocument {
+    planId: string;
+    plan?: string;
+    feedback?: string;
+}
+export interface WorkspacePlanReviewDecision {
+    approved?: boolean;
+    approvalAction?: "save" | "run" | "decompose";
+    conversationTurn?: boolean;
+    feedback?: string;
+    plan?: string;
+    deviationReason?: string;
+    documents?: WorkspacePlanReviewDecisionDocument[];
+}
+export interface WorkspacePlanReviewDecisionRequest extends WorkspacePlanReviewAddress {
+    requestId: string;
+    stateRevision: string;
+    documentRevision: string;
+    memberId: string;
+    decision: WorkspacePlanReviewDecision;
 }
 export type WorkspaceListProjectsRequest = Record<string, never>;
 export interface WorkspaceProjectRequest {

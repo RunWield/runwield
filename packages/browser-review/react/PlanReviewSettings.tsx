@@ -36,6 +36,11 @@ const CODE_INDICATOR_OPTIONS = [
     { value: "classic", label: "Classic" },
     { value: "none", label: "None" },
 ];
+const CODE_MINIMAP_OPTIONS = [
+    { value: "auto", label: "Auto" },
+    { value: "always", label: "Always" },
+    { value: "off", label: "Off" },
+];
 const CODE_LINE_DIFF_OPTIONS = [
     { value: "word-alt", label: "Word-Alt" },
     { value: "word", label: "Word" },
@@ -76,6 +81,7 @@ export function PlanReviewSettings({
     const diffStyle = useConfigValue("diffStyle");
     const diffIndicators = useConfigValue("diffIndicators");
     const diffLineDiffType = useConfigValue("diffLineDiffType");
+    const diffMinimap = useConfigValue("diffMinimap");
     const diffShowLineNumbers = useConfigValue("diffShowLineNumbers");
     const diffShowBackground = useConfigValue("diffShowBackground");
     const diffExpandUnchanged = useConfigValue("diffExpandUnchanged");
@@ -215,6 +221,7 @@ export function PlanReviewSettings({
                                         diffFontSize={diffFontSize}
                                         diffIndicators={diffIndicators}
                                         diffLineDiffType={diffLineDiffType}
+                                        diffMinimap={diffMinimap}
                                         diffShowBackground={diffShowBackground}
                                         diffShowLineNumbers={diffShowLineNumbers}
                                         diffStyle={codeDiffStyle || diffStyle}
@@ -441,6 +448,7 @@ function CodeDisplaySettings({
     diffFontSize,
     diffIndicators,
     diffLineDiffType,
+    diffMinimap,
     diffShowBackground,
     diffShowLineNumbers,
     diffStyle,
@@ -503,6 +511,14 @@ function CodeDisplaySettings({
                 onChange={(value) => configStore.set("diffLineDiffType", value)}
                 options={CODE_LINE_DIFF_OPTIONS}
                 value={diffLineDiffType}
+            />
+            <div className="border-t border-border" />
+            <CodeDisplayChoice
+                description="Jump to changes and comments in long diffs"
+                label="Minimap"
+                onChange={(value) => configStore.set("diffMinimap", value)}
+                options={CODE_MINIMAP_OPTIONS}
+                value={diffMinimap}
             />
             <div className="border-t border-border" />
             <SettingSwitch

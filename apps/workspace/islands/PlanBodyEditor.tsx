@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { MarkdownView } from "../components/MarkdownView.tsx";
-import type { WorkspacePlanDocument as SavedDocument } from "../server/plan-adapter.ts";
+import type { WorkspacePlanDocument as SavedDocument } from "@runwield/owner-coordination/plan-presentation-contract";
 import type {
     MarkdownEditorHandle,
     WorkspacePlanDocumentMode,
@@ -18,8 +18,10 @@ export interface PlanBodyEditorCapabilities {
 export interface PlanBodyEditorPlan
     extends Pick<SavedDocument, "planId">, Partial<Pick<SavedDocument, "body" | "bodyHash" | "revision">> {
     documentUrl?: string;
+    saveBody?: (input: PlanBodySaveInput) => Promise<SavePlanBodyResponse>;
     onSaved?: (response: SavePlanBodyResponse) => void;
     resolveLocalLink?: WorkspacePlanDocumentProps["resolveLocalLink"];
+    resolveImage?: WorkspacePlanDocumentProps["resolveImage"];
     fragment?: string;
     workspaceKey?: string;
     capabilities?: PlanBodyEditorCapabilities;
@@ -38,6 +40,12 @@ export interface PlanBodyDraftBase {
 export interface PlanBodyDraft extends PlanBodyDraftBase {
     body: string;
     updatedAt?: string;
+}
+
+export interface PlanBodySaveInput {
+    body: string;
+    expectedBodyHash: string;
+    expectedRevision: string;
 }
 
 type SavedPlanBody = Partial<Pick<SavedDocument, "body" | "revision" | "bodyHash">>;
@@ -90,6 +98,34 @@ function readDraft(key: string): PlanBodyDraft | null {
     } catch {
         return null;
     }
+}
+
+async function saveBrowserPlanBody(plan: PlanBodyEditorPlan, input: PlanBodySaveInput) {
+    const url = new URL(location.href);
+    const token = url.searchParams.get(PLAN_UI_TOKEN_QUERY) || "";
+    const response = await fetch(plan.documentUrl || `/api/plans/${encodeURIComponent(plan.planId)}/body`, {
+        method: "POST",
+        headers: {
+            "content-type": "application/json",
+            ...(plan.documentUrl
+                ? {
+                      "x-runwield-csrf": decodeURIComponent(
+                          globalThis.document.cookie
+                              .split("; ")
+                              .find((entry) => entry.startsWith("rw_owner_csrf="))
+                              ?.split("=")
+                              .slice(1)
+                              .join("=") || "",
+                      ),
+                  }
+                : {}),
+            ...(token ? { [PLAN_UI_TOKEN_HEADER]: token } : {}),
+        },
+        body: JSON.stringify({ ...input, revision: input.expectedRevision }),
+    });
+    const payload: SavePlanBodyResponse = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Unable to save Plan body.");
+    return payload;
 }
 
 export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProps) {
@@ -187,37 +223,8 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
         setSaving(true);
         setMessage("");
         try {
-            const url = new URL(location.href);
-            const token = url.searchParams.get(PLAN_UI_TOKEN_QUERY) || "";
-            const response = await fetch(plan.documentUrl || `/api/plans/${encodeURIComponent(plan.planId)}/body`, {
-                method: "POST",
-                headers: {
-                    "content-type": "application/json",
-                    ...(plan.documentUrl
-                        ? {
-                              "x-runwield-csrf": decodeURIComponent(
-                                  globalThis.document.cookie
-                                      .split("; ")
-                                      .find((entry) => entry.startsWith("rw_owner_csrf="))
-                                      ?.split("=")
-                                      .slice(1)
-                                      .join("=") || "",
-                              ),
-                          }
-                        : {}),
-                    ...(token ? { [PLAN_UI_TOKEN_HEADER]: token } : {}),
-                },
-                body: JSON.stringify({ body, expectedBodyHash, expectedRevision, revision: expectedRevision }),
-            });
-            const payload: SavePlanBodyResponse = await response.json();
-            if (response.status === 409) {
-                setMessage(`${payload.error || "Conflict saving Plan body."} Your local draft was kept.`);
-                return;
-            }
-            if (!response.ok) {
-                setMessage(payload.error || "Unable to save Plan body.");
-                return;
-            }
+            const input = { body, expectedBodyHash, expectedRevision };
+            const payload = await (plan.saveBody ? plan.saveBody(input) : saveBrowserPlanBody(plan, input));
             const nextHash = payload.bodyHash || payload.plan?.bodyHash || payload.revision || "";
             const nextRevision = payload.revision || payload.plan?.revision || expectedRevision;
             const nextBody = payload.body ?? payload.plan?.body ?? body;
@@ -232,14 +239,20 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
             setMode("read");
             setMessage("Plan body saved.");
             plan.onSaved?.(payload);
+        } catch (error) {
+            setMessage(`${error instanceof Error ? error.message : "Unable to save Plan body."} Your local draft was kept.`);
         } finally {
             setSaving(false);
         }
     }
 
-    const recovery = draftRecoveryState(recoverableDraft, bodyHash);
+    const recovery = recoverableDraft?.baseRevision && recoverableDraft.baseRevision !== savedRevision
+        ? "changed-on-disk" : draftRecoveryState(recoverableDraft, bodyHash);
+    const loadingDocument = plan.resolveImage
+        ? <RunWieldThinkingDots label="Loading Plan body" />
+        : <MarkdownView markdown={mode === "edit" ? body : savedBody} />;
     const document = clientReady ? (
-        <Suspense fallback={<MarkdownView markdown={mode === "edit" ? body : savedBody} />}>
+        <Suspense fallback={loadingDocument}>
             <WorkspacePlanDocument
                 mode={mode}
                 markdown={mode === "edit" ? body : savedBody}
@@ -247,12 +260,11 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
                 editorHandleRef={editorHandleRef}
                 onMarkdownChange={setBody}
                 resolveLocalLink={plan.resolveLocalLink}
+                resolveImage={plan.resolveImage}
                 fragment={plan.fragment}
             />
         </Suspense>
-    ) : (
-        <MarkdownView markdown={savedBody} />
-    );
+    ) : loadingDocument;
 
     return (
         <section className="plan-body-editor" data-editor-mode={mode} data-plannotator-workspace-document>

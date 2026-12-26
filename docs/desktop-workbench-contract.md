@@ -116,6 +116,7 @@ export interface WorkspaceCapability {
     connectionId: string;
     projects: WorkspaceProjectCapability;
     sessions?: WorkspaceSessionCapability;
+    plans?: { version: 1 };
 }
 export const WORKSPACE_SESSION_PREFIX = "_dev.runwield/workspace/sessions/";
 export const WORKSPACE_SESSION_OPERATIONS = [
@@ -437,6 +438,62 @@ configuration staging, operation listeners, retained Sessions, background work, 
 `session-runtime.ts` interface. The HTTP adapter retains URLs, authorization, CSRF, browser notifications, and
 review-specific presentation/launch behavior. The old HTTP workbench remains operational and does not migrate to ACP.
 
+## Workspace Plans protocol version 1
+
+A Workspace client can request `plans: { version: 1 }` in the existing initialization extension. The runtime returns
+that capability only when it supports the group and the client requested the matching version. Methods use the
+`_dev.runwield/workspace/plans/` prefix. Unnegotiated calls fail; ordinary ACP, TUI, Code Review, and Artifact Review
+keep their existing paths. Electron uses named preload calls on the app's own frame and the Core-issued Project
+context from `projects/open`. Desktop reads never select or retarget a Session.
+
+All requests carry `context`. Plan operations carry the saved `planId`, not a Plan name or checkout path. Review reads
+and decisions also carry the durable `sessionId`, `operationId`, and `interactionId`. A client may not add fields.
+Identity strings are limited to 128 bytes, body text to 256 KiB, and serialized requests and view results to 2 MiB
+and 4 MiB respectively. The canonical root is limited to 4096 bytes; a referenced path is limited to 1024 bytes.
+Revisions and body hashes are 64 lowercase hexadecimal characters.
+
+| Method | Additional fields | What Core returns or does |
+| --- | --- | --- |
+| `board` | `view`: `active`, `closed`, or `onHold` | Read-only columns, cards, child progress, orphans, and named read warnings. Settled reads leave saved work unchanged. Store-owned Sequence reconciliation still applies. |
+| `detail` | `planId` | Saved body, displayed revision and body hash, edit availability, ordered children, proven Session links, and any current review reference. |
+| `saveBody` | `planId`, `body`, `expectedRevision`, `expectedBodyHash`, `requestId` | Check the original revision and hash with the Plan writer. Return a saved revision/hash and status, a named refusal, or `unknown`. |
+| `resolveSave` | `planId`, `requestId` | Read the saved result, `missing`, or `unknown`; never write again. |
+| `openDraftReview` | `planId`, `expectedRevision`, `requestId` | Open or return the exact pending review. A required takeover stays in the working Session. Opening an idle draft does not start a model turn. |
+| `readReview`, `refreshReview` | Review address; optional `afterRequestId` on refresh | Return the displayed body, previous body when available, ordered members, and document and state revisions. A discussion receipt permits reading its next review in the same operation. |
+| `readReviewResource` | Review address, `memberId`, `documentRevision`, `stateRevision`, `path`, optional `resourceKind: "image"` | Read a reference from the displayed member. Core checks Project containment and reads a bounded file. The response contains relative display name and text or a supported image. |
+| `decideReview` | Review address, `memberId`, `documentRevision`, `stateRevision`, `requestId`, `decision` | Answer the displayed interaction through Core. Approval must be a boolean when supplied. Explicit approval actions are `save`, `run`, and `decompose`. Replies may contain feedback, text edits, or member-specific edits. |
+| `resolveDecision` | Review address, `requestId` | Read the matching answer receipt. A missing receipt or uncertain result never authorizes replay. |
+| `reopenReview` | `sessionId`, `requestId` | Open the live or last eligible review from the saved Session without resending a prompt. |
+
+Core checks Project registration and availability on every call. Session membership does not grant a Plan writer.
+The Plan body receipt is scoped to the Project, Plan, and request ID. Review answers also bind the operation,
+interaction, displayed revision, and selected member. Identical input can reuse the recorded result. Different input
+under the same ID is a `receipt_conflict`. A reply marked `accepted` confirms that Core accepted the answer for the
+interaction. Check the saved Plan or originating Session for the outcome.
+
+Refusals include `invalid_params`, `plans_not_negotiated`, `plan_not_found`, `plan_unavailable`, `stale_revision`,
+`writer_conflict`, `wrong_review_context`, `receipt_conflict`, `review_unavailable`, and `review_pending`. The existing
+Project admission codes still apply. A refusal keeps current edits separate from newly loaded evidence. Neither body
+save nor Approve for Later starts execution or slicing. Core records the applicable status for the Plan type.
+
+### Plan workbench source evidence
+
+- [ACP process tests](../packages/acp/workspace-plans.process.test.ts) cover passive saved reads, ordered families,
+  canonical Sequence status, guarded saves, receipts, and exact review decisions. They use a real runtime to check
+  quiet writes, Agent review, discussion replies, Run, dependency-blocked Run, and Epic Slice.
+- [Native Electron tests](../apps/desktop/desktop-plans.integration.test.ts) cover Plan Home editing, child selection,
+  local images in review, `/plan-review`, Agent-submitted review, and return to the originating Session. They also
+  check body edits from a linked worktree, draft isolation across Projects, saved reading position, and recovery after
+  runtime loss without sending unsent review input.
+- On macOS arm64, the same saved Plan was inspected in owner Workspace and Electron at 1200 × 800 and at a narrow
+  620 × 800. Electron adds Back and Refresh Review to the shared review. The narrow review had no horizontal page
+  overflow. A file linked from the Plan opened inside the review. After an external edit, approval refused the stale
+  review, and Refresh Review showed the current text next to the separately retained earlier draft. Approve for Later
+  recorded approval with no execution ID and returned to the same window at `runwield://app/`. A long Sequence
+  child stayed within the window at both sizes. Reopening restored the selected child and its reading position.
+- The interactive TUI opened a separate, usable standalone Plan review at `/review/plan`. These checks cover source
+  builds. They do not qualify installers or other operating systems.
+
 ## Window lifetime, Quit, and recovery
 
 One main-process supervisor admits one desktop instance per user. A second launch focuses or recreates its window;
@@ -521,9 +578,9 @@ mapping owned by that child, not a callable endpoint.
 | Project/Session sidebar shell                                            | Core Project admission and Session history; `react/ProjectWorkbench.tsx`, `react/ProjectSidebar.tsx`                                                             | Project group, standard list, version 1 history                                                    | Five recent Sessions per Project, five-row Show more, independent retry, New Session and settings. Read contexts do not retarget bound work. Preserve expansion/scroll, collapse/resize and narrow overlay.                                 | 3                                         |
 | `/`, dashboard APIs, Plan navigation and dashboard stream                | Plan/Session/registry owners aggregated by `server/owner-dashboard.ts`; `routes/owner-api.ts`                                                                    | Proposed dashboard read/observe extension                                                          | Preserve incremental attention sections, Project progress and partial failures. Projection is not authority. An unavailable section is not an empty successful result.                                                                      | 7                                         |
 | Attention notifications and navigation                                   | Runtime attention evidence; `browser/workspace-notifications.ts`, `browser/session-tab-notifications.ts`                                                         | Proposed attention observation plus native host adapter                                            | Preserve notification policy and deliberate navigation. Permission denial does not block work. No fabricated completion or automatic external navigation.                                                                                   | 7; 4 lifetime                             |
-| Plan boards, details, closed/on-hold views and progress                  | `packages/plans/index.ts`, workflow controller and worktree registry; `server/plan-adapter.ts`, `server/owner-plan-progress.ts`                                  | Proposed Plan reads/progress extension                                                             | Show canonical state and evidence-based actions. Refuse unavailable resources and stale references; retain Plan-store abstraction.                                                                                                          | 5 boards; 6 progress                      |
-| Plan actions, edits and workflow launch                                  | `packages/workflow/plan-actions.ts`; `server/owner-plan-actions.ts`, `routes/owner-plan-continuation.ts`                                                         | Proposed revision/generation-bound mutation extension                                              | Preserve request hashes, durable receipts, writer admission and refresh/recovery outcomes. Duplicate requests cannot repeat effects.                                                                                                        | 5 editing; 6 execution                    |
-| Integrated Plan Review and questions                                     | `packages/browser-review/react/PlanReviewSurface.tsx`, `server/session-continuation.ts`                                                                          | Proposed review-resource/decision extension                                                        | Retain revision-bound answers and review decisions. Reject stale decisions. Basic form elicitation is not integrated Plan Review parity.                                                                                                    | 5                                         |
+| Plan boards, details, closed/on-hold views and progress                  | `packages/plan-store/`, `packages/owner-coordination/plan-presentation.ts`, `server/plan-adapter.ts`                                  | Plans v1 reads; workflow progress remains a target                                                             | Show canonical state and evidence-based actions. Refuse unavailable resources and stale references; retain Plan-store abstraction.                                                                                                          | 5 boards; 6 progress                      |
+| Plan actions, edits and workflow launch                                  | `packages/workflow/plan-actions.ts`; `server/owner-plan-actions.ts`, `routes/owner-plan-continuation.ts`                                                         | Plans v1 guarded body save; workflow actions remain a target                                              | Preserve request hashes, durable receipts, writer admission and refresh/recovery outcomes. Duplicate requests cannot repeat effects.                                                                                                        | 5 editing; 6 execution                    |
+| Integrated Plan Review and questions                                     | `packages/browser-review/react/PlanReviewSurface.tsx`, `server/session-continuation.ts`                                                                          | Plans v1 pending review, resources, and decisions                                                        | Retain revision-bound answers and review decisions. Reject stale decisions. Basic form elicitation is not integrated Plan Review parity.                                                                                                    | 5                                         |
 | Code Review, conversation, AI review and guide jobs                      | Core review/workflow owners through `packages/browser-review/routes/api/{review-handlers,review-agent-handlers,review-widget-handlers}.ts`                       | Proposed review-resource, decision and job-observation extensions                                  | Preserve candidate identity, discussion, progress, cancellation and receipts. A plain approval boolean cannot replace a durable review decision.                                                                                            | 6                                         |
 | Artifact/document routes and search APIs                                 | Plan store, Work Records and Session manifests; `server/project-artifacts.ts`, `server/workspace-search.ts`                                                      | Proposed artifact/search extensions                                                                | Preserve Project/type filters and pagination. Search SQLite is rebuildable projection. Refuse traversal, wrong Project and unavailable sources.                                                                                             | 8                                         |
 | `/usage`, report APIs and command metrics                                | `packages/workflow/usage-reporting.ts`; `server/owner-usage.ts`, `routes/owner-session-api.ts`                                                                   | Proposed report/metrics operations                                                                 | Preserve filters, evidence links and deduplication. Standard per-Session usage updates do not supply portfolio-report parity.                                                                                                               | 9                                         |

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import {
     assertHostValidationLive,
@@ -8,6 +9,7 @@ import {
     type ValidationHostResume,
 } from "./host-contract.ts";
 import { readSettledHostPublication } from "./host-delivery.ts";
+import { readValidationCheckpoint } from "./validation-attempt.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
 
 export function createHostValidationAttempt(state: ActiveExecutionWorkflow): HostValidationAttempt {
@@ -31,18 +33,8 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
         try {
             assertHostValidationLive(options?.signal);
             const plan = await planFor(response?.identity.attemptId);
-            const { readValidationHostRequest, runValidationAttempt } = await import("./validation-supervisor.ts");
-            const request =
-                plan.state.status === "verified" && plan.validationCheckpoint
-                    ? await readValidationHostRequest({
-                          projectRoot: project!.root,
-                          planName: plan.name,
-                          expectedPlanId: plan.id,
-                          expectedExecutionId: executionId,
-                          writer,
-                      })
-                    : undefined;
-            if (plan.state.status === "verified" && request?.kind !== "recorder" && response?.kind !== "recorder") {
+            const { runValidationAttempt } = await import("./validation-supervisor.ts");
+            if (plan.state.status === PlanStatuses.VERIFIED && readValidationCheckpoint(plan)?.step !== "record") {
                 return (
                     (await readSettledHostPublication(project!, plan)) ??
                     hostValidationPause("paused", "The saved publication could not be confirmed in this checkout.")
@@ -67,6 +59,7 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
                     completionMode:
                         plan.state.execution?.mode === "worktree" ? ("publication" as const) : ("in_place" as const),
                     workRecord: result.workRecord,
+                    ...(result.reason && { warning: result.reason }),
                 };
             return hostValidationPause(result.kind === "failed" ? "failed" : "paused", result.reason, result.recovery);
         } catch (error) {

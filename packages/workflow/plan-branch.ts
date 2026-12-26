@@ -49,33 +49,36 @@ async function sourceCommit(git: Git, source: string): Promise<string> {
     return commit;
 }
 
-export async function repositoryDefaultBranch(projectRoot: string): Promise<string> {
+/** Resolve the legacy default without changing any Git refs. */
+export async function readRepositoryDefaultBranch(projectRoot: string): Promise<string> {
     const git = (...args: string[]) => executionGit(projectRoot, ...args);
-    const localBranchExists = (branch: string) => git("show-ref", "--verify", "refs/heads/" + branch).catch(() => "");
     const tracked = await trackedOriginDefaultBranch(git);
-    if (!tracked) {
-        const configured = await git("config", "--get", "init.defaultBranch").catch(() => "");
-        for (const branch of new Set([configured, "main", "master"])) {
-            if (branch && (await localBranchExists(branch))) return branch;
-        }
+    if (tracked) return tracked;
+    const configured = await git("config", "--get", "init.defaultBranch").catch(() => "");
+    for (const branch of new Set([configured, "main", "master"])) {
+        if (branch && (await git("show-ref", "--verify", "refs/heads/" + branch).catch(() => ""))) return branch;
     }
-    const remote = tracked ?? (await remoteDefaultBranch(git));
-    if (remote) {
-        if (!(await localBranchExists(remote))) {
-            const cached = await git(
-                "rev-parse",
-                "--verify",
-                "--end-of-options",
-                `refs/remotes/origin/${remote}^{commit}`,
-            ).catch(() => "");
-            const commit = cached || (await sourceCommit(git, "origin/" + remote));
-            await git("update-ref", `refs/heads/${remote}`, commit, "").catch(async (error: Error) => {
-                if (!(await localBranchExists(remote))) throw error;
-            });
-        }
-        return remote;
-    }
-    return git("symbolic-ref", "--short", "HEAD");
+    return (await remoteDefaultBranch(git)) ?? (await git("symbolic-ref", "--short", "HEAD"));
+}
+
+/** Preserve execution's legacy ability to start from a repository default that only exists upstream. */
+export async function repositoryDefaultBranch(projectRoot: string, selectedBranch?: string): Promise<string> {
+    const branch = selectedBranch ?? (await readRepositoryDefaultBranch(projectRoot));
+    const git = (...args: string[]) => executionGit(projectRoot, ...args);
+    const ref = `refs/heads/${branch}`;
+    const present = () => git("show-ref", "--verify", ref).catch(() => "");
+    if (await present()) return branch;
+    const cached = await git(
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `refs/remotes/origin/${branch}^{commit}`,
+    ).catch(() => "");
+    const commit = cached || (await sourceCommit(git, "origin/" + branch));
+    await git("update-ref", ref, commit, "").catch(async (error: Error) => {
+        if (!(await present())) throw error;
+    });
+    return branch;
 }
 
 async function gitWithInput(cwd: string, args: string[], stdinText: string): Promise<string> {

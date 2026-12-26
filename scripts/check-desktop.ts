@@ -4,6 +4,7 @@ import { isBuiltin } from "node:module";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { desktopReviewAliases } from "./desktop-review-aliases.ts";
 import { desktopRoot } from "./desktop-paths.ts";
 import { renderRunWieldThemeCss } from "../packages/design-system/theme-bridge.ts";
 
@@ -21,6 +22,14 @@ const pureShared = new Set([
     "packages/session-runtime/persistence/session-artifact-types.ts",
     "packages/workflow/delivery-report-view.ts",
     "packages/workflow-presentation/workflow-tools.ts",
+    "packages/workflow-presentation/session-sidebar.ts",
+    "packages/workflow-presentation/workflow-presentation.ts",
+    "packages/browser-review/server/request.ts",
+    "packages/owner-coordination/plan-presentation-actions.ts",
+    "packages/plan-lifecycle/status.ts",
+    "packages/browser-review/browser/review-navigation.ts",
+    "packages/browser-review/plan-approval.ts",
+    "packages/browser-review/plan-resource-references.ts",
 ]);
 
 function refuse(target: DesktopTarget, dependency: string): never {
@@ -50,6 +59,7 @@ function inspectPath(target: DesktopTarget, path: string): void {
                 "apps/desktop/bridge.ts",
                 "apps/desktop/saved-session-bridge.ts",
                 "apps/desktop/draft-bridge.ts",
+                "apps/desktop/plan-bridge.ts",
             ].includes(name)
         )
             return;
@@ -62,7 +72,10 @@ function inspectPath(target: DesktopTarget, path: string): void {
             (name.startsWith("apps/desktop/renderer/") ||
                 name.startsWith("apps/workspace/components/") ||
                 name.startsWith("apps/workspace/react/") ||
-                name.startsWith("packages/browser-review/static/workspace-styles/")))
+                name.startsWith("packages/browser-review/react/") ||
+                name.startsWith("packages/browser-review/static/workspace-styles/") ||
+                ["apps/workspace/constants.ts", "apps/workspace/plan-search.ts", "apps/workspace/browser/workflow-action.ts",
+                 "apps/workspace/islands/PlanBodyEditor.tsx", "apps/workspace/islands/PlanBoardSearch.tsx"].includes(name)))
     ) {
         return;
     }
@@ -126,7 +139,11 @@ function boundaryPlugin(target: DesktopTarget): Plugin {
                         refuse(target, specifier);
                     return { path: specifier, external: true };
                 }
-                const resolved = await builder.resolve(specifier, {
+                const alias = target === "renderer" && Object.keys(desktopReviewAliases).find((key) =>
+                    specifier === key || specifier.startsWith(`${key}/`));
+                const source = args.kind === "import-rule" && specifier === "tailwindcss" ? "tailwindcss/index.css" :
+                    alias ? desktopReviewAliases[alias] + specifier.slice(alias.length) : specifier;
+                const resolved = await builder.resolve(source, {
                     importer: args.importer,
                     resolveDir: args.resolveDir,
                     kind: args.kind,
@@ -213,7 +230,7 @@ export async function checkDesktop(entries?: readonly DesktopEntry[]): Promise<v
                 target: target === "renderer" ? "chrome156" : "node24",
                 format: "esm",
                 jsx: "automatic",
-                loader: { ".woff2": "file", ".woff": "file", ".svg": "file", ".png": "file" },
+                loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".svg": "file", ".png": "file" },
                 metafile: true,
                 logLevel: "silent",
                 plugins: [boundaryPlugin(target)],

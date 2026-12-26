@@ -1,4 +1,5 @@
 /** Resolve validation from saved execution facts and the Project's current checkout. */
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { approvalHash } from "@runwield/plan-store";
 import { isSameFilesystemPath, projectGit, projects, type Project } from "@runwield/projects";
 import { executionLocation, readWorkflowSource } from "./workflow-source.ts";
@@ -115,7 +116,10 @@ async function resolveValidationExecutionContext(
         return blocked("plan_name_mismatch", "The saved execution belongs to a different Plan.");
     if (candidate?.executionId && candidate.executionId !== attemptId)
         return blocked("attempt_changed", "The recorded execution attempt changed.");
-    if (plan.archived || (plan.state.status !== "implemented" && plan.state.status !== "reviewed"))
+    if (
+        plan.archived ||
+        (plan.state.status !== PlanStatuses.IMPLEMENTED && plan.state.status !== PlanStatuses.REVIEWED)
+    )
         return blocked("plan_not_implemented", `Plan ${plan.name} must be active and implemented before validation.`);
     if (plan.state.approvedHash !== approvalHash(plan.body))
         return blocked("approval_changed", "Confirm the changed Plan before continuing validation.");

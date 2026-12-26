@@ -1,4 +1,5 @@
-import type { PlanReadAvailability, WorkspacePlanMetadata, countChildPlanProgress } from "../server/plan-adapter.ts";
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
+import type { PlanReadAvailability, WorkspacePlanMetadata, PlanChildProgress } from "@runwield/owner-coordination/plan-presentation-contract";
 import type { PlanCardActions, PlanCardDragActions } from "./PlanCard.tsx";
 import { detailHref } from "./PlanCard.tsx";
 import { RunWieldCard } from "@runwield/design-system/components/react/RunWieldPrimitives";
@@ -17,10 +18,7 @@ export interface ProjectCardHealth {
 export type ProjectCardDragActions = PlanCardDragActions;
 export type ProjectCardActions = PlanCardActions;
 
-export type ProjectCardProgress = Pick<
-    ReturnType<typeof countChildPlanProgress>,
-    "verified" | "userVerified" | "total" | "active" | "remaining" | "failed" | "byStatus"
->;
+export type ProjectCardProgress = PlanChildProgress;
 
 export interface ProjectCardData {
     planId: string;
@@ -43,6 +41,7 @@ export interface ProjectCardProps {
     epic: ProjectCardData;
     url: URL | string;
     draggableCard?: boolean;
+    onOpenPlan?: (planId: string) => void;
 }
 
 function holdMetadata(plan: ProjectCardData) {
@@ -53,7 +52,7 @@ function holdMetadata(plan: ProjectCardData) {
     return metadata.length ? metadata.join("; ") : "No hold metadata provided.";
 }
 
-export function EpicCard({ epic, url, draggableCard = false }: ProjectCardProps) {
+export function EpicCard({ epic, url, draggableCard = false, onOpenPlan }: ProjectCardProps) {
     const label = epic.attrs?.type === "sequence" ? "Sequence" : "Epic";
     const progress: ProjectCardProgress = epic.childProgress || {
         verified: 0,
@@ -69,7 +68,7 @@ export function EpicCard({ epic, url, draggableCard = false }: ProjectCardProps)
     const blocked = epic.childHealth?.blocked?.length || 0;
     const missing = epic.childHealth?.missingDependencies?.length || 0;
     const implemented = progress.byStatus?.implemented || 0;
-    const href = detailHref(epic, url);
+    const href = onOpenPlan ? undefined : detailHref(epic, url);
     const allowedTargetStatuses = (
         epic.actions?.dnd?.allowedTargetStatuses ||
         epic.actions?.allowedManualTargetStatuses ||
@@ -92,7 +91,9 @@ export function EpicCard({ epic, url, draggableCard = false }: ProjectCardProps)
             data-allowed-target-statuses={canDrag ? allowedTargetStatuses : undefined}
             aria-describedby={canDrag ? `drag-help-${epic.planId}` : undefined}
         >
-            <a className="card-hit-area" href={href} aria-label={`Open ${epic.planName} details`}></a>
+            {onOpenPlan
+                ? <button type="button" className="card-hit-area" aria-label={`Open ${epic.planName} details`} onClick={() => onOpenPlan(epic.planId)} />
+                : <a className="card-hit-area" href={href} aria-label={`Open ${epic.planName} details`}></a>}
             <div className="card-header">
                 <div>
                     <p className="card-kicker">{label}</p>
@@ -113,11 +114,14 @@ export function EpicCard({ epic, url, draggableCard = false }: ProjectCardProps)
             {epic.readAvailability?.kind === "pending" ? (
                 <p className="notice muted">{epic.readAvailability.message}</p>
             ) : null}
-            {epic.status === "on_hold" ? <p className="hold-summary">{holdMetadata(epic)}</p> : null}
+            {epic.status === PlanStatuses.ON_HOLD ? <p className="hold-summary">{holdMetadata(epic)}</p> : null}
             <div className="progress-meter" aria-label={`${label} child progress`}>
                 <span>
                     {progress.verified} RunWield / {progress.userVerified || 0} user / {progress.total} complete
                 </span>
+                {label === "Sequence" && progress.userVerified > 0 && progress.remaining === 0 ? (
+                    <span>All children complete</span>
+                ) : null}
                 {progress.active ? <span>{progress.active} active</span> : null}
                 {implemented ? <span>{implemented} implemented</span> : null}
                 {progress.remaining ? <span>{progress.remaining} remaining</span> : null}

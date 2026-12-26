@@ -30,7 +30,7 @@ export type { TranscriptEntry };
 export type SavedTranscriptSegment = {
     segmentId: string;
     ordinal: number;
-    kind: "planning" | "execution" | "semantic_repair" | "session";
+    kind: "planning" | "execution" | "semantic_repair" | "validation_repair" | "session";
     label: string;
     piSessionId: string;
     current: boolean;
@@ -107,7 +107,8 @@ export async function readSavedTranscriptSegment(segment: SessionTranscriptRefer
 }
 
 function normalizeSegmentKind(kind: string) {
-    if (kind === "planning" || kind === "execution" || kind === "semantic_repair") return kind;
+    if (kind === "planning" || kind === "execution" || kind === "semantic_repair" || kind === "validation_repair")
+        return kind;
     return "session";
 }
 
@@ -115,6 +116,7 @@ function segmentLabel(kind: string, ordinal: number) {
     if (kind === "planning") return `Planning segment ${ordinal + 1}`;
     if (kind === "execution") return `Execution segment ${ordinal + 1}`;
     if (kind === "semantic_repair") return `Semantic Repair segment ${ordinal + 1}`;
+    if (kind === "validation_repair") return `Validation Repair segment ${ordinal + 1}`;
     return `Session segment ${ordinal + 1}`;
 }
 

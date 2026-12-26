@@ -12,6 +12,7 @@ import { assertEquals, assertRejects } from "../../../../test-support/assertions
 import { join } from "node:path";
 import { parse as parseJsonc } from "@runwield/parsing/jsonc";
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { createSaveProjectCommandsTool } from "@runwield/session-runtime/host/native-tools/init-verification-command";
 import { createInitVerificationCommandOperation } from "./verification-command.ts";
 
 interface InitVerificationCommandParams {
@@ -126,3 +127,17 @@ for (const setupCommand of ["bun run install:locked", ""]) {
         assertEquals(both.details, { outcome: "saved", verificationCommand: "bun run ci", setupCommand });
     });
 }
+
+test("planning saves the first confirmed verification command and cannot replace it or set up worktrees", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "planner-verification-command-"));
+    const tool = createSaveProjectCommandsTool(root, { planning: true });
+    const execute = (params: InitVerificationCommandParams) =>
+        tool.execute("planner-command", params, undefined, undefined, EXTENSION_CONTEXT);
+    assertEquals((await execute({ setupCommand: "bun install" })).details.outcome, "rejected");
+    const result = await execute({ verificationNotImplemented: true });
+    assertEquals(result.details.outcome, "saved");
+    const confirmed = toolRegistry.get("init_save_verification_command").placeholder;
+    assertEquals((await readProjectSettings(root)).verification_command, confirmed);
+    assertEquals((await execute({ command: "bun run ci" })).details.outcome, "rejected");
+    assertEquals(await readProjectSettings(root), { verification_command: confirmed });
+});

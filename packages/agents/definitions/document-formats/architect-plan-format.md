@@ -1,7 +1,7 @@
-For local and manual-SSH authoring, submit the Markdown body below as `plan_written.contextMarkdown`, without YAML.
-Use `planType: epic`, `targetBranch`, and typed `definition` facts including summary, complexity, affectedPaths and Tickets. Core supplies classification and lifecycle fields.
-Core assigns identity and creation time. Never write `plan.wld.json`. Managed-remote workflows retain their existing
-admitted metadata contract until their separate storage migration.
+Pass the entire Markdown below as `write_plan.body`, including verification, without YAML. Put summary, work kind,
+complexity, affected paths, Ticket references, and the target branch under `settings` where applicable. Use `type: "epic"` and `settings.targetBranch` for an Epic.
+Read a saved Plan with `read_plan`. Copy its body revision to `expectedHash` when replacing the body. Omit `mode` to save
+quietly. Set `mode: "review"` to submit. Core assigns the ID and owns the Plan metadata file.
 
 # <Plan Title>
 
@@ -72,6 +72,11 @@ Also state, across the whole Epic:
 
 Only the Epic knows that difference. Left unsaid, a child deletes a test that no longer compiles and the suite still
 passes.
+
+### Scenarios
+
+In this optional subsection, list the scenarios the Epic outcome promises. Follow the
+[Plan format for scenario claims](planner-plan-format.md#scenarios).
 
 ## Edge Cases & Considerations
 

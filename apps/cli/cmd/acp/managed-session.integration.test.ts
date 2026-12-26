@@ -1,4 +1,4 @@
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import {
@@ -193,6 +193,7 @@ test("ACP protocol load-plan reads the same admitted home Plan after a document 
         const initial = await plans.write({ name: "one", body: "Canonical ACP Plan" });
         const revised = await plans.write({
             id: initial.id,
+            expectedHash: planBodyHash((await plans.get(initial.id)).body),
             body: "# Canonical ACP Plan\n\n## Objective\n\nEdited shared home revision.\n",
         });
         for (let connection = 0; connection < 2; connection++) {

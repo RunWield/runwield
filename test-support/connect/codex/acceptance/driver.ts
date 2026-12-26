@@ -16,7 +16,7 @@ const EXPECTED_TOOLS = [
     "triage_report",
     "review_reply",
     "status",
-    "plan_written",
+    "write_plan",
     "start_execution",
     "task_completed",
     "start_validation",
@@ -169,8 +169,8 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
             "A fresh host process restores the same workflow, revision, and action.",
         );
         await host.stop();
-        world.plugin(["remove", "runwield@runwield"]);
-        world.plugin(["add", "runwield@runwield"]);
+        world.plugin(["remove", "wld@runwield"]);
+        world.plugin(["add", "wld@runwield"]);
         host = world.protocolHost("reinstalled");
         await host.initialize();
         const reinstalled = await host.call("status", {});

@@ -129,12 +129,13 @@ test("ACP can archive a saved draft without a terminal directory prompt", async 
                     appendAgentMessageStart: () => ({ appendText: () => {} }),
                     requestRender: () => {},
                     promptSelect: (title, options) => {
-                        assertEquals(title, "Work on acp");
+                        const choice = title === "Work on acp" ? "stop_or_finish" : "archive";
+                        if (choice === "archive") assertEquals(title, "Stop or finish acp");
                         assertEquals(
-                            options.some(({ value }) => value === "archive"),
+                            options.some(({ value }) => value === choice),
                             true,
                         );
-                        return Promise.resolve("archive");
+                        return Promise.resolve(choice);
                     },
                     promptText: () => Promise.resolve(null),
                     showModelSelector: () => {},

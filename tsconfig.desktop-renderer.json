@@ -4,6 +4,11 @@
         "module": "ESNext",
         "moduleResolution": "Bundler",
         "lib": ["ESNext", "DOM", "DOM.Iterable"],
+        "paths": {
+            "@plannotator/ui/*": ["./third_party/plannotator/packages/ui/*"],
+            "@plannotator/core/*": ["./third_party/plannotator/packages/core/*"],
+            "@plannotator/shared/*": ["./third_party/plannotator/packages/shared/*"]
+        },
         "types": ["react", "react-dom", "vite/client"],
         "jsx": "react-jsx",
         "allowJs": true,

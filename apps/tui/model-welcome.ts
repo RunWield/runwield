@@ -36,6 +36,7 @@ export interface ModelWelcomeResult {
     suppressBootBanner: boolean;
     noModel: boolean;
     setupCompleted: boolean;
+    exitRequested?: true;
     availabilityError?: string | null;
 }
 
@@ -102,6 +103,7 @@ export async function maybeShowModelWelcome(options: MaybeShowModelWelcomeOption
         } else {
             options.uiAPI.appendSystemMessage("Model setup cancelled. Exiting RunWield.", false, "RunWield");
             await commandRegistry[COMMAND_NAMES.QUIT].execute([], runCommandContext(options));
+            return { shown: true, suppressBootBanner: true, noModel: true, setupCompleted: false, exitRequested: true };
         }
         return { shown: true, suppressBootBanner: true, noModel: true, setupCompleted: false };
     }

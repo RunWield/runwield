@@ -26,7 +26,6 @@ export type {
     PreparedPairCheckpointReport,
     PreparedPairCheckpointResolution,
 } from "./pair-checkpoint.ts";
-export type { PlanWrittenExecutionPolicy } from "./plan-written.ts";
 export type { ReviewCompleteParams } from "./definitions/review-complete.ts";
 export type {
     ReviewAdvisory,

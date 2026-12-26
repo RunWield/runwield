@@ -45,10 +45,11 @@ test("Attached planning and browser approval use the saved Plan and its stable I
         const started = await advance("start_planning", routed.workflow.revision, { actionId: planner.actionId });
         assert(started.ok && "workflow" in started, JSON.stringify(started));
         const body = "# Dark mode\n\nAdd a toggle.";
-        const written = await advance("plan_written", started.workflow.revision, {
+        const written = await advance("write_plan", started.workflow.revision, {
             actionId: planner.actionId,
-            planName: "dark",
-            contextMarkdown: body,
+            name: "dark",
+            mode: "review",
+            body: body,
         });
         assert(written.ok && "workflow" in written, JSON.stringify(written));
         const planId = written.workflow.plan?.planId;

@@ -208,10 +208,11 @@ plugin({ name: "count-core-model-sessions", setup(build) {
             actionId: planResult.workflow.nextAction.actionId,
         });
         assert(planResult.ok && planResult.workflow.nextAction.kind === "plan");
-        planResult = await call("plan_written", planResult.workflow, {
+        planResult = await call("write_plan", planResult.workflow, {
             actionId: planResult.workflow.nextAction.actionId,
-            planName: "chat-plan",
-            contextMarkdown: "# Selector\n\nAdd a selector.",
+            name: "chat-plan",
+            mode: "review",
+            body: "# Selector\n\nAdd a selector.",
         });
         assert(planResult.ok && planResult.review);
         const planPage = planResult.review.url;

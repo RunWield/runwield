@@ -16,7 +16,7 @@ import {
     CLI_PATH,
     EVIDENCE,
     pendingTriage,
-    planWrittenInput,
+    writePlanInput,
     projectFixture,
     readRecordBytes,
     spawnAttachedCli,
@@ -137,7 +137,7 @@ test("the CLI and MCP agree on lifecycle results and MCP opens a saved Sequence 
                 "triage_report",
                 "review_reply",
                 "status",
-                "plan_written",
+                "write_plan",
                 "start_execution",
                 "task_completed",
                 "start_validation",
@@ -202,7 +202,7 @@ test("the CLI and MCP agree on lifecycle results and MCP opens a saved Sequence 
 
         const { plans } = openPlanStore(await projects.open(mcpProject));
         const saved = await plans.write({ name: "saved-sequence", body: "# Saved Sequence", type: "sequence" });
-        await plans.write({ name: "child", body: "# Child", parentId: saved.id, initialSettings: { order: 1 } });
+        await plans.write({ name: "child", body: "# Child", parentId: saved.id, settings: { order: 1 } });
         const openRequest = {
             name: "open_sequence_review",
             arguments: { operationId: "test-open-saved-sequence", payload: { planId: saved.id } },
@@ -311,12 +311,14 @@ for (const adapterContract of [undefined, 0, 1])
                 });
                 assert(started.ok);
                 const result = await call(
-                    "plan_written",
-                    planWrittenInput({
+                    "write_plan",
+                    writePlanInput({
                         workflowId: ids.workflowId,
                         actionId: triaged.workflow.nextAction.actionId,
                         expectedRevision: started.workflow.revision,
-                        contextMarkdown: "# Toggle",
+                        body: "# Toggle",
+                        name: "dark-mode-toggle",
+                        mode: "review",
                     }),
                 );
                 assert(result.ok);

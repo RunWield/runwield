@@ -53,7 +53,7 @@ for (const state of ["clean", "dirty", "committed", "rewritten"]) {
             await refreshPRTarget(target);
             assertEquals(target.metadata.headSha, next);
             assertEquals(await git(path, ["rev-parse", "HEAD"]), state === "clean" ? next : previous);
-            if (state === "clean") assertStringIncludes(await target.computeDiff(), "+new PR head");
+            if (state === "clean") assertStringIncludes((await target.captureComparison()).diff, "+new PR head");
             else {
                 assertStringIncludes(
                     target.recoveryReason || "",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -38,24 +38,24 @@ async function markerFixture(t: TestContext) {
     });
     const marker = { payload: continuation, entryIndex: 0, entries: [{ type: "custom" }] };
     await started.release();
-    return { project, plan, plans, marker };
+    return { project, plan, marker };
 }
 
 test("saved handoff requires the original Session and the approved Plan revision", async (t) => {
-    const { project, plan, plans, marker } = await markerFixture(t);
+    const { project, plan, marker } = await markerFixture(t);
     const request = { marker, projectRoot: project.root, runwieldSessionId: "session-one" };
     assert.equal((await workflowSegmentHandoffs.resolvePending(request)).kind, "pending");
     assert.equal(
         (await workflowSegmentHandoffs.resolvePending({ ...request, runwieldSessionId: "different" })).kind,
         "recovery_required",
     );
-    await plans.write({ id: plan.id, body: "Updated requirements." });
+    await writeFile(join(project.path, "plans", plan.name, "body.md"), "Updated requirements.");
     assert.equal((await workflowSegmentHandoffs.resolvePending(request)).kind, "refresh_required");
 });
 
 test("a persisted message consumes the marker without repeating activation or reviving old Plan evidence", async (t) => {
-    const { project, plan, plans, marker } = await markerFixture(t);
-    await plans.write({ id: plan.id, body: "Updated requirements after dispatch." });
+    const { project, plan, marker } = await markerFixture(t);
+    await writeFile(join(project.path, "plans", plan.name, "body.md"), "Updated requirements after dispatch.");
     marker.entries.push({ type: "message" });
     const result = await workflowSegmentHandoffs.resolvePending({
         marker,

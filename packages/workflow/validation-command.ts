@@ -83,6 +83,7 @@ async function runValidationCommand({
     try {
         // The foreground-process module owns the wrapper shell's process group,
         // so cancellation terminates the whole CI tree and settles its pipes.
+        const runStartedAt = Date.now();
         const shell = spawnForegroundShell({ command, cwd, signal });
         // Open only after spawning succeeds: a process-start failure has no log.
         const log = await openValidationLog(cwd);
@@ -97,7 +98,13 @@ async function runValidationCommand({
         const canceled = outcome.terminatedBy !== null;
         const output = `${canceled ? "Validation canceled.\n" : ""}${formatValidationOutput(captured, log)}`;
         if (canceled) return { kind: "canceled", output };
-        return { kind: "completed", exitCode: outcome.exitCode ?? 1, output };
+        return {
+            kind: "completed",
+            exitCode: outcome.exitCode ?? 1,
+            output,
+            logPath: log.failureReason ? undefined : log.path,
+            runStartedAt,
+        };
     } catch (error) {
         const canceled = signal?.aborted;
         const reason = error instanceof Error ? error.message : String(error);
@@ -120,6 +127,11 @@ async function runValidationCommand({
 export const workflowValidationCommand = {
     /** Read the selected checkout and Project settings. */
     resolve: resolveValidationCommand,
+    /** Read the report path only from the checkout that produced the reports. */
+    resultsPath(cwd: string): string | undefined {
+        const path = getExactProjectCustomSetting("test_results_path", cwd);
+        return typeof path === "string" ? path.trim() || undefined : undefined;
+    },
     /** Save a validation command for the Project. */
     save: saveValidationCommand,
     /** Run the selected command with cancellation, complete logs and a bounded output tail. */

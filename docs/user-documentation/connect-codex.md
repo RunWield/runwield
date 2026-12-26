@@ -56,8 +56,8 @@ codex plugin marketplace add RunWield/plugins
 codex plugin add wld@runwield
 ```
 
-For source development, add `/absolute/path/to/runwield` as the marketplace and install `runwield@runwield`.
-That upstream package retains `$runwield:run`; the distribution exporter supplies the public `wld` namespace.
+For source development, add `/absolute/path/to/runwield` as the marketplace and install `wld@runwield`.
+That upstream package uses the same `$wld:` skills as the distributed package.
 Use a compatible Core build from the same checkout when testing unpublished behavior.
 
 If migrating from `connect@runwield`, remove it before installing `wld@runwield` and refresh the marketplace.
@@ -98,12 +98,12 @@ role instructions and project Skill overrides are fetched when needed; the packa
 The source plugin provides dedicated skills that skip Router and create no delivery workflow:
 
 ```text
-$runwield:ideator Help me explore a simpler onboarding experience.
-$runwield:guide Explain how this project's validation works.
+$wld:ideator Help me explore a simpler onboarding experience.
+$wld:guide Explain how this project's validation works.
 ```
 
-The distributed namespace remains `$wld:`; use the matching skill only in a package that includes these additions.
-You can also use `$runwield:run` (distributed `$wld:run`) for an idea or question. Router maps `IDEATION` to Ideator and
+Use the matching skill only in a package that includes these additions.
+You can also use `$wld:run` for an idea or question. Router maps `IDEATION` to Ideator and
 `INQUIRY` to Guide, closes only the routing record, and hands the original request to that role. Both paths fetch
 current role instructions and dispatch preferences. Expect a substantive answer or interview question, not just an
 “instructions loaded” acknowledgement.
@@ -123,7 +123,7 @@ restores delivery, not these discussions. A newer question does not displace old
   work requires an already available capability that performs the requested function. This entry adds no tool bridge.
   Missing capabilities must be disclosed, not reported as successful persistence or image creation.
 
-Only an explicit request to plan starts a fresh normal `$runwield:run` with the agreed task and relevant artifact
+Only an explicit request to plan starts a fresh normal `$wld:run` with the agreed task and relevant artifact
 references, not your transcript. Keep Router, `start_planning`, Plan review, and execution gates. Core-only `/agent`
 and `artifact_written` directions, including those in loaded document formats, yield to this conversation flow and
 actual Connect entrypoints. Neither role automatically starts implementation, commits, or publication. A missing role

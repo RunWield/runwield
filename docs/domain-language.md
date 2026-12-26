@@ -114,7 +114,7 @@ records workflow activity, model tokens, measured or estimated costs, timing, or
 conversation content or a provider invoice. It belongs to one primary Project history and collection epoch. It may link
 to a Session and, when observed, a Plan; it does not replace Session Transcript or Plan Association authority. Missing
 measurements are unavailable, not zero. See
-[Core usage measurement and export](prd/runwield-core-prd.md#usage-measurement-and-export). _Avoid_: Transcript, billing
+[Core usage measurement and export](prd/runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage). _Avoid_: Transcript, billing
 charge, invoice, complete activity history
 
 **Metrics exporter**: An optional, destination-specific package entry point that receives approved Core observations.
@@ -196,14 +196,15 @@ conversation history. _Avoid_: Session database, writer registry, Workspace cata
 **Plan Association**: Saved Session evidence that records work on one Plan for one Association Purpose. It uses the
 Plan's durable `planId`, its recorded name, and the execution's selected transcript segment. The transcript entry is
 the source; the Session manifest can cache associations for reads. A Plan can have associations in more than one
-Session, and a Session can have associations for more than one Plan. _Avoid_: Plan owner Session, Session owner, planName link
+Session, and a Session can have associations for more than one Plan. An association grants neither a checkout nor a
+Plan writer. _Avoid_: Plan owner Session, Session owner, planName link
 
 **Association Purpose**: The reason a Plan Association was recorded: `planning`, `review`, `execution`, or `recovery`.
 Only `planning` and `review` on an idle planning segment can make a Session a safe planning resume candidate. _Avoid_:
 Plan status, Session status, ownership reason
 
-**Session Name**: The persisted short human label for a Session, initially derived from Router Triage for fresh user
-requests. It is distinct from the terminal window or tab title. _Avoid_: Tab title, conversation name
+**Session Name**: The saved label for a Session. RunWield can derive it from Router Triage, a Plan title, or a Named
+Invocation. The terminal window or tab title displays this name in its own format. _Avoid_: Tab title, conversation name
 
 **Remote SSH connection**: Connected-only Core execution started with `wld remote` in an existing directory on a remote
 Linux host. It prepares a matching runtime and personal mount, runs the normal TUI, Agents, project tools, and delivery
@@ -373,6 +374,10 @@ Request. _Avoid_: Semantic Review, duplicate review
 
 ### Plans & Review
 
+**Scenario evidence**: The test names or tracked file paths and result that Workflow Validation reports for a
+claimed Scenario ID at the checked commit. Fresh JUnit results can show an individual test result. A tag and a passing
+Verification Command alone show only that the suite passed.
+
 **Tutorial**: Optional TUI guidance around one small real Planned Change. It explains normal Plan Review, approved
 execution, Workflow Validation, and delivery as their real events occur. It is not Init, a separate Plan lifecycle, a
 sample project, or a substitute for validation. _Avoid_: Onboarding workflow, training Plan, Workspace tutorial
@@ -380,11 +385,18 @@ sample project, or a substitute for validation. _Avoid_: Onboarding workflow, tr
 **Plan** — A Markdown body with a stable ID and metadata in a saved Project. An Epic or Sequence can contain
 one level of child Plans. The filesystem adapter stores the body in `body.md`.
 
+**Scenario ID**: The stable identifier of one acceptance scenario. Use it in the names of tests that prove the
+scenario. _Avoid_: Requirement ID, test ID, scenario tag
+
+**Claimed scenario**: An acceptance scenario listed by ID in a Plan's `### Scenarios` subsection under
+`## Verification Plan`. _Avoid_: Covered scenario, test case
+
 **Plan Store** — The shared interface for reading and changing a Project’s Plans and Work Records.
 All clients use the same saved documents across branches and worktrees.
 
-**Plan Metadata** — RunWield's record of identity, initial settings, relationships, approval, progress, validation
-and publication. The filesystem adapter stores these fields in `<plan-id>.json`.
+**Plan Metadata** — RunWield's record of identity, settings, relationships, approval, progress, validation
+and publication. Only the Plan ID is permanent. Planning can edit settings before execution starts. The filesystem
+adapter stores metadata in `<plan-id>.json`.
 
 **External Plan Adoption** — Importing Markdown through `wld plans import`. Import leaves the source intact.
 Browsing by name only searches saved Plans.
@@ -461,8 +473,9 @@ planning worktree for an Epic child does not make the Plan In Progress. _Avoid_:
 **On-Hold Plan**: A deferred non-verified Plan that preserves its prior Plan Status and staleness baseline for a future
 Resume Check. _Avoid_: Archived plan, canceled plan, completed plan
 
-**Archived Plan** — A saved Plan outside the active list. Archiving a parent includes all its children
-and preserves their individual progress.
+**Archived Plan** — A saved Plan outside the active list. Archiving a parent includes its current children and
+preserves their individual status and progress. A child archived on its own restores as a standalone Plan with the
+same ID.
 
 **Plan Archive Retention**: The period a Project keeps archived Plan families before pruning. Unpublished
 work and dependencies of active Plans remain protected.
@@ -497,8 +510,9 @@ Verified plan, archived plan, on-hold plan
 Revisions happen only when the Plan must change. _Avoid_: Feedback loop, approval cycle
 
 **Semantic Review**: The internal state-machine term for the automated Reviewer check during Workflow Validation. It
-compares the approved Plan with the full proposed branch patch from the recorded target/execution common ancestor to the
-current execution-worktree files. TUI and Workspace progress copy calls this **AI review**. **Run AI Review** in
+compares the approved Plan with the proposed branch patch. A **full AI review** reads the required full patch from the
+recorded target/execution common ancestor to the current files. A **short AI review** reads the required repair diff and
+accounts for open Review Issues. Scope, not round number, distinguishes the two. TUI and Workspace call this **AI review**. **Run AI Review** in
 Standalone Code Review is not Semantic Review. _Avoid_: Code Review, Forge
 review, automated tests
 
@@ -526,6 +540,10 @@ approved Plan requirement. It must be repaired, or resolved by a user-confirmed 
 requirement, before approval. If later evidence proves the finding was attributed to unchanged target context,
 independent review can confirm it as already satisfied without a file edit; its identity remains stable. _Avoid_: Review
 Advisory, style note, suggestion
+
+**Recurring Review Issue**: A blocking issue that fails again in an accepted review. It is **still failing** if it was
+open before the round, or **reopened** if the ledger showed a confirmed fix. Count each ID once per round. A confirmed
+fix and a Review Advisory are not recurring findings.
 
 **Review Advisory**: A non-blocking Semantic Review finding that explains an ambiguity in the approved Plan without
 preventing implementation approval. _Avoid_: Review Issue, warning, waived defect
@@ -660,12 +678,16 @@ by loading the relevant Skills, including browser UI Skills, but does not execut
 Engineer, Coder, implementer, developer
 
 **Plan Engineer**: The workflow-only execution Agent for approved PLANNED_CHANGE Plans whose dominant concern is not
-browser-rendered UI. Plan Engineer is activated by Plan execution and stays through implementation, validation repairs,
-and recovery. _Avoid_: Engineer, hidden subagent, Quick Fix Engineer
+browser-rendered UI. Plan Engineer owns Plan execution through implementation, validation repairs, and recovery.
+_Avoid_: Engineer, hidden subagent, Quick Fix Engineer
 
 **Frontend Engineer**: The workflow-only execution Agent for approved Plans whose dominant concern is browser-rendered
 UI and client-side behavior, with browser-first and design-system-aware work policy. It is not a QUICK_FIX Agent.
 _Avoid_: Frontend mode, UI Engineer, Engineer with frontend Skill
+
+**Validation Repair Engineer**: The focused Agent that fixes a validation failure. During an interactive Plan repair,
+this Agent is in the foreground and receives ordinary replies in the same saved repair conversation. The Plan execution
+owner stays the same. RunWield checks the repair report against the current Validation Checkpoint before continuing.
 
 **Tester**: The fresh-context verification Agent for behavioral QA, UI QA, PRD conformance testing, and adversarial
 bug-finding. _Avoid_: Unit test writer, test framework specialist
@@ -729,13 +751,13 @@ list. A read-only delegation may run as a Background Task; a write delegation ma
 ordinary Markdown writing is a separate docs-only capability, not delegated shell authority. _Avoid_: Context-free
 session, Task worker, workflow handoff
 
-**Background Task**: A Session-local, host-process-owned shell command or read-only Delegated Agent Session started
-without blocking the parent Agent. Its task ID permits status and cancellation in that same live Session owner. Core
-sends its finished result to the parent Agent through steering or a later generated turn, not as a user Steering Message
-or workflow Task Completion. Up to five may be active per Session in one process. A task may outlive a normal Agent turn
-but does not survive process exit or replay on Session resume. Accepted Task Completion suppresses pending and queued
-results; normal turn end does not. _Avoid_: Durable job, workflow Task Completion, user Steering Message, detached
-`bash` command, validation evidence from cancellation
+**Background Task**: A shell command, read-only Delegated Agent Session, or relative timer that does not block the
+parent Agent's turn. Its task ID permits status and cancellation in its owning live Session. Core sends a result or
+timer wake to the Agent through steering or a generated turn. A recurring timer holds one of the five Session slots and
+has at most one undelivered wake at a time. A wake gives the Agent information; it does not run a command or carry user
+authority. Normal turn end leaves tasks running. Accepted Task Completion suppresses pending and queued delivery.
+Tasks end with their host process and do not restart on history replay. _Avoid_: Durable job, persistent schedule,
+workflow Task Completion, user Steering Message, detached `bash` command, validation evidence from cancellation
 
 **Delegated Agent Role**: An optional specialization a parent selects on `delegate_agent`, composing a prompt overlay
 onto the base delegated prompt and declaring an authority ceiling that can reduce the requested delegation mode.
@@ -750,16 +772,23 @@ Reviewer, red team, adversarial validation
 is Approve & Slice. A new Epic has an **Epic Branch**, which owns current child progress. _Avoid_: Initiative, umbrella
 task
 
-**Plan Branch**: The landing branch for a standalone Planned Change when `plans.autoMergeIntoTargetBranch` is off (the
-default). RunWield creates `plan/<plan-name>` from the Plan's `targetBranch`, or reuses it without resetting it.
-`targetBranch` keeps the source and intended destination; `deliveryBranch` records the landing. With no authored target,
-RunWield records the repository default branch. RunWield delivers to the Plan Branch but does not merge it onward; the
-user merges it or opens a pull request. _Avoid_: Feature branch, Epic Branch
+**Intended Target**: The Git branch the Plan’s work is meant to reach. For new planning, RunWield uses the user’s
+starting branch unless the Plan or Project specifies a different target. Family children without an override use the
+family’s branch. An execution records this target separately from its actual landing branch. _Avoid_: Default branch
+when referring to the saved Plan target, landing branch
 
-**Epic Branch**: The branch an Epic starts and ends on, recorded as the Epic's `targetBranch` (default
-`epic/<epic-name>`). RunWield creates it from the latest primary branch when the Epic first needs it, records that
-commit as `epicBaseCommit`, and puts child drafts on it. Children deliver to it. RunWield never merges it into the
-primary branch; the user merges it or opens a pull request. _Avoid_: Release branch, feature branch
+**Worktree**: A linked Git checkout with its own files, index, and checked-out branch. A planning worktree initially
+belongs to a saved Session, then to the Plan that claims it. First execution can reuse its directory and branch. Its
+checkout ID can differ from the Plan ID and the execution attempt ID. _Avoid_: Plan Store, Plan Branch
+
+**Plan Branch**: The landing branch for a standalone Planned Change when `plans.autoMergeIntoTargetBranch` is off (the
+default). RunWield creates `plan/<plan-name>` from the intended target or reuses it without resetting it. It publishes
+to the Plan Branch; the user merges it into the intended target or opens a pull request. _Avoid_: Starting branch,
+Epic Branch
+
+**Epic Branch**: The branch in the Epic’s integration checkout. Decomposition reuses the Epic’s planning worktree when
+available. Children deliver to the Epic Branch unless they have a separate target. After integration review, the user
+merges the Epic or opens a pull request to its intended target. _Avoid_: Plan Branch, intended target
 
 **Integration Notes**: What a child's Semantic Reviewer leaves for the **Integration Gate**: checks that only the
 assembled Epic can show, such as an assumption about a sibling's work. RunWield keeps them in a managed
@@ -769,7 +798,10 @@ delivery. _Avoid_: Integration requirements, deferred findings
 
 **Integration Gate**: The check that finishes an Epic with an **Epic Branch** once every included child is delivered to
 it. It runs the project's checks, an integration review of the whole Epic diff, and Code Review per the `codereview`
-setting, on the exact branch head. A pass makes the Epic `reviewed` for that commit. One full review opens a persistent
+setting, on the exact branch head. It gives the Integration Reviewer one scenario table with results at that commit
+and the Epic or child Plans that claim each ID. A run that reaches review saves the table and check outcomes in an
+**Integration Gate Report** on the Epic. A pass makes the Epic `reviewed` for that commit and links to the report in
+the Session. `wld plans report <epic>` opens the latest report. One full review opens a persistent
 finding ledger; later reviews verify stable finding IDs and check the repair delta for regressions. Findings create draft
 repair children before round three. From round three onward, the user chooses another repair, Code Review takeover
 (only with passing project checks), or stop. Human takeover approval is not AI approval. Existing integration repair
@@ -778,13 +810,14 @@ A pass closes those drafts without verification and names the checked commit in 
 newest draft after any required round-limit decision. The automatic gate still waits for repair delivery. _Avoid_: Epic validation run, final review
 
 **Sequence**: A PROJECT Plan with `type: sequence` whose brief context and complete child Plans are authored by Planner
-and reviewed together. Approve & Execute starts the first child; normal PROJECT continuation runs subsequent children in
-order. Each child retains its own validation and delivery. A Sequence is lightweight on purpose: it has no aggregate
-validation or **Integration Gate**, and it gets a branch only when the user asks for one. _Avoid_: Epic, separate chain
+and reviewed together. Approve & Run starts the selected child. Each child has its own checkout, validation, and
+delivery, and uses the common target unless it has an override. A Sequence can retain its planning checkout but has
+no aggregate validation, release branch, or **Integration Gate**. Its Verified status records that all current
+children were RunWield Verified, with no separate parent validation or publication. _Avoid_: Epic, separate chain
 manifest
 
-**Child PLANNED_CHANGE Plan**: An executable PLANNED_CHANGE Plan linked to a PROJECT container through `parentPlan`.
-Targeted Epic children can have a planning worktree before execution; approval promotes that same checkout to execution.
+**Child PLANNED_CHANGE Plan**: An executable PLANNED_CHANGE Plan linked to a PROJECT container by its parent Plan ID.
+A child gets its own worktree at its effective target before planning or first execution.
 _Avoid_: Child FEATURE Plan, subtask, ticket, DAG node
 
 **Epic Artifact**: A reserved non-Plan Markdown file stored beside an Epic's Child PLANNED_CHANGE Plans:
@@ -807,10 +840,16 @@ request. Only the user transitions control. _Avoid_: Surprise return, silent rer
 reloads the primary Plan, worktree record, and Git facts before each run. _Avoid_: Agent self-check, final summary
 
 **Validation Checkpoint**: A small, versioned Plan field that owns the current validation attempt, next step, repair
-generation, consume-once completion receipt, and attempt-scoped Review Issue state that Plan Status alone cannot
-express. Plan Status still selects the validation phase. Session workflow state only projects the checkpoint. It is
-cleared when validation ends, review reopens, or the implementation attempt is replaced. _Avoid_: Second status, Session
-state
+generation, consume-once completion receipt, temporary Review Issue Ledger, and any saved user decision and its remaining
+permission. It distinguishes a check due after repair from a check that already failed. Session workflow state projects
+the checkpoint. It is cleared when validation ends, review reopens, or the implementation attempt is replaced.
+_Avoid_: Second status, Session state
+
+**Validation Counts**: Plan metadata that records completed Verification Command runs, started CI and AI repairs,
+accepted full and short AI reviews, and numeric counts for each accepted round. Findings sum new, still failing, and
+reopened issues; recurrences sum still failing and reopened issues. Counts and spent automatic allowances stay with
+retained work after the Validation Checkpoint is cleared. Only deletion or a finished destructive reset to draft removes
+them. Optional Usage observations are independent. _Avoid_: Review Issue Ledger, Session counter, metrics journal
 
 **Session-Independent Validation Engine**: Workflow Validation sequencing, convergence policy, and gate predicates run
 on the shared engine (`packages/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
@@ -884,10 +923,10 @@ the original server and tool names in the tool metadata. _Avoid_: RunWield built
 
 **Bridged Tool**: A RunWield Tool exposed to an eligible external CLI Execution Backend turn over an authenticated MCP
 bridge. Claude CLI and Antigravity CLI are the current examples. Lifecycle Bridged Tools can advance workflow state.
-`pair_checkpoint` keeps its internal name and a terminating report ends the external backend turn. Other lifecycle tools
-keep the shared external `runwield_` aliases for `plan_written`, `task_completed`, and `review_complete`; Claude CLI
+`pair_checkpoint` and `write_plan` keep their internal names. A terminating report or Plan review outcome ends the
+external backend turn. `task_completed` and `review_complete` use the shared external `runwield_` aliases; Claude CLI
 also keeps its existing `runwield_triage_report` alias. Capability Bridged Tools do memory, Cymbal code intelligence,
-web access, Work Record, interview, edit, MCP, or caller-supplied work and use their internal names, avoiding new
+web access, Plan reads, Work Record, interview, edit, MCP, or caller-supplied work and use their internal names, avoiding new
 aliases such as `runwield_memory` or `runwield_code_search`. A Session Transcript can display and audit the tool
 exchange, but a Workflow Tool Event remains the workflow authority. _Avoid_: CLI native tool, MCP plugin
 
@@ -900,8 +939,13 @@ recall, store, or delete tools
 **Triage-Report Tool**: The `triage_report` Custom Tool that emits a Triage Report and ends the current Agent turn.
 _Avoid_: Classification tool, triage result tool
 
-**Plan-Written Tool**: The `plan_written` Custom Tool that starts the Review Loop and returns the Plan outcome. _Avoid_:
-Review tool, approval tool
+**Read-Plan Tool**: The `read_plan` Custom Tool that reads the saved Plan body, exact body revision, and Plan context.
+It does not edit, claim a writer, or open review.
+
+**Write-Plan Tool**: The `write_plan` Custom Tool that saves a draft quietly or opens the Review Loop with
+`mode: "review"`. Planner and Architect can also select a Plan by ID to `delete` an obsolete draft, `archive` a
+non-draft, or `verify_and_archive` a non-draft after the user confirms verification and supplies a note. After a review
+decision, the tool publishes a `plan_review` Workflow Tool Event. Reads, draft saves, and cleanup publish no review outcome.
 
 **Plan Question**: The Plan-surface form of the **User-Interview Tool**: an embedded interview question written as a
 `wld-question` block in a Plan, answered by the owner in browser review, and resolved into question-and-answer text on
@@ -1077,8 +1121,9 @@ _Avoid_: Durable prompt, recoverable continuation, database interaction record
   execution Session Transcript Segment; **Approve for Later** creates no execution segment.
 - The execution segment receives the approved Plan, approval annotations, and execution state without inheriting
   planning messages.
-- The Plan execution Agent remains the runtime owner through Workflow Validation, repairs, recovery, and successful
-  validation. The durable Plan owner remains `engineer` or `frontend-engineer`.
+- The Plan execution Agent remains the owner through Workflow Validation and recovery. During a pending interactive
+  repair, **Validation Repair Engineer** receives the user's replies in the current Session Transcript Segment. The
+  durable Plan owner remains `engineer` or `frontend-engineer`.
 - **Project Knowledge Search** retrieves durable artifacts within one Project.
 - The **RunWield Design System** governs **Workspace**, **Plan Board**, and **Plannotator** browser surfaces.
 - Every **Agent Session** loads exactly one merged **Agent Definition**.

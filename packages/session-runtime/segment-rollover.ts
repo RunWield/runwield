@@ -14,7 +14,7 @@ import {
 } from "./workflow-context-session.ts";
 
 export interface SegmentRolloverRequest {
-    kind: "execution" | "semantic_repair";
+    kind: "execution" | "semantic_repair" | "validation_repair";
     transcriptCwd?: string;
     continuation: SegmentHandoffPayload;
     lineageGroupKey?: string | null;

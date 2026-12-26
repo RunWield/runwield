@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { env, execPath } from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { importNotice } from "./notice.ts";
@@ -81,7 +81,7 @@ test("upgrade previews without admission, preserves draft edits and keeps histor
     const search = await run("wr", "search", "Historical change");
     expect(search).toContain("completed (one)");
     expect(search).not.toContain("pending");
-    await plans.write({ id: plan.id, body: "Edited" });
+    await plans.write({ id: plan.id, expectedHash: planBodyHash((await plans.get(plan.id)).body), body: "Edited" });
     expect(await run(...args)).toContain("Work Records: 0 imported, 3 already saved.");
     expect((await plans.get(plan.id)).body).toBe("Edited");
     expect(await plans.list()).toHaveLength(1);

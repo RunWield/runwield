@@ -218,6 +218,7 @@ interface ProjectSidebarProps {
     onChanged: () => void;
     onRefreshProjects?: () => void;
     onOpen: (projectId: string, sessionId: string) => void;
+    onPlans?: (projectId: string) => void;
     onSettings: (projectId: string) => void;
     onProjects: () => void;
     onNew: () => void;
@@ -242,6 +243,7 @@ export function ProjectSidebar({
     refreshKey,
     onChanged,
     onOpen,
+    onPlans,
     onSettings,
     onProjects,
     onNew,
@@ -393,6 +395,7 @@ export function ProjectSidebar({
                             </section>
                         )}
                         <div hidden={!expanded.includes(project.projectId)}>
+                            {onPlans && <RunWieldButton disabled={!project.enabled} onClick={() => onPlans(project.projectId)}>Plans</RunWieldButton>}
                             {client && (
                                 <ProjectSessionList
                                     client={client}

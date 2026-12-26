@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { equal, match, deepEqual, ok } from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 import { projects } from "@runwield/projects";
@@ -69,6 +69,7 @@ async function fixture(response: RuntimeInteractionResponse, style: "pair" | "au
     });
     const tool = createPlanDeviationTool({ hostedSession: session });
     return {
+        project,
         session,
         hooks,
         requests,
@@ -119,7 +120,11 @@ for (const change of ["stop", "attempt", "body"] as const)
         f.hooks.during = async () => {
             const workflow = f.session.getActiveExecutionWorkflow();
             ok(workflow);
-            if (change === "body") await f.plans.write({ id: f.plan.id, body: "New user text." }, f.writer);
+            if (change === "body")
+                await writeFile(
+                    join(f.project.path, "plans", f.parent.name, "children", f.plan.name, "body.md"),
+                    "New user text.",
+                );
             else
                 f.session.setActiveExecutionWorkflow({
                     ...workflow,

@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { PLAN_UI_TOKEN_HEADER, PLAN_UI_TOKEN_QUERY } from "@runwield/browser-review/server/request";
 import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { useState } from "react";
@@ -287,7 +288,7 @@ export function PlanLifecycleActions({
             data-plan-id={plan.planId}
         >
             {actions.terminalMessage ? <p className="terminal-message">{actions.terminalMessage}</p> : null}
-            {plan.status === "on_hold" ? <p className="hold-message">{actions.holdMessage}</p> : null}
+            {plan.status === PlanStatuses.ON_HOLD ? <p className="hold-message">{actions.holdMessage}</p> : null}
             {hasPrimaryControls ? (
                 <div className="lifecycle-action-list" aria-label="Plan lifecycle actions">
                     {showStatusMoves

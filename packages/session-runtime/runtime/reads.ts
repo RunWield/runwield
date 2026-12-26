@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { liveSession } from "../live/host.ts";
 import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
@@ -136,7 +137,7 @@ export class RuntimeReads {
     >();
     getSessionBackgroundTaskState(sessionId: string) {
         const tasks = this.services.sessionHost.getSession(sessionId)?.backgroundTasks;
-        return tasks ? { active: tasks.activeCount, pending: tasks.pendingCompletions().length } : null;
+        return tasks ? { active: tasks.activeCount, pending: tasks.pendingDeliveries().length } : null;
     }
     listSessions() {
         return this.services.sessionHost
@@ -190,7 +191,8 @@ export class RuntimeReads {
             (managedDormant ? managed?.workflowContext : null) ||
             deriveWorkflowContextFromExecutionWorkflow(activeExecutionWorkflow) ||
             null;
-        const activeInteractions = [...session.getActiveInteractions().values()];
+        const interactions = session.getActiveInteractions();
+        const activeInteractions = [...interactions.values()];
         const liveQuestion = activeInteractions.some(
             (record) =>
                 record.request && record.request.type !== "plan_review" && record.request.type !== "code_review",
@@ -234,7 +236,7 @@ export class RuntimeReads {
                   livePlanReview,
                   liveCodeReview,
                   liveReviewUrl: liveReview?.request?.reviewUrl || codeReviewUrl || undefined,
-                  ...(baseWorkflowContext.canRun === true || activeWorkflowMeta.status === "ready_for_work"
+                  ...(baseWorkflowContext.canRun === true || activeWorkflowMeta.status === PlanStatuses.READY_FOR_WORK
                       ? { canRun: true }
                       : {}),
                   ...(baseWorkflowContext.canResume === true || hasValidationCheckpoint ? { canResume: true } : {}),
@@ -311,6 +313,9 @@ export class RuntimeReads {
             },
             thinkingLevel: pendingManagedIntent.thinkingLevel || managedThinkingLevel || session.getThinkingLevel(),
             busy: session.isTurnActive() || this.events.isBusy(session.id),
+            pendingInteractions: Array.from(interactions).flatMap(([id, { request }]) =>
+                request ? [{ id, type: request.type, prompt: request.prompt }] : [],
+            ),
             livePlanReview,
             ...(livePlanReview && liveReview?.request?.reviewUrl
                 ? { livePlanReviewUrl: liveReview.request.reviewUrl }

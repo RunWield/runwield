@@ -1,4 +1,4 @@
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { readAttachedAction } from "@runwield/connect";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts";
 import {
     EVIDENCE,
-    planWrittenInput,
+    writePlanInput,
     preparePlanning,
     readRecordBytes,
     runOperation,
@@ -119,7 +119,11 @@ test("a refreshed Attached Plan tab can send chat after the saved text changes",
             const oldView = await readReviewPagePayload(hosted.url);
             const { plans } = openPlanStore(await projects.open(root));
             const before = await plans.get(workflow.plan!.planId);
-            await plans.write({ id: before.id, body: before.body.replace("Add a toggle.", "Add a selector.") });
+            await plans.write({
+                id: before.id,
+                expectedHash: planBodyHash((await plans.get(before.id)).body),
+                body: before.body.replace("Add a toggle.", "Add a selector."),
+            });
             const refreshed = await readReviewPagePayload(hosted.url);
             assert(refreshed.documentRevision !== oldView.documentRevision);
             const stale = await fetch(reviewApi(hosted.url, "deny"), {
@@ -250,16 +254,20 @@ test("a Plan change from chat has no Feedback and opens the next round on the sa
             const { plans } = openPlanStore(await projects.open(root));
             const plan = await plans.get(workflow.plan!.planId);
             assertEquals(plan.state.status, "draft");
-            await plans.write({ id: plan.id, body: plan.body.replace("Add a toggle.", "Add a selector.") });
+            await plans.write({
+                id: plan.id,
+                expectedHash: planBodyHash((await plans.get(plan.id)).body),
+                body: plan.body.replace("Add a toggle.", "Add a selector."),
+            });
             const prepared = await preparePlanning(root, {
                 workflowId: workflow.workflowId,
                 expectedRevision: changed.workflow.revision,
                 actionId: changed.workflow.nextAction.actionId,
             });
             const submitted = await runOperation(
-                "plan_written",
+                "write_plan",
                 root,
-                planWrittenInput({ ...prepared, operationId: "new-plan-round" }),
+                writePlanInput({ ...prepared, mode: "review", operationId: "new-plan-round" }),
             );
             assert(submitted.ok);
             const next = await ensureReviewHosted(root, submitted.workflow, NO_OPEN_BROWSER_PORT);

@@ -104,7 +104,9 @@ test("Recorder uses published completion evidence and skips a Plan awaiting publ
     const root = await mkdtemp(join(getHomeDir(), "recording-publication-"));
     try {
         const store = openPlanStore(await projects.open(root));
-        const plan = await store.plans.write({ name: "published", body: "# Source Plan" });
+        const sequence = await store.plans.write({ name: "sequence", type: "sequence", body: "# Sequence" });
+        await store.plans.approve(sequence.id, (await store.plans.review(sequence.id)).hash);
+        const plan = await store.plans.write({ name: "published", body: "# Source Plan", parentId: sequence.id });
         const writer = await store.plans.lock(plan.id, "test");
         const { hash } = await store.plans.review(plan.id);
         await store.plans.approve(plan.id, hash, writer);
@@ -137,6 +139,8 @@ test("Recorder uses published completion evidence and skips a Plan awaiting publ
         assert.equal(record.completionMode, "verified");
         assert.ok(record.body.includes("# Update GET /service"));
         assert.ok(!record.body.includes(commit));
+        assert.equal((await store.plans.get(sequence.id)).state.status, "verified");
+        assert.equal((await recording.automatic(sequence.id)).status, "skipped");
     } finally {
         await rm(root, { recursive: true, force: true });
     }

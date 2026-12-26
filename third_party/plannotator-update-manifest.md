@@ -69,6 +69,31 @@ Smaller changes: `ui/types.ts`, `ui/config/index.ts`, `ui/components/Tooltip.tsx
 - Kept the Wide default in Plan Review while preserving saved choices. Upstream now loads and seeds display preferences through its config store.
 - Updated the forge command adapter, direct-edit import, and Vite adapter that preserves diff collapse state. Standalone PR review still accepts GitHub and GitLab.
 - Updated Pierre Diffs to 1.7.2, Pierre Trees to 1.0.0, the web highlighter to 0.8.2, and Pele to 1.13.0. The root lockfile uses upstream’s Pierre patches.
+
+### Code Review wiring
+
+- Folder Viewed uses the shared per-file state. Git status appears only for the captured comparison. The ordinary diff
+  enables the upstream minimap, including change and comment marks, through the existing Auto/Always/Off preference.
+- The guide uses upstream page-height files, chapter shortcuts, code-link reveals, Reviewed reconciliation, and prose
+  annotations. RunWield keeps its chapter notes and keeps the guide mounted while a definition is open.
+- Token and live Workspace review use the same revision-scoped Git readers for definitions, image bytes and semantic
+  input. Image sizes and type checks come from upstream. SVG responses are sandboxed; the LFS reader verifies local
+  objects and does not fetch them. A patch-only review does not read the current checkout for these features.
+- The Workspace build uses `@pierre/diffs-semantic` only on the `AllFilesCodeView` path. The semantic worker is a lazy
+  same-origin script with a matching Tree-sitter runtime and eleven grammar assets. Both shipped review hosts serve
+  the files from `/_astro/`; each analysis loads only its grammar. The stock Pierre build still serves other readers.
+- Forge submissions use native GitHub repository attachments and GitLab project Markdown uploads. Provider fixtures
+  cover ownership, stale heads, upload failures, and retries that avoid repeating confirmed work. On disposable
+  [GitHub PR #885](https://github.com/RunWield/runwield/pull/885), **Post comments** submitted a `COMMENTED` review
+  with one picture in its body and a different picture in its file comment. Both pictures rendered in a signed-out
+  browser. Live approval and a signed-in second reviewer were not checked. GitLab verification used provider fixtures.
+
+### Dependency upgrades
+
+RunWield’s manifests allow patch and minor upgrades for Pierre Diffs, Pierre Trees, Pele, Sem Jiff, and Diagrams. The frozen lock still selects the reviewed versions. `@pierre/diffs-semantic` names the separately reviewed `pierre-diffs-1.7.2-sem.12.tgz` from the pin. The stock Pierre Diffs patch and the semantic renderer are different artifacts.
+
+Before upgrading Pierre, check that each required fix is in the new release or apply a matching reviewed patch. Update the pin and the version-specific patch keys together after review. If a release includes the fixes, update the compatibility check as part of that review. `submodules:check` rejects stock Pierre resolutions that do not match the pin and its patch keys. Recheck the semantic renderer separately.
+
 - Updated browser test setup for the DOM APIs the new components use. The two viewed-state tests now check the upstream toggle button’s pressed state; they still check both preservation and reset after a review reload.
 
 ## Initial breaks at the new pin

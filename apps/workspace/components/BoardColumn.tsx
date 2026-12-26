@@ -19,8 +19,9 @@ export interface BoardColumnProps {
     column: BoardColumnData;
     url: URL | string;
     draggableCards?: boolean;
+    onOpenPlan?: (planId: string) => void;
 }
-export function BoardColumn({ column, url, draggableCards = true }: BoardColumnProps) {
+export function BoardColumn({ column, url, draggableCards = true, onOpenPlan }: BoardColumnProps) {
     return (
         <section
             className="board-column"
@@ -41,7 +42,7 @@ export function BoardColumn({ column, url, draggableCards = true }: BoardColumnP
             <div className="column-cards">
                 {column.cards.map((plan) => (
                     plan.isEpic
-                        ? <EpicCard key={plan.planId} epic={plan} url={url} draggableCard={draggableCards} />
+                        ? <EpicCard key={plan.planId} epic={plan} url={url} draggableCard={draggableCards} onOpenPlan={onOpenPlan} />
                         : (
                             <PlanCard
                                 key={plan.planId}
@@ -49,6 +50,7 @@ export function BoardColumn({ column, url, draggableCards = true }: BoardColumnP
                                 url={url}
                                 roleLabel="Planned Change"
                                 draggableCard={draggableCards}
+                                onOpenPlan={onOpenPlan}
                             />
                         )
                 ))}

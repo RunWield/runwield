@@ -61,11 +61,16 @@ export class WorkspaceProjectConnection {
     get active(): boolean {
         return this.negotiated;
     }
+    get plansNegotiated(): boolean {
+        return this.negotiatedPlans && !this.rejected;
+    }
+    private negotiatedPlans = false;
     private initialized = false;
     private negotiated = false;
     private rejected = false;
     private readonly connectionId = crypto.randomUUID();
-    initialize(capabilities: WorkspaceJson | undefined): WorkspaceCapability | null {
+    private readonly planAdmissions = new Map<string, string>();
+    initialize(capabilities: WorkspaceJson | undefined, supportsPlans = false): WorkspaceCapability | null {
         const input = capabilities ? record(capabilities) : {};
         const extension = input._meta ? record(input._meta)[WORKSPACE_EXTENSION] : undefined;
         if (this.initialized && (this.negotiated || extension !== undefined))
@@ -80,8 +85,11 @@ export class WorkspaceProjectConnection {
             refuse("workspace_version_unsupported", "Workspace version 1 is required.");
         }
         this.rejected = false;
+        const plans = record(extension).plans;
+        this.negotiatedPlans = supportsPlans && !!plans && record(plans).version === 1;
         return {
             version: 1,
+            ...(this.negotiatedPlans ? { plans: { version: 1 } } : {}),
             connectionId: this.connectionId,
             projects: { version: 1 },
             sessions: { version: 1, historyPageLimit: 200, observationEventLimit: 500 },
@@ -140,6 +148,18 @@ export class WorkspaceProjectConnection {
         if (sessionId) this.checkLoad(request, admitted, sessionId);
         return admitted;
     }
+    admitPlanContext(context: WorkspaceProjectContext, sessionId?: string): WorkspaceProjectContext {
+        const admitted = this.admitContext(context, sessionId);
+        const store = this.store();
+        try {
+            const registration = store.projects.get(admitted.projectId);
+            if (!registration || this.planAdmissions.get(admitted.projectId) !== registration.updatedAt)
+                return refuse("workspace_binding_invalid", "Open the current Project before using its Plans.");
+            return admitted;
+        } finally {
+            store.close();
+        }
+    }
     checkLoad(request: WorkspaceJsonRecord, context: WorkspaceProjectContext | null, sessionId: string): void {
         if (!context) return;
         const store = this.store();
@@ -179,10 +199,12 @@ export class WorkspaceProjectConnection {
             if (operation === "list") return { projects: listOwnerProjects(store).map(projectView) };
             if (operation !== "register" && (!projectId || !store.projects.get(projectId)))
                 refuse("project_not_found", "Project registration is unavailable.");
-            if (operation === "open" && projectId)
-                return {
-                    context: { connectionId: this.connectionId, projectId, canonicalRoot: this.root(store, projectId) },
-                };
+            if (operation === "open" && projectId) {
+                const canonicalRoot = this.root(store, projectId);
+                const registration = store.projects.get(projectId);
+                if (this.plansNegotiated && registration) this.planAdmissions.set(projectId, registration.updatedAt);
+                return { context: { connectionId: this.connectionId, projectId, canonicalRoot } };
+            }
             if (operation === "remove" && projectId) {
                 store.projects.remove(projectId);
                 return { removed: true };

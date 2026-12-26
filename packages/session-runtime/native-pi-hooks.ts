@@ -4,6 +4,7 @@ import type { HostedSession } from "./hosted-session.ts";
 import { createPiCapabilityExtensions } from "./native-capability-tools.ts";
 import { createRunWieldCodemodeExtension } from "./native-pi-hooks/codemode.ts";
 import reAnchorExtension from "./native-pi-hooks/re-anchor.ts";
+import { checkPlanningCheckoutWriter, isPlanningCheckoutMutation } from "./planning-checkout.ts";
 import snipExtension from "./native-pi-hooks/snip.ts";
 
 /** Session state and optional integrations for one native Pi Agent. */
@@ -12,6 +13,7 @@ export interface NativePiExtensionOptions {
     sessionManager: SessionManager;
     /** Identifies the Agent whose Plan or Epic can be re-anchored. */
     agentName: string;
+    cwd?: string;
     /** Supplies the live workflow context and execution association, when present. */
     hostedSession?: HostedSession | null;
     /** Registers tools from the MCP connection bound to this Agent. */
@@ -30,6 +32,19 @@ export function createNativePiExtensions(options: NativePiExtensionOptions): Ext
         (pi) => reAnchorExtension(pi, options),
     ] satisfies ExtensionFactory[];
 
+    const { cwd, hostedSession, agentName } = options;
+    if (cwd && hostedSession) {
+        extensions.push((pi) => {
+            pi.on("tool_call", async ({ toolName }) => {
+                if (!isPlanningCheckoutMutation(toolName)) return;
+                try {
+                    await checkPlanningCheckoutWriter(hostedSession, cwd, agentName);
+                } catch (error) {
+                    return { block: true, reason: error instanceof Error ? error.message : String(error) };
+                }
+            });
+        });
+    }
     if (options.mcpExtension) extensions.push(options.mcpExtension);
     if (options.snipEnabled) extensions.push(snipExtension);
     return extensions;

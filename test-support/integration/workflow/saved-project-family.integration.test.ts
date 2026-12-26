@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
@@ -53,6 +53,7 @@ test("a fresh matching clone opens the saved family, Session and records while p
 
     const workflow = await openCheckoutWorkflow({ cwd: root, planName: plan.name, planId: plan.id });
     const first = await workflow.startOrResume();
+    assert.equal(first.state.worktreeBaseBranch, "main");
     const cwd = first.state.executionCwd!;
     await writeFile(join(cwd, "before.txt"), "pending work\n");
     await first.release();
@@ -100,13 +101,13 @@ test("Epic continuation uses saved child IDs, waits for delivery and keeps indep
         parentId: epic.id,
         body: "Second.",
         dependencies: [early.id],
-        initialSettings: { order: 0 },
+        settings: { order: 0 },
     });
     const later = await plans.write({
         name: "third",
         parentId: epic.id,
         body: "Third.",
-        initialSettings: { order: 1 },
+        settings: { order: 1 },
     });
     const laterWriter = await plans.lock(later.id, "second client");
     const firstContinuation = await resolveEpicContinuation({
@@ -129,6 +130,9 @@ test("Epic continuation uses saved child IDs, waits for delivery and keeps indep
     assert.equal(continuation.kind, "plan");
     assert.equal(continuation.childPlanName, next.name);
     assert.deepEqual((await plans.get(next.id)).dependencies, [early.id]);
-    await plans.write({ id: later.id, body: "Saved independently." }, laterWriter);
+    await plans.write(
+        { id: later.id, expectedHash: planBodyHash((await plans.get(later.id)).body), body: "Saved independently." },
+        laterWriter,
+    );
     assert.equal((await plans.get(later.id)).body, "Saved independently.");
 });

@@ -249,13 +249,14 @@ test("different Plans can run in different Git worktrees and branch changes inva
 
 test("changing only the body invalidates a pending action and a declined edit can be reset or closed", async () => {
     const root = await mkdtemp(join(tmpdir(), "plan-action-"));
-    const { plans } = openPlanStore(await projects.open(root));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
     for (const action of ["reset_to_draft", "close_without_verification"] as const) {
         const plan = await plans.write({ name: action, body: "before" });
         await plans.approve(plan.id, approvalHash(plan.body));
         const observed = await loadPlanActionEvidence(root, plan.id);
         ok(observed.kind === "success");
-        await plans.write({ id: plan.id, body: "edited" });
+        await writeFile(join(project.path, "plans", plan.name, "body.md"), "edited");
         equal(
             (await executePlanAction(root, { ...expected(observed.evidence), action: "put_on_hold" })).kind,
             "refresh_required",

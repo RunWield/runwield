@@ -142,8 +142,9 @@ async function runMcpCalls(configPath: string): Promise<void> {
                     error: error instanceof Error ? error.message : String(error),
                 });
             }
+            // RunWield stops this process once it accepts a terminal call, so log the results so far each time.
+            await appendLogLine({ mcp: { calls: results } });
         }
-        await appendLogLine({ mcp: { calls: results } });
     } finally {
         try {
             await client.close();

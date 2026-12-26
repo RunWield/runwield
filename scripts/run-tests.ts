@@ -241,7 +241,7 @@ function isExcluded(file: string, excludedPaths: string[]) {
 }
 
 /**
- * Read the pinned Bun reporter's summary and require recorded test cases.
+ * Read the Bun reporter's summary and require recorded test cases.
  * Assertions may be zero for node:assert tests, so they are not a completion signal.
  */
 function readBunTestReport(xml: string) {
@@ -259,8 +259,7 @@ function readBunTestReport(xml: string) {
     if (tests === 0 || tests !== [...markup.matchAll(/<testcase\b/g)].length || skipped > tests) {
         throw new Error("JUnit report contains no tests or inconsistent test counts.");
     }
-    if (count("failures") > 0) throw new Error("JUnit report contains failing tests.");
-    return { tests, skipped };
+    return { tests, skipped, failures: count("failures") };
 }
 
 async function runIsolatedSuite(
@@ -400,8 +399,9 @@ async function runIsolatedSuite(
             let skipped = false;
             try {
                 const xml = await fsReadFile(freshReportPath, "utf8");
-                await fsCopyFile(freshReportPath, reportPath);
                 const evidence = readBunTestReport(xml);
+                await fsCopyFile(freshReportPath, reportPath);
+                if (evidence.failures > 0) throw new Error("JUnit report contains failing tests.");
                 skipped = evidence.tests === evidence.skipped;
             } catch (error) {
                 evidenceFailure = `Missing or invalid fresh JUnit test evidence: ${error instanceof Error ? error.message : String(error)}`;
@@ -489,12 +489,21 @@ export async function main(args = process.argv.slice(2)) {
     );
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
-    const suite = "tests";
-    const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const nested = Boolean(process.env["WLD_TEST_SANDBOX_HOME"]);
+    const reportsRoot = nested ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const focused = runnerArgs.length > 0 || filter !== undefined;
     const suffix = shard ? `-${shard.replace("/", "-of-")}` : "";
-    const reportDir = requestedReportDir || join(reportsRoot, `${suite}${suffix}-report`);
-    const timingsFile = requestedTimingsFile || join(reportsRoot, `${suite}${suffix}-timings.json`);
+    let reportDir = requestedReportDir ?? join(reportsRoot, `tests${suffix}-report`);
     try {
+        if (focused && !nested && !requestedReportDir) {
+            const focusedRoot = join(reportsRoot, "focused-tests");
+            await fsMkdir(focusedRoot, { recursive: true });
+            reportDir = await fsMkdtemp(join(focusedRoot, "run-"));
+            console.log(`Reports: ${reportDir}`);
+        }
+        const timingsFile =
+            requestedTimingsFile ??
+            (focused ? join(reportDir, "timings.json") : join(reportsRoot, `tests${suffix}-timings.json`));
         if (runnerArgs[0] === "--isolated") {
             const roots = runnerArgs.slice(1);
             if (roots.length === 0) throw new Error("--isolated requires at least one test file or directory.");
