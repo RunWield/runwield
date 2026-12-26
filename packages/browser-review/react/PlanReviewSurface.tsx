@@ -596,15 +596,32 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const delivery = reviewGroup ? readPlanReviewDelivery(initialPayload) : activeDelivery;
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const { classification, executionAgent, collaborationRecommendation } = executionPolicy;
-    const showExecutionPolicyControls = !reviewGroup && executionPolicy.canSelectExecutionPolicy;
+    const isProductReview = Boolean(initialPayload.productReview?.isProductReview);
+    const lifecycleStatus =
+        initialPayload.reviewContext?.planStatus ||
+        initialPayload.expectedStatus ||
+        (typeof parsed.frontmatter?.status === "string" ? parsed.frontmatter.status : "");
+    const productAcceptanceStatus = formatProductAcceptanceStatus(initialPayload.productReview, lifecycleStatus);
+    const [productDestination, setProductDestination] = useState<"planner" | "architect">(
+        initialPayload.productReview?.destination === "architect" ? "architect" : "planner",
+    );
+    const showExecutionPolicyControls = !reviewGroup && !isProductReview && executionPolicy.canSelectExecutionPolicy;
     const attachedSequence = Boolean(reviewGroup && initialPayload.agentTurnOwner === "host");
-    const primaryApprovalAction = reviewGroup
-        ? PLAN_APPROVAL_ACTIONS.RUN
-        : primaryPlanApprovalActionForClassification(classification);
+    const primaryApprovalAction = isProductReview
+        ? PLAN_APPROVAL_ACTIONS.PRODUCT_CONTINUE
+        : reviewGroup
+          ? PLAN_APPROVAL_ACTIONS.RUN
+          : primaryPlanApprovalActionForClassification(classification);
     const waitingForRevision = Boolean(initialPayload.reviewRevisionUrl && submitted === "feedback");
     const outcomeCopy = attachedSequence
         ? attachedSequenceOutcomeCopy(submitted, agentLabel)
-        : reviewOutcomeCopy(submitted, classification, initialPayload.sessionLabel, Boolean(reviewGroup));
+        : reviewOutcomeCopy(
+              submitted,
+              classification,
+              initialPayload.sessionLabel,
+              Boolean(reviewGroup),
+              productDestination,
+          );
     const { fields: reviewRevisionFields, update: updateReviewRevision } = useReviewRevision(
         initialPayload,
         waitingForRevision,
@@ -824,11 +841,14 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         setSubmitting("approve");
         reviewGroup?.setBusy(true);
         try {
+            const isProductAction =
+                approvalAction === PLAN_APPROVAL_ACTIONS.PRODUCT_CONTINUE ||
+                approvalAction === PLAN_APPROVAL_ACTIONS.PRODUCT_SAVE;
             const result = await submit("decision", {
                 approved: true,
                 questionAnswers,
                 approvalAction,
-                ...buildApprovalPolicyPayload(),
+                ...(isProductAction ? { productDestination } : buildApprovalPolicyPayload()),
                 ...buildReviewPayload(),
                 ...buildPlanSavePayload(settlePlanQuestions(currentPlan(), questionAnswers)),
             });
@@ -1532,6 +1552,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         reviewGroup?.busy
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
+                                    isProductReview={isProductReview}
+                                    productDestination={productDestination}
+                                    onProductDestinationChange={setProductDestination}
                                     delivery={delivery}
                                     epic={classification === "PROJECT" && !reviewGroup}
                                     sequenceCount={reviewGroup?.count}
@@ -1551,7 +1574,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     onPrint={printReview}
                                 />
                                 <img src="/brand/logo.svg" alt="" aria-hidden="true" />
-                                <h1>Plan Review</h1>
+                                <h1>{isProductReview ? "Product Review" : "Plan Review"}</h1>
                                 {initialPayload.mode === "dev" && (
                                     <p className="rw-plan-review-dev-notice" role="status">
                                         DEV MODE — Feedback and approval won’t go anywhere.
@@ -1573,6 +1596,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     reviewGroup?.busy
                                 }
                                 primaryApprovalAction={primaryApprovalAction}
+                                isProductReview={isProductReview}
+                                productDestination={productDestination}
+                                onProductDestinationChange={setProductDestination}
                                 delivery={delivery}
                                 epic={classification === "PROJECT" && !reviewGroup}
                                 sequenceCount={reviewGroup?.count}
@@ -1581,6 +1607,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 isLoading={submitting === "approve"}
                             />
                         </header>
+                    )}
+                    {productAcceptanceStatus && (
+                        <section
+                            className={`rw-plan-review-notice state-${productAcceptanceStatus.state}`}
+                            role="status"
+                            aria-label="Product acceptance status"
+                        >
+                            <strong>{productAcceptanceStatus.title}</strong>
+                            {productAcceptanceStatus.message ? <p>{productAcceptanceStatus.message}</p> : null}
+                        </section>
                     )}
                     {reviewNotice && (
                         <section
@@ -2613,6 +2649,37 @@ function PlanApprovalWarning({ agentLabel, onCancel, onAsk, onApprove }) {
     );
 }
 
+function formatProductAcceptanceStatus(productReview, lifecycleStatus) {
+    if (!productReview) return null;
+    const phaseLabel =
+        productReview.phase === "product"
+            ? productReview.acceptedRevisionId
+                ? "Product reopened"
+                : "Product draft"
+            : productReview.phase === "technical"
+              ? "Product accepted"
+              : productReview.phase === "submitted"
+                ? "Technical plan submitted"
+                : "Invalid product history";
+    const details = [
+        productReview.acceptedRevisionId ? `Accepted revision: ${productReview.acceptedRevisionId}` : "",
+        productReview.destination
+            ? `Destination: ${productReview.destination === "architect" ? "Architect" : "Planner"}`
+            : "",
+        lifecycleStatus ? `Lifecycle: ${lifecycleStatus}` : "",
+    ].filter(Boolean);
+    return {
+        state:
+            productReview.phase === "invalid"
+                ? "recovery"
+                : productReview.phase === "product" && productReview.acceptedRevisionId
+                  ? "stale"
+                  : "info",
+        title: phaseLabel,
+        message: details.join(" · "),
+    };
+}
+
 function PlanReviewHeaderActions({
     compactLayout,
     showExecutionPolicyControls,
@@ -2621,6 +2688,9 @@ function PlanReviewHeaderActions({
     setExecutionPolicy,
     disabled,
     primaryApprovalAction,
+    isProductReview,
+    productDestination,
+    onProductDestinationChange,
     delivery,
     epic,
     onApprove,
@@ -2664,6 +2734,23 @@ function PlanReviewHeaderActions({
                         : `Sequence and ${sequenceCount} Plans`}
                 </span>
             )}
+            {isProductReview && (
+                <section className="rw-plan-review-execution-policy" aria-label="Technical planning destination">
+                    <SegmentedPolicyControl
+                        label="Destination"
+                        tooltip="Choose Planner for a bounded Planned Change or Architect for system design and Epic planning."
+                        value={productDestination}
+                        onChange={(value) =>
+                            onProductDestinationChange?.(value === "architect" ? "architect" : "planner")
+                        }
+                        disabled={disabled}
+                        options={[
+                            { value: "planner", label: "Planner", icon: "engineer" },
+                            { value: "architect", label: "Architect", icon: "pair" },
+                        ]}
+                    />
+                </section>
+            )}
             {showExecutionPolicyControls &&
                 (compactLayout ? (
                     <RunWieldMenu label="Execution options" align="end">
@@ -2672,11 +2759,13 @@ function PlanReviewHeaderActions({
                 ) : (
                     executionControls
                 ))}
-            {delivery && <PlanDeliveryNote delivery={delivery} epic={epic} />}
+            {delivery && !isProductReview && <PlanDeliveryNote delivery={delivery} epic={epic} />}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
                 runFirstChildOnly={runFirstChildOnly}
                 primaryAction={primaryApprovalAction}
+                isProductReview={isProductReview}
+                productDestination={productDestination}
                 onApprove={onApprove}
                 disabled={disabled}
                 isLoading={isLoading}
@@ -2699,6 +2788,8 @@ function PlanDeliveryNote({ delivery, epic }) {
 
 function PlanApprovalSplitButton({
     primaryAction,
+    isProductReview,
+    productDestination,
     onApprove,
     disabled,
     isLoading,
@@ -2707,9 +2798,16 @@ function PlanApprovalSplitButton({
 }) {
     const isProject = primaryAction === PLAN_APPROVAL_ACTIONS.DECOMPOSE;
     const executeSequence = sequence && !runFirstChildOnly;
-    const primaryLabel = executeSequence ? "Approve & Execute" : isProject ? "Approve & Slice" : "Approve & Run";
-    const primaryMobileLabel = executeSequence ? "Execute" : isProject ? "Slice" : "Run";
-    const loadingLabel = isProject ? "Approving…" : "Approving…";
+    const destinationLabel = productDestination === "architect" ? "Architect" : "Planner";
+    const primaryLabel = isProductReview
+        ? "Accept and continue"
+        : executeSequence
+          ? "Approve & Execute"
+          : isProject
+            ? "Approve & Slice"
+            : "Approve & Run";
+    const primaryMobileLabel = isProductReview ? "Accept" : executeSequence ? "Execute" : isProject ? "Slice" : "Run";
+    const loadingLabel = isProductReview ? "Accepting…" : isProject ? "Approving…" : "Approving…";
 
     function submitPrimary() {
         onApprove(primaryAction);
@@ -2717,7 +2815,7 @@ function PlanApprovalSplitButton({
 
     function submitForLater(closeMenu) {
         closeMenu();
-        onApprove(PLAN_APPROVAL_ACTIONS.SAVE);
+        onApprove(isProductReview ? PLAN_APPROVAL_ACTIONS.PRODUCT_SAVE : PLAN_APPROVAL_ACTIONS.SAVE);
     }
 
     return (
@@ -2766,13 +2864,15 @@ function PlanApprovalSplitButton({
                 <ActionMenuItem
                     onClick={() => submitForLater(closeMenu)}
                     icon={<ClockIcon />}
-                    label="Approve for Later"
+                    label={isProductReview ? "Accept and save for later" : "Approve for Later"}
                     subtitle={
-                        sequence
-                            ? "Approve and save the Sequence and all child Plans for later execution."
-                            : isProject
-                              ? "Approve and save this Epic for later Slicer decomposition."
-                              : "Approve and save this Plan for later execution."
+                        isProductReview
+                            ? `Record product agreement for ${destinationLabel} and keep this Plan as a draft.`
+                            : sequence
+                              ? "Approve and save the Sequence and all child Plans for later execution."
+                              : isProject
+                                ? "Approve and save this Epic for later Slicer decomposition."
+                                : "Approve and save this Plan for later execution."
                     }
                 />
             )}
@@ -3054,7 +3154,7 @@ function attachedSequenceOutcomeCopy(submitted, agentLabel) {
     };
 }
 
-function reviewOutcomeCopy(submitted, classification, sessionLabel, sequence = false) {
+function reviewOutcomeCopy(submitted, classification, sessionLabel, sequence = false, productDestination = "planner") {
     const target = sessionLabel || "the Session";
     if (submitted === "changes-declined") {
         return {
@@ -3101,6 +3201,20 @@ function reviewOutcomeCopy(submitted, classification, sessionLabel, sequence = f
         return {
             title: "Approved & Slice",
             subtitle: `RunWield will return to ${target} and start Slicer handoff.`,
+        };
+    }
+    if (submitted === "approved-product_continue") {
+        const destinationLabel = productDestination === "architect" ? "Architect" : "Planner";
+        return {
+            title: "Product accepted",
+            subtitle: `Saved as draft and handing off to ${destinationLabel} for technical planning.`,
+        };
+    }
+    if (submitted === "approved-product_save") {
+        const destinationLabel = productDestination === "architect" ? "Architect" : "Planner";
+        return {
+            title: "Product accepted for later",
+            subtitle: `Saved as draft for ${destinationLabel}. No technical planning turn started.`,
         };
     }
     if (submitted === "approved-run") {

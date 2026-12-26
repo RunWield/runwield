@@ -39,6 +39,8 @@ export interface PlanReviewEventPayload {
     outcome:
         | "approved_execute"
         | "approved_decompose"
+        | "product_accepted_continue"
+        | "product_accepted_saved"
         | "saved"
         | "conversation"
         | "feedback"
@@ -48,6 +50,16 @@ export interface PlanReviewEventPayload {
     planName?: string;
     approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
+    productDestination?: import("@runwield/plan-lifecycle").ProductTechnicalDestination;
+    productAcceptanceId?: string;
+    productHandoff?: {
+        planId: string;
+        planName: string;
+        acceptedRevisionId: string;
+        agreementHash: string;
+        destination: import("@runwield/plan-lifecycle").ProductTechnicalDestination;
+        initialRequest: string;
+    };
     executionBlocker?: string;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
@@ -397,6 +409,28 @@ export function isAcceptedRootTaskCompletionRecord(record: Partial<WorkflowEvent
 /** @internal Reads root receipts for the completion outbox, including settled calls. */
 export function rootTaskCompletionReceipts(host: WorkflowEventHost) {
     return readDurableWorkflowEvents(host).filter(isTaskCompletion);
+}
+
+/** @internal Finds the latest saved product acceptance handoff event for a Plan revision, including settled events. */
+export function findProductAcceptanceHandoff(
+    host: WorkflowEventHost,
+    planId: string,
+    productAcceptanceId: string,
+): PlanReviewEventPayload | undefined {
+    const events = readDurableWorkflowEvents(host);
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+        const event = events[i];
+        if (event.kind !== "plan_review") continue;
+        const payload = event.payload as PlanReviewEventPayload;
+        if (
+            (payload.outcome === "product_accepted_saved" || payload.outcome === "product_accepted_continue") &&
+            payload.productAcceptanceId === productAcceptanceId &&
+            (!payload.triageMeta?.planId || payload.triageMeta.planId === planId)
+        ) {
+            return payload;
+        }
+    }
+    return undefined;
 }
 
 /** @internal Finds an accepted report without claiming or writing it. */

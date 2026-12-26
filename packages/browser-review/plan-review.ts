@@ -24,6 +24,8 @@ interface SubmitPlanForReviewOptions extends Pick<
     | "agentLabel"
     | "triageMeta"
     | "prototypes"
+    | "reviewKind"
+    | "productReview"
     | "onOutput"
 > {
     cwd: string;
@@ -53,6 +55,8 @@ export async function submitPlanForReview({
     agentLabel,
     triageMeta,
     prototypes,
+    reviewKind,
+    productReview,
     onOutput,
     onSurfaceReady,
     signal,
@@ -81,6 +85,8 @@ export async function submitPlanForReview({
         changed,
         frontmatter: triageMeta,
         prototypes,
+        reviewKind,
+        productReview,
         reviewConversation,
         agentLabel,
         browser,
@@ -104,6 +110,8 @@ export async function submitPlanForReview({
                     documentRevision: latest.displayedVersion?.documentRevision ?? expectedRevision,
                     sequenceDocuments: latest.sequenceDocuments,
                     prototypes: latest.prototypes,
+                    reviewKind: latest.reviewKind,
+                    productReview: latest.productReview,
                     onDecision: checkDecision,
                 };
             }),
@@ -138,8 +146,16 @@ export async function submitPlanForReview({
             ...(decision.documents ?? []).flatMap((document) => document.globalAttachments ?? []),
         ]);
         keepSurfaceOpen = decision.conversationTurn === true;
-        const { approved, approvalAction, conversationTurn, feedback, documentRevision, savedPath, annotations } =
-            decision;
+        const {
+            approved,
+            approvalAction,
+            productDestination,
+            conversationTurn,
+            feedback,
+            documentRevision,
+            savedPath,
+            annotations,
+        } = decision;
         const plan = decision.plan === reviewedBody ? undefined : decision.plan;
         const planAttrs =
             decision.executionAgent && decision.collaborationRecommendation
@@ -151,6 +167,7 @@ export async function submitPlanForReview({
         return {
             approved: approved === true,
             approvalAction,
+            ...(productDestination && { productDestination }),
             conversationTurn,
             feedback,
             documentRevision,

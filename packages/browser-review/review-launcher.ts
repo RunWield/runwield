@@ -90,6 +90,8 @@ interface PlanReviewSurfaceOptions {
     changed?: boolean;
     frontmatter?: TriageMeta;
     prototypes?: PrototypeListItem[];
+    reviewKind?: "product_plan" | "plan_written";
+    productReview?: import("@runwield/session-runtime/interactions").ProductReviewMetadata;
     reviewConversation?: ReviewConversation;
     agentLabel?: string;
     token?: string;
@@ -107,6 +109,8 @@ interface PlanReviewSurfaceContent {
     documentRevision: string;
     frontmatter: TriageMeta;
     prototypes?: PrototypeListItem[];
+    reviewKind?: "product_plan" | "plan_written";
+    productReview?: import("@runwield/session-runtime/interactions").ProductReviewMetadata;
     sequenceDocuments?: SequenceReviewPresentation[];
     onDecision: ReviewDecisionSink;
 }
@@ -339,6 +343,8 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     changed,
     frontmatter = {},
     prototypes,
+    reviewKind,
+    productReview,
     reviewConversation,
     agentLabel,
     token = crypto.randomUUID(),
@@ -367,6 +373,8 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
         classification: frontmatter.classification,
         frontmatter,
         ...(prototypes?.length ? { prototypes } : {}),
+        ...(reviewKind ? { reviewKind } : {}),
+        ...(productReview ? { productReview } : {}),
         documentRevision,
         executionPolicy: buildPlanReviewExecutionPolicyPayload(readPlanReviewExecutionPolicy({ frontmatter }, null)),
         ...((agentLabel || reviewConversation) && {
@@ -401,6 +409,8 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
                     ),
                     sequenceDocuments: displayedSequenceDocuments(source.sequenceDocuments),
                     prototypes: source.prototypes,
+                    reviewKind: source.reviewKind,
+                    productReview: source.productReview,
                 },
             };
         });

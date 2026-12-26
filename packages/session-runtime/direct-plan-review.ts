@@ -23,7 +23,11 @@ import {
     type PlanReviewRequest,
 } from "./plan-review.ts";
 import { requestRecoverablePlanReview } from "./plan-review-recovery.ts";
-import { approvedPlanOutcome } from "./plan-review-submission/sequence-review-handoff.ts";
+import {
+    approvedPlanOutcome,
+    formatProductAcceptanceHandoff,
+    productReviewOutcome,
+} from "./plan-review-submission/sequence-review-handoff.ts";
 import type { SessionRuntime } from "./session-runtime.ts";
 import type {
     RuntimeExecutePlanOptions,
@@ -42,6 +46,8 @@ interface DirectReviewSession {
     runPlanningAgent(options: RuntimePlanningOptions): ReturnType<SessionRuntime["runPlanningAgent"]>;
     runSlicerAgent(options: RuntimeSlicerOptions): ReturnType<SessionRuntime["runSlicerAgent"]>;
     reviewPlan(request: PlanReviewRequest): Promise<PlanReviewOutcome>;
+    readProductAcceptanceHandoff?(planId: string, acceptedRevisionId: string): PlanReviewEventPayload | undefined;
+    recordProductAcceptanceHandoff?(outcome: PlanReviewEventPayload): void;
 }
 
 export interface DirectReviewPresentation {
@@ -179,13 +185,36 @@ export async function reviewLoadedPlanDirectly({
                         draft.state.execution?.mode === "worktree" && draft.state.execution.implementationCommit
                             ? "Review the implementation in this worktree and preserve all existing work. "
                             : "";
+                    const acceptedId =
+                        draft.product?.phase === "technical" ? draft.product.currentAcceptedRevisionId : undefined;
+                    const acceptedEvidence = acceptedId
+                        ? await plans.readProductAcceptance(draft.id, acceptedId)
+                        : undefined;
+                    if (acceptedId && !acceptedEvidence) {
+                        throw new Error(`Product acceptance snapshot "${acceptedId}" is missing.`);
+                    }
+                    const savedHandoff = acceptedId
+                        ? session.readProductAcceptanceHandoff?.(draft.id, acceptedId)
+                        : undefined;
+                    const destination =
+                        draft.product?.destination ??
+                        savedHandoff?.productDestination ??
+                        (agentName === "architect" ? "architect" : "planner");
+                    const initialRequest = acceptedEvidence
+                        ? formatProductAcceptanceHandoff(draft, acceptedEvidence, {
+                              destination,
+                              feedback: savedHandoff?.feedback,
+                              prototypeAnnotations: savedHandoff?.prototypeAnnotations,
+                          })
+                        : `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). ${guidance}Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`;
                     onPlanningReady?.();
                     return await session.runPlanningAgent({
                         agentName,
                         ...(worktree && { cwd: worktree }),
                         planName: draft.name,
                         triageMeta: planTriage(draft),
-                        initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). ${guidance}Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
+                        initialRequest,
+                        ...(savedHandoff?.images?.length && { images: savedHandoff.images }),
                         intent: "resume",
                         planningWriter: { projectId: project.id, writer, retain },
                     });
@@ -265,14 +294,19 @@ export async function reviewLoadedPlanDirectly({
                             }
                             const saved = await saveReviewDecision(plans, snapshot, review.response, writers);
                             if (!review.response.approved) return { answer: review.response };
+                            const isProductAccept =
+                                review.response.approvalAction === "product_continue" ||
+                                review.response.approvalAction === "product_save";
                             return {
-                                approved: await approvedPlanOutcome(
-                                    projectRoot,
-                                    plans,
-                                    saved,
-                                    review.response,
-                                    snapshot.version.operationId,
-                                ),
+                                approved: isProductAccept
+                                    ? await productReviewOutcome(plans, saved, review.response)
+                                    : await approvedPlanOutcome(
+                                          projectRoot,
+                                          plans,
+                                          saved,
+                                          review.response,
+                                          snapshot.version.operationId,
+                                      ),
                             };
                         } catch (error) {
                             if (!(error instanceof ReviewChanged)) throw error;
@@ -324,6 +358,22 @@ async function finishPlanning(
     uiAPI: DirectReviewPresentation,
     deferExecution: boolean,
 ): Promise<DirectPlanReviewResult> {
+    if (outcome.outcome === "product_accepted_continue" && outcome.productHandoff) {
+        const handoff = outcome.productHandoff;
+        await session.runPlanningAgent({
+            agentName: handoff.destination,
+            planName: handoff.planName,
+            triageMeta: outcome.triageMeta,
+            initialRequest: handoff.initialRequest,
+            images: outcome.images,
+            intent: "resume",
+        });
+        return { keepPlanAgentActive: true };
+    }
+    if (outcome.outcome === "product_accepted_saved") {
+        session.recordProductAcceptanceHandoff?.(outcome);
+        return { keepPlanAgentActive: false };
+    }
     if (outcome.outcome === "approved_decompose") {
         await session.runSlicerAgent({
             planName: outcome.planName,

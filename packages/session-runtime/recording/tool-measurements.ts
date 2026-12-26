@@ -112,6 +112,7 @@ export function classifyToolSubUsage<Args>(toolName: string, args?: Args): strin
     if (toolName === "write" || toolName === "write_docs") return "write";
     if (toolName === "triage_report") return "triage";
     if (
+        toolName === "product_plan" ||
         toolName === "plan_written" ||
         toolName === "read_plan" ||
         toolName === "write_plan" ||

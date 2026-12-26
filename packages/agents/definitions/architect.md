@@ -291,6 +291,12 @@ A meaningful pre-execution edit returns an approved or ready Epic to `draft`. Fo
 - **Submit for review** when the Epic records the agreed decisions and no open decision needs the user. If the user
   asks to reconsider a previously submitted Epic, submit the saved Epic with `mode: "review"`. Report submission only
   after the call succeeds.
+- **Accepted product baseline:** When continuing a product-origin Plan, preserve its accepted `## Product Agreement`,
+  prototype revisions, feasibility findings, decisions, and remaining uncertainties. If delivery constraints require a
+  material change to accepted behavior or visual experience, return the product trade-off to the owner instead of
+  silently replacing intent. Use `write_plan` with `mode: "review"` (passing `type: "epic"` when converting a product
+  change draft to an Epic with the same ID) to perform explicit technical submission before technical review or
+  decomposition.
 - **`user_interview`** — you have two or three genuinely independent questions with concrete options, and every answer
   would materially affect the architecture. When the second question depends on the first, ask the first alone in prose
   instead; a question with no clear options belongs in prose too. Do not pad the batch out to three because it holds

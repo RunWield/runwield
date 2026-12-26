@@ -25,6 +25,7 @@ export interface NativePlanSubmissionSession extends HostedInteractionSession, W
         "getReviewBase" | "isCapturing" | "rememberReviewBase" | "stopCapture"
     >;
     getManagedMetadata(): PlanSubmissionSessionIdentity | null;
+    getActiveAgentInfo?(): { agentName?: string } | null;
     getWorkflowContext(): PlanSubmissionWorkflowContext | null;
     keepDraftOpen(project: Project, lease: PlanningPlanWriter): Promise<void>;
     leaveDraft?(planId?: string): Promise<void>;

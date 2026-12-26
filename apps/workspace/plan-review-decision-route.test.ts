@@ -226,3 +226,121 @@ test("Workspace rejects malformed Plan approvals without consuming the review", 
         assertEquals(valid.status, 202, await valid.clone().text());
     });
 });
+
+test("Workspace preserves productReview metadata and product acceptance actions for product-origin Plans", async () => {
+    await withRuntimeCommandFixture("workspace-product-review-", async ({ homeDir, projectRoot }) => {
+        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+        const store = fixture.openStore();
+        let app;
+        let operationId;
+        try {
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const plan = await plans.beginProductDraft({
+                name: "product-draft",
+                type: "change",
+                body: "# Product Draft\n\n## Product Agreement\n\nKeep cart items locally.",
+            });
+            const segment = store.getCurrentSessionSegment(fixture.session.runwieldSessionId);
+            assert(segment);
+            store.recordLastPlanReview(segment, {
+                planId: plan.id,
+                planName: plan.name,
+                planningAgentName: "product-planner",
+            });
+            const pairing = store.createPairingRequest({
+                codeFactory: () => "PRD123",
+                proofFactory: () => "product-proof",
+            });
+            store.approvePairingRequest(pairing.code);
+            const device = store.claimPairingRequest(pairing.proof, {
+                credentialFactory: () => "product-credential",
+                csrfFactory: () => "product-csrf",
+            });
+            app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
+            const base = `http://127.0.0.1:8787/api/owner/projects/${fixture.project.projectId}`;
+            const cookie = `rw_owner_device=${device.credential}; rw_owner_csrf=product-csrf`;
+            const headers = { origin: "http://127.0.0.1:8787", cookie, "x-runwield-csrf": "product-csrf" };
+            const opened = await app.handler()(
+                new Request(`${base}/sessions/${fixture.session.runwieldSessionId}/plan-review`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({ requestId: "open-product", expectedGeneration: 0 }),
+                }),
+            );
+            assertEquals(opened.status, 202, await opened.clone().text());
+            ({ operationId } = await opened.json());
+            const deadline = performance.now() + 15_000;
+            let review;
+            while (performance.now() < deadline) {
+                const operation = app.sessionContinuation.getOperation(operationId);
+                const candidate = operation.liveInteraction?.request;
+                if (candidate?.reviewUrl) {
+                    review = candidate;
+                    break;
+                }
+                if (operation.status === "failed") throw new Error(operation.error);
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            assert(review?.planReview?.productReview?.isProductReview === true);
+            assertEquals(review.planReview.reviewKind, "product_plan");
+            assertEquals(review.planReview.productReview.phase, "product");
+
+            const badAction = await app.handler()(
+                new Request(`${base}/session-operations/${operationId}/interactions/${review.id}/answer`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        runwieldSessionId: fixture.session.runwieldSessionId,
+                        requestId: "bad-product-action",
+                        response: {
+                            approved: true,
+                            approvalAction: "save",
+                            documentRevision: review.planReview.documentRevision,
+                        },
+                    }),
+                }),
+            );
+            assertEquals(badAction.status, 409, await badAction.clone().text());
+
+            const accepted = await app.handler()(
+                new Request(`${base}/session-operations/${operationId}/interactions/${review.id}/answer`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        runwieldSessionId: fixture.session.runwieldSessionId,
+                        requestId: "accept-product-save",
+                        response: {
+                            approved: true,
+                            approvalAction: "product_save",
+                            productDestination: "architect",
+                            documentRevision: review.planReview.documentRevision,
+                        },
+                    }),
+                }),
+            );
+            assertEquals(accepted.status, 202, await accepted.clone().text());
+
+            const settleDeadline = performance.now() + 15_000;
+            while (performance.now() < settleDeadline) {
+                const operation = app.sessionContinuation.getOperation(operationId);
+                if (operation.status !== "running") break;
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            const saved = await plans.get(plan.id);
+            assertEquals(saved.state.status, "draft");
+            assertEquals(saved.product?.phase, "technical");
+            assertEquals(saved.product?.destination, "architect");
+        } finally {
+            if (operationId && app?.sessionContinuation.getOperation(operationId).status === "running") {
+                await app.sessionContinuation.cancelOperation({
+                    operationId,
+                    selection: app.sessionContinuation.getOperation(operationId).selection,
+                });
+            }
+            await app?.close();
+            store.close();
+            await fixture.cleanup();
+        }
+    });
+});

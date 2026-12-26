@@ -137,10 +137,13 @@ export async function checkPlanResume(project: Project, planId: string) {
     const warnings: string[] = [];
     const failures: string[] = [];
     try {
-        const plan = await openPlanStore(project).plans.get(planId);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.get(planId);
         const { state } = plan;
         const held = state.heldWorktree;
         if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus) failures.push("The Plan is not on hold.");
+        const resumeEligibility = await plans.productEligibility(planId, "resume");
+        if (!resumeEligibility.eligible && resumeEligibility.message) failures.push(resumeEligibility.message);
         if (state.executionResetPending)
             failures.push("Confirm the unfinished worktree reset before resuming execution.");
         const current = await worktreeSnapshot(project, planId);

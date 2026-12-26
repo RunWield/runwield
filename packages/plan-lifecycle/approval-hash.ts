@@ -3,7 +3,7 @@ import { Lexer, type MarkedToken, type Token } from "marked";
 
 type Markdown = string | number | boolean | null | Markdown[];
 
-function normalizeTokens(tokens: Token[]): Markdown[] {
+export function normalizeTokens(tokens: Token[]): Markdown[] {
     const normalized: Markdown[] = [];
     for (const token of tokens) {
         const part = normalizeToken(token as MarkedToken);

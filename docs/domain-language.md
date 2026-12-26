@@ -555,6 +555,11 @@ Plan Review can inspect and annotate prototype revisions, screens, and states in
 queued prototype feedback into review conversation and execution handoff. _Avoid_: Shared Plan attachment, repository
 fixture
 
+**Product Agreement**: The single editable `## Product Agreement` section inside a product-origin Plan. Its agreement
+hash combines normalized Markdown text with stably ordered active `PrototypeRevisionRef`s, distinct from `planRevision`
+and `approvalHash`. Accepting a Product Agreement records a digest-addressed snapshot and keeps `status: "draft"` until
+technical planning and explicit submission finish. _Avoid_: Technical approval, execution authorization
+
 **Review Override**: A proposed one-delivery user decision to accept a specific Review Issue without changing the Plan
 requirement. It is not a Plan Deviation and does not become future Plan authority. _Avoid_: Plan Deviation, Review
 Advisory, permanent waiver
@@ -646,6 +651,15 @@ orchestrator, classifier, triager
 **Operator**: The execution Agent for `OPERATION` work. _Avoid_: Executor, fixer, worker
 
 **Planner**: The planning Agent for `PLANNED_CHANGE` work and complete PROJECT Sequences. _Avoid_: Designer, strategist
+
+**Product Planner**: The directly selectable product-planning Agent that shapes users, journeys, scope, acceptance
+scenarios, and optional local prototypes into a product-origin Plan draft before handing off to Planner or Architect.
+_Avoid_: Router replacement, technical lead, implementation Agent
+
+**Product Feasibility Reviewer**: The distinct read-only delegated Agent role (`product-feasibility-reviewer`) that
+challenges product promises against repository and platform evidence. Core caps its authority at `"read"`. Findings
+distinguish `supported`, `unavailable_today`, `impossible`, and `uncertain`. _Avoid_: Scope veto, write-capable
+reviewer
 
 **Architect**: The planning Agent for PROJECT Epics. _Avoid_: Designer, lead
 

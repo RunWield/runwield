@@ -4,6 +4,8 @@ import { toolRegistry } from "@runwield/tools";
 import { readPlanApprovalAction } from "../../plan-approval.ts";
 import type {
     CodeReviewAnnotation,
+    ProductReviewDestination,
+    ProductReviewMetadata,
     SequenceReviewDecision,
     SequenceReviewPresentation,
 } from "@runwield/session-runtime/interactions";
@@ -58,13 +60,14 @@ export interface ReviewRequestFields {
     collaborationRecommendation?: string;
     reviewRevision?: number;
     approvalAction?: string;
+    productDestination?: string;
     reviewType?: "plan" | "code";
     planSave?: ReviewPlanSave;
 }
 
 export type ReviewRequestBody = Omit<
     ReviewDecision,
-    "executionAgent" | "collaborationRecommendation" | "approvalAction" | "approved"
+    "executionAgent" | "collaborationRecommendation" | "approvalAction" | "productDestination" | "approved"
 > &
     ReviewRequestFields;
 
@@ -72,6 +75,8 @@ export interface ReviewPayload {
     documentRevision?: string;
     reviewRevision?: number;
     classification?: string;
+    reviewKind?: "product_plan" | "plan_written";
+    productReview?: ProductReviewMetadata;
     frontmatter?: Pick<TriageMeta, "classification" | "delivery">;
     sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
 }
@@ -142,9 +147,31 @@ export function unregisterReviewDecision(token: string) {
 
 export async function reviewDecisionApi(ctx: ReviewRequestContext) {
     return await resolveFromRequest(ctx, (body) => {
-        const executionPolicy = ctx.state?.reviewPayload?.sequenceDocuments
-            ? {}
-            : validateApprovedExecutionPolicy(body, ctx.state?.reviewPayload);
+        const approvalAction = readPlanApprovalAction(body.approvalAction);
+        const isProductReview = Boolean(ctx.state?.reviewPayload?.productReview?.isProductReview);
+        const isProductAction = approvalAction === "product_continue" || approvalAction === "product_save";
+        if (isProductReview && !isProductAction) {
+            return jsonError(
+                "invalid_product_action",
+                'Product review requires "product_continue" or "product_save".',
+                400,
+            );
+        }
+        let productDestination: ProductReviewDestination | undefined;
+        if (isProductAction) {
+            if (body.productDestination !== "planner" && body.productDestination !== "architect") {
+                return jsonError(
+                    "invalid_product_destination",
+                    'Choose "planner" or "architect" as the technical destination.',
+                    400,
+                );
+            }
+            productDestination = body.productDestination;
+        }
+        const executionPolicy =
+            isProductAction || ctx.state?.reviewPayload?.sequenceDocuments
+                ? {}
+                : validateApprovedExecutionPolicy(body, ctx.state?.reviewPayload);
         if (executionPolicy instanceof Response) return executionPolicy;
         return {
             approved: true,
@@ -162,7 +189,8 @@ export async function reviewDecisionApi(ctx: ReviewRequestContext) {
             ...reviewImageDecisionFields(body),
             plan: typeof body.plan === "string" ? body.plan : undefined,
             savedPath: readPlanSavePath(body.planSave),
-            approvalAction: readPlanApprovalAction(body.approvalAction),
+            approvalAction,
+            ...(productDestination && { productDestination }),
             ...executionPolicy,
             agentSwitch: typeof body.agentSwitch === "string" ? body.agentSwitch : undefined,
             permissionMode: typeof body.permissionMode === "string" ? body.permissionMode : undefined,

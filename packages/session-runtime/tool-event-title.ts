@@ -171,6 +171,11 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
         const action = args?.action ? `Prototype ${args.action}` : "Prototype";
         const target = args?.prototypeId || args?.planId;
         return target ? `${action}: ${target}` : action;
+    } else if (toolName === "product_plan") {
+        const planName = String(args?.planName || "")
+            .replace(/\.md$/i, "")
+            .trim();
+        return planName ? `Product review: ${planName}` : "Product review";
     } else if (toolName === "plan_written") {
         const planName = String(args?.planName || "")
             .replace(/\.md$/i, "")

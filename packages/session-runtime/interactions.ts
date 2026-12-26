@@ -114,7 +114,17 @@ type RuntimeInteractionGuidedReview = Omit<GuidedReviewPolicy, "manualAvailable"
         stats: Partial<GuidedReviewPolicy["stats"]>;
     };
 
-export type PlanApprovalAction = "run" | "save" | "decompose";
+export type PlanApprovalAction = "run" | "save" | "decompose" | "product_continue" | "product_save";
+
+export type ProductReviewDestination = "planner" | "architect";
+
+export interface ProductReviewMetadata {
+    isProductReview: boolean;
+    phase: string;
+    destination?: ProductReviewDestination;
+    acceptedRevisionId?: string;
+    agreementHash?: string;
+}
 
 export interface PlanReviewVersion {
     planId: string;
@@ -151,6 +161,7 @@ export interface SequenceReviewDecision {
     conversationTurn?: boolean;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
+    productDestination?: ProductReviewDestination;
     documentRevision?: string;
     documents?: readonly SequenceDocumentDecision[];
 }
@@ -184,6 +195,8 @@ export interface RuntimeInteractionRequestMetadata {
     reviewConversation?: ReviewConversation;
     prototypes?: PrototypeListItem[];
     prototypeReadUrl?: string;
+    reviewKind?: "product_plan" | "plan_written";
+    productReview?: ProductReviewMetadata;
     agentLabel?: string;
     planTitle?: string;
     planContent?: string;
@@ -234,6 +247,7 @@ export interface RuntimeInteractionResponseMetadata {
     cancellationReason?: string;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
+    productDestination?: ProductReviewDestination;
     plan?: string;
     deviationReason?: string;
     planAttrs?: TriageMeta;

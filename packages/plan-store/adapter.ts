@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@runwield/resources/canonical-json";
-import type { PlanState } from "@runwield/plan-lifecycle";
+import type { PlanProductHistory, PlanState, ProductPlanningPhase } from "@runwield/plan-lifecycle";
 
 export type DocumentKind = "plan" | "work-record";
 export type PlanType = "change" | "epic" | "sequence";
@@ -160,6 +160,8 @@ export interface Plan extends Entry {
     manualQaAttachment?: string;
     deliveryReportAttachment?: string;
     prototypes?: PlanPrototypesMetadata;
+    productOrigin?: true;
+    product?: PlanProductHistory;
     archivedAt?: string;
     sourceKey?: string;
 }
@@ -171,6 +173,8 @@ export interface PlanSummary extends Entry {
     type: PlanType | null;
     status: PlanState["status"] | null;
     order?: number;
+    productOrigin?: true;
+    productPhase?: ProductPlanningPhase;
 }
 
 export function planTitle(body: string, name: string) {
@@ -186,6 +190,14 @@ export function planTitle(body: string, name: string) {
 
 export function planSummary(entry: Entry, metadata: Omit<Plan, "body">, title: string): PlanSummary {
     const order = metadata.settings?.order;
+    const productOrigin = metadata.productOrigin || metadata.product?.origin === "product" ? true : undefined;
+    const productPhase =
+        metadata.product &&
+        (metadata.product.phase === "product" ||
+            metadata.product.phase === "technical" ||
+            metadata.product.phase === "submitted")
+            ? metadata.product.phase
+            : undefined;
     return {
         ...entry,
         kind: "plan",
@@ -193,7 +205,27 @@ export function planSummary(entry: Entry, metadata: Omit<Plan, "body">, title: s
         type: metadata.type,
         status: metadata.state.status,
         ...(typeof order === "number" && { order }),
+        ...(productOrigin && { productOrigin }),
+        ...(productPhase && { productPhase }),
     };
+}
+
+export function activePrototypeRefs(plan: Pick<Plan, "id" | "prototypes">): PrototypeRevisionRef[] {
+    const meta = plan.prototypes;
+    if (!meta?.items?.length) return [];
+    const refs: PrototypeRevisionRef[] = [];
+    for (const item of meta.items) {
+        if (item.retiredAt) continue;
+        const latest = item.revisions[item.revisions.length - 1];
+        if (!latest) continue;
+        refs.push({ planId: plan.id, prototypeId: item.prototypeId, revisionId: latest.revisionId });
+    }
+    return refs.sort(
+        (a, b) =>
+            a.planId.localeCompare(b.planId) ||
+            a.prototypeId.localeCompare(b.prototypeId) ||
+            a.revisionId.localeCompare(b.revisionId),
+    );
 }
 
 export function planBodyHash(body: string): string {

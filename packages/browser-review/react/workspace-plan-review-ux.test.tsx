@@ -749,3 +749,27 @@ test("Workspace Sequence review loads child Plan prototypes by child planId and 
         },
     );
 });
+
+test("PlanReviewSurface renders product acceptance status separately from lifecycle status", async () => {
+    await withReview(
+        ({ container }) => {
+            const status = container.querySelector('[aria-label="Product acceptance status"]');
+            assertEquals(Boolean(status), true);
+            assertStringIncludes(status.textContent, "Product accepted");
+            assertStringIncludes(status.textContent, "prod-rev-2");
+            assertStringIncludes(status.textContent, "Architect");
+            assertStringIncludes(status.textContent, "Lifecycle: draft");
+        },
+        "# Plan\n\n## Product Agreement\n\nKeep drafts local.\n",
+        {
+            reviewKind: "plan_written",
+            expectedStatus: "draft",
+            productReview: {
+                isProductReview: false,
+                phase: "technical",
+                destination: "architect",
+                acceptedRevisionId: "prod-rev-2",
+            },
+        },
+    );
+});

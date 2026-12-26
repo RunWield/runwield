@@ -179,7 +179,7 @@ test("explicit general role reproduces the unspecialized delegated prompt", asyn
 
 test("every registered delegated role resolves and declares an authority ceiling", () => {
     const roleIds = agentRegistry.delegation.listRoles();
-    assertEquals([...roleIds], ["general", "verification-adversary"]);
+    assertEquals([...roleIds], ["general", "verification-adversary", "product-feasibility-reviewer"]);
     assertEquals(agentRegistry.delegation.resolve("write", "general"), {
         role: { id: "general", authorityCeiling: "write" },
         effectiveAuthority: "write",
@@ -187,6 +187,11 @@ test("every registered delegated role resolves and declares an authority ceiling
     });
     assertEquals(agentRegistry.delegation.resolve("write", "verification-adversary"), {
         role: { id: "verification-adversary", authorityCeiling: "read" },
+        effectiveAuthority: "read",
+        definitionId: SUBAGENTS.DELEGATED_READ,
+    });
+    assertEquals(agentRegistry.delegation.resolve("write", "product-feasibility-reviewer"), {
+        role: { id: "product-feasibility-reviewer", authorityCeiling: "read" },
         effectiveAuthority: "read",
         definitionId: SUBAGENTS.DELEGATED_READ,
     });
@@ -219,6 +224,7 @@ test("an unregistered delegated role fails the load and names the valid roles", 
 
     assertStringIncludes(error.message, "Unknown delegated role: researcher");
     assertStringIncludes(error.message, "verification-adversary");
+    assertStringIncludes(error.message, "product-feasibility-reviewer");
 });
 
 test("Slicer dependencies use descriptive names and retain exact legacy references", async () => {

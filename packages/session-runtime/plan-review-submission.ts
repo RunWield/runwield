@@ -1,5 +1,12 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { hasPlanEdits, openPlanStore, PlanInUse, type PlanWriter, type WritePlan } from "@runwield/plan-store";
+import {
+    hasPlanEdits,
+    openPlanStore,
+    PlanInUse,
+    planRevision,
+    type PlanWriter,
+    type WritePlan,
+} from "@runwield/plan-store";
 import { assertPlanningWrite, PlanStatuses } from "@runwield/plan-lifecycle";
 import { projects } from "@runwield/projects";
 import type { PlanReviewEventPayload } from "@runwield/workflow/events";
@@ -14,6 +21,7 @@ import {
     buildReReviewRevisionRequest,
     capturePlanReview,
     decodePlanReview,
+    isProductReviewSession,
     planTakeoverRequest,
     planTriage,
     reviewFeedback,
@@ -27,7 +35,11 @@ import {
     type ReviewImage,
 } from "./plan-review.ts";
 import { requestPlanReviewRetryConfirmation, requestRecoverablePlanReview } from "./plan-review-recovery.ts";
-import { approvedPlanOutcome, publishSequenceReviewHandoff } from "./plan-review-submission/sequence-review-handoff.ts";
+import {
+    approvedPlanOutcome,
+    productReviewOutcome,
+    publishSequenceReviewHandoff,
+} from "./plan-review-submission/sequence-review-handoff.ts";
 import type { NativePlanSubmissionSession } from "./plan-review-submission/session.ts";
 
 export {
@@ -86,11 +98,12 @@ export async function submitPlanForReview({
     hostedSession,
     cwd = hostedSession.cwd,
     triageMeta,
-    agentName = "planner",
+    agentName,
     intent = "submit",
     signal,
     onUpdate,
 }: PlanReviewSubmission): Promise<PlanReviewToolResult> {
+    const displayAgentName = agentName ?? "planner";
     const capability = hostedSession.getManagedOperationCapability();
     capability?.assertLive();
     signal?.throwIfAborted();
@@ -110,18 +123,70 @@ export async function submitPlanForReview({
     const identity = hostedSession.getManagedMetadata();
     if (identity && identity.projectId !== project.id) throw new Error("The Session belongs to a different Project.");
     const { plans } = openPlanStore(project);
-    const selected = edits.id ? await plans.getById(edits.id) : await plans.write(edits, undefined, cwd);
-    const writerOwner = `${agentName} Session ${identity?.runwieldSessionId || "review"}`;
+    const selected = edits.id
+        ? await plans.getById(edits.id)
+        : agentName === "product-planner"
+          ? await plans.beginProductDraft(edits, undefined, cwd)
+          : await plans.write(edits, undefined, cwd);
+    const writerOwner = `${displayAgentName} Session ${identity?.runwieldSessionId || "review"}`;
     const retained = hostedSession.getPlanningWriter?.(project.id, selected.id);
     try {
         const review = async (writer: PlanWriter) => {
             signal?.throwIfAborted();
             capability?.assertLive();
-            const plan =
-                edits.id && hasPlanEdits(edits)
-                    ? await plans.write(edits, writer)
+            const isProductTypeConversion =
+                Boolean(selected.productOrigin || selected.product) &&
+                edits.type !== undefined &&
+                edits.type !== selected.type;
+            const writeEdits = isProductTypeConversion ? { ...edits, type: undefined } : edits;
+            const needsTechnicalSubmission = (candidate: typeof selected) =>
+                intent === "submit" &&
+                (candidate.productOrigin || candidate.product) &&
+                !isProductReviewSession(candidate, agentName ?? "") &&
+                agentName !== "product-planner" &&
+                (candidate.product?.phase !== "submitted" || isProductTypeConversion);
+            const liveTurnId = hostedSession.getActiveTurnId?.()?.trim() || "";
+            const liveAgentName = hostedSession.getActiveAgentInfo?.()?.agentName?.trim() || "";
+            const checkTrustedTechnicalTurn = (): { agentName: "planner" | "architect"; turnId: string } => {
+                if (!agentName || (agentName !== "planner" && agentName !== "architect")) {
+                    throw new Error("Technical submission requires an explicit Planner or Architect agent.");
+                }
+                if (!liveTurnId || liveAgentName !== agentName) {
+                    throw new Error(
+                        "Technical submission requires the chosen Agent's live turn; start a live planning turn before submitting.",
+                    );
+                }
+                return { agentName, turnId: liveTurnId };
+            };
+            if (
+                needsTechnicalSubmission(selected) ||
+                (edits.id &&
+                    hasPlanEdits(writeEdits) &&
+                    (selected.productOrigin || selected.product) &&
+                    !isProductReviewSession(selected, agentName ?? "") &&
+                    agentName !== "product-planner")
+            ) {
+                checkTrustedTechnicalTurn();
+            }
+            let plan =
+                edits.id && hasPlanEdits(writeEdits)
+                    ? await plans.write(writeEdits, writer)
                     : await plans.checkWriter(writer, edits.expectedHash);
             assertPlanningWrite(plan.state);
+            if (needsTechnicalSubmission(plan)) {
+                const trusted = checkTrustedTechnicalTurn();
+                plan = await plans.submitTechnicalPlan({
+                    id: plan.id,
+                    writer,
+                    expectedRevision: planRevision(plan),
+                    agentName: trusted.agentName,
+                    turnId: trusted.turnId,
+                    trustedSubmissionTurn: true,
+                    ...(isProductTypeConversion && (edits.type === "change" || edits.type === "epic")
+                        ? { targetType: edits.type }
+                        : {}),
+                });
+            }
             if (plan.state.status === PlanStatuses.DRAFT) await claimPlanningCheckout(project, cwd, plan.id);
             const children = await sequenceChildren(plans, plan);
             if (plan.type === "sequence" && !children.length)
@@ -168,7 +233,7 @@ export async function submitPlanForReview({
                     const reviewed = await requestRecoverablePlanReview({
                         requestReview: async () => {
                             snapshot = await capturePlanReview(plans, plan.id, project);
-                            const review = reviewRequest(snapshot, agentName, project.root, meta);
+                            const review = reviewRequest(snapshot, displayAgentName, project.root, meta);
                             return decodePlanReview(
                                 await request({
                                     type: RuntimeInteractionTypes.PLAN_REVIEW,
@@ -179,7 +244,7 @@ export async function submitPlanForReview({
                                         refreshPlanReview: async () =>
                                             reviewRequest(
                                                 await capturePlanReview(plans, plan.id, project),
-                                                agentName,
+                                                displayAgentName,
                                                 project.root,
                                                 meta,
                                             ),
@@ -249,33 +314,42 @@ export async function submitPlanForReview({
                         }
                         const accepted = await saveReviewDecision(plans, snapshot, answer, writers);
                         if (approved) {
-                            if (!answer.committedPlanReview) {
+                            const isProductAccept =
+                                answer.approvalAction === "product_continue" ||
+                                answer.approvalAction === "product_save";
+                            if (!isProductAccept && !answer.committedPlanReview) {
                                 capability?.recordLastPlanReview?.({
                                     planId: accepted.id,
                                     planName: accepted.name,
-                                    planningAgentName: agentName,
+                                    planningAgentName: displayAgentName,
                                     submission: reviewAnswerReference(snapshot, answer),
                                     ...(hostedSession.localInputSurface === "workspace" && {
                                         workspaceSubmission: true,
                                     }),
                                 });
                             }
-                            outcome = await approvedPlanOutcome(
-                                project.root,
-                                plans,
-                                accepted,
-                                answer,
-                                snapshot.version.operationId,
-                                triageMeta,
-                            );
+                            outcome = isProductAccept
+                                ? await productReviewOutcome(plans, accepted, answer, triageMeta)
+                                : await approvedPlanOutcome(
+                                      project.root,
+                                      plans,
+                                      accepted,
+                                      answer,
+                                      snapshot.version.operationId,
+                                      triageMeta,
+                                  );
                             text =
                                 outcome.outcome === "approved_execute"
                                     ? `Plan "${outcome.planName}" approved for execution.`
                                     : outcome.outcome === "approved_decompose"
                                       ? `Plan "${accepted.name}" approved for decomposition.`
-                                      : outcome.outcome === "repair_required"
-                                        ? outcome.feedback || "Execution needs repair."
-                                        : outcome.executionBlocker || `Plan "${accepted.name}" approved and saved.`;
+                                      : outcome.outcome === "product_accepted_continue"
+                                        ? `Product agreement accepted for "${accepted.name}". Handing off to ${outcome.productDestination}.`
+                                        : outcome.outcome === "product_accepted_saved"
+                                          ? `Product agreement accepted and saved as draft for "${accepted.name}".`
+                                          : outcome.outcome === "repair_required"
+                                            ? outcome.feedback || "Execution needs repair."
+                                            : outcome.executionBlocker || `Plan "${accepted.name}" approved and saved.`;
                         } else if (approved === false && snapshot.documents.some((document) => document.changed)) {
                             outcome = {
                                 outcome: "canceled",
@@ -317,7 +391,14 @@ export async function submitPlanForReview({
                         approvalAction,
                         imageCount: outcome.images?.length,
                     },
-                    ["approved_execute", "approved_decompose", "saved", "canceled"].includes(outcome.outcome),
+                    [
+                        "approved_execute",
+                        "approved_decompose",
+                        "product_accepted_continue",
+                        "product_accepted_saved",
+                        "saved",
+                        "canceled",
+                    ].includes(outcome.outcome),
                     outcome.images,
                 );
             });

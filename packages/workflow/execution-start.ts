@@ -106,6 +106,8 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
     const selected = await plans.get(ref);
     if (selected.archived) throw new Error(`Restore the archived Plan ${selected.name} before executing it.`);
     if (selected.type !== "change") throw new Error("Choose a child Plan to execute this PROJECT Plan.");
+    const startEligibility = await plans.productEligibility(selected.id, "start");
+    if (!startEligibility.eligible) throw new Error(startEligibility.message);
     const existing = options.existingExecution ?? host?.getActiveWorkflow();
     const retained =
         existing?.project?.id === project.id && existing.writer?.id === selected.id ? existing.writer : undefined;
