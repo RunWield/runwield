@@ -1,5 +1,9 @@
 import { findLatestSavedSession, getRunWieldSessionsBaseDir } from "../persistence/local-root-session.ts";
-import { admittedTranscriptCheckout, currentResumeSegment } from "../persistence/session-checkout.ts";
+import {
+    admittedTranscriptCheckout,
+    currentResumeSegment,
+    SessionCheckoutUnavailable,
+} from "../persistence/session-checkout.ts";
 import { catalogedTranscriptCheckout } from "./cataloged-checkout.ts";
 import { listManifests, listProjectsFromDisk, sessionDirForProject } from "../persistence/file-session-storage.ts";
 
@@ -16,6 +20,7 @@ interface AvailableSessionContinuation {
 
 interface UnavailableSessionContinuation {
     kind: "checkout_unavailable";
+    message: string;
 }
 
 /** Discover the selected transcript segment without opening a writer or repairing storage. */
@@ -28,20 +33,28 @@ export async function resolveSessionContinuation(
     if (manifest) {
         const segment = currentResumeSegment(manifest);
         if (!segment) throw new Error("The selected Session has no current transcript segment.");
-        const selected = await catalogedTranscriptCheckout(cwd, getRunWieldSessionsBaseDir(), manifest, segment);
-        if (!selected) return { kind: "checkout_unavailable" };
-        return {
-            kind: "available",
-            sessionId: manifest.runwieldSessionId,
-            cwd: selected.cwd,
-            resumeCwd: selected.kind === "legacy" ? cwd : selected.cwd,
-            managed: true,
-        };
+        try {
+            const selected = await catalogedTranscriptCheckout(cwd, getRunWieldSessionsBaseDir(), manifest, segment);
+            return {
+                kind: "available",
+                sessionId: manifest.runwieldSessionId,
+                cwd: selected.cwd,
+                resumeCwd: selected.kind === "legacy" ? cwd : selected.cwd,
+                managed: true,
+            };
+        } catch (error) {
+            if (!(error instanceof SessionCheckoutUnavailable)) throw error;
+            return { kind: "checkout_unavailable", message: error.message };
+        }
     }
     const locator = latest?.locator;
     if (locator) {
         const admitted = admittedTranscriptCheckout(cwd, locator.sessionPath, locator.headerCwd);
-        if (admitted === null) return { kind: "checkout_unavailable" };
+        if (admitted === null)
+            return {
+                kind: "checkout_unavailable",
+                message: new SessionCheckoutUnavailable(locator.piSessionId, locator.headerCwd).message,
+            };
         return {
             kind: "available",
             sessionId: locator.piSessionId,

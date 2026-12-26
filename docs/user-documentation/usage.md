@@ -51,6 +51,19 @@ and [Settings](settings.md#agent-model-overrides).
 
 Agents working on browser UI can open a real browser to check their work, using the bundled `agent-browser-use` Skill.
 
+### Working across Git checkouts
+
+- Run `wld agent planner` or `wld agent architect` to start a new planning Session. Use `/agent planner` or
+  `/agent architect` to plan in the current conversation. Planning starts from committed files on the branch where
+  you launched RunWield, including from a linked worktree. Your uncommitted work stays where you made it.
+- Use `/agent engineer` to work in the checkout where you launched RunWield. RunWield does not switch its branch or
+  start a Quick Fix. If you return to Router and it starts a Quick Fix, the fix and its checks also run there.
+- Switch back to Planner or Architect to continue in the same eligible planning checkout. When a switch changes
+  checkouts, RunWield tells you where the Agent will work and where your earlier edits stay.
+- Use `/resume` or `wld --continue` to reopen a saved Session with its Agent and checkout, even if you open RunWield
+  from another checkout of the Project. An unfinished Plan execution keeps its assigned checkout. If a required
+  checkout is unavailable, RunWield names the Session and the path to restore.
+
 ## Slash commands
 
 Type `/` for completion.

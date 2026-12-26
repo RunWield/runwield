@@ -22,6 +22,8 @@ import { targetTip } from "@runwield/workflow/checkout-refresh";
 import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { configuredTargetBranch, resolvePlanTarget } from "@runwield/workflow/plan-target";
 import { withReviewWriter } from "./plan-review.ts";
+import { selectLaunchCheckout, SessionCheckoutUnavailable } from "./persistence/session-checkout.ts";
+import type { SessionTranscriptReader } from "./transcript-records.ts";
 import type { HostedSession } from "./hosted-session.ts";
 
 export const PLANNING_CHECKOUT_CUSTOM_TYPE = "runwield.planning_checkout";
@@ -32,8 +34,7 @@ export function isPlanningAgent(agentName: string) {
     return planningAgents.has(agentRegistry.normalizeName(agentName));
 }
 
-function recordedCheckout(hostedSession: HostedSession) {
-    const manager = hostedSession.getRootSessionManager();
+function recordedCheckout(manager: SessionTranscriptReader | null) {
     const entries = manager?.getBranch?.() ?? manager?.getEntries?.() ?? [];
     const marker = entries.findLast(
         (entry) =>
@@ -159,31 +160,24 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
         return { path: tree.path, checkoutId: tree.checkout.id };
     }
 
-    const registry = await openRegistry(project).checkouts();
-    const marker = recordedCheckout(hostedSession);
-    const recorded = marker?.checkoutId;
-    // Execution can create a Plan's worktree without a planning checkout record.
-    if (marker?.planId && !registry.some(({ id }) => id === recorded)) {
-        const { checkoutId: id, planId: owner } = marker;
-        const tree = await resumeSessionCheckout(hostedSession, project, { id, planId: owner }, (draft) =>
-            draft ? ownedWorktree(project, draft) : Promise.resolve(undefined),
+    const { planWorktree, candidates } = await savedPlanningCheckouts(
+        project,
+        sessionId,
+        hostedSession.getRootSessionManager(),
+    );
+    if (planWorktree) {
+        const tree = await resumeSessionCheckout(hostedSession, project, planWorktree, (draft) =>
+            draft ? verifyRecordedPlanWorktree(project, sessionId, draft, planWorktree.id) : Promise.resolve(undefined),
         );
-        if (tree) return { path: tree.path, checkoutId: id };
+        if (tree) return { path: tree.path, checkoutId: planWorktree.id };
     }
-    const candidates = [
-        registry.find(({ id, sessionId: owner, planId }) => id === recorded && (owner === sessionId || planId)),
-        ...registry
-            .filter((checkout) => checkout.sessionId === sessionId && checkout.id !== recorded)
-            .sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
-    ];
     for (const checkout of candidates) {
-        if (!checkout) continue;
         const tree = await resumeSessionCheckout(hostedSession, project, checkout, () =>
-            projectGit.openPlanningCheckout(project, checkout),
+            projectGit.openPlanningCheckout(project, checkout, { requireExisting: true }),
         );
         if (tree) return { path: tree.path, checkoutId: checkout.id };
     }
-    const source = await startingSource(project, hostedSession.cwd);
+    const source = await startingSource(project, selectLaunchCheckout(hostedSession) ?? hostedSession.cwd);
     const tree = await projectGit.createPlanningCheckout(project, {
         sessionId,
         sourceBranch: source.branch,
@@ -191,6 +185,58 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
         startCommit: source.commit,
     });
     return { path: tree.path, checkoutId: tree.checkout.id };
+}
+
+async function savedPlanningCheckouts(project: Project, sessionId: string, manager: SessionTranscriptReader | null) {
+    const registry = await openRegistry(project).checkouts();
+    const marker = recordedCheckout(manager);
+    const recorded = registry.find(
+        ({ id, sessionId: owner, planId }) => id === marker?.checkoutId && (owner === sessionId || planId),
+    );
+    const recent = registry
+        .filter(({ id, sessionId: owner }) => id !== recorded?.id && owner === sessionId)
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    // Execution can create a Plan's worktree without a planning checkout record.
+    const planWorktree =
+        marker?.planId && !registry.some(({ id }) => id === marker.checkoutId)
+            ? { id: marker.checkoutId, planId: marker.planId }
+            : undefined;
+    return { planWorktree, candidates: recorded ? [recorded, ...recent] : recent };
+}
+
+async function verifyRecordedPlanWorktree(project: Project, sessionId: string, plan: Plan, checkoutId: string) {
+    try {
+        const tree = await ownedWorktree(project, plan);
+        if (tree?.id === checkoutId) return tree;
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new SessionCheckoutUnavailable(sessionId, projectGit.planningCheckoutPath(project, checkoutId), error);
+    }
+    throw new SessionCheckoutUnavailable(sessionId, projectGit.planningCheckoutPath(project, checkoutId));
+}
+
+/** Verify a saved planning destination without creating a worktree or acquiring a writer. */
+export async function savedPlanningDirectory(project: Project, sessionId: string, manager: SessionTranscriptReader) {
+    const { planWorktree, candidates } = await savedPlanningCheckouts(project, sessionId, manager);
+    if (planWorktree) {
+        const plan = await reservedPlan(project, planWorktree.planId);
+        if (plan && !plan.archived && !executionStarted(plan))
+            return (await verifyRecordedPlanWorktree(project, sessionId, plan, planWorktree.id)).path;
+    }
+    for (const checkout of candidates) {
+        const owner = checkout.planId ?? checkout.pendingPlanId;
+        const plan = owner ? await reservedPlan(project, owner) : undefined;
+        if ((checkout.planId && !plan) || (plan && (plan.archived || executionStarted(plan)))) continue;
+        const selected = await projectGit.verifyPlanningCheckout(project, checkout).catch((error: Error) => {
+            throw new SessionCheckoutUnavailable(
+                sessionId,
+                projectGit.planningCheckoutPath(project, checkout.id),
+                error,
+            );
+        });
+        if (!selected.present) throw new SessionCheckoutUnavailable(sessionId, selected.path);
+        return selected.path;
+    }
 }
 
 /**
@@ -202,15 +248,21 @@ async function selectCheckout(hostedSession: HostedSession, project: Project, se
 export async function selectPlanningCheckout(
     hostedSession: HostedSession,
     planId?: string,
+    options?: { leavingExecution: true },
 ): Promise<string | undefined> {
     const managed = hostedSession.getManagedMetadata();
-    if (!managed || hostedSession.independentOperation || hostedSession.getActiveExecutionWorkflow()) return;
+    if (
+        !managed ||
+        hostedSession.independentOperation ||
+        (hostedSession.getActiveExecutionWorkflow() && !options?.leavingExecution)
+    )
+        return;
     const project = projects.inspect(hostedSession.cwd);
     if (!project || project.id !== managed.projectId || !(await isGitCheckout(project.root))) return;
     const selected = await selectCheckout(hostedSession, project, managed.runwieldSessionId, planId);
     if (!selected) return;
     const manager = hostedSession.getRootSessionManager();
-    if (manager?.appendCustomEntry && recordedCheckout(hostedSession)?.checkoutId !== selected.checkoutId)
+    if (manager?.appendCustomEntry && recordedCheckout(manager)?.checkoutId !== selected.checkoutId)
         manager.appendCustomEntry(PLANNING_CHECKOUT_CUSTOM_TYPE, { checkoutId: selected.checkoutId, planId });
     return selected.path;
 }
@@ -247,7 +299,7 @@ async function planningToolCheckout(hostedSession: HostedSession, cwd: string, a
                 checkout.planId ??
                 (checkout.pendingPlanId && (await reservedPlan(project, checkout.pendingPlanId))?.id),
         };
-    const recorded = recordedCheckout(hostedSession);
+    const recorded = recordedCheckout(hostedSession.getRootSessionManager());
     if (!recorded?.planId) return;
     const tree = await projectGit.worktree(project, recorded.planId);
     if (tree && (await isSameFilesystemPath(tree.path, cwd))) return { project, planId: recorded.planId };

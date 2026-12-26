@@ -96,16 +96,16 @@ export async function catalogedResumeDirectory(
     store: LocalFileSessionStore,
     manifest: FileSessionManifest,
     launcherCwd: string,
-): Promise<string | null> {
+): Promise<string> {
     const segment = currentResumeSegment(manifest);
-    if (!segment) return null;
+    if (!segment) throw new Error("Saved Session transcript is unavailable");
     const selected = await catalogedTranscriptCheckout(
         launcherCwd,
         store.sessionStorageDirectory ?? store.path,
         manifest,
         segment,
     );
-    return selected?.cwd ?? null;
+    return selected.cwd;
 }
 
 /** Resolve commands from the selected execution or saved transcript. */
@@ -125,7 +125,6 @@ export async function catalogedCommandDirectory(
         manifest,
         segment,
     );
-    if (!selected) throw new Error("The Session checkout no longer belongs to this Project.");
     return selected.cwd;
 }
 

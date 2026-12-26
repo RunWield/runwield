@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { projects, type Project } from "@runwield/projects";
 import { sessionStoragePath } from "@runwield/session-files";
 import {
@@ -7,9 +8,19 @@ import {
     requireStoredSessionProjectRoot,
 } from "./file-session-storage.ts";
 import type { FileSessionManifest, SessionTranscriptSegment } from "./file-session-store-types.ts";
+import type { HostedSession } from "../hosted-session.ts";
 import { isPathInside } from "./local-root-session.ts";
 
 export const SESSION_CHECKOUT_UNAVAILABLE = "The selected Session's checkout is unavailable.";
+
+export class SessionCheckoutUnavailable extends Error {
+    constructor(sessionId: string, cwd: string, cause?: Error) {
+        super(
+            `${SESSION_CHECKOUT_UNAVAILABLE} Session ${sessionId}; expected checkout: ${cwd}.${cause ? ` ${cause.message}` : ""}`,
+            { cause },
+        );
+    }
+}
 
 type TranscriptLocation = Pick<SessionTranscriptSegment, "projectId" | "transcriptPath">;
 
@@ -75,4 +86,51 @@ export function currentResumeSegment(manifest: FileSessionManifest) {
 
 export function registeredExecutionProjectRoot(project: Project) {
     return currentTranscriptStorageCheckout(project)?.cwd;
+}
+
+/** The first transcript records the launch directory, even after the Session rolls over. */
+export function verifiedLaunchCheckout(
+    sessionId: string,
+    location: TranscriptLocation,
+    launchCwd: string,
+    source?: string,
+): string {
+    try {
+        if (projectAt(launchCwd)?.id === location.projectId) return launchCwd;
+        const binding = catalogedTranscriptStorageBinding(location.projectId, location.transcriptPath);
+        // Only a missing path can use relocation evidence. A foreign checkout is never a substitute.
+        try {
+            lstatSync(launchCwd);
+        } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+                const current = binding && currentTranscriptStorageCheckout(binding);
+                if (current?.historicalRoots.includes(launchCwd)) return current.cwd;
+                // Raw Pi transcripts imported from a verified Project's Session directory kept that
+                // directory as their Project binding. Preserve their missing-directory fallback.
+                if (
+                    binding &&
+                    current &&
+                    source === "catalog" &&
+                    isCatalogedPlanningTranscript(
+                        projectSessionDirectory(binding),
+                        location.projectId,
+                        location.transcriptPath,
+                        launchCwd,
+                    )
+                )
+                    return current.cwd;
+            } else throw error;
+        }
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new SessionCheckoutUnavailable(sessionId, launchCwd, error);
+    }
+    throw new SessionCheckoutUnavailable(sessionId, launchCwd);
+}
+
+/** Independent and remote operations keep their own cwd. */
+export function selectLaunchCheckout(session: HostedSession): string | undefined {
+    const managed = session.getManagedMetadata();
+    if (session.independentOperation || !managed?.launchCwd || managed.remoteRecords) return;
+    return verifiedLaunchCheckout(managed.runwieldSessionId, managed, managed.launchCwd, managed.launchSource);
 }

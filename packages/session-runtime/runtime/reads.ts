@@ -1,6 +1,6 @@
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { liveSession } from "../live/host.ts";
-import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
+import { admittedTranscriptCheckout, SessionCheckoutUnavailable } from "../persistence/session-checkout.ts";
 import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
 import {
     findPlanAssociatedSessions,
@@ -64,16 +64,20 @@ interface UnavailableResumeCheckout {
     model: null;
     ok: false;
     error: "session_checkout_unavailable";
+    message: string;
 }
 
-const unavailableResumeCheckout: UnavailableResumeCheckout = Object.freeze({
-    cwd: null,
-    estimatedTokens: 0,
-    messageCount: 0,
-    model: null,
-    ok: false,
-    error: "session_checkout_unavailable",
-});
+function unavailableResumeCheckout(message: string): UnavailableResumeCheckout {
+    return {
+        cwd: null,
+        estimatedTokens: 0,
+        messageCount: 0,
+        model: null,
+        ok: false,
+        error: "session_checkout_unavailable",
+        message,
+    };
+}
 
 type ManagedProjection = Awaited<ReturnType<typeof projectAggregateTranscript>>;
 type ManagedProjectionSuccess = Extract<ManagedProjection, { ok: true }>;
@@ -656,7 +660,10 @@ export class RuntimeReads {
         );
         if (!locator) throw new Error("The Session transcript is unavailable");
         const cwd = admittedTranscriptCheckout(options.cwd, locator.sessionPath, locator.headerCwd);
-        if (cwd === null) return unavailableResumeCheckout;
+        if (cwd === null)
+            return unavailableResumeCheckout(
+                new SessionCheckoutUnavailable(locator.piSessionId, locator.headerCwd).message,
+            );
         const entries = await readTranscriptEntries(locator.sessionPath);
         return {
             ...inspectProjectedTranscript(entries),
@@ -698,10 +705,10 @@ export class RuntimeReads {
                 const cwd = manifest
                     ? await catalogedResumeDirectory(this.services.sessionStore, manifest, options.cwd)
                     : options.cwd;
-                if (cwd === null) return unavailableResumeCheckout;
                 const entries = await readTranscriptEntries(classified.session.transcriptPath);
                 return { ...inspectProjectedTranscript(entries), cwd };
             } catch (error) {
+                if (error instanceof SessionCheckoutUnavailable) return unavailableResumeCheckout(error.message);
                 return {
                     estimatedTokens: 0,
                     messageCount: 0,

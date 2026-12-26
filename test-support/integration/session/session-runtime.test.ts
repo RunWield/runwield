@@ -11,7 +11,7 @@ import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-r
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
-import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
+import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { getHomeDir } from "@runwield/resources/home";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -34,7 +34,10 @@ import { assertEquals, assertExists, assertRejects, assertStringIncludes } from 
 import { fauxAssistantMessage, fauxText, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import {
+    createRuntimeCommandLinkedWorktree,
+    withRuntimeCommandFixture,
+} from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "../../../apps/cli/cmd/load-plan/index.ts";
 import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -722,7 +725,7 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
 });
 
 for (const agentName of ["planner", "router"] as const) {
-    test(`${agentName} starts planning from committed linked-checkout files and saves their target`, async () => {
+    test(`CORE-PLAN-10: ${agentName} starts planning from committed linked-checkout files and saves their target`, async () => {
         await withRuntimeCommandFixture(
             "planning-source-",
             async ({ projectRoot, alternateRoot, setModelResponseFactories }) => {
@@ -888,6 +891,239 @@ for (const agentName of ["planner", "router"] as const) {
     });
 }
 
+test("CORE-TUI-11: routed Quick Fix writes and validates in the linked launch checkout", async () => {
+    await withRuntimeCommandFixture("quick-fix-launch-checkout-", async (fixture) => {
+        const { projectRoot, alternateRoot, setModelMessages, setModelResponseFactories } = fixture;
+        const linked = join(alternateRoot, "launch");
+        await createRuntimeCommandLinkedWorktree(projectRoot, linked);
+        await fsWriteFile(join(linked, "README.md"), "Linked launch edits\n");
+        await setCustomSetting("verification_command", "pwd > validation-cwd.txt", "project", linked);
+        const store = openFileSessionStore();
+        const runtime = createSessionRuntime({ sessionStore: store });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: linked, agentName: "planner" });
+            setModelMessages([
+                fauxAssistantMessage(fauxToolCall("write", { path: "plan-note.txt", content: "Planning only" })),
+                fauxAssistantMessage(fauxText("Planning note saved.")),
+            ]);
+            assertEquals(
+                (await runtime.promptUserTurn(sessionId, { initialRequest: "Make a planning note." })).ok,
+                true,
+            );
+            const planning = runtime.getSessionSnapshot(sessionId)?.cwd;
+            assert(planning && planning !== projectRoot && planning !== linked);
+            await runtime.switchAgent(sessionId, { agentName: "router", releaseActiveWorkflow: true });
+            const changes: Extract<SessionRuntimeEvent, { type: "agent_changed" }>[] = [];
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === RuntimeEventTypes.AGENT_CHANGED && event.checkoutChange) changes.push(event);
+            });
+            setModelResponseFactories([
+                () =>
+                    fauxAssistantMessage(
+                        fauxToolCall("triage_report", {
+                            routingIntent: "QUICK_FIX",
+                            complexity: "LOW",
+                            summary: "Fix the file",
+                        }),
+                    ),
+                () => {
+                    equal(changes.length, 1);
+                    assertEquals(changes[0].checkoutChange, { from: planning, to: linked });
+                    equal(changes[0].agentName, "engineer");
+                    return fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }));
+                },
+                ({ messages }) => {
+                    match(JSON.stringify(messages.at(-1)), /Linked launch edits/);
+                    return fauxAssistantMessage(fauxToolCall("write", { path: "fix.txt", content: "Quick Fix edits" }));
+                },
+                () => fauxAssistantMessage(fauxToolCall("task_completed", { message: "Fixed the file." })),
+            ]);
+            assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Make the small fix." })).ok, true);
+            await rejects(fsReadFile(join(planning, "fix.txt")), { code: "ENOENT" });
+            assertEquals(await fsReadFile(join(linked, "fix.txt"), "utf8"), "Quick Fix edits");
+            assertEquals((await fsReadFile(join(linked, "validation-cwd.txt"), "utf8")).trim(), linked);
+            assertEquals(await fsReadFile(join(planning, "plan-note.txt"), "utf8"), "Planning only");
+            await rejects(fsReadFile(join(projectRoot, "fix.txt")), { code: "ENOENT" });
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("read", { path: "fix.txt" })),
+                ({ messages }) => {
+                    match(JSON.stringify(messages.at(-1)), /Quick Fix edits/);
+                    return fauxAssistantMessage(fauxText("The fix is still here."));
+                },
+            ]);
+            equal((await runtime.promptUserTurn(sessionId, { initialRequest: "Check the fix." })).ok, true);
+            equal(await runtime.getLastAssistantText(sessionId), "The fix is still here.");
+            equal(changes.length, 1);
+            equal(
+                (await runtime.switchAgent(sessionId, { agentName: "architect", releaseActiveWorkflow: true })).ok,
+                true,
+            );
+            equal(changes.length, 2);
+            equal(changes[1].checkoutChange?.to, planning);
+            assertStringIncludes(changes[1].checkoutChange?.releaseMessage ?? "", "There is no resumable Plan");
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+        }
+    });
+});
+
+test("CORE-PLAN-10: selecting Architect keeps history and starts with committed launch files", async () => {
+    await withRuntimeCommandFixture(
+        "select-architect-",
+        async ({ projectRoot, alternateRoot, setModelResponse, setModelResponseFactories }) => {
+            const linked = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, linked);
+            await fsWriteFile(join(linked, "README.md"), "Committed linked source\n");
+            await git(linked, ["commit", "-am", "Linked source"]);
+            await fsWriteFile(join(linked, "README.md"), "Unstaged launch edit\n");
+            await fsWriteFile(join(linked, "staged.txt"), "Staged launch edit\n");
+            await git(linked, ["add", "staged.txt"]);
+            await fsWriteFile(join(linked, "untracked.txt"), "Untracked launch edit\n");
+            const runtime = createSessionRuntime();
+            try {
+                const { sessionId } = await runtime.createSession({
+                    cwd: linked,
+                    agentName: "router",
+                    deferPersistenceUntilFirstMessage: true,
+                });
+                setModelResponse("We discussed the design constraints.");
+                await runtime.promptUserTurn(sessionId, { initialRequest: "Keep the design constraints in mind." });
+                equal(
+                    (await runtime.switchAgent(sessionId, { agentName: "architect", releaseActiveWorkflow: true })).ok,
+                    true,
+                );
+                setModelResponseFactories([
+                    ({ messages }) => {
+                        match(JSON.stringify(messages), /We discussed the design constraints/);
+                        return fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }));
+                    },
+                    ({ messages }) => {
+                        match(JSON.stringify(messages.at(-1)), /Committed linked source/);
+                        return fauxAssistantMessage(
+                            fauxToolCall("bash", {
+                                command: "git status --porcelain -- README.md staged.txt untracked.txt; printf 'end'",
+                            }),
+                        );
+                    },
+                    ({ messages }) => {
+                        assertStringIncludes(JSON.stringify(messages.at(-1)), '"text":"end');
+                        return fauxAssistantMessage(fauxText("Architect read the committed files."));
+                    },
+                ]);
+                await runtime.promptUserTurn(sessionId, { initialRequest: "Read the code before designing." });
+                equal(await runtime.getLastAssistantText(sessionId), "Architect read the committed files.");
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        },
+    );
+});
+
+test("CORE-TUI-12: planning roles reuse their files across Engineer selection and cold resume", async () => {
+    await withRuntimeCommandFixture(
+        "agent-checkout-round-trip-",
+        async ({ projectRoot, alternateRoot, setModelMessages, setModelResponseFactories }) => {
+            const linked = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, linked);
+            await fsWriteFile(join(linked, "README.md"), "Linked launch edit\n");
+            const store = openFileSessionStore();
+            let runtime = createSessionRuntime({ sessionStore: store });
+            const read = async (sessionId: string, path: string, expected: RegExp) => {
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("read", { path })),
+                    ({ messages }) => {
+                        match(JSON.stringify(messages.at(-1)), expected);
+                        return fauxAssistantMessage(fauxText("Read the expected files."));
+                    },
+                ]);
+                await runtime.promptUserTurn(sessionId, { initialRequest: `Read ${path}.` });
+                equal(await runtime.getLastAssistantText(sessionId), "Read the expected files.");
+            };
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: linked, agentName: "planner" });
+                setModelMessages([
+                    fauxAssistantMessage(fauxToolCall("write", { path: "notes.txt", content: "Planning-only notes" })),
+                    fauxAssistantMessage(fauxText("Planning notes saved.")),
+                ]);
+                await runtime.promptUserTurn(sessionId, { initialRequest: "Save notes for planning." });
+                const saved = runtime.getSessionSnapshot(sessionId);
+                assert(saved?.managed && saved.cwd !== linked);
+                const planning = saved.cwd;
+                const savedId = saved.managed.runwieldSessionId;
+                const resume = async () => {
+                    await runtime.closeAllSessionsWhenIdle();
+                    runtime = createSessionRuntime({ sessionStore: store });
+                    const resumed = await runtime.resumeSession({
+                        cwd: projectRoot,
+                        sessionId: savedId,
+                    });
+                    assert(resumed);
+                    return resumed;
+                };
+                const changes: Extract<SessionRuntimeEvent, { type: "agent_changed" }>[] = [];
+                runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type === RuntimeEventTypes.AGENT_CHANGED && event.checkoutChange) changes.push(event);
+                });
+                const select = (id: string, agentName: string) =>
+                    runtime.switchAgent(id, { agentName, releaseActiveWorkflow: true });
+                equal((await select(sessionId, "architect")).ok, true);
+                await read(sessionId, "notes.txt", /Planning-only notes/);
+                equal(changes.length, 0);
+                equal((await select(sessionId, "engineer")).ok, true);
+                assertEquals(
+                    changes.map(({ checkoutChange }) => checkoutChange),
+                    [{ from: planning, to: linked }],
+                );
+                equal(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+                await read(sessionId, "README.md", /Linked launch edit/);
+                setModelMessages([
+                    fauxAssistantMessage(
+                        fauxToolCall("write", { path: "implementation.txt", content: "Engineer-only edits" }),
+                    ),
+                    fauxAssistantMessage(fauxText("Saved the implementation.")),
+                ]);
+                await runtime.promptUserTurn(sessionId, { initialRequest: "Save the implementation." });
+                equal(await fsReadFile(join(linked, "implementation.txt"), "utf8"), "Engineer-only edits");
+                await rejects(fsReadFile(join(planning, "implementation.txt")), { code: "ENOENT" });
+                equal(await git(linked, ["branch", "--show-current"]), "fixture-linked");
+                const engineer = await resume();
+                equal(engineer.cwd, linked);
+                equal(runtime.getSessionSnapshot(engineer.sessionId)?.activeAgent, "engineer");
+                await read(engineer.sessionId, "implementation.txt", /Engineer-only edits/);
+                equal((await select(engineer.sessionId, "planner")).ok, true);
+                await read(engineer.sessionId, "notes.txt", /Planning-only notes/);
+                const planner = await resume();
+                equal(planner.cwd, planning);
+                equal(runtime.getSessionSnapshot(planner.sessionId)?.activeAgent, "planner");
+                await read(planner.sessionId, "notes.txt", /Planning-only notes/);
+                assert(
+                    planner.replayEvents.some(
+                        (event) =>
+                            event.type === RuntimeEventTypes.USER_MESSAGE && event.text === "Save notes for planning.",
+                    ),
+                );
+
+                equal((await select(planner.sessionId, "engineer")).ok, true);
+                let notices = 0;
+                runtime.subscribeSessionEvents(planner.sessionId, (event) => {
+                    if (event.type === RuntimeEventTypes.AGENT_CHANGED && event.checkoutChange) notices++;
+                });
+                await fsRename(planning, join(alternateRoot, "unavailable-planning"));
+                await rejects(select(planner.sessionId, "planner"), (error: Error) => error.message.includes(planning));
+                equal(notices, 0);
+                equal(runtime.getSessionSnapshot(planner.sessionId)?.cwd, linked);
+                equal(runtime.getEffectiveAgentName(planner.sessionId), "engineer");
+                await read(planner.sessionId, "implementation.txt", /Engineer-only edits/);
+                await rejects(fsStat(planning), { code: "ENOENT" });
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
+});
+
 test("a saved Session cannot write to its former checkout after Plan writer takeover", async () => {
     await withRuntimeCommandFixture("planning-takeover-", async ({ projectRoot, setModelResponseFactories }) => {
         await git(projectRoot, ["init", "-b", "main"]);
@@ -973,20 +1209,10 @@ test("a resumed planning Session stops when its Plan is registered to a differen
                 await runtime.closeSession(sessionId);
                 const registry = openRegistry(project);
                 await registry.setWorktree(plan.id, "worktrees/different-checkout");
-                const resumed = await runtime.resumeSession({ cwd: projectRoot, sessionId: managed.runwieldSessionId });
-                assert(resumed);
-                let ranPlanner = false;
-                setModelResponseFactories([
-                    () => {
-                        ranPlanner = true;
-                        return fauxAssistantMessage(fauxText("Started planning in the old checkout."));
-                    },
-                ]);
                 await rejects(
-                    runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Continue the draft." }),
+                    runtime.resumeSession({ cwd: projectRoot, sessionId: managed.runwieldSessionId }),
                     /worktree registration conflicts with its planning checkout/,
                 );
-                equal(ranPlanner, false);
                 equal((await registry.get(plan.id))?.worktree, "worktrees/different-checkout");
                 equal(await git(original.path, ["branch", "--show-current"]), original.branch);
             } finally {

@@ -21,6 +21,8 @@ import {
     type HostedSession,
     type ThinkingLevel,
 } from "@runwield/session-runtime/host";
+import { emitSystemStatus } from "./event-publication.ts";
+import { isPlanningAgent } from "./planning-checkout.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -99,21 +101,14 @@ const switchMetadata = new WeakMap<HostedSession, AgentSwitchMetadata>();
 const handlerMetadata = new WeakMap<AgentHandler, AgentHandlerMetadata>();
 
 async function releaseActiveWorkflowAfterUserSwitch(hostedSession: HostedSession, agentName: string) {
-    await hostedSession.leaveDraft?.();
+    if (!isPlanningAgent(agentName)) await hostedSession.leaveDraft?.();
     const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
     if (!workflow) return;
     const planName = typeof workflow.planName === "string" && workflow.planName ? workflow.planName : "quick-fix";
     await hostedSession.leaveActiveExecutionWorkflow();
-    const target = agentName || hostedSession.getRootAgentName() || "the selected Agent";
-    const message =
-        planName === "quick-fix"
-            ? `User switched to ${target}; QUICK_FIX workflow ownership was released. There is no resumable Plan, and working-tree edits remain in place.`
-            : `User switched to ${target}; planned workflow ownership for ${planName} was released. Plan and worktree recovery evidence remain available through /load-plan.`;
-    emitHostedSessionRuntimeEvent(hostedSession, {
-        type: RuntimeEventTypes.SYSTEM_STATUS,
-        level: "info",
-        message,
-    });
+    return planName === "quick-fix"
+        ? `RunWield released the QUICK_FIX workflow. There is no resumable Plan, and working-tree edits remain in place.`
+        : `RunWield released the workflow for ${planName}. Plan and worktree recovery evidence remain available through /load-plan.`;
 }
 
 /**
@@ -242,7 +237,10 @@ export async function switchActiveAgent(
 
     if (!shouldRebuildRoot && canReuseHandler) {
         completeOwnedTransition();
-        if (options.releaseActiveWorkflow) await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
+        if (options.releaseActiveWorkflow) {
+            const message = await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
+            if (message) emitSystemStatus(hostedSession, message);
+        }
         return { ok: true, agentName, model: options.model, changed: false };
     }
 
@@ -294,6 +292,8 @@ export async function switchActiveAgent(
     }
     switchMetadata.set(hostedSession, nextMetadata);
     const changed = shouldRebuildRoot || previousAgentName !== agentName || !canReuseHandler;
+    const releaseMessage =
+        options.releaseActiveWorkflow && (await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName));
     if (changed) {
         appendDebugLog(
             options.debugLogPath,
@@ -331,10 +331,19 @@ export async function switchActiveAgent(
             displayName: committedDisplayName,
             model: options.model,
             ...(rootHandoff ? { rootHandoff: true } : {}),
+            ...(cwdChanged
+                ? {
+                      checkoutChange: {
+                          from: effectiveCwd,
+                          to: requestedCwd,
+                          ...(releaseMessage && { releaseMessage }),
+                      },
+                  }
+                : {}),
             ...(committedBusyLines ? { busyLines: committedBusyLines } : {}),
         });
     }
-    if (options.releaseActiveWorkflow) await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
+    if (releaseMessage && !cwdChanged) emitSystemStatus(hostedSession, releaseMessage);
     return { ok: true, agentName, model: options.model, changed };
 }
 

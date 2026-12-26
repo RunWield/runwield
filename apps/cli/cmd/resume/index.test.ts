@@ -6,7 +6,7 @@ import process from "node:process";
 import { join } from "node:path";
 import { projects } from "@runwield/projects";
 import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
@@ -18,7 +18,7 @@ import {
 } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { createRuntimeCommandLinkedWorktree, withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { getResumeModelSelection, runResumeCommand } from "./index.ts";
 
 const FIXTURE_PROVIDER = "runtime-command-fixture";
@@ -158,6 +158,127 @@ test("runResumeCommand loads, replaces, and replays a real persisted session", a
             store.close();
         }
     });
+});
+
+test("CORE-SESSION-13: a broken unrelated worktree does not block inspection or resume", async () => {
+    await withRuntimeCommandFixture(
+        "resume-unrelated-project-",
+        async ({ homeDir, projectRoot, alternateRoot, setModelResponseFactories }) => {
+            for (const root of [projectRoot, alternateRoot]) await git(root, ["init", "-b", "main"]);
+            const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                store.ensureRuntimeProject({ root: projectRoot });
+                store.ensureRuntimeProject({ root: alternateRoot });
+                const seeded = seedPersistedSession(projectRoot);
+                const first = await runtime.resumeSession({
+                    cwd: projectRoot,
+                    sessionId: seeded.id,
+                    sessionPath: seeded.path,
+                });
+                assert(first);
+                const saved = runtime.getSessionSnapshot(first.sessionId)?.managed;
+                assert(saved);
+                await runtime.closeSession(first.sessionId);
+                const current = await runtime.createSession({ cwd: projectRoot });
+                await fsRename(join(alternateRoot, ".git"), join(alternateRoot, "old-git"));
+                await fsWriteFile(join(alternateRoot, ".git"), "gitdir: missing/worktrees/old\n");
+                await fsWriteFile(join(projectRoot, "resume.txt"), "Project A's file");
+                const ui = makeUi([seeded.path]);
+                const history: string[] = [];
+                let replacementId = "";
+                await runResumeCommand([], {
+                    uiAPI: ui.uiAPI,
+                    editor: ui.editor,
+                    sessionId: current.sessionId,
+                    sessionRuntime: runtime,
+                    replaceRuntimeSession: (sessionId) => {
+                        replacementId = sessionId;
+                        runtime.subscribeSessionEvents(sessionId, (event) => {
+                            if (event.type === RuntimeEventTypes.USER_MESSAGE) history.push(event.text);
+                        });
+                    },
+                });
+                assertEquals(ui.messages, ["Conversation restored."]);
+                assert(history.includes("continue the fixture work"));
+                assertEquals(runtime.getSessionSnapshot(replacementId)?.sessionManagerId, seeded.id);
+                const byId = await runtime.resumeSession({ cwd: projectRoot, sessionId: saved.runwieldSessionId });
+                assert(byId);
+                assertEquals(runtime.getSessionSnapshot(byId.sessionId)?.sessionManagerId, seeded.id);
+                await runtime.switchAgent(byId.sessionId, { agentName: "engineer", releaseActiveWorkflow: true });
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("read", { path: "resume.txt" })),
+                    ({ messages }) => {
+                        assertStringIncludes(JSON.stringify(messages.at(-1)), "Project A's file");
+                        return fauxAssistantMessage(fauxText("Read Project A's file."));
+                    },
+                ]);
+                await runtime.promptUserTurn(byId.sessionId, { initialRequest: "Read the fixture file." });
+                assertEquals(await runtime.getLastAssistantText(byId.sessionId), "Read Project A's file.");
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
+});
+
+test("CORE-SESSION-14: resume names a missing linked checkout and keeps the current Session", async () => {
+    await withRuntimeCommandFixture(
+        "resume-missing-linked-",
+        async ({ projectRoot, alternateRoot, setModelResponseFactories, setModelResponse }) => {
+            const linked = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, linked);
+            await fsWriteFile(join(projectRoot, "README.md"), "Primary checkout still usable\n");
+            const runtime = createSessionRuntime();
+            try {
+                const old = await runtime.createSession({ cwd: linked, agentName: "engineer" });
+                setModelResponse("Old Session in a linked checkout.");
+                await runtime.promptUserTurn(old.sessionId, { initialRequest: "Remember the linked checkout." });
+                const saved = runtime.getSessionSnapshot(old.sessionId)?.managed;
+                assert(saved);
+                const [listed] = await runtime.listResumableSessions(projectRoot);
+                assert(listed);
+                await runtime.closeSession(old.sessionId);
+                const current = await runtime.createSession({ cwd: projectRoot, agentName: "engineer" });
+                await fsRename(linked, join(alternateRoot, "withdrawn"));
+                const ui = makeUi([listed.path]);
+                let modelCalls = 0;
+                setModelResponseFactories([
+                    () => {
+                        modelCalls++;
+                        return fauxAssistantMessage(
+                            fauxToolCall("write", { path: "README.md", content: "Wrong checkout" }),
+                        );
+                    },
+                ]);
+                await runResumeCommand([], {
+                    uiAPI: ui.uiAPI,
+                    editor: ui.editor,
+                    sessionId: current.sessionId,
+                    sessionRuntime: runtime,
+                    replaceRuntimeSession: () => {
+                        throw new Error("Replaced the active conversation");
+                    },
+                });
+                assertEquals(ui.clears, 0);
+                assertEquals(ui.editor.disableSubmit, false);
+                assertEquals(ui.messages.length, 1);
+                assertStringIncludes(ui.messages[0], saved.runwieldSessionId);
+                assertStringIncludes(ui.messages[0], linked);
+                assertEquals(modelCalls, 0);
+                assertEquals(
+                    await fsReadFile(join(projectRoot, "README.md"), "utf8"),
+                    "Primary checkout still usable\n",
+                );
+                setModelResponse("Current Session still works.");
+                await runtime.promptUserTurn(current.sessionId, { initialRequest: "Continue the current Session." });
+                assertEquals(await runtime.getLastAssistantText(current.sessionId), "Current Session still works.");
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        },
+    );
 });
 
 test("runResumeCommand replays saved conversation despite a later failed request", async () => {

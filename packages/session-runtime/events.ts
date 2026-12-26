@@ -290,6 +290,7 @@ export type RuntimeAgentChangedEvent = RuntimeEventBase & {
     displayName?: string;
     model?: string;
     rootHandoff?: boolean;
+    checkoutChange?: { from: string; to: string; releaseMessage?: string };
     busyLines?: readonly string[];
 };
 
@@ -884,6 +885,19 @@ function assertSessionRuntimeEvent(event: SessionRuntimeEvent): SessionRuntimeEv
             if (value.displayName !== undefined) requireString("displayName", value.displayName);
             if (value.rootHandoff !== undefined) {
                 requireRuntimeEvent(typeof value.rootHandoff === "boolean", event.type, "rootHandoff must be boolean");
+            }
+            if (value.checkoutChange !== undefined) {
+                requireRuntimeEvent(
+                    value.checkoutChange &&
+                        typeof value.checkoutChange === "object" &&
+                        !Array.isArray(value.checkoutChange),
+                    event.type,
+                    "checkoutChange must be an object",
+                );
+                requireString("checkoutChange.from", value.checkoutChange.from);
+                requireString("checkoutChange.to", value.checkoutChange.to);
+                if (value.checkoutChange.releaseMessage !== undefined)
+                    requireString("checkoutChange.releaseMessage", value.checkoutChange.releaseMessage);
             }
             if (value.busyLines !== undefined) {
                 requireRuntimeEvent(

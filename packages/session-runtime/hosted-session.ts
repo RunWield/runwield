@@ -171,6 +171,9 @@ export interface ManagedSessionMetadata {
     piSessionId: string;
     transcriptPath: string;
     currentSegmentId?: string;
+    /** Original local launch directory, from segment zero rather than the active checkout. */
+    launchCwd?: string;
+    launchSource?: string;
     remoteRecords?: RemoteSessionRecords;
     planAssociations?: PlanAssociation[];
     name: string | null;

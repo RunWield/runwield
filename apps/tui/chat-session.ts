@@ -2,7 +2,7 @@ import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { SessionRuntime as RuntimeContract } from "@runwield/session-runtime";
 import { projects, type ProjectId } from "@runwield/projects";
 import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
-import { resolveSessionContinuation, SESSION_CHECKOUT_UNAVAILABLE } from "@runwield/session-runtime/services";
+import { resolveSessionContinuation } from "@runwield/session-runtime/services";
 import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,
@@ -179,7 +179,7 @@ export async function startInteractiveSession(
         !options.remoteSessionControl && sessionStartMode === "continue"
             ? await resolveSessionContinuation(startupCwd, options.resumeSessionId)
             : null;
-    if (continuation?.kind === "checkout_unavailable") throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
+    if (continuation?.kind === "checkout_unavailable") throw new Error(continuation.message);
     if (continuation) {
         for (const root of [continuation.cwd, projects.primaryRoot(continuation.cwd)]) {
             const confirmed = continuation.managed

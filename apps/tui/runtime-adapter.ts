@@ -273,9 +273,16 @@ export function attachTuiRuntimeAdapter({
                 } catch (_error) {
                     nextRootAgentName = "";
                 }
-                if (event.rootHandoff && nextRootAgentName && nextRootAgentName !== currentRootAgentName) {
+                if (
+                    event.checkoutChange ||
+                    (event.rootHandoff && nextRootAgentName && nextRootAgentName !== currentRootAgentName)
+                ) {
+                    const name = event.displayName || event.agentName;
+                    const checkout = event.checkoutChange;
                     uiAPI.appendSystemMessage(
-                        `Agent switched to ${event.displayName || event.agentName}`,
+                        checkout
+                            ? `${name} is now working in ${checkout.to}. Edits in ${checkout.from} stay there.${checkout.releaseMessage ? ` ${checkout.releaseMessage}` : ""}`
+                            : `Agent switched to ${name}`,
                         false,
                         "RunWield",
                     );

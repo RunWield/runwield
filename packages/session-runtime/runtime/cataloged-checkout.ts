@@ -1,5 +1,8 @@
 import { projects, projectGit, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { isPlanningAgent, savedPlanningDirectory } from "../planning-checkout.ts";
+import { resolveResumeAgentName } from "../session-agent-selection.ts";
+import { agentRegistry } from "@runwield/agents";
 import { lstat } from "node:fs/promises";
 
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -16,6 +19,8 @@ import {
     catalogedTranscriptStorageBinding,
     currentTranscriptStorageCheckout,
     registeredExecutionProjectRoot,
+    SessionCheckoutUnavailable,
+    verifiedLaunchCheckout,
 } from "../persistence/session-checkout.ts";
 
 /** The checkout that can execute the selected transcript, with its provenance. */
@@ -39,6 +44,7 @@ async function readSavedWorkflow(segment: SessionTranscriptSegment) {
     const manager = SessionManager.inMemory(segment.transcriptCwd, undefined, entries);
     return {
         ...observeExecutionWorkflow(manager),
+        manager,
         branch: manager.getBranch(),
         continuation: readPersistedPendingSegmentContinuation(manager),
     };
@@ -298,37 +304,62 @@ export async function catalogedTranscriptCheckout(
     baseDir: string,
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
-): Promise<CatalogedSessionCheckout | null> {
-    if (!belongsToManifest(manifest, segment)) return null;
+    options?: { independentOperation: true },
+): Promise<CatalogedSessionCheckout> {
+    if (!belongsToManifest(manifest, segment))
+        throw new Error("The saved segment does not belong to the selected Session.");
     const binding = catalogedTranscriptStorageBinding(manifest.projectId, segment.transcriptPath);
     const observed = await readSavedWorkflow(segment);
     const active = observed?.snapshot?.workflow;
     if (active?.executionCwd || isExecutionSegment(segment)) {
-        return await resolveExecutionCheckout(
+        const execution = await resolveExecutionCheckout(
             baseDir,
             manifest,
             segment,
             binding,
             active,
-            observed?.retiredWorkflow,
+            observed.retiredWorkflow,
             observed,
         );
+        if (!execution)
+            throw new SessionCheckoutUnavailable(
+                manifest.runwieldSessionId,
+                active?.executionCwd ?? segment.transcriptCwd,
+            );
+        return execution;
+    }
+    if (!options?.independentOperation) {
+        const agent = await resolveResumeAgentName(observed.manager);
+        if (binding && (isPlanningAgent(agent) || agent === agentRegistry.ids.primary.SLICER)) {
+            const cwd = await savedPlanningDirectory(binding, manifest.runwieldSessionId, observed.manager);
+            if (cwd) return { cwd, kind: "registered" };
+        }
+        return {
+            cwd: verifiedLaunchCheckout(
+                manifest.runwieldSessionId,
+                manifest.segments[0],
+                manifest.transcriptCwd,
+                manifest.source,
+            ),
+            kind: binding ? "registered" : "legacy",
+        };
     }
     const admitted = admittedTranscriptCheckout(launcherCwd, segment.transcriptPath, segment.transcriptCwd);
-    if (admitted === null) return null;
+    if (admitted === null) throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, segment.transcriptCwd);
     if (admitted) return { cwd: admitted, kind: "registered" };
     if (binding) {
         const current = currentTranscriptStorageCheckout(binding);
-        if (!current) return null;
+        if (!current) throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, segment.transcriptCwd);
         if (current.historicalRoots.includes(segment.transcriptCwd)) return { cwd: current.cwd, kind: "registered" };
         if (matchesProject(segment.transcriptCwd, current.cwd, manifest.projectId)) {
             return { cwd: segment.transcriptCwd, kind: "registered" };
         }
-        return null;
+        throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, segment.transcriptCwd);
     }
     const projectRoot = requireStoredSessionProjectRoot(baseDir, manifest.projectId);
     const cwd = segment.transcriptCwd;
-    return cwd === projectRoot || matchesProject(cwd, projectRoot, manifest.projectId) ? { cwd, kind: "legacy" } : null;
+    if (cwd === projectRoot || matchesProject(cwd, projectRoot, manifest.projectId)) return { cwd, kind: "legacy" };
+    throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, cwd);
 }
 
 function matchesProject(cwd: string, root: string, id: string) {

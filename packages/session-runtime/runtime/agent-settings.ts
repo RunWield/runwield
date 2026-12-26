@@ -3,7 +3,9 @@ import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
 import { drainSessionCompactionMetrics } from "../recording/pi.ts";
 import { recordManualModelSelection } from "../session-agent-selection.ts";
-import { switchActiveAgent } from "../active-agent.ts";
+import { switchActiveAgent, type AgentSwitchOptions } from "../active-agent.ts";
+import { isPlanningAgent, selectPlanningCheckout } from "../planning-checkout.ts";
+import { selectLaunchCheckout } from "../persistence/session-checkout.ts";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
@@ -698,6 +700,24 @@ export class RuntimeAgentSettings {
         return this.services.sessionStore.ensureRuntimeProject({ root: cwd });
     }
 
+    private async activateSelectedAgent(
+        hostedSession: import("../host.ts").HostedSession,
+        options: AgentSwitchOptions,
+    ) {
+        if (this.lifecycle.hasPendingProject(hostedSession.id)) {
+            await this.lifecycle.prepareDeferredManagedCreation(hostedSession);
+        }
+        let cwd = options.cwd;
+        if (!cwd && (!hostedSession.getActiveExecutionWorkflow() || options.releaseActiveWorkflow)) {
+            const agentName = agentRegistry.normalizeName(options.agentName);
+            if (agentName === primaryAgentIds.ENGINEER) cwd = selectLaunchCheckout(hostedSession);
+            if (options.releaseActiveWorkflow && isPlanningAgent(agentName)) {
+                cwd = await selectPlanningCheckout(hostedSession, undefined, { leavingExecution: true });
+            }
+        }
+        return this.activateSessionAgent(hostedSession, { ...options, cwd });
+    }
+
     async switchAgent(
         sessionId: string,
         options: {
@@ -726,13 +746,13 @@ export class RuntimeAgentSettings {
             if (this.managedOperations.hasOperation(sessionId)) {
                 return { ok: false, error: "managed_operation_in_progress" };
             }
-            return await this.activateSessionAgent(session, options);
+            return await this.activateSelectedAgent(session, options);
         }
         const result = await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "switch_agent",
             async (activeSession, capability) => {
-                return await this.activateSessionAgent(activeSession, {
+                return await this.activateSelectedAgent(activeSession, {
                     ...options,
                     ...(capability ? { managedOperationCapability: capability } : {}),
                 });
