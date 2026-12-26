@@ -427,10 +427,10 @@ Plan. They discuss Plans and Sequences with Planner and Epics with Architect. As
 unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
 Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
-**Requirement: Read, save, and review separately.** Agents use `read_plan` to inspect a saved Plan without claiming a
-writer or changing the Session. They use `write_plan` to save a draft quietly. Only `write_plan` with `mode: "review"`
-opens review. It saves supplied changes first, or reviews the existing Plan as saved. Cleanup does not open review or
-start execution.
+**Requirement: Read, save, and review separately.** Agents use `read_plan` (directly or from `codemode` on Pi) to inspect
+a saved Plan without claiming a writer or changing the Session. They use `write_plan` directly to save a draft quietly.
+Only `write_plan` with `mode: "review"` opens review. It saves supplied changes first, or reviews the existing Plan as
+saved. Cleanup does not open review or start execution.
 
 **Acceptance:** A Sequence has three drafts. Planner deletes the obsolete leaf by ID, then submits group review.
 The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
@@ -2072,7 +2072,8 @@ grant one delegation mode each. Guide saves ordinary Markdown documents on expli
 **Requirement: Compose authorized tools with Codemode.** Pi-backed bundled root Agents expose codemode alongside
 ordinary tools across TUI, Workspace, and ACP. Custom Agents opt in or disable it through their effective tool lists.
 Delegated and isolated execution retains explicit ceilings and no inherited root MCP connection. Scripts discover only
-callable tools, preserve normal validation and guards, and cannot batch workflow decisions. Presentation settings use
+callable tools, preserve normal validation and guards, and cannot batch workflow decisions (`read_plan` is callable
+from scripts on Pi; `write_plan` stays direct-only). Presentation settings use
 RunWield's existing project-over-global precedence. External CLI backends keep direct tools; Connect retains host-owned
 model/tool execution. Codemode parity for those backends is deferred.
 

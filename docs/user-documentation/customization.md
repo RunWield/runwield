@@ -71,8 +71,9 @@ connections. The Claude CLI backend retains direct tools without advertising cod
 its external host's tool loop.
 
 Codemode runs JavaScript in Pi 1.5.0's QuickJS sandbox. It has no filesystem, network, Node APIs, or timers of its own.
-It can only call the Agent's authorized tools. Workflow decisions and interactive orchestration remain direct calls
-and cannot be batched inside a script. For example, an Agent with `read` can combine two files:
+It can only call the Agent's authorized tools. Read-only `read_plan` is callable from scripts on Pi; `write_plan`,
+workflow decisions, and interactive orchestration remain direct calls and cannot be batched inside a script. For example,
+an Agent with `read` can combine two files:
 
 ```javascript
 const values = await Promise.all([tools.read({ path: "left.txt" }), tools.read({ path: "right.txt" })]);
