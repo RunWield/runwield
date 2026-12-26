@@ -78,6 +78,7 @@ export interface LoadSubAgentDefinitionOptions {
 }
 
 const DELEGATED_READ_TOOLS = Object.freeze([
+    "codemode",
     "read",
     "grep",
     "find",

@@ -69,6 +69,7 @@ test("bare-prompt subagents receive canonical tool ceilings without the shared s
     const integrationReviewer = await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER);
 
     const expectedReadTools = [
+        "codemode",
         "read",
         "grep",
         "find",
