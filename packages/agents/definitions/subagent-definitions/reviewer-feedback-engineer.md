@@ -5,6 +5,7 @@ busyLines:
     - "Repairing..."
     - "Fixing the validation failure..."
 contextContract: validation-repair
+workflowOnly: true
 temperature: 0.4
 sharedPractice:
     - working-tree-safety

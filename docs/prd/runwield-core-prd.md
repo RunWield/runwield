@@ -170,6 +170,8 @@ Unnamed Sessions use `W.`. Session names are sanitized before display.
 **Requirement: Name Sessions when work starts.** When a user chooses to continue work on a saved Plan through
 `/load-plan`, use the Plan's first level-one heading as the Session Name. If there is no level-one heading, use the
 saved Plan name. When a Prompt Template or Skill starts work in an unnamed Session, use the resolved template or Skill name.
+Only Agents available through `/agent` can call `set_session_name`. Workflow-only Agents and isolated Subagents cannot
+call the tool.
 
 **Acceptance scenarios:**
 

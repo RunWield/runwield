@@ -215,38 +215,36 @@ test("Init, Reviewer, and Slicer can delegate", async () => {
     }
 });
 
-test("all user-facing bundled Agents receive set_session_name", async () => {
-    const agentNames = [
-        AGENTS.OPERATOR,
-        AGENTS.GUIDE,
-        AGENTS.IDEATOR,
-        AGENTS.PLANNER,
-        AGENTS.ARCHITECT,
-        AGENTS.ENGINEER,
-        AGENTS.FRONTEND_ENGINEER,
-        AGENTS.ROUTER,
-        AGENTS.RECORDER,
-    ];
+test("only bundled Agents available through /agent receive set_session_name", async () => {
+    const selectable = new Set((await agentRegistry.list()).map((agent) => agent.name));
+    const agentNames = [...(await agentRegistry.listNames()), AGENTS.REVIEWER_FEEDBACK_ENGINEER];
 
     for (const agentName of agentNames) {
         const def = await agentRegistry.get(agentName);
-        assert(def.tools.includes("set_session_name"), `${agentName} should include set_session_name`);
+        assertEquals(def.tools.includes("set_session_name"), selectable.has(agentName), agentName);
     }
 });
 
 test("isolated Subagent definitions do not receive set_session_name", async () => {
-    const subagents = [
-        SUBAGENTS.REVIEWER,
-        SUBAGENTS.DELEGATED,
-        SUBAGENTS.INIT,
-        SUBAGENTS.SLICER,
-        SUBAGENTS.MANUAL_QA,
-        SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER,
-    ];
-
-    for (const subagent of subagents) {
+    for (const subagent of Object.values(SUBAGENTS)) {
         const def = await agentRegistry.isolated.load(subagent);
         assertEquals(def.tools.includes("set_session_name"), false, `${subagent} must not include set_session_name`);
+    }
+});
+
+test("a workflow-only project Agent cannot request set_session_name in its definition", async () => {
+    const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-session-name-policy-"));
+    const agentDirectory = join(projectRoot, ".wld", "agents");
+    try {
+        await fsMkdir(agentDirectory, { recursive: true });
+        await fsWriteFile(
+            join(agentDirectory, "workflow-helper.md"),
+            "---\nworkflowOnly: true\ntools: [read, set_session_name]\n---\nWorkflow helper.",
+        );
+        const def = await agentRegistry.get("workflow-helper", projectRoot);
+        assertEquals(def.tools, ["read"]);
+    } finally {
+        await fsRm(projectRoot, { recursive: true });
     }
 });
 
