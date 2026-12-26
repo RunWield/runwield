@@ -368,7 +368,7 @@ test("runSettingsCommand rejects invalid numeric input without changing persiste
     });
 });
 
-test("runSettingsCommand selects a model preset and persists activeModelPreset globally", async () => {
+test("runSettingsCommand saves the selected model preset and returns to Settings", async () => {
     await withRuntimeCommandFixture("runwield-settings-command-", async ({ projectRoot, settingsPath }) => {
         const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
         await setCustomSetting(
@@ -385,7 +385,7 @@ test("runSettingsCommand selects a model preset and persists activeModelPreset g
         );
         await setCustomSetting("activeModelPreset", "fast", "global", projectRoot);
 
-        const harness = makeUiHarness(["model-presets", "preset:quality", "back", "done"]);
+        const harness = makeUiHarness(["model-presets", "preset:quality", "model-presets", "back", "done"]);
         try {
             await runSettingsCommand([], {
                 uiAPI: harness.uiAPI,
@@ -397,9 +397,18 @@ test("runSettingsCommand selects a model preset and persists activeModelPreset g
             assertEquals(getCustomSetting("activeModelPreset", "global", projectRoot), "quality");
             assert(harness.messages.includes("Active model preset set to quality."));
 
-            const settingsPrompt = harness.selects.find((record) => record.title === "Settings");
-            const presetsItem = settingsPrompt?.options.find((option) => option.value === "model-presets");
-            assertStringIncludes(presetsItem?.description ?? "", "Active: fast");
+            assertEquals(harness.selects.map(({ title }) => title), [
+                "Settings",
+                "Model Presets",
+                "Settings",
+                "Model Presets",
+                "Settings",
+            ]);
+            const settingsPrompts = harness.selects.filter((record) => record.title === "Settings");
+            const initialPresetsItem = settingsPrompts[0]?.options.find((option) => option.value === "model-presets");
+            assertStringIncludes(initialPresetsItem?.description ?? "", "Active: fast");
+            const updatedPresetsItem = settingsPrompts[1]?.options.find((option) => option.value === "model-presets");
+            assertStringIncludes(updatedPresetsItem?.description ?? "", "Active: quality");
 
             const presetsPrompts = harness.selects.filter((record) => record.title === "Model Presets");
             assertEquals(presetsPrompts.length, 2);
@@ -431,7 +440,7 @@ test("runSettingsCommand applies a selected model preset to the active Session i
             );
 
             assertEquals(runtime.getSessionSnapshot(sessionId)?.activeModel?.model, "fixture-model");
-            const harness = makeUiHarness(["model-presets", "preset:fast", "back", "done"]);
+            const harness = makeUiHarness(["model-presets", "preset:fast", "done"]);
             try {
                 await runSettingsCommand([], {
                     uiAPI: harness.uiAPI,
@@ -459,7 +468,7 @@ test("runSettingsCommand applies a selected model preset to the active Session i
 test("runSettingsCommand activates a bundled preset without persisting its definition", async () => {
     await withRuntimeCommandFixture("bundled-preset-selection-", async ({ projectRoot }) => {
         const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
-        const harness = makeUiHarness(["model-presets", "preset:claude-opus", "back", "done"]);
+        const harness = makeUiHarness(["model-presets", "preset:claude-opus", "done"]);
         try {
             await runSettingsCommand([], {
                 uiAPI: harness.uiAPI,
@@ -498,7 +507,7 @@ test("runSettingsCommand applies a model preset to a new in-memory Session", asy
                 "global",
                 projectRoot,
             );
-            const harness = makeUiHarness(["model-presets", "preset:fast", "back", "done"]);
+            const harness = makeUiHarness(["model-presets", "preset:fast", "done"]);
             try {
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.activeModel, { model: "", provider: "" });
 
@@ -534,7 +543,7 @@ test("runSettingsCommand applies a model preset to a new in-memory Session", asy
     );
 });
 
-test("runSettingsCommand clears activeModelPreset via None", async () => {
+test("runSettingsCommand clears the model preset and returns to Settings", async () => {
     await withRuntimeCommandFixture("runwield-settings-command-", async ({ projectRoot, settingsPath }) => {
         const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
         await setCustomSetting(
@@ -545,7 +554,7 @@ test("runSettingsCommand clears activeModelPreset via None", async () => {
         );
         await setCustomSetting("activeModelPreset", "fast", "global", projectRoot);
 
-        const harness = makeUiHarness(["model-presets", "none", "back", "done"]);
+        const harness = makeUiHarness(["model-presets", "none", "done"]);
         try {
             await runSettingsCommand([], {
                 uiAPI: harness.uiAPI,
@@ -554,6 +563,7 @@ test("runSettingsCommand clears activeModelPreset via None", async () => {
                 sessionId,
             });
 
+            assertEquals(harness.selects.map(({ title }) => title), ["Settings", "Model Presets", "Settings"]);
             assertEquals(getCustomSetting("activeModelPreset", "global", projectRoot), null);
             assert(harness.messages.includes("Active model preset cleared; base agents config is used."));
             const persisted = JSON.parse(await fsReadFile(settingsPath, "utf8")) as SettingsFileRecord;
