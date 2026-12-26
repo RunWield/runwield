@@ -3,7 +3,7 @@ import { catalogedTranscriptCheckout } from "./cataloged-checkout.ts";
 import { approvalHash, openPlanStore, planRevision, planTitle, type PlanWriter } from "@runwield/plan-store";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { findLatestSavedSession } from "../persistence/local-root-session.ts";
-import { currentResumeSegment, SESSION_CHECKOUT_UNAVAILABLE } from "../persistence/session-checkout.ts";
+import { currentResumeSegment } from "../persistence/session-checkout.ts";
 import type { ResumedSession, SetInteractionAdapterResult } from "../contract.ts";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { classifyRootSessionLocator, listPersistedRootSessions } from "@runwield/session-runtime/persistence/host";
@@ -287,29 +287,6 @@ export class RuntimeLifecycleLoading {
         }
         const managedProject = this.settings.ensureSessionProjectForCwd(cwd);
         if (!managedProject) throw new Error("Session Manager load is blocked: project_identity_unavailable");
-        const cataloged =
-            sessionId === undefined
-                ? null
-                : ownerCoordinationStore.getSessionById(sessionId, managedProject.projectId) ||
-                  ownerCoordinationStore.findSessionByLocator({
-                      projectId: managedProject.projectId,
-                      piSessionId: sessionId,
-                  });
-        if (cataloged) {
-            const saved = ownerCoordinationStore.readSessionManifest(cataloged.runwieldSessionId, cataloged.projectId);
-            const selected = saved && currentResumeSegment(saved);
-            if (
-                saved &&
-                selected &&
-                (await catalogedTranscriptCheckout(
-                    cwd,
-                    ownerCoordinationStore.sessionStorageDirectory ?? ownerCoordinationStore.path,
-                    saved,
-                    selected,
-                )) === null
-            )
-                throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
-        }
         if (sessionId === undefined) {
             const checkout = await classifyRootSessionLocator({ cwd, ownerCoordinationStore });
             if (checkout.kind === "blocked") {
@@ -320,6 +297,12 @@ export class RuntimeLifecycleLoading {
             sessionId = latest.locator.piSessionId;
             sessionPath = latest.locator.sessionPath;
         }
+        const cataloged =
+            ownerCoordinationStore.getSessionById(sessionId, managedProject.projectId) ||
+            ownerCoordinationStore.findSessionByLocator({
+                projectId: managedProject.projectId,
+                piSessionId: sessionId,
+            });
         if (cataloged && !sessionPath) {
             // An old Pi segment ID addresses the saved Session's current history.
             sessionId = cataloged.runwieldSessionId;
@@ -354,19 +337,25 @@ export class RuntimeLifecycleLoading {
             managedSession.projectId,
         );
         const segment = manifest && currentResumeSegment(manifest);
-        const admitted =
-            manifest && segment
-                ? await catalogedTranscriptCheckout(
-                      cwd,
-                      ownerCoordinationStore.sessionStorageDirectory ?? ownerCoordinationStore.path,
-                      manifest,
-                      segment,
-                  )
-                : undefined;
-        if (admitted === null) throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
-        if (!manifest || !segment || !admitted) throw new Error("Saved Session transcript is unavailable");
-        const resumeCwd = admitted.kind === "execution" ? admitted.cwd : await realpath(cwd);
-        const adopted = this.lifecycle.adoptResumedSession({ session: managedSession, cwd }, segment, resumeCwd);
+        if (!manifest || !segment) throw new Error("Saved Session transcript is unavailable");
+        const admitted = await catalogedTranscriptCheckout(
+            cwd,
+            ownerCoordinationStore.sessionStorageDirectory ?? ownerCoordinationStore.path,
+            manifest,
+            segment,
+            {
+                independentOperation: options.independentOperation,
+                selectedSessionId: cataloged ? undefined : sessionId,
+            },
+        );
+        const resumeCwd =
+            options.independentOperation && admitted.kind !== "execution" ? await realpath(cwd) : admitted.cwd;
+        const adopted = this.lifecycle.adoptResumedSession(
+            { session: managedSession, cwd },
+            segment,
+            resumeCwd,
+            manifest.transcriptCwd,
+        );
         const hostedSession = this.services.sessionHost.requireSession(adopted.sessionId);
         hostedSession.independentOperation = options.independentOperation === true;
         try {

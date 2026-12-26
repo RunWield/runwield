@@ -318,6 +318,7 @@ export class RuntimeLifecycle {
             piSessionId,
             transcriptPath,
             currentSegmentId: segment.segmentId,
+            launchCwd: segment.transcriptCwd,
             name: name ?? session.displayName,
             activeAgent: null,
             workflowContext: null,
@@ -359,8 +360,9 @@ export class RuntimeLifecycle {
         options: ManagedSessionAdoptionOptions,
         selected: import("../persistence.ts").SessionTranscriptSegment,
         verifiedCwd: string,
+        launchCwd: string,
     ) {
-        return this.adoptSavedSession(options, { segment: selected, cwd: verifiedCwd });
+        return this.adoptSavedSession(options, { segment: selected, cwd: verifiedCwd, launchCwd });
     }
 
     private adoptSavedSession(
@@ -368,6 +370,7 @@ export class RuntimeLifecycle {
         resumed?: {
             segment: import("../persistence.ts").SessionTranscriptSegment;
             cwd: string;
+            launchCwd: string;
         },
     ) {
         const cataloged = options?.session;
@@ -384,6 +387,10 @@ export class RuntimeLifecycle {
                 piSessionId: currentSegment?.piSessionId ?? cataloged.piSessionId,
                 transcriptPath: currentSegment?.transcriptPath ?? cataloged.transcriptPath,
                 currentSegmentId: currentSegment?.segmentId || "",
+                launchCwd:
+                    resumed?.launchCwd ??
+                    this.services.sessionStore?.readSessionManifest(cataloged.runwieldSessionId, cataloged.projectId)
+                        ?.transcriptCwd,
                 name: options.name ?? null,
                 activeAgent: options.activeAgent ?? null,
                 model: options.model ?? null,

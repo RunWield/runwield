@@ -125,26 +125,39 @@ export interface PlanningCheckoutTree {
     checkout: PlanningCheckout;
 }
 
-/**
- * Verify a recorded planning checkout, or restore its folder from its branch or starting commit.
- * An existing folder must be a linked checkout of this repository on the recorded branch.
- */
-async function openPlanningCheckout(project: Project, checkout: PlanningCheckout): Promise<PlanningCheckoutTree> {
-    const path = join(project.path, planningCheckoutWorktree(checkout.id));
-    await assertContainedPath(project.path, path);
+function planningCheckoutPath(project: Project, id: string) {
+    return join(project.path, planningCheckoutWorktree(id));
+}
+
+async function verifyPlanningCheckout(project: Project, checkout: PlanningCheckout) {
+    const path = planningCheckoutPath(project, checkout.id);
     const branch = planningCheckoutBranch(checkout.id);
-    if (checkout.planId) {
-        const registration = await openRegistry(project).get(checkout.planId);
-        if (registration?.worktree !== planningCheckoutWorktree(checkout.id) || registration.branch !== branch)
-            throw new Error("The Plan's worktree registration conflicts with its planning checkout.");
+    try {
+        await assertContainedPath(project.path, path);
+        if (checkout.planId) {
+            const registration = await openRegistry(project).get(checkout.planId);
+            if (registration?.worktree !== planningCheckoutWorktree(checkout.id) || registration.branch !== branch)
+                throw new Error("The Plan's worktree registration conflicts with its planning checkout.");
+        }
+        if (!(await folderState(path))) return { path, branch, present: false };
+        const actual = await inspectWorktree(project, path);
+        if (actual.branch !== branch) throw new Error(`Restore ${branch}; the current branch is ${actual.branch}.`);
+        return { path, branch, present: true };
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new Error(`The planning checkout at ${path} could not be verified. ${error.message}`, { cause: error });
     }
-    if (await folderState(path)) {
-        const actual = await inspectWorktree(project, path).catch(() => undefined);
-        if (!actual)
-            throw new Error(`The planning checkout at ${path} could not be verified. Its files are preserved.`);
-        if (actual.branch !== branch)
-            throw new Error(`The planning checkout at ${path} is on ${actual.branch}. Restore ${branch} to continue.`);
-    } else {
+}
+
+/** Open a recorded planning checkout. Only explicit Plan work may restore a missing checkout. */
+async function openPlanningCheckout(
+    project: Project,
+    checkout: PlanningCheckout,
+    options?: { requireExisting: true },
+): Promise<PlanningCheckoutTree> {
+    const { path, branch, present } = await verifyPlanningCheckout(project, checkout);
+    if (!present) {
+        if (options?.requireExisting) throw new Error(`The planning checkout at ${path} is unavailable.`);
         await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
         const existingBranch = await branchHead(project.root, branch).catch(() => "");
         if (existingBranch) await git(project.root, "worktree", "add", "--", path, branch);
@@ -224,6 +237,8 @@ export const projectGit = {
     registeredWorktreeBranch,
     prepareWorktree,
     createPlanningCheckout,
+    planningCheckoutPath,
+    verifyPlanningCheckout,
     openPlanningCheckout,
     planningCheckoutAt,
     planningCheckoutFor,

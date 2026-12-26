@@ -25,6 +25,7 @@ import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
+    realpath as fsRealpath,
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
@@ -1792,7 +1793,7 @@ test("SessionRuntime emits canceled lifecycle for an already-aborted interaction
 test("SessionRuntime automatically catalogs and segments legacy transcripts when loaded", async () => {
     await withProcessGlobalTestLock(async () => {
         const previousHome = getHomeDir();
-        const home = await fsMkdtemp(join(tmpdir(), "runwield-runtime-load-cataloged-unmanaged-"));
+        const home = await fsRealpath(await fsMkdtemp(join(tmpdir(), "runwield-runtime-load-cataloged-unmanaged-")));
         process.env["HOME"] = home;
         const cwd = `${home}/project`;
         await fsMkdir(cwd, { recursive: true });
@@ -1929,9 +1930,8 @@ test("SessionRuntime resume returns opaque metadata and preserves recorded tool 
         { type: "model_change", id: "m2", provider: "test", modelId: "later" },
         { type: "thinking_level_change", id: "th2", thinkingLevel: "medium" },
     ];
-    const manager = SessionManager.create(runtimeProjectRoot(), getRunWieldSessionDir(runtimeProjectRoot()), {
-        id: "persisted-1",
-    });
+    const cwd = await fsRealpath(runtimeProjectRoot());
+    const manager = SessionManager.create(cwd, getRunWieldSessionDir(cwd), { id: "persisted-1" });
     for (const entry of branch) {
         if (entry.type === "message") manager.appendMessage(entry.message as PersistedFixtureMessage);
         else if (entry.type === "custom") manager.appendCustomEntry(String(entry.customType), entry.data);
@@ -1946,7 +1946,7 @@ test("SessionRuntime resume returns opaque metadata and preserves recorded tool 
     const runtime = createSessionRuntime();
 
     const result = await runtime.resumeSession({
-        cwd: runtimeProjectRoot(),
+        cwd,
         sessionId: "persisted-1",
         sessionPath,
     });
@@ -2050,9 +2050,8 @@ test("SessionRuntime replays persisted task_completed summaries and manual QA ch
             },
         },
     ];
-    const manager = SessionManager.create(runtimeProjectRoot(), getRunWieldSessionDir(runtimeProjectRoot()), {
-        id: "persisted-workflow",
-    });
+    const cwd = await fsRealpath(runtimeProjectRoot());
+    const manager = SessionManager.create(cwd, getRunWieldSessionDir(cwd), { id: "persisted-workflow" });
     manager.appendCustomEntry("runwield.active_agent", { agentName: "engineer" });
     for (const entry of branch) {
         if (entry.type === "message") manager.appendMessage(entry.message as PersistedFixtureMessage);
@@ -2060,7 +2059,7 @@ test("SessionRuntime replays persisted task_completed summaries and manual QA ch
     }
     const modernChecklistText = "Manual verification steps for fix\n- Check the original tool call ID.";
     const modernCall = fauxToolCall("manual_qa_completed", { checklistMarkdown: modernChecklistText });
-    const hostedSession = new HostedSession({ id: "persisted-workflow", cwd: runtimeProjectRoot() });
+    const hostedSession = new HostedSession({ id: "persisted-workflow", cwd });
     hostedSession.setRootSessionManager(manager);
     sessionValidationFeedback.presentManualQaChecklist(hostedSession, {
         text: modernChecklistText,
@@ -2072,7 +2071,7 @@ test("SessionRuntime replays persisted task_completed summaries and manual QA ch
     const runtime = createSessionRuntime();
 
     const result = await runtime.resumeSession({
-        cwd: runtimeProjectRoot(),
+        cwd,
         sessionId: "persisted-workflow",
         sessionPath,
     });

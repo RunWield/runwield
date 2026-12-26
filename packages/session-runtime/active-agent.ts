@@ -12,6 +12,8 @@ import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     ensureRootAgentSession,
     markRootAgentSwitch,
+    installRootForAgentSwitch,
+    releaseWorkflowForAgentSwitch,
     runRootTurn,
     shouldReuseExistingRootSession,
 } from "@runwield/session-runtime/host/native-session";
@@ -21,6 +23,7 @@ import {
     type HostedSession,
     type ThinkingLevel,
 } from "@runwield/session-runtime/host";
+import { emitSystemStatus } from "./event-publication.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -97,24 +100,6 @@ interface AgentHandlerMetadata {
 const switchMetadata = new WeakMap<HostedSession, AgentSwitchMetadata>();
 
 const handlerMetadata = new WeakMap<AgentHandler, AgentHandlerMetadata>();
-
-async function releaseActiveWorkflowAfterUserSwitch(hostedSession: HostedSession, agentName: string) {
-    await hostedSession.leaveDraft?.();
-    const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
-    if (!workflow) return;
-    const planName = typeof workflow.planName === "string" && workflow.planName ? workflow.planName : "quick-fix";
-    await hostedSession.leaveActiveExecutionWorkflow();
-    const target = agentName || hostedSession.getRootAgentName() || "the selected Agent";
-    const message =
-        planName === "quick-fix"
-            ? `User switched to ${target}; QUICK_FIX workflow ownership was released. There is no resumable Plan, and working-tree edits remain in place.`
-            : `User switched to ${target}; planned workflow ownership for ${planName} was released. Plan and worktree recovery evidence remain available through /load-plan.`;
-    emitHostedSessionRuntimeEvent(hostedSession, {
-        type: RuntimeEventTypes.SYSTEM_STATUS,
-        level: "info",
-        message,
-    });
-}
 
 /**
  * Release the selected Agent for RunWield-owned work without disposing its context.
@@ -240,9 +225,15 @@ export async function switchActiveAgent(
         !customRootConfigurationProvided,
     );
 
+    let releaseMessage: string | undefined;
     if (!shouldRebuildRoot && canReuseHandler) {
-        completeOwnedTransition();
-        if (options.releaseActiveWorkflow) await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
+        try {
+            if (options.releaseActiveWorkflow)
+                releaseMessage = await releaseWorkflowForAgentSwitch(hostedSession, agentName);
+        } finally {
+            completeOwnedTransition();
+        }
+        if (releaseMessage) emitSystemStatus(hostedSession, releaseMessage);
         return { ok: true, agentName, model: options.model, changed: false };
     }
 
@@ -265,11 +256,9 @@ export async function switchActiveAgent(
 
     if (shouldRebuildRoot) {
         try {
-            await ensureRootAgentSession({
-                hostedSession,
-                ...rootOptions,
-                activeHandler: handler,
-            });
+            const root = { hostedSession, ...rootOptions, activeHandler: handler };
+            if (options.releaseActiveWorkflow) ({ releaseMessage } = await installRootForAgentSwitch(root));
+            else await ensureRootAgentSession(root);
         } catch (error) {
             completeOwnedTransition();
             throw error;
@@ -279,6 +268,13 @@ export async function switchActiveAgent(
             throw new Error("switchActiveAgent: root builder did not atomically commit the staged Agent handler");
         }
     } else {
+        try {
+            if (options.releaseActiveWorkflow)
+                releaseMessage = await releaseWorkflowForAgentSwitch(hostedSession, agentName);
+        } catch (error) {
+            completeOwnedTransition();
+            throw error;
+        }
         hostedSession.setActiveOnMessage(handler);
     }
     completeOwnedTransition();
@@ -331,10 +327,19 @@ export async function switchActiveAgent(
             displayName: committedDisplayName,
             model: options.model,
             ...(rootHandoff ? { rootHandoff: true } : {}),
+            ...(cwdChanged
+                ? {
+                      checkoutChange: {
+                          from: effectiveCwd,
+                          to: requestedCwd,
+                          ...(releaseMessage && { releaseMessage }),
+                      },
+                  }
+                : {}),
             ...(committedBusyLines ? { busyLines: committedBusyLines } : {}),
         });
     }
-    if (options.releaseActiveWorkflow) await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
+    if (releaseMessage && !cwdChanged) emitSystemStatus(hostedSession, releaseMessage);
     return { ok: true, agentName, model: options.model, changed };
 }
 

@@ -5,6 +5,7 @@ import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcr
 export interface ExecutionWorkflowSnapshot {
     version: 1;
     workflow: ActiveExecutionWorkflow | null;
+    release?: "agent_switch";
 }
 
 /** Durable execution ownership, including an explicit clear tombstone. */
@@ -28,7 +29,11 @@ function* executionWorkflowSnapshots(manager: SessionTranscriptReader | null) {
         ) {
             snapshot.workflow = workflow;
         }
-        yield { snapshot, explicitClear: data?.version === 1 && workflow === null };
+        yield {
+            snapshot,
+            explicitClear: data?.version === 1 && workflow === null,
+            release: data?.release,
+        };
     }
 }
 
@@ -44,23 +49,39 @@ export function observeExecutionWorkflow(manager: SessionTranscriptReader | null
     const latest = snapshots.next().value;
     let retiredWorkflow: ActiveExecutionWorkflow | undefined;
     let initiallyUnassigned = !latest;
+    let releasedByAgentSwitch = false;
     if (latest?.explicitClear) {
         // Compaction can append another clear without ever assigning execution in this segment.
         initiallyUnassigned = true;
+        releasedByAgentSwitch = latest.release === "agent_switch";
         for (const prior of snapshots) {
-            if (prior.explicitClear) continue;
+            if (prior.explicitClear) {
+                releasedByAgentSwitch ||= prior.release === "agent_switch";
+                continue;
+            }
             initiallyUnassigned = false;
             retiredWorkflow = prior.snapshot.workflow ?? undefined;
             break;
         }
     }
-    return { snapshot: latest?.snapshot, clearsExecution: !!retiredWorkflow, retiredWorkflow, initiallyUnassigned };
+    return {
+        snapshot: latest?.snapshot,
+        clearsExecution: !!retiredWorkflow,
+        releasedByAgentSwitch,
+        retiredWorkflow,
+        initiallyUnassigned,
+    };
 }
 
 /** Append to the execution’s selected transcript. */
 export function appendExecutionWorkflowSnapshot(
     manager: SessionTranscriptWriter,
     workflow: ActiveExecutionWorkflow | null,
+    release?: ExecutionWorkflowSnapshot["release"],
 ): void {
-    manager.appendCustomEntry?.(EXECUTION_WORKFLOW_CUSTOM_TYPE, { version: 1, workflow });
+    manager.appendCustomEntry?.(EXECUTION_WORKFLOW_CUSTOM_TYPE, {
+        version: 1,
+        workflow,
+        ...(release && { release }),
+    });
 }

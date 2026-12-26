@@ -59,7 +59,7 @@ import {
 } from "./workflow-context-session.ts";
 import { RuntimeEventTypes } from "./events.ts";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
-import { clearPairCheckpoint } from "./pair-checkpoints.ts";
+import { clearPairCheckpoint, readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "./pair-checkpoints.ts";
 import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { BackgroundTasks, type BackgroundTaskReceipt } from "./background-tasks.ts";
 import { clearBackgroundSteeringForCompletion } from "./runtime/background-steering.ts";
@@ -171,6 +171,8 @@ export interface ManagedSessionMetadata {
     piSessionId: string;
     transcriptPath: string;
     currentSegmentId?: string;
+    /** Original local launch directory, from segment zero rather than the active checkout. */
+    launchCwd?: string;
     remoteRecords?: RemoteSessionRecords;
     planAssociations?: PlanAssociation[];
     name: string | null;
@@ -527,12 +529,12 @@ export class HostedSession implements HostedInteractionSession {
     async leaveDraft(planId?: string) {
         const draft = this.#openDraft;
         if (!draft || (planId !== undefined && draft.writer.id !== planId)) return;
-        this.#openDraft = undefined;
         await openPlanStore(draft.project)
             .plans.unlock(draft.writer)
             .catch((error: Error) => {
                 if (error.message !== "Plan lock lost") throw error;
             });
+        if (this.#openDraft === draft) this.#openDraft = undefined;
     }
 
     getPlanningWriter(projectId: string, planId: string) {
@@ -1425,18 +1427,42 @@ export class HostedSession implements HostedInteractionSession {
     /** Clear execution state and record the cleared workflow in the transcript. */
     clearActiveExecutionWorkflow() {
         this.assertActive();
-
         clearPairCheckpoint(this, "workflow_cleared");
-        this.liveCodeReviewUrl = "";
-        this.activeExecutionWorkflow = null;
-        recordExecutionWorkflowSnapshot(this);
-        this.pendingTaskCompletion = null;
+        recordExecutionWorkflowSnapshot(this, { workflow: null });
+        this.clearExecutionState();
     }
 
-    async leaveActiveExecutionWorkflow(): Promise<void> {
+    async leaveActiveExecutionWorkflow(release?: "agent_switch"): Promise<void> {
+        this.assertActive();
         const workflow = this.activeExecutionWorkflow;
-        this.clearActiveExecutionWorkflow();
-        await this.releasePlanWriter(workflow);
+        const checkpoint = readCurrentPairCheckpoint(this);
+        // Keep the workflow and its writer if the transcript cannot record the release.
+        recordExecutionWorkflowSnapshot(this, { workflow: null, release });
+        let clearedCheckpoint = false;
+        try {
+            clearPairCheckpoint(this, "workflow_cleared");
+            clearedCheckpoint = true;
+            await this.releasePlanWriter(workflow);
+        } catch (error) {
+            // The writer still belongs to this workflow. Restore its journal entries before returning the error.
+            try {
+                recordExecutionWorkflowSnapshot(this, { workflow });
+                if (checkpoint && clearedCheckpoint) recordPairCheckpointSnapshot(this, checkpoint);
+            } catch (rollbackError) {
+                throw new AggregateError(
+                    [error, rollbackError],
+                    "Could not release the workflow or restore its transcript.",
+                );
+            }
+            throw error;
+        }
+        if (this.activeExecutionWorkflow === workflow) this.clearExecutionState();
+    }
+
+    private clearExecutionState() {
+        this.liveCodeReviewUrl = "";
+        this.activeExecutionWorkflow = null;
+        this.pendingTaskCompletion = null;
     }
 
     private async releasePlanWriter(workflow: ActiveExecutionWorkflow | null): Promise<void> {

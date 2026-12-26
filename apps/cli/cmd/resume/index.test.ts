@@ -1,14 +1,22 @@
-import { readFile as fsReadFile, rename as fsRename, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    readFile as fsReadFile,
+    rename as fsRename,
+    rm as fsRm,
+    symlink as fsSymlink,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
 import { test } from "node:test";
 import { setCustomSetting, __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import { join } from "node:path";
-import { projects } from "@runwield/projects";
+import { projects, projectGit } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { ok as assert } from "node:assert/strict";
+import { ok as assert, rejects } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { agentRegistry } from "@runwield/agents";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
@@ -18,7 +26,7 @@ import {
 } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { createRuntimeCommandLinkedWorktree, withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { getResumeModelSelection, runResumeCommand } from "./index.ts";
 
 const FIXTURE_PROVIDER = "runtime-command-fixture";
@@ -159,6 +167,292 @@ test("runResumeCommand loads, replaces, and replays a real persisted session", a
         }
     });
 });
+
+for (const nested of [false, true]) {
+    test(`CORE-SESSION-13: a broken ${nested ? "parent" : "unrelated"} repository does not block inspection or resume`, async () => {
+        await withRuntimeCommandFixture(
+            "resume-unrelated-project-",
+            async ({ homeDir, projectRoot: primaryRoot, alternateRoot, setModelResponseFactories }) => {
+                const projectRoot = nested ? join(alternateRoot, "nested") : primaryRoot;
+                if (nested) await fsMkdir(projectRoot);
+                for (const root of [projectRoot, alternateRoot]) await git(root, ["init", "-b", "main"]);
+                const store = openOwnerCoordinationStore({
+                    dbPath: `${homeDir}/owner.sqlite3`,
+                });
+                const runtime = createSessionRuntime({ sessionStore: store });
+                try {
+                    store.ensureRuntimeProject({ root: projectRoot });
+                    store.ensureRuntimeProject({ root: alternateRoot });
+                    const seeded = seedPersistedSession(projectRoot);
+                    const first = await runtime.resumeSession({
+                        cwd: projectRoot,
+                        sessionId: seeded.id,
+                        sessionPath: seeded.path,
+                    });
+                    assert(first);
+                    const saved = runtime.getSessionSnapshot(first.sessionId)?.managed;
+                    assert(saved);
+                    await runtime.closeSession(first.sessionId);
+                    const current = await runtime.createSession({ cwd: projectRoot });
+                    await fsRename(join(alternateRoot, ".git"), join(alternateRoot, "old-git"));
+                    await fsWriteFile(join(alternateRoot, ".git"), "gitdir: missing/worktrees/old\n");
+                    await fsWriteFile(join(projectRoot, "resume.txt"), "Project A's file");
+                    const ui = makeUi([seeded.path]);
+                    const history: string[] = [];
+                    let replacementId = "";
+                    await runResumeCommand([], {
+                        uiAPI: ui.uiAPI,
+                        editor: ui.editor,
+                        sessionId: current.sessionId,
+                        sessionRuntime: runtime,
+                        replaceRuntimeSession: (sessionId) => {
+                            replacementId = sessionId;
+                            runtime.subscribeSessionEvents(sessionId, (event) => {
+                                if (event.type === RuntimeEventTypes.USER_MESSAGE) history.push(event.text);
+                            });
+                        },
+                    });
+                    assertEquals(ui.messages, ["Conversation restored."]);
+                    assert(history.includes("continue the fixture work"));
+                    assertEquals(runtime.getSessionSnapshot(replacementId)?.sessionManagerId, seeded.id);
+                    const byId = await runtime.resumeSession({
+                        cwd: projectRoot,
+                        sessionId: saved.runwieldSessionId,
+                    });
+                    assert(byId);
+                    assertEquals(runtime.getSessionSnapshot(byId.sessionId)?.sessionManagerId, seeded.id);
+                    await runtime.switchAgent(byId.sessionId, {
+                        agentName: "engineer",
+                        releaseActiveWorkflow: true,
+                    });
+                    setModelResponseFactories([
+                        () => fauxAssistantMessage(fauxToolCall("read", { path: "resume.txt" })),
+                        ({ messages }) => {
+                            assertStringIncludes(JSON.stringify(messages.at(-1)), "Project A's file");
+                            return fauxAssistantMessage(fauxText("Read Project A's file."));
+                        },
+                    ]);
+                    await runtime.promptUserTurn(byId.sessionId, {
+                        initialRequest: "Read the fixture file.",
+                    });
+                    assertEquals(await runtime.getLastAssistantText(byId.sessionId), "Read Project A's file.");
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                    store.close();
+                }
+            },
+        );
+    });
+}
+
+test("CORE-SESSION-14: resume names a missing linked checkout and keeps the current Session", async () => {
+    await withRuntimeCommandFixture(
+        "resume-missing-linked-",
+        async ({ projectRoot, alternateRoot, setModelResponseFactories, setModelResponse }) => {
+            const linked = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, linked);
+            await fsWriteFile(join(projectRoot, "README.md"), "Primary checkout still usable\n");
+            const runtime = createSessionRuntime();
+            try {
+                const old = await runtime.createSession({ cwd: linked, agentName: "engineer" });
+                setModelResponse("Old Session in a linked checkout.");
+                await runtime.promptUserTurn(old.sessionId, { initialRequest: "Remember the linked checkout." });
+                const saved = runtime.getSessionSnapshot(old.sessionId)?.managed;
+                assert(saved);
+                const [listed] = await runtime.listResumableSessions(projectRoot);
+                assert(listed);
+                await runtime.closeSession(old.sessionId);
+                const current = await runtime.createSession({ cwd: projectRoot, agentName: "engineer" });
+                await fsRename(linked, join(alternateRoot, "withdrawn"));
+                const ui = makeUi([listed.path]);
+                let modelCalls = 0;
+                setModelResponseFactories([
+                    () => {
+                        modelCalls++;
+                        return fauxAssistantMessage(
+                            fauxToolCall("write", { path: "README.md", content: "Wrong checkout" }),
+                        );
+                    },
+                ]);
+                await runResumeCommand([], {
+                    uiAPI: ui.uiAPI,
+                    editor: ui.editor,
+                    sessionId: current.sessionId,
+                    sessionRuntime: runtime,
+                    replaceRuntimeSession: () => {
+                        throw new Error("Replaced the active conversation");
+                    },
+                });
+                assertEquals(ui.clears, 0);
+                assertEquals(ui.editor.disableSubmit, false);
+                assertEquals(ui.messages.length, 1);
+                assertStringIncludes(ui.messages[0], saved.runwieldSessionId);
+                assertStringIncludes(ui.messages[0], linked);
+                assertEquals(modelCalls, 0);
+                assertEquals(
+                    await fsReadFile(join(projectRoot, "README.md"), "utf8"),
+                    "Primary checkout still usable\n",
+                );
+                setModelResponse("Current Session still works.");
+                await runtime.promptUserTurn(current.sessionId, { initialRequest: "Continue the current Session." });
+                assertEquals(await runtime.getLastAssistantText(current.sessionId), "Current Session still works.");
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        },
+    );
+});
+
+for (const scenario of ["imported", "replacement symlink"] as const) {
+    test(`resume refuses a missing linked launch checkout (${scenario})`, async () => {
+        await withRuntimeCommandFixture("resume-linked-evidence-", async ({ projectRoot, alternateRoot }) => {
+            const linked = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, linked);
+            const runtime = createSessionRuntime();
+            try {
+                const seeded = seedPersistedSession(linked);
+                const loaded = await runtime.resumeSession({
+                    cwd: projectRoot,
+                    sessionId: seeded.id,
+                    sessionPath: seeded.path,
+                });
+                assert(loaded);
+                const managed = runtime.getSessionSnapshot(loaded.sessionId)?.managed;
+                assert(managed);
+                await runtime.switchAgent(loaded.sessionId, {
+                    agentName: "engineer",
+                    releaseActiveWorkflow: true,
+                });
+                await runtime.closeSession(loaded.sessionId);
+                await fsRename(linked, join(alternateRoot, "withdrawn"));
+                if (scenario === "replacement symlink") await fsSymlink(projectRoot, linked, "junction");
+
+                const inspection = await runtime.inspectResumableSession({
+                    cwd: projectRoot,
+                    sessionId: managed.runwieldSessionId,
+                    sessionPath: seeded.path,
+                });
+                assert(inspection.cwd === null);
+                assertStringIncludes(inspection.message, linked);
+                await rejects(
+                    runtime.resumeSession({
+                        cwd: projectRoot,
+                        sessionId: managed.runwieldSessionId,
+                    }),
+                    (error: Error) => error.message.includes(linked),
+                );
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        });
+    });
+}
+
+for (const scenario of ["missing launch", "substituted attempt"] as const) {
+    test(`legacy Quick Fix inspection and resume verify the recorded attempt (${scenario})`, async () => {
+        await withRuntimeCommandFixture("resume-legacy-quick-fix-", async ({ projectRoot, alternateRoot }) => {
+            const launch = join(alternateRoot, "launch");
+            const attempt = join(alternateRoot, "attempt");
+            await createRuntimeCommandLinkedWorktree(projectRoot, launch);
+            await git(projectRoot, ["worktree", "add", "-b", "attempt", attempt]);
+            const project = await projects.open(projectRoot);
+            const store = openOwnerCoordinationStore({ dbPath: join(alternateRoot, "owner.sqlite3") });
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                const seeded = seedPersistedSession(launch);
+                const manager = SessionManager.open(seeded.path);
+                manager.appendCustomEntry("runwield.execution_workflow", {
+                    version: 1,
+                    workflow: {
+                        planName: "quick-fix",
+                        triageMeta: { classification: "QUICK_FIX" },
+                        executionAgent: "engineer",
+                        executionStarted: true,
+                        projectRoot: attempt,
+                        executionCwd: attempt,
+                    },
+                });
+                assertEquals(store.findSessionByLocator({ transcriptPath: seeded.path }), null);
+                const moved = scenario === "missing launch" ? launch : attempt;
+                await fsRename(moved, join(alternateRoot, "withdrawn"));
+                if (scenario === "substituted attempt") await fsSymlink(project.root, attempt, "junction");
+
+                const options = { cwd: projectRoot, sessionId: seeded.id, sessionPath: seeded.path };
+                const inspection = await runtime.inspectResumableSession(options);
+                const continuation = await resolveSessionContinuation(projectRoot);
+                assertEquals(store.findSessionByLocator({ transcriptPath: seeded.path }), null);
+                if (scenario === "missing launch") {
+                    assertEquals(inspection.cwd, attempt);
+                    assert(continuation?.kind === "available");
+                    assertEquals(continuation.resumeCwd, attempt);
+                    assertEquals((await runtime.resumeSession(options))?.cwd, attempt);
+                } else {
+                    assert(inspection.cwd === null);
+                    assertStringIncludes(inspection.message, seeded.id);
+                    assertStringIncludes(inspection.message, attempt);
+                    assert(continuation?.kind === "checkout_unavailable");
+                    await rejects(runtime.resumeSession(options), (error: Error) => error.message.includes(attempt));
+                }
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        });
+    });
+}
+
+for (const missing of ["launch", "draft"] as const) {
+    const scenario = missing === "draft" ? "CORE-SESSION-14" : "R2-12";
+    test(`${scenario}: uncataloged Planner resume and inspection verify the claimed draft (missing ${missing})`, async () => {
+        await withRuntimeCommandFixture("resume-uncataloged-planner-", async ({ projectRoot, alternateRoot }) => {
+            const launch = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, launch);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const plan = await plans.write({ name: "resume-draft", body: "Draft." });
+            const draft = await projectGit.createPlanningCheckout(project, {
+                sessionId: crypto.randomUUID(),
+                planId: plan.id,
+                startCommit: await git(projectRoot, ["rev-parse", "HEAD"]),
+                targetBranch: "main",
+            });
+            const store = openOwnerCoordinationStore({ dbPath: join(alternateRoot, "owner.sqlite3") });
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                const seeded = seedPersistedSession(launch);
+                const manager = SessionManager.open(seeded.path);
+                manager.appendCustomEntry("runwield.active_agent", { agentName: "planner" });
+                manager.appendCustomEntry("runwield.planning_checkout", { checkoutId: draft.checkout.id });
+                await fsRename(missing === "launch" ? launch : draft.path, join(alternateRoot, "withdrawn"));
+
+                const options = { cwd: projectRoot, sessionId: seeded.id, sessionPath: seeded.path };
+                const inspection = await runtime.inspectResumableSession(options);
+                const continuation = await resolveSessionContinuation(projectRoot);
+                assertEquals(store.findSessionByLocator({ transcriptPath: seeded.path }), null);
+                if (missing === "launch") {
+                    assertEquals(inspection.cwd, draft.path);
+                    assert(continuation?.kind === "available");
+                    assertEquals(continuation.resumeCwd, draft.path);
+                    assertEquals((await runtime.resumeSession(options))?.cwd, draft.path);
+                } else {
+                    assert(inspection.cwd === null);
+                    assertStringIncludes(inspection.message, seeded.id);
+                    assertStringIncludes(inspection.message, draft.path);
+                    assert(continuation?.kind === "checkout_unavailable");
+                    assertStringIncludes(continuation.message, seeded.id);
+                    assertStringIncludes(continuation.message, draft.path);
+                    await rejects(
+                        runtime.resumeSession(options),
+                        (error: Error) => error.message.includes(seeded.id) && error.message.includes(draft.path),
+                    );
+                }
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        });
+    });
+}
 
 test("runResumeCommand replays saved conversation despite a later failed request", async () => {
     await withRuntimeCommandFixture("runwield-resume-command-", async ({ homeDir, projectRoot }) => {
@@ -328,7 +622,7 @@ test("resume without a historical model uses the selected Project model window a
 
 const resumeCloneSource = defineCommittedGitFixture();
 
-test("resume opens the Session in the matching clone when the original checkout disappears", async () => {
+test("resume opens the replacement clone after a verified Project relink", async () => {
     await withRuntimeCommandFixture(
         "resume-selected-clone-",
         async ({ homeDir, projectRoot, alternateRoot }) => {
@@ -343,6 +637,7 @@ test("resume opens the Session in the matching clone when the original checkout 
                 const launcher = await projects.open(projectRoot);
                 const linked = await projects.open(alternateRoot);
                 assertEquals(linked.id, launcher.id);
+                store.ensureRuntimeProject({ root: alternateRoot });
 
                 await setCustomSetting("compactOnResumeThresholdPercent", 100, "project", projectRoot);
                 await setCustomSetting("compactOnResumeThresholdPercent", 10, "project", alternateRoot);
@@ -357,6 +652,7 @@ test("resume opens the Session in the matching clone when the original checkout 
                 process.chdir(projectRoot);
                 const withdrawnRoot = join(homeDir, "withdrawn-checkout");
                 await fsRename(alternateRoot, withdrawnRoot);
+                projects.relinkSync(linked.id, projectRoot);
                 const continuation = await resolveSessionContinuation(projectRoot);
                 assert(continuation?.kind === "available");
                 assertEquals(continuation.resumeCwd, (await projects.open(projectRoot)).root);

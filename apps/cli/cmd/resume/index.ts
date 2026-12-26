@@ -6,10 +6,7 @@ import process from "node:process";
  */
 
 import type { SelectListLayoutOptions } from "@earendil-works/pi-tui";
-import {
-    SESSION_CHECKOUT_UNAVAILABLE,
-    type InteractiveSessionRuntime as SessionRuntime,
-} from "@runwield/session-runtime/services";
+import { type InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
@@ -184,7 +181,7 @@ export async function runResumeCommand(argv: string[], options: ResumeCommandOpt
         sessionPath: selected.path,
     });
     if (inspection.cwd === null) {
-        uiAPI.appendSystemMessage(SESSION_CHECKOUT_UNAVAILABLE);
+        uiAPI.appendSystemMessage(inspection.message);
         editor.setText("");
         editor.disableSubmit = false;
         return;
@@ -213,7 +210,7 @@ export async function runResumeCommand(argv: string[], options: ResumeCommandOpt
     }
 
     const loaded = await sessionRuntime.resumeSession({
-        cwd: inspection.cwd,
+        cwd: current.cwd,
         sessionId: selected.id,
         sessionPath: selected.path,
         modelOverride,

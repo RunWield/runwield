@@ -7,6 +7,7 @@ import {
     recordRootAgentSelection,
 } from "@runwield/session-runtime/transcript";
 import { emitHostedSessionRuntimeEvent, emitSystemStatus } from "./event-publication.ts";
+import { isPlanningAgent } from "./planning-checkout.ts";
 import type { RootAgentRebuildOptions } from "./root-agent.ts";
 import type { AgentHandler, HostedSession } from "./hosted-session.ts";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
@@ -1128,14 +1129,7 @@ function consumePendingAgentSwitchLog(hostedSession: HostedSession): MarkRootAge
     return state;
 }
 
-/**
- * Eagerly build and install the root AgentSession for the given agent.
- * If a root already exists, it is detached from RunWield UI state only after
- * the replacement is ready. Do not dispose the old root here: agent switches,
- * model switches, and reloads must not kill root sessions. Explicit fresh
- * sessions (for example /new) own any intentional disposal/reset behavior.
- */
-export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions): Promise<SessionRoot> {
+async function installRoot(opts: EnsureRootAgentSessionOptions, releaseActiveWorkflow: boolean) {
     const hostedSession = requireHostedSession(opts.hostedSession, "ensureRootAgentSession");
     const rootProjectStateContext = opts.projectStateContext ?? hostedSession.getProjectStateContext();
     const built = await buildExecutionSession({
@@ -1145,6 +1139,10 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         sessionManager: (opts.sessionManager || hostedSession.getRootSessionManager() || undefined) as
             SessionManager | undefined,
         projectStateContext: rootProjectStateContext,
+        ...(releaseActiveWorkflow && {
+            updateHostedThinkingLevel: false,
+            persistModelChange: false,
+        }),
     });
     const {
         session,
@@ -1160,8 +1158,10 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
     const rootSession: RegisteredRoot =
         executionSession && executionSession.kind !== "pi" ? executionSession : (session as AgentSession);
 
+    let releaseMessage: string | undefined;
     try {
         hostedSession.assertActive();
+        if (releaseActiveWorkflow) releaseMessage = await releaseWorkflowForAgentSwitch(hostedSession, opts.agentName);
     } catch (error) {
         try {
             if (executionSession) await disposeExecutionSession(executionSession);
@@ -1186,6 +1186,12 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
                   hostedSession,
               });
 
+    if (
+        releaseActiveWorkflow &&
+        executionSession?.kind === "pi" &&
+        (built.resolvedThinkingLevel || resolvedModel?.reasoning)
+    )
+        hostedSession.setThinkingLevel(executionSession.session.thinkingLevel);
     const finalModelForUi = resolvedModel ? `${resolvedModel.provider}/${resolvedModel.id}` : undefined;
     hostedSession.resetAgentInfoStack(
         agentDef.displayName,
@@ -1239,7 +1245,28 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         agentDef.displayName,
         resolvedModel && { provider: resolvedModel.provider, model: resolvedModel.id },
     );
-    return rootSession;
+    return { rootSession, releaseMessage };
+}
+
+/** Build the replacement before detaching the old root. Explicit Session closure owns disposal. */
+export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions): Promise<SessionRoot> {
+    return (await installRoot(opts, false)).rootSession;
+}
+
+export async function installRootForAgentSwitch(opts: EnsureRootAgentSessionOptions) {
+    return await installRoot(opts, true);
+}
+
+export async function releaseWorkflowForAgentSwitch(hostedSession: HostedSession, agentName: string) {
+    const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
+    // Record the switch even without an execution. If the transcript write fails, keep the draft writer.
+    await hostedSession.leaveActiveExecutionWorkflow("agent_switch");
+    if (!isPlanningAgent(agentName)) await hostedSession.leaveDraft();
+    if (!workflow) return;
+    const planName = typeof workflow.planName === "string" && workflow.planName ? workflow.planName : "quick-fix";
+    return planName === "quick-fix"
+        ? `RunWield released the QUICK_FIX workflow. There is no resumable Plan, and working-tree edits remain in place.`
+        : `RunWield released the workflow for ${planName}. Plan and worktree recovery evidence remain available through /load-plan.`;
 }
 
 function publishTransitionSteeringCancellation(

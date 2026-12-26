@@ -96,8 +96,11 @@ test("a Session recognizes a registered worktree through a directory alias and r
                     executionCwd: await realpath(tree.path),
                 };
                 const checkout = (active: ActiveExecutionWorkflow) =>
-                    liveExecutionCheckout(sessionStore.path, manifest, manifest.segments[0], active, undefined);
-                deepEqual(await checkout(workflow), { cwd: workflow.executionCwd, kind: "execution" });
+                    liveExecutionCheckout(sessionStore.path, manifest, manifest.segments[0], active);
+                deepEqual(await checkout(workflow), {
+                    cwd: workflow.executionCwd,
+                    kind: "execution",
+                });
                 equal(await checkout({ ...workflow, executionCwd: cwd }), null);
             } finally {
                 await runtime.closeAllSessionsWhenIdle();

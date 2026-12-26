@@ -36,6 +36,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { switchActiveAgent } from "./active-agent.ts";
+import { selectLaunchCheckout } from "./persistence/session-checkout.ts";
 import { runRootTurn } from "@runwield/session-runtime/host/native-session";
 import { toolRegistry, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
 import {
@@ -218,7 +219,11 @@ export async function dispatchPostTriage({
     if (!hostedSession || typeof hostedSession.getRootAgentName !== "function") {
         throw new Error("dispatchPostTriage: hostedSession is required");
     }
-    const projectRoot = hostedSession.cwd;
+    const route = routeInteractiveTriage(triage);
+    if (!route) throw new Error("dispatchPostTriage: routingIntent is required");
+    const { report: normalizedTriage, agentName: dispatchTarget } = route;
+    const launchCwd = route.kind === "quick_fix" ? selectLaunchCheckout(hostedSession) : undefined;
+    const projectRoot = launchCwd ?? hostedSession.cwd;
     const recordMetric = (metric: WorkflowMetricV1Input) => {
         if (
             metric.event === "feature_project_outcome" ||
@@ -244,14 +249,10 @@ export async function dispatchPostTriage({
         return workflowMetrics.recording.record(metric, projectRoot);
     };
 
-    const route = routeInteractiveTriage(triage);
-    if (!route) throw new Error("dispatchPostTriage: routingIntent is required");
-    const { report: normalizedTriage, agentName: dispatchTarget } = route;
-
     const checkCanceled = () => signal?.throwIfAborted();
     const activateAgent = async (agentName: string): Promise<void> => {
         checkCanceled();
-        await switchActiveAgent(hostedSession, { agentName });
+        await switchActiveAgent(hostedSession, { agentName, cwd: launchCwd });
         checkCanceled();
     };
     applyAutoSessionName(sessionManager, normalizedTriage, hostedSession);

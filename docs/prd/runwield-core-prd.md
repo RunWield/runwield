@@ -85,6 +85,8 @@ behavior.
 
 ### TUI conversation
 
+**Scenario ID prefix:** `CORE-TUI`.
+
 **Scope and maturity:** Current baseline. The TUI is the primary interactive Core client. Core owns command meaning;
 each surface owns which commands it offers and how it presents questions.
 
@@ -118,6 +120,22 @@ requests and after resume, including when stale system messages reach the provid
 Long-lived conversations preserve the user's request on the sixth and later turns without inserting role reminders.
 Slicer and delegated requests retain their artifact or brief context without duplicating their system role; Plan
 review results report the outcome without declaring the Agent's role finished or forbidding future replies.
+
+**Requirement: Keep edits in their checkout when switching Agents.** In a local Git Session, selecting Engineer
+returns to the checkout where the user launched the Session, including a linked worktree. RunWield does not switch
+its branch or start a Quick Fix just because the user selects Engineer. A new routed Quick Fix uses the same launch
+checkout for edits and validation. Planner and Architect use the eligible [planning checkout](#plan-authoring-and-external-adoption)
+for the same work. Before the incoming Agent acts, a checkout change names the Agent, its destination, and where the
+previous edits stay. A failed switch keeps the previous Agent, working directory, and workflow.
+
+**Acceptance scenarios:**
+
+- **CORE-TUI-11:** After planning from a linked checkout, Engineer reads and edits the launch files through direct
+  selection or Quick Fix routing. Only the routed Quick Fix starts a workflow and validates there. The checkout notice
+  appears before Engineer acts and does not repeat on the next turn.
+- **CORE-TUI-12:** Planner and Architect see the same planning edits before and after a switch to Engineer. Engineer's
+  edits stay in the launch checkout. A role change within the same checkout needs no checkout notice. If the planning
+  checkout is missing, RunWield names the path and does not create a replacement.
 
 **Requirement: Preserve steering through an Agent handoff.** When a workflow event starts a handoff, Core settles the
 outgoing Agent turn before the replacement Agent starts provider work. Steering Messages sent from that point go to the
@@ -293,7 +311,7 @@ the written identity, conversation, and input.
 - `OPERATION`: Operator performs a direct non-code repository or environment task.
 - `QUICK_FIX`: Engineer implements bounded code work with Mechanical Validation. Engineer can end a turn in plain text
   for user feedback or verification, and can pass `noRepoChanges: true` on `task_completed` to skip Mechanical
-  Validation when no tracked or non-ignored repository files changed.
+  Validation when no tracked or non-ignored repository files changed. See [checkout selection after planning](#tui-conversation).
 - `PLANNED_CHANGE`: Planner prepares planned executable work. Work Kind (`BUG_FIX`, `FEATURE`, `REFACTOR`,
   `MAINTENANCE`, `DOCUMENTATION`) records its nature.
 - `PROJECT`: Architect and Slicer shape Epic-scale work.
@@ -512,6 +530,8 @@ asks about the latest text before continuing.
 
 ### Plan authoring and external adoption
 
+**Scenario ID prefix:** `CORE-PLAN`.
+
 **Scope and maturity:** Current. Users can write and edit Plans without a Git repository.
 
 **Requirement: One current version of each Plan.** The Project’s Plan Store keeps Plans outside the repository.
@@ -522,6 +542,10 @@ Agents can read a Plan without opening review.
 opens a separate planning checkout at the committed tip of the branch where the user started. This includes starting
 in a linked worktree. Staged, unstaged, and untracked application changes in the starting checkout do not enter
 planning. The first draft save links the checkout to the saved Plan. Non-Git planning uses the current Project files.
+
+**Acceptance (CORE-PLAN-10):** `wld agent planner`, `wld agent architect`, and selecting either Agent with `/agent`
+open the planning checkout before the first planning file tool runs. From a linked checkout, the tool reads its
+committed branch files without the launch checkout's staged, unstaged, or untracked edits. `/agent` keeps the history.
 
 **Acceptance: Keep reading the same code after a branch switch.** A user starts planning on `feature/login` and switches
 their checkout to `main`. After RunWield restarts, Planner still reads the committed login code and any edits made in
@@ -774,6 +798,8 @@ for feedback, ask the user to verify something only they can check, or ask a que
 Engineer without labeling that pause a blocker. When a Quick Fix touches no tracked or non-ignored repository files (for
 example, only gitignored artifacts or external config), Engineer may call `task_completed` with `noRepoChanges: true` to
 skip Mechanical Validation.
+See [Agent checkout selection](#tui-conversation) for the Quick Fix directory and [Session continuity](#session-continuity)
+for the checkout checks on resume.
 If delivery stops, RunWield recovers automatically when possible and explains any decision the user needs to make.
 
 ```mermaid
@@ -2788,6 +2814,8 @@ Open product questions:
 
 ### Session continuity
 
+**Scenario ID prefix:** `CORE-SESSION`.
+
 A planning checkout can belong to a saved Session before there is a Plan. A resumed planning turn uses that checkout
 again, including after a client replaces the runtime. An independent live operation opened from the same history does
 not inherit the original checkout. After a draft claims the checkout, another Session must obtain the Plan writer
@@ -2810,6 +2838,19 @@ controls browser visibility. Local Sessions stay available independently. See
 **Requirement: Reopen saved Sessions and choose which agent to use.** TUI, ACP, and Workspace can reopen the same
 saved conversation, with its Project, history, Agent and model selection, and workflow context. Reopening or explicitly
 reloading reads saved history. An open view does not automatically follow changes saved by another agent.
+
+**Requirement: Verify the checkout before resuming work.** A local Session reopens with its saved Agent. RunWield uses
+its recorded launch location for direct work, its eligible planning checkout for planning, or the assigned checkout for
+unfinished Plan execution. RunWield checks that the selected checkout belongs to the saved Project and honors verified
+Project moves and completed publication. A broken worktree from another Project does not block resume.
+
+**Acceptance scenarios:**
+
+- **CORE-SESSION-13:** An unrelated Project has a broken Git pointer. `/resume` and resume by ID still restore the
+  selected Session's history. When opened from the primary checkout, Engineer reads the linked launch files and a
+  planning Agent reads the saved planning files.
+- **CORE-SESSION-14:** If the selected Session needs an unavailable checkout, RunWield identifies the Session and
+  expected path. The current conversation remains usable, and no Agent runs in a substitute checkout.
 
 **Requirement: Allow independent work with a warning when busy state is known.** Two or more agents can use the same
 saved Session ID at the same time. Each keeps its own conversation context, selected transcript segment, working

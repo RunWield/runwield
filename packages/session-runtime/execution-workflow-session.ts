@@ -65,9 +65,12 @@ export function readRetainedExecutionAssociation(
     return reviewOperationId ? { reviewOperationId } : undefined;
 }
 
-export function recordExecutionWorkflowSnapshot(session: HostedSession): void {
+export function recordExecutionWorkflowSnapshot(
+    session: HostedSession,
+    snapshot: Omit<ExecutionWorkflowSnapshot, "version"> = { workflow: session.getActiveExecutionWorkflow() },
+): void {
     const manager = session.getRootSessionManager();
     if (!manager) return;
     session.getManagedOperationCapability()?.assertLive();
-    appendExecutionWorkflowSnapshot(manager, session.getActiveExecutionWorkflow());
+    appendExecutionWorkflowSnapshot(manager, snapshot.workflow, snapshot.release);
 }
