@@ -94,6 +94,8 @@ const DELEGATED_READ_TOOLS = Object.freeze([
     "code_structure",
     "code_impls",
     "code_importers",
+    "work_record_search",
+    "work_record_read",
     "web_search",
     "web_fetch",
     "web_code_search",

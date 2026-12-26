@@ -250,19 +250,41 @@ test("isolated Subagent definitions do not receive set_session_name", async () =
     }
 });
 
-test("bundled Work Record tools are protected for planning roles and excluded from Engineer", async () => {
+test("ENG-TOOLS-1: bundled Work Record and web tools are granted and protected for engineering and planning roles", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-planner-override-"));
     const localAgentsDir = join(projectRoot, ".wld", "agents");
     const plannerOverridePath = join(localAgentsDir, "planner.md");
+    const engineerOverridePath = join(localAgentsDir, "engineer.md");
     await fsMkdir(localAgentsDir, { recursive: true });
     await fsWriteFile(
         plannerOverridePath,
         ["---", "name: Planner", "tools:", "  - read", "---", "Local planner override."].join("\n"),
     );
+    await fsWriteFile(
+        engineerOverridePath,
+        ["---", "name: Engineer", "tools:", "  - read", "---", "Local engineer override."].join("\n"),
+    );
+    const requiredEngineeringTools = [
+        "work_record_search",
+        "work_record_read",
+        "web_search",
+        "web_fetch",
+        "web_code_search",
+        "web_docs_search",
+    ];
     try {
         const planner = await agentRegistry.get(AGENTS.PLANNER, projectRoot);
         assert(planner.tools.includes("work_record_search"));
         assert(planner.tools.includes("work_record_read"));
+
+        const overriddenEngineer = await agentRegistry.get(AGENTS.ENGINEER, projectRoot);
+        for (const toolName of requiredEngineeringTools) {
+            assert(
+                overriddenEngineer.tools.includes(toolName),
+                `engineer override must preserve protected tool ${toolName}`,
+            );
+        }
+
         const guide = await agentRegistry.get(AGENTS.GUIDE);
         const recorder = await agentRegistry.get(AGENTS.RECORDER);
         const ideator = await agentRegistry.get(AGENTS.IDEATOR);
@@ -271,11 +293,40 @@ test("bundled Work Record tools are protected for planning roles and excluded fr
             assert(def.tools.includes("work_record_search"));
             assert(def.tools.includes("work_record_read"));
         }
-        const engineer = await agentRegistry.get(AGENTS.ENGINEER);
-        assertEquals(engineer.tools.includes("work_record_search"), false);
-        assertEquals(engineer.tools.includes("work_record_read"), false);
+
+        const engineeringDefs = [
+            await agentRegistry.get(AGENTS.ENGINEER),
+            await agentRegistry.get(AGENTS.PLAN_ENGINEER),
+            await agentRegistry.get(AGENTS.FRONTEND_ENGINEER),
+            await agentRegistry.isolated.load(SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER),
+        ];
+        for (const def of engineeringDefs) {
+            for (const toolName of requiredEngineeringTools) {
+                assert(def.tools.includes(toolName), `${def.displayName} must include ${toolName}`);
+            }
+        }
     } finally {
         await fsRm(projectRoot, { recursive: true });
+    }
+});
+
+test("ENG-TOOLS-4: review personas exclude Work Record tools", async () => {
+    const reviewerDefs = [
+        await agentRegistry.isolated.load(SUBAGENTS.REVIEWER),
+        await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER),
+        await agentRegistry.get(AGENTS.AI_REVIEWER),
+    ];
+    for (const def of reviewerDefs) {
+        assertEquals(
+            def.tools.includes("work_record_search"),
+            false,
+            `${def.displayName} must not include work_record_search`,
+        );
+        assertEquals(
+            def.tools.includes("work_record_read"),
+            false,
+            `${def.displayName} must not include work_record_read`,
+        );
     }
 });
 

@@ -33,7 +33,13 @@ const EXECUTION_CONTRACTS: ReadonlyArray<{
         displayName: "Engineer",
         loader: "agent",
         contextContract: "quick-fix",
-        sharedPractice: ["user-authority", "working-tree-safety", "engineering-practice", "bounded-request"],
+        sharedPractice: [
+            "user-authority",
+            "working-tree-safety",
+            "engineering-practice",
+            "bounded-request",
+            "work-record-retrieval",
+        ],
         requiredLanguage: [
             "QUICK_FIX",
             "Quick Fix Checklist",
@@ -41,6 +47,7 @@ const EXECUTION_CONTRACTS: ReadonlyArray<{
             "Load the Skill that covers the domain",
             "Browser UI means the frontend and browser Skills",
             "`web_docs_search`",
+            "`web_code_search`",
         ],
         forbiddenLanguage: [
             "approved Planned Change Plan",
@@ -56,7 +63,13 @@ const EXECUTION_CONTRACTS: ReadonlyArray<{
         displayName: "Plan Engineer",
         loader: "agent",
         contextContract: "plan-execution",
-        sharedPractice: ["user-authority", "working-tree-safety", "engineering-practice", "plan-execution"],
+        sharedPractice: [
+            "user-authority",
+            "working-tree-safety",
+            "engineering-practice",
+            "plan-execution",
+            "work-record-retrieval",
+        ],
         requiredLanguage: [
             "approved Planned Change Plan",
             "A Validation Continuation",
@@ -74,7 +87,13 @@ const EXECUTION_CONTRACTS: ReadonlyArray<{
         displayName: "Frontend Engineer",
         loader: "agent",
         contextContract: "frontend-plan-execution",
-        sharedPractice: ["user-authority", "working-tree-safety", "engineering-practice", "plan-execution"],
+        sharedPractice: [
+            "user-authority",
+            "working-tree-safety",
+            "engineering-practice",
+            "plan-execution",
+            "work-record-retrieval",
+        ],
         requiredLanguage: [
             "approved Plan",
             "headed browser",
@@ -92,7 +111,7 @@ const EXECUTION_CONTRACTS: ReadonlyArray<{
         displayName: "Validation Repair Engineer",
         loader: "subagent",
         contextContract: "validation-repair",
-        sharedPractice: ["working-tree-safety", "engineering-practice"],
+        sharedPractice: ["working-tree-safety", "engineering-practice", "work-record-retrieval"],
         requiredLanguage: ["You receive one bounded repair packet", "Do not reconstruct the", "Report per item"],
         forbiddenLanguage: ["approved Planned Change Plan", "Quick Fix Checklist", "Pair Execution is active"],
         workflowOnly: null,

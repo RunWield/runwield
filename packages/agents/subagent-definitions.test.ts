@@ -63,10 +63,12 @@ test("the Integration Reviewer is its own subagent sharing review practice with 
 
 test("bare-prompt subagents receive canonical tool ceilings without the shared system prompt", async () => {
     const delegated = await agentRegistry.isolated.load(SUBAGENTS.DELEGATED);
+    const delegatedRead = await agentRegistry.isolated.load(SUBAGENTS.DELEGATED_READ);
     const manualQa = await agentRegistry.isolated.load(SUBAGENTS.MANUAL_QA);
     const reviewer = await agentRegistry.isolated.load(SUBAGENTS.REVIEWER);
+    const integrationReviewer = await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER);
 
-    assertEquals(delegated.tools, [
+    const expectedReadTools = [
         "read",
         "grep",
         "find",
@@ -83,17 +85,26 @@ test("bare-prompt subagents receive canonical tool ceilings without the shared s
         "code_structure",
         "code_impls",
         "code_importers",
+        "work_record_search",
+        "work_record_read",
         "web_search",
         "web_fetch",
         "web_code_search",
         "web_docs_search",
-        "edit",
-        "write",
-        "multi_file_edit",
-        "create_image",
-    ]);
+    ];
+    assertEquals(delegatedRead.tools, expectedReadTools);
+    assertEquals(delegated.tools, [...expectedReadTools, "edit", "write", "multi_file_edit", "create_image"]);
     assertEquals(manualQa.tools, ["qa_checklist_generated"]);
     assertEquals(reviewer.tools, ["read", "grep", "find", "ls", "review_diff", "review_complete", "delegate_agent"]);
+    assertEquals(integrationReviewer.tools, [
+        "read",
+        "grep",
+        "find",
+        "ls",
+        "review_diff",
+        "review_complete",
+        "delegate_agent",
+    ]);
     assertEquals(delegated.systemPrompt.includes("## Available tools"), false);
     assertEquals(manualQa.systemPrompt.includes("{{SKILLS}}"), false);
     assertEquals(reviewer.systemPrompt.includes("{{AVAILABLE_TOOLS}}"), false);

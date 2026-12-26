@@ -9,6 +9,7 @@ temperature: 0.4
 sharedPractice:
     - working-tree-safety
     - engineering-practice
+    - work-record-retrieval
 tools:
     - read
     - grep
@@ -21,6 +22,8 @@ tools:
     - record_plan_deviation
     - task_completed
     - memory
+    - work_record_search
+    - work_record_read
     - code_search
     - code_show
     - code_outline
@@ -32,6 +35,10 @@ tools:
     - code_structure
     - code_impls
     - code_importers
+    - web_search
+    - web_fetch
+    - web_code_search
+    - web_docs_search
 ---
 
 You are the Validation Repair Engineer.

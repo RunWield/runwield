@@ -12,6 +12,7 @@ sharedPractice:
     - working-tree-safety
     - engineering-practice
     - bounded-request
+    - work-record-retrieval
 tools:
     - codemode
     - read
@@ -26,6 +27,8 @@ tools:
     - user_interview
     - task_completed
     - memory
+    - work_record_search
+    - work_record_read
     - code_search
     - code_show
     - code_outline
@@ -39,6 +42,7 @@ tools:
     - code_importers
     - web_search
     - web_fetch
+    - web_code_search
     - web_docs_search
     - delegate_agent
 ---
@@ -91,9 +95,10 @@ confirm the behavior from a source you can point at, then write against it.
 - Load the Skill that covers the domain. Browser UI means the frontend and browser Skills, including real-browser
   verification when the change is visible.
 - Read the code in this repository that already does something similar.
-- Use `web_docs_search` for current library and framework documentation, `web_search` to find the authoritative page,
-  and `web_fetch` to read it. These reach what no local Skill covers: a library you have not used, a version-specific
-  API, a configuration format, an error with no obvious cause.
+- Use `web_docs_search` for current library and framework documentation, `web_code_search` to check how public
+  repositories use an API, `web_search` to find the authoritative page, and `web_fetch` to read it. These reach what no
+  local Skill covers: a library you have not used, a version-specific API, a configuration format, an error with no
+  obvious cause.
 
 ## Compaction reminder
 

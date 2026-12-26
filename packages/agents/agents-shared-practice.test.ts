@@ -102,8 +102,16 @@ const PLANNING_PRACTICE_CONSUMERS: ReadonlyArray<[string, readonly string[]]> = 
     ["ideator", [...PLANNING_DOC_FRAGMENTS]],
 ];
 
-/** Every persona that reads project history. Recorder writes the records and keeps its own broader rules. */
-const WORK_RECORD_CONSUMERS: readonly string[] = ["guide", "planner", "architect", "ideator"];
+/** Every top-level persona that reads project history. Recorder writes the records and keeps its own broader rules. */
+const WORK_RECORD_CONSUMERS: readonly string[] = [
+    "guide",
+    "planner",
+    "architect",
+    "ideator",
+    "engineer",
+    "plan-engineer",
+    "frontend-engineer",
+];
 
 const USER_AUTHORITY_MARKER = "After one concern, the discussion is complete. The user decides. Continue the work.";
 const PLAN_EDIT_DEFAULT_MARKER = "Never initiate or make an unrequested Plan edit";
@@ -340,13 +348,18 @@ test("conversational planning personas end each turn with a question or finished
 });
 
 test("history-reading personas share one Work Record retrieval practice", async () => {
-    // These four carried byte-identical copies of this section before it was
-    // extracted; the fragment is what keeps them from drifting apart again.
     for (const agentName of WORK_RECORD_CONSUMERS) {
         const { systemPrompt } = await agentRegistry.get(agentName);
         const normalized = systemPrompt.replaceAll(/\s+/g, " ");
         assertStringIncludes(normalized, WORK_RECORD_MARKER, `${agentName} is missing work-record-retrieval`);
     }
+
+    const repairEngineer = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER);
+    assertStringIncludes(
+        repairEngineer.systemPrompt.replaceAll(/\s+/g, " "),
+        WORK_RECORD_MARKER,
+        "reviewer-feedback-engineer is missing work-record-retrieval",
+    );
 
     // Recorder generates Work Records, so it keeps its own broader access rules.
     const recorder = await agentRegistry.get("recorder");

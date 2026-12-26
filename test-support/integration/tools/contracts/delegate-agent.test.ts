@@ -90,6 +90,42 @@ async function makeDelegateGitRepo() {
     return cwd;
 }
 
+test("ENG-TOOLS-3: delegate_agent inherits Work Record and web_code_search tools only when the parent grants them", async () => {
+    const runWithParentTools = async (mode: DelegationMode, parentTools: string[]) => {
+        const calls: DelegatedAgentSessionOptions[] = [];
+        const hostedSession = new HostedSession({ id: `delegate-inherit-${mode}`, cwd: getCwd() });
+        const tool = createDelegateAgentTool({
+            hostedSession,
+            cwd: getCwd(),
+            parentTools,
+            runIsolatedAgentSession: (opts) => {
+                calls.push(opts);
+                return assistantDone();
+            },
+        });
+        const result = await execute(tool, { mode, brief: "Inspect history and library usage" });
+        assertEquals(result.details.ok, true);
+        return { detailsTools: result.details.tools, childToolNames: calls[0].toolNames };
+    };
+
+    for (const mode of ["read", "write"] as const) {
+        const granted = await runWithParentTools(mode, [
+            "read",
+            "work_record_search",
+            "work_record_read",
+            "web_code_search",
+            "task_completed",
+            "delegate_agent",
+        ]);
+        assertEquals(granted.detailsTools, ["read", "work_record_search", "work_record_read", "web_code_search"]);
+        assertEquals(granted.childToolNames, ["read", "work_record_search", "work_record_read", "web_code_search"]);
+
+        const withheld = await runWithParentTools(mode, ["read", "web_search"]);
+        assertEquals(withheld.detailsTools, ["read", "web_search"]);
+        assertEquals(withheld.childToolNames, ["read", "web_search"]);
+    }
+});
+
 test("delegate_agent returns child output without inheriting workflow tools", async () => {
     const calls: DelegatedAgentSessionOptions[] = [];
     const hostedSession = new HostedSession({ id: "delegate-read", cwd: getCwd() });

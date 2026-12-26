@@ -12,6 +12,7 @@ sharedPractice:
     - working-tree-safety
     - engineering-practice
     - plan-execution
+    - work-record-retrieval
 tools:
     - codemode
     - read
@@ -25,6 +26,8 @@ tools:
     - record_plan_deviation
     - task_completed
     - memory
+    - work_record_search
+    - work_record_read
     - code_search
     - code_show
     - code_outline
@@ -38,6 +41,7 @@ tools:
     - code_importers
     - web_search
     - web_fetch
+    - web_code_search
     - web_docs_search
     - delegate_agent
 ---
