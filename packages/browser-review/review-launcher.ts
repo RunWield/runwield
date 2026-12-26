@@ -313,16 +313,19 @@ function workspaceServer<TDecision>(options: Parameters<typeof startReviewWorksp
 }
 
 function displayedSequenceDocuments(documents: SequenceReviewPresentation[] | undefined) {
-    return documents?.map(({ planId, planName, planPath, plan, revision, previousPlan, changed, frontmatter }) => ({
-        planId,
-        planName,
-        planPath,
-        plan,
-        revision,
-        previousPlan,
-        changed,
-        frontmatter,
-    }));
+    return documents?.map(
+        ({ planId, planName, planPath, plan, revision, previousPlan, changed, frontmatter, prototypes }) => ({
+            planId,
+            planName,
+            planPath,
+            plan,
+            revision,
+            previousPlan,
+            changed,
+            frontmatter,
+            ...(prototypes ? { prototypes } : {}),
+        }),
+    );
 }
 
 export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({

@@ -367,7 +367,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     try {
                         const result = await openPlanStore(project).plans.readPrototype(
                             { planId: targetPlanId, prototypeId, revisionId },
-                            { requestingPlanId: reviewPayload.planId || targetPlanId },
+                            { requestingPlanId: targetPlanId },
                         );
                         return Response.json(result, { headers: { "cache-control": "no-store" } });
                     } catch (error) {

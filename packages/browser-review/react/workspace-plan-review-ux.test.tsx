@@ -618,3 +618,134 @@ test("Plannotator compares the displayed Plan with the preceding draft only", as
         },
     );
 });
+
+test("Workspace Sequence review loads child Plan prototypes by child planId and refreshes prototype revisions", async () => {
+    const requestedUrls = [];
+    const childProtoV1 = [
+        {
+            prototypeId: "child-proto",
+            title: "Child Proto",
+            latestRevision: {
+                revisionId: "rev-1",
+                digest: "d1",
+                screens: [{ id: "main", label: "Main" }],
+                states: [{ id: "default", label: "Default" }],
+            },
+            revisions: [
+                {
+                    revisionId: "rev-1",
+                    digest: "d1",
+                    screens: [{ id: "main", label: "Main" }],
+                    states: [{ id: "default", label: "Default" }],
+                },
+            ],
+        },
+    ];
+    const childProtoV2 = [
+        {
+            ...childProtoV1[0],
+            latestRevision: {
+                revisionId: "rev-2",
+                digest: "d2",
+                screens: [{ id: "main", label: "Main" }],
+                states: [{ id: "default", label: "Default" }],
+            },
+            revisions: [
+                ...childProtoV1[0].revisions,
+                {
+                    revisionId: "rev-2",
+                    digest: "d2",
+                    screens: [{ id: "main", label: "Main" }],
+                    states: [{ id: "default", label: "Default" }],
+                },
+            ],
+        },
+    ];
+    const seqDocs = [
+        {
+            planId: "seq-parent",
+            planName: "parent",
+            planPath: "plan:seq-parent",
+            plan: "# Sequence\n\nOverview.\n",
+            revision: "rev-parent",
+            frontmatter: {},
+        },
+        {
+            planId: "seq-child",
+            planName: "child",
+            planPath: "plan:seq-child",
+            plan: "# Child\n\nBody.\n",
+            revision: "rev-child",
+            frontmatter: {},
+            prototypes: childProtoV1,
+        },
+    ];
+    await withReview(
+        async ({ container, fill, reviseDocuments }) => {
+            const innerFetch = globalThis.fetch;
+            globalThis.fetch = (input, init) => {
+                const url = typeof input === "string" ? input : input.url;
+                if (url.includes("/prototypes/")) {
+                    requestedUrls.push(url);
+                    const rev = url.endsWith("/rev-2") ? "v2" : "v1";
+                    return Promise.resolve(
+                        new Response(
+                            JSON.stringify({ html: `<!doctype html><html><body><p>${rev}</p></body></html>` }),
+                            {
+                                status: 200,
+                                headers: { "content-type": "application/json" },
+                            },
+                        ),
+                    );
+                }
+                return innerFetch(input, init);
+            };
+            const childTab = [...container.querySelectorAll('[role="tab"]')].find((el) =>
+                el.textContent.includes("Child"),
+            );
+            await act(() => childTab.click());
+            const childPanel = container.querySelectorAll('[role="tabpanel"]')[1];
+            const protoBtn = [...childPanel.querySelectorAll("button")].find(
+                (el) => el.textContent.trim() === "Prototype",
+            );
+            const planBtn = [...childPanel.querySelectorAll("button")].find(
+                (el) => el.getAttribute("title") === "View",
+            );
+            await act(() => protoBtn.click());
+            assertEquals(
+                requestedUrls.includes("/api/owner/projects/proj-1/plans/seq-child/prototypes/child-proto/rev-1"),
+                true,
+            );
+            await act(() => planBtn.click());
+            const opener = childPanel.querySelector('[aria-label="Open annotations sidebar"]');
+            if (opener) await act(() => opener.click());
+            const plannerTab = childPanel.querySelector('button[role="tab"][title="Planner"]');
+            if (plannerTab) await act(() => plannerTab.click());
+            await fill(childPanel.querySelector('textarea[aria-label="Message Planner"]'), "Update prototype.");
+            reviseDocuments([
+                seqDocs[0],
+                {
+                    ...seqDocs[1],
+                    plan: "# Child\n\nUpdated body.\n",
+                    prototypes: childProtoV2,
+                },
+            ]);
+            await act(() =>
+                [...childPanel.querySelectorAll("button")]
+                    .find((el) => el.textContent.trim() === "Send to Planner")
+                    .click(),
+            );
+            await act(() => protoBtn.click());
+            assertEquals(
+                requestedUrls.includes("/api/owner/projects/proj-1/plans/seq-child/prototypes/child-proto/rev-2"),
+                true,
+            );
+        },
+        seqDocs[0].plan,
+        {
+            planId: "seq-parent",
+            prototypeReadUrl: "/api/owner/projects/proj-1/plans",
+            sequenceDocuments: seqDocs,
+        },
+    );
+});

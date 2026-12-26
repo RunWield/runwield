@@ -242,6 +242,7 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                     revisedPlan: document.plan,
                     previousPlan: document.previousPlan,
                     changed: document.changed,
+                    ...(Array.isArray(document.prototypes) ? { prototypes: document.prototypes } : {}),
                 });
             }
         },
@@ -272,6 +273,9 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                                     document.planId === payload.planId && !document.revision
                                         ? payload.linkedFiles
                                         : undefined,
+                                prototypes:
+                                    document.prototypes ??
+                                    (document.planId === payload.planId ? payload.prototypes : undefined),
                                 classification: document.frontmatter.classification,
                                 sequenceDocuments: undefined,
                             }}
@@ -497,9 +501,14 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             ? `${readBase}?planId=${encodeURIComponent(initialPayload.planId)}&prototypeId=${encodeURIComponent(
                   activePrototype.prototypeId,
               )}&revisionId=${encodeURIComponent(activeRevision.revisionId)}`
-            : `${readBase}/${encodeURIComponent(activePrototype.prototypeId)}/${encodeURIComponent(
-                  activeRevision.revisionId,
-              )}`;
+            : readBase.endsWith("/plans")
+              ? `${readBase}/${encodeURIComponent(initialPayload.planId)}/prototypes/${encodeURIComponent(
+                    activePrototype.prototypeId,
+                )}/${encodeURIComponent(activeRevision.revisionId)}`
+              : `${readBase.replace(
+                    /\/plans\/[^/]+\/prototypes$/,
+                    `/plans/${encodeURIComponent(initialPayload.planId)}/prototypes`,
+                )}/${encodeURIComponent(activePrototype.prototypeId)}/${encodeURIComponent(activeRevision.revisionId)}`;
         const headers =
             readBase.includes("/api/plan-prototype") && initialPayload.token
                 ? { "x-runwield-workspace-token": initialPayload.token }

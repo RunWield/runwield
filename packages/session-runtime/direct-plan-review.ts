@@ -71,7 +71,10 @@ export interface DirectPlanReviewEligibility {
     message?: string;
 }
 
-interface ReviewedExecutionOptions extends Pick<RuntimeExecutePlanOptions, "reviewFeedback" | "reviewImages"> {
+interface ReviewedExecutionOptions extends Pick<
+    RuntimeExecutePlanOptions,
+    "reviewFeedback" | "reviewImages" | "reviewPrototypeAnnotations"
+> {
     planName: string;
     triageMeta: TriageMeta;
     approvalEvidence: PlanActionEvidence;
@@ -341,6 +344,7 @@ async function finishPlanning(
             triageMeta: outcome.triageMeta ?? planTriage(executing),
             reviewFeedback: outcome.feedback,
             reviewImages: outcome.images,
+            reviewPrototypeAnnotations: outcome.prototypeAnnotations,
             approvalEvidence: outcome.approval,
         };
         if (deferExecution)
