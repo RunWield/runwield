@@ -123,13 +123,13 @@ See [presentation settings](settings.md#codemode) and [MCP tools](mcp.md).
 
 `toolSets` gives an Agent a group of related tools without listing each one:
 
-| Set     | Tools                                                                                                                                               |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | `read`, `grep`, `find`, `ls`, the code exploration tools (`code_search`, ...), `memory`, `user_interview`, Work Record search, read-only delegation |
-| `write` | `edit`, `write`, `multi_file_edit`, write delegation                                                                                                |
-| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown files only                                                                                      |
-| `shell` | `bash`, `background_task`                                                                                                                           |
-| `web`   | `web_search`, `web_fetch`, `web_code_search`, `web_docs_search`                                                                                     |
+| Set     | Tools                                                                                                                                                                         |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`  | `read`, `grep`, `find`, `ls`, `git_status`, `git_diff`, the code exploration tools (`code_search`, ...), `memory`, `user_interview`, Work Record search, read-only delegation |
+| `write` | `edit`, `write`, `multi_file_edit`, write delegation                                                                                                                          |
+| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown files only                                                                                                                |
+| `shell` | `bash`, `background_task`                                                                                                                                                     |
+| `web`   | `web_search`, `web_fetch`, `web_code_search`, `web_docs_search`                                                                                                               |
 
 Use `tools` alongside it for anything else, such as image generation:
 

@@ -380,6 +380,8 @@ test("Agent toolSets expand into the layer's tool list and validate set names", 
         await fsWriteFile(join(directory, "reader.md"), "---\nname: Reader\ntoolSets: [read]\n---\n");
         const reader = await agentRegistry.get("reader", cwd);
         for (const toolName of [
+            "git_status",
+            "git_diff",
             "memory",
             "user_interview",
             "work_record_search",
@@ -472,8 +474,18 @@ test("AI Reviewer is workflow-only with read tools and read-only git commands", 
     );
     for (const tool of definition.tools) {
         assertEquals(
-            ["codemode", "read", "grep", "find", "ls", "bash", "web_fetch", "set_session_name"].includes(tool) ||
-                tool.startsWith("code_"),
+            [
+                "codemode",
+                "read",
+                "grep",
+                "find",
+                "ls",
+                "git_status",
+                "git_diff",
+                "bash",
+                "web_fetch",
+                "set_session_name",
+            ].includes(tool) || tool.startsWith("code_"),
             true,
             tool,
         );
@@ -494,4 +506,26 @@ test("AI Reviewer is workflow-only with read tools and read-only git commands", 
         "git remote -v",
         "git worktree list",
     ]);
+});
+
+test("CORE-GIT-6: layered Agent Definition overrides can remove git_status and git_diff while router excludes them", async () => {
+    const router = await agentRegistry.get(AGENTS.ROUTER);
+    assertEquals(router.tools.includes("git_status"), false);
+    assertEquals(router.tools.includes("git_diff"), false);
+
+    const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-git-tools-override-"));
+    const overrideDir = join(projectRoot, ".wld", "agents");
+    try {
+        await fsMkdir(overrideDir, { recursive: true });
+        await fsWriteFile(
+            join(overrideDir, `${AGENTS.GUIDE}.md`),
+            ["---", "name: Guide", "tools:", "  - read", "---", "", "Local Guide.", ""].join("\n"),
+        );
+        const guide = await agentRegistry.get(AGENTS.GUIDE, projectRoot);
+        assertEquals(guide.tools.includes("read"), true);
+        assertEquals(guide.tools.includes("git_status"), false);
+        assertEquals(guide.tools.includes("git_diff"), false);
+    } finally {
+        await fsRm(projectRoot, { recursive: true });
+    }
 });

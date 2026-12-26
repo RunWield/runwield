@@ -533,6 +533,14 @@ export async function buildAgentSession({
         const { createWorkRecordReadTool } = await import("./native-tools/work-record-read.ts");
         finalCustomTools.push(createWorkRecordReadTool({ cwd: sessionCwd, accessMode: workRecordAccessMode }));
     }
+    if (tools.includes("git_status") && !finalCustomTools.find((t) => t.name === "git_status")) {
+        const { createGitStatusTool } = await import("./native-tools/git-status.ts");
+        finalCustomTools.push(createGitStatusTool({ cwd: sessionCwd }));
+    }
+    if (tools.includes("git_diff") && !finalCustomTools.find((t) => t.name === "git_diff")) {
+        const { createGitDiffTool } = await import("./native-tools/git-diff.ts");
+        finalCustomTools.push(createGitDiffTool({ cwd: sessionCwd }));
+    }
 
     if (
         tools.includes("task_completed") &&
@@ -934,6 +942,14 @@ export async function composeClaudeCliBridgedTools({
     if (declared.has("work_record_read") && !hasTool("work_record_read")) {
         const { createWorkRecordReadTool } = await import("./native-tools/work-record-read.ts");
         finalCustomTools.push(createWorkRecordReadTool({ cwd, accessMode: workRecordAccessMode }));
+    }
+    if (declared.has("git_status") && !hasTool("git_status")) {
+        const { createGitStatusTool } = await import("./native-tools/git-status.ts");
+        finalCustomTools.push(createGitStatusTool({ cwd }));
+    }
+    if (declared.has("git_diff") && !hasTool("git_diff")) {
+        const { createGitDiffTool } = await import("./native-tools/git-diff.ts");
+        finalCustomTools.push(createGitDiffTool({ cwd }));
     }
     if (declared.has("multi_file_edit") && !hasTool("multi_file_edit")) {
         const { createMultiFileEditTool } = await import("./native-tools/multi-file-edit.ts");

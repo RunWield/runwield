@@ -34,6 +34,8 @@
         "./host/native-images/codex-executable": "./native-images/codex-executable.ts",
         "./host/native-tools/background-task": "./native-tools/background-task.ts",
         "./host/native-tools/delegate-agent": "./native-tools/delegate-agent.ts",
+        "./host/native-tools/git-diff": "./native-tools/git-diff.ts",
+        "./host/native-tools/git-status": "./native-tools/git-status.ts",
         "./host/native-tools/init-verification-command": "./native-tools/init-verification-command.ts",
         "./host/native-tools/multi-file-edit": "./native-tools/multi-file-edit.ts",
         "./host/native-tools/plan-deviation": "./native-tools/plan-deviation.ts",

@@ -74,6 +74,8 @@ test("bare-prompt subagents receive canonical tool ceilings without the shared s
         "grep",
         "find",
         "ls",
+        "git_status",
+        "git_diff",
         "bash",
         "code_search",
         "code_show",

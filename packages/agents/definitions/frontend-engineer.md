@@ -20,6 +20,8 @@ tools:
     - grep
     - find
     - ls
+    - git_status
+    - git_diff
     - edit
     - write
     - multi_file_edit
