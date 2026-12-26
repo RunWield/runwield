@@ -8,7 +8,7 @@ import { getCwd } from "@runwield/resources/home";
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { planningAgentFor } from "@runwield/workflow/routing";
+import { planningAgentForPlan } from "@runwield/workflow/routing";
 import { planTriage } from "@runwield/workflow/state";
 import process from "node:process";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
@@ -99,7 +99,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                         intent,
                         projectRoot: project.root,
                         plan,
-                        agentName: planningAgentFor(plan.type),
+                        agentName: planningAgentForPlan(plan),
                         uiAPI: ui,
                         session: {
                             managedRunwieldSessionId:

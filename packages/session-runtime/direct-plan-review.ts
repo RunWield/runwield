@@ -23,7 +23,7 @@ import {
     type PlanReviewRequest,
 } from "./plan-review.ts";
 import { requestRecoverablePlanReview } from "./plan-review-recovery.ts";
-import { approvedPlanOutcome } from "./plan-review-submission/sequence-review-handoff.ts";
+import { approvedPlanOutcome, productReviewOutcome } from "./plan-review-submission/sequence-review-handoff.ts";
 import type { SessionRuntime } from "./session-runtime.ts";
 import type {
     RuntimeExecutePlanOptions,
@@ -265,14 +265,19 @@ export async function reviewLoadedPlanDirectly({
                             }
                             const saved = await saveReviewDecision(plans, snapshot, review.response, writers);
                             if (!review.response.approved) return { answer: review.response };
+                            const isProductAccept =
+                                review.response.approvalAction === "product_continue" ||
+                                review.response.approvalAction === "product_save";
                             return {
-                                approved: await approvedPlanOutcome(
-                                    projectRoot,
-                                    plans,
-                                    saved,
-                                    review.response,
-                                    snapshot.version.operationId,
-                                ),
+                                approved: isProductAccept
+                                    ? await productReviewOutcome(plans, saved, review.response)
+                                    : await approvedPlanOutcome(
+                                          projectRoot,
+                                          plans,
+                                          saved,
+                                          review.response,
+                                          snapshot.version.operationId,
+                                      ),
                             };
                         } catch (error) {
                             if (!(error instanceof ReviewChanged)) throw error;
@@ -324,6 +329,21 @@ async function finishPlanning(
     uiAPI: DirectReviewPresentation,
     deferExecution: boolean,
 ): Promise<DirectPlanReviewResult> {
+    if (outcome.outcome === "product_accepted_continue" && outcome.productHandoff) {
+        const handoff = outcome.productHandoff;
+        await session.runPlanningAgent({
+            agentName: handoff.destination,
+            planName: handoff.planName,
+            triageMeta: outcome.triageMeta,
+            initialRequest: handoff.initialRequest,
+            images: outcome.images,
+            intent: "resume",
+        });
+        return { keepPlanAgentActive: true };
+    }
+    if (outcome.outcome === "product_accepted_saved") {
+        return { keepPlanAgentActive: false };
+    }
     if (outcome.outcome === "approved_decompose") {
         await session.runSlicerAgent({
             planName: outcome.planName,

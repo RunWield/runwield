@@ -523,6 +523,8 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                                 reviewPayload.reviewRevision += 1;
                             Object.assign(reviewPayload, refreshed.payload);
                             reviewPayload.prototypes = refreshed.payload.prototypes;
+                            reviewPayload.reviewKind = refreshed.payload.reviewKind;
+                            reviewPayload.productReview = refreshed.payload.productReview;
                             options.onDecision = refreshed.onDecision;
                         }
                     }
@@ -725,6 +727,8 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
         notices?: string[];
         prototypes?: PrototypeListItem[];
         prototypeReadUrl?: string;
+        reviewKind?: "product_plan" | "plan_written";
+        productReview?: import("@runwield/session-runtime/interactions").ProductReviewMetadata;
     };
 
 interface ReviewRoundOptions {

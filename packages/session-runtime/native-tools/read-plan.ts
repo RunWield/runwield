@@ -17,11 +17,34 @@ export function createReadPlanTool(cwd: string) {
             const dependencies = details.dependencies.map(
                 ({ id, name, status }) => `${name ? `${name} ` : ""}${id} (${status ?? "missing"})`,
             );
+            const productLines: string[] = [];
+            if (plan.productOrigin || plan.product) {
+                if (plan.product?.origin === "product") {
+                    productLines.push(`Product Phase: ${plan.product.phase}`);
+                    if (plan.product.destination) {
+                        productLines.push(`Technical Destination: ${plan.product.destination}`);
+                    }
+                    if (plan.product.currentAcceptedRevisionId) {
+                        productLines.push(`Accepted Product Revision: ${plan.product.currentAcceptedRevisionId}`);
+                    }
+                } else {
+                    productLines.push("Product Phase: invalid");
+                }
+            }
+            if (plan.parentId) {
+                const parent = await plans.getById(plan.parentId).catch(() => null);
+                if (parent?.product?.currentAcceptedRevisionId) {
+                    productLines.push(
+                        `Parent Product Acceptance: ${parent.id}@${parent.product.currentAcceptedRevisionId}`,
+                    );
+                }
+            }
             const text = [
                 `${details.name} (${id})`,
                 `Hash: ${details.hash}`,
                 `Status: ${details.status}`,
                 `Parent: ${details.parentId ?? "none"}`,
+                ...productLines,
                 `Dependencies: ${dependencies.join(", ") || "none"}`,
                 "",
                 plan.body,

@@ -96,7 +96,22 @@ export async function runPlanningAgent({
                   });
         if (event?.kind !== "plan_review") return { outcome: "no_call" as const };
         workflowEvents(hostedSession).settle(event);
-        return event.payload as PlanOutcomeResult;
+        const payload = event.payload as PlanOutcomeResult;
+        if (payload.outcome === "product_accepted_continue" && payload.productHandoff) {
+            return await runPlanningAgent({
+                agentName: payload.productHandoff.destination,
+                initialRequest: payload.productHandoff.initialRequest,
+                planName: payload.productHandoff.planName,
+                triageMeta: payload.triageMeta ?? triageMeta,
+                hostedSession,
+                sessionManager,
+                images: payload.images,
+                intent: "resume",
+                cwd,
+                signal,
+            });
+        }
+        return payload;
     };
     const managed = hostedSession.getManagedMetadata();
     if (!planId || !managed || hostedSession.independentOperation) return runTurn();

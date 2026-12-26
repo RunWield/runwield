@@ -39,6 +39,8 @@ export interface PlanReviewEventPayload {
     outcome:
         | "approved_execute"
         | "approved_decompose"
+        | "product_accepted_continue"
+        | "product_accepted_saved"
         | "saved"
         | "conversation"
         | "feedback"
@@ -48,6 +50,16 @@ export interface PlanReviewEventPayload {
     planName?: string;
     approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
+    productDestination?: import("@runwield/plan-lifecycle").ProductTechnicalDestination;
+    productAcceptanceId?: string;
+    productHandoff?: {
+        planId: string;
+        planName: string;
+        acceptedRevisionId: string;
+        agreementHash: string;
+        destination: import("@runwield/plan-lifecycle").ProductTechnicalDestination;
+        initialRequest: string;
+    };
     executionBlocker?: string;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;

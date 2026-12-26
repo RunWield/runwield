@@ -2,6 +2,28 @@ import { approvalHash } from "./approval-hash.ts";
 import { PlanStatuses, type PlanStatus } from "./status.ts";
 
 export { approvalHash, PlanStatuses, type PlanStatus };
+export {
+    evaluateProductEligibility,
+    extractProductAgreement,
+    isRunningPlanStatus,
+    normalizePrototypeRefs,
+    productAgreementHash,
+    validateProductHistory,
+    type EvaluateProductEligibilityInput,
+    type PlanProductHistory,
+    type ProductAcceptanceEvidence,
+    type ProductAgreementExtraction,
+    type ProductEligibilityAction,
+    type ProductEligibilityReason,
+    type ProductEligibilityResult,
+    type ProductFeasibilityFinding,
+    type ProductPlanningPhase,
+    type ProductQueuedFeedbackItem,
+    type ProductRevisionRef,
+    type ProductSubmissionRecord,
+    type ProductTechnicalDestination,
+    type ProductPrototypeRefInput,
+} from "./product.ts";
 
 export type PlanValidation = { status: "pending" } | { status: "passed" } | { status: "failed"; reason: string };
 

@@ -1326,6 +1326,11 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                 const root = location.projectRoot;
                 const { plans } = attachedPlanStore(root);
                 const plan = await plans.get(current.plan.planId);
+                const startEligibility = await plans.productEligibility(
+                    plan.id,
+                    source.admission === "resume" ? "resume" : "start",
+                );
+                if (!startEligibility.eligible) throw new Error(startEligibility.message);
                 const reserved =
                     current.executionWriter &&
                     (await plans.checkWriter(current.executionWriter).then(
@@ -1775,6 +1780,19 @@ async function applySavedReview(
                         )
                             throw new Error("The reviewed Plan changed. Reload the review.");
                         if (document.body !== undefined && document.body !== plan.body) assertPlanningWrite(plan.state);
+                        if (outcome.kind === "approved") {
+                            const eligibility = await plans.productEligibility(plan.id, "technical_review");
+                            if (!eligibility.eligible) throw new Error(eligibility.message);
+                        } else if (
+                            outcome.kind === "feedback" &&
+                            plan.state.approvedHash &&
+                            document.beforeHash !== document.approvedHash &&
+                            document.beforeHash === document.afterHash &&
+                            plan.state.status !== PlanStatuses.ON_HOLD
+                        ) {
+                            const eligibility = await plans.productEligibility(plan.id, "technical_review");
+                            if (!eligibility.eligible) throw new Error(eligibility.message);
+                        }
                     }
                     await checkpoint?.({ ...current, review: { ...current.review!, submission } });
                     await plans.saveReview({

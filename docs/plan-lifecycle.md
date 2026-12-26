@@ -40,6 +40,27 @@ Only review emits `plan_review`. A replacement body requires the exact revision 
 a newer save, even when the edit only changed formatting. A Sequence review checks the membership, writers,
 and displayed versions of all documents before it applies the first change.
 
+## Product-origin Plans
+
+A Plan created by `product-planner` carries `productOrigin: true` and typed versioned product-planning metadata
+(`product.phase`: `product_draft`, `accepted`, `submitted`, or `reopened`). Ordinary technical Plans need no product
+history. Adding a prototype alone does not create product origin.
+
+The editable `## Product Agreement` section is hashed together with stably ordered active `PrototypeRevisionRef`s via
+`productAgreementHash` (distinct from `planRevision` and `approvalHash`). Accepting a product revision writes a
+digest-addressed snapshot (`readProductAcceptance`) and preserves `status: "draft"`. It never authorizes execution or
+decomposition.
+
+Submitting a technical Plan (`submitTechnicalPlan`) requires the current accepted product revision, valid structure,
+and the chosen destination Agent's (`planner` or `architect`) live trusted submission turn. Same-ID `change` → `epic`
+conversion is permitted only through `submitTechnicalPlan` (Architect only, exclusive `"catalog"` lock, no parent or
+children).
+
+`evaluateProductEligibility` in `@runwield/plan-lifecycle` enforces product readiness across approval, deviation,
+multi-document review, manual advancement, preflight, execution start, resume, decomposition, Connect coordination, and
+Epic decomposition. Reopening a product agreement blocks new approvals and starts while allowing already-running work
+(or work held from `in_progress`) to survive unless product history is invalid.
+
 ## Statuses
 
 | Status                        | Meaning                                                                                               |

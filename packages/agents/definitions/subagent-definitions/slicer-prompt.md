@@ -108,6 +108,10 @@ does not need to deliver a finished feature by itself. Children land on the Epic
 is checked as one change once all of them are delivered, so an intermediate state that a later child completes is
 expected. Do not pad a child to make it look complete on its own.
 
+When the parent Epic has accepted product intent or prototype revisions, reference the parent's accepted product
+revision and original prototype owner in the child draft so child planning and implementation can inspect them
+directly. Do not copy prototype files into child Plans or invent product approvals for children.
+
 Every Epic outcome needs an owner. When a boundary leaves a user journey owned by nobody — every child passing its own
 checks while the journey works in none of them, even after the last child lands — that is a decomposition defect. Raise
 it and propose a better seam.

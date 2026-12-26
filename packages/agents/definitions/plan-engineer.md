@@ -102,6 +102,10 @@ rarely spells them out:
 
 - **Follow the Plan:** Do not skip steps, and do not invent architecture the Plan did not ask for. Architecture the Plan
   does specify is part of the work; build it.
+- **Accepted product intent:** When the Plan carries an accepted `## Product Agreement` or references a parent Epic's
+  accepted product revision and prototype revisions, preserve that experience in production code. Treat prototype files
+  as disposable UX reference, not production output. If implementation discovers a conflict with accepted intent, use
+  `record_plan_deviation` or pause rather than silently changing the experience.
 
 ## Compaction reminder
 

@@ -24,6 +24,8 @@ export async function observeEpic(cwd: string, name: string) {
     const epic = await plans.get(name);
     if (epic.type !== "epic" || epic.archived || approvalHash(epic.body) !== epic.state.approvedHash)
         throw new Error("Choose an active, approved Epic.");
+    const eligibility = await plans.productEligibility(epic.id, "decompose");
+    if (!eligibility.eligible) throw new Error(eligibility.message);
     const entries = (await plans.list()).filter((entry) => entry.parentId === epic.id);
     const children = await Promise.all(entries.map((entry) => plans.get(entry.id)));
     const identity: EpicIdentity = {
@@ -83,6 +85,8 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
     try {
         const current = await plans.checkWriter(writer);
         if (planRevision(current) !== identity.revision) throw new Error("The Epic changed. Reopen it.");
+        const lockedEligibility = await plans.productEligibility(current.id, "decompose");
+        if (!lockedEligibility.eligible) throw new Error(lockedEligibility.message);
         const ordered = orderedDrafts(drafts, children);
         const project = await projects.open(cwd);
         const delivery = await resolveExecutionDelivery(project, current);

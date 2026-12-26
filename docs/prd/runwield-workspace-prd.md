@@ -1325,6 +1325,23 @@ annotations carry exact Plan/prototype/revision IDs, screen/state, anchor, and o
 switches screens/states cleanly, includes queued prototype feedback in planner conversation and approval handoff, and
 drops excluded notes from approval.
 
+### Product Review and Technical Handoff
+
+**Requirement: Review product drafts explicitly before technical planning.** When a Plan is in product planning
+(`product_draft` or `reopened`), `PlanReviewSurface` presents **Product Review** with a **Planner** / **Architect**
+destination selector and two product-acceptance actions: **Accept and continue** (records product acceptance, keeps
+`draft` status, and dispatches one planning turn to the chosen Agent with accepted agreement text, active prototype
+revisions, feasibility findings, decisions, uncertainties, and still-queued feedback) and **Accept and save for later**
+(records product acceptance, keeps `draft` status, and starts no turn). Raw review comments stay out of the Plan and
+sharing payloads.
+
+**Acceptance scenario:** Opening a product-origin draft displays **Product Review** instead of technical execution
+approval controls; accepting with either action preserves `draft`, records the acceptance snapshot, and dispatches a
+turn only for **Accept and continue**.
+
+**Deferred scope:** Publishing prototypes to the Plan share server, review and annotations by other people, and shared
+prototype retention remain deferred. Shared reviewers never start Agent turns or revise drafts.
+
 ## Personal Workspace Acceptance Journey
 
 This cross-capability journey shows that the capabilities work together. One trusted developer can:

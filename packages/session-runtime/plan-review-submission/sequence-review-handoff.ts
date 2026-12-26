@@ -61,6 +61,94 @@ export async function approvedPlanOutcome(
     };
 }
 
+export async function productReviewOutcome(
+    plans: PlanStore["plans"],
+    plan: Plan,
+    answer: PlanReviewOutcome,
+    fallback?: TriageMeta,
+): Promise<PlanReviewEventPayload> {
+    const destination = answer.productDestination;
+    if (destination !== "planner" && destination !== "architect") {
+        throw new Error('Choose "planner" or "architect" as the technical destination.');
+    }
+    const acceptedId = plan.product?.currentAcceptedRevisionId;
+    if (!acceptedId) {
+        throw new Error("The accepted product revision is missing.");
+    }
+    const evidence = await plans.readProductAcceptance(plan.id, acceptedId);
+    if (!evidence) {
+        throw new Error(`Product acceptance snapshot "${acceptedId}" is missing.`);
+    }
+    const feedback = reviewFeedback(answer);
+    const destinationLabel = destination === "architect" ? "Architect" : "Planner";
+    const prototypeLines = evidence.prototypeRefs.length
+        ? evidence.prototypeRefs.map((ref) => `- ${ref.planId}:${ref.prototypeId}@${ref.revisionId}`)
+        : ["- None"];
+    const findingLines = evidence.feasibilityFindings.length
+        ? evidence.feasibilityFindings.map((item) => `- [${item.classification}] ${item.summary}`)
+        : ["- None recorded"];
+    const decisionLines = evidence.decisions.length ? evidence.decisions.map((item) => `- ${item}`) : ["- None"];
+    const uncertaintyLines = evidence.uncertainties.length
+        ? evidence.uncertainties.map((item) => `- ${item}`)
+        : ["- None"];
+    const queuedLines = [
+        ...(evidence.queuedFeedback ?? []).map((item) => `- ${item.text}`),
+        ...(feedback ? [`- ${feedback}`] : []),
+    ];
+    const initialRequest = [
+        `Continue technical planning for "${plan.name}" (ID ${plan.id}) as ${destinationLabel}.`,
+        "",
+        `Accepted Product Revision: ${evidence.productRevisionId}`,
+        `Agreement Hash: ${evidence.agreementHash}`,
+        `Accepted At: ${evidence.acceptedAt}`,
+        "",
+        "## Accepted Product Agreement",
+        evidence.agreementText,
+        "",
+        "## Active Prototype Revisions",
+        ...prototypeLines,
+        "",
+        "## Feasibility Findings",
+        ...findingLines,
+        "",
+        "## Recorded Decisions",
+        ...decisionLines,
+        "",
+        "## Uncertainties",
+        ...uncertaintyLines,
+        ...(queuedLines.length ? ["", "## Queued Feedback", ...queuedLines] : []),
+        "",
+        `Read the current draft with read_plan (id: "${plan.id}"). Add technical planning outside "## Product Agreement" without altering accepted product intent. When complete, call write_plan with mode: "review"${destination === "architect" ? ' (and type: "epic" if converting this product change draft to an Epic)' : ""} for explicit technical submission.`,
+    ].join("\n");
+    const common = {
+        planName: plan.name,
+        triageMeta: planTriage(plan, fallback),
+        feedback,
+        images: answer.images,
+        ...(answer.prototypeAnnotations?.length ? { prototypeAnnotations: [...answer.prototypeAnnotations] } : {}),
+        productDestination: destination,
+        productAcceptanceId: evidence.productRevisionId,
+    };
+    if (answer.approvalAction === "product_continue") {
+        return {
+            ...common,
+            outcome: "product_accepted_continue",
+            productHandoff: {
+                planId: plan.id,
+                planName: plan.name,
+                acceptedRevisionId: evidence.productRevisionId,
+                agreementHash: evidence.agreementHash,
+                destination,
+                initialRequest,
+            },
+        };
+    }
+    return {
+        ...common,
+        outcome: "product_accepted_saved",
+    };
+}
+
 export function publishSequenceReviewHandoff(
     session: NativePlanSubmissionSession,
     toolCallId: string,

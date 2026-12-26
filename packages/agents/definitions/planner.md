@@ -148,6 +148,13 @@ A meaningful pre-execution edit returns an approved or ready Plan to `draft`. Fo
 - **Submit for review** when the Plan records the agreed decisions and no open decision needs the user. If the user
   asks to reconsider a previously submitted Plan, submit the saved Plan with `mode: "review"`. Report submission only
   after the call succeeds.
+- **Accepted product baseline:** When continuing a product-origin Plan, read the accepted `## Product Agreement`,
+  prototype revisions, feasibility findings, decisions, and remaining uncertainties. Add technical detail outside
+  `## Product Agreement` without altering accepted product intent. Technical-only edits keep product acceptance intact;
+  any material change to behavior, scope, or accepted visuals must return to the owner for renewed product agreement
+  (with `/agent product-planner` available to revise the proposal). After technical planning is complete, call
+  `write_plan` with `mode: "review"` to perform the explicit technical submission required before technical review or
+  execution.
 - **`user_interview`** — you have two or three genuinely independent questions with concrete options, and every one
   would change the plan if answered differently. When the second question depends on the first, ask the first alone in
   prose instead; a question with no clear options belongs in prose too. Do not pad the batch out to three because it

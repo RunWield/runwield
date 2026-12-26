@@ -3579,6 +3579,40 @@ and restore, removed on family deletion, and excluded from Git commits, delivery
 stale `expectedRevision` or path escapes, retains revisions across rename/archive/restore, and omits prototype bytes and
 metadata from shared payloads and delivery copies.
 
+### Product Planner and Technical Handoff
+
+**Requirement: Separate product planning and acceptance from technical planning and execution authorization.**
+RunWield provides a directly selectable `product-planner` Agent (Router rules stay unchanged; Ideator may offer an
+optional handoff) and a distinct read-only delegated role `product-feasibility-reviewer` whose authority ceiling is
+enforced as `"read"` in Core even when write mode is requested. Feasibility findings distinguish `supported`,
+`unavailable_today` (new work or a scope decision), `impossible` (a hard external constraint), and `uncertain`.
+
+`@runwield/plan-lifecycle` owns `## Product Agreement` extraction, `productAgreementHash` (computed from normalized
+agreed text and stably ordered active `PrototypeRevisionRef`s, distinct from `planRevision` and `approvalHash`),
+product-history validation, and the shared `evaluateProductEligibility` guard. `@runwield/plan-store` stores one
+optional, typed, versioned product-planning history (`productOrigin: true` and `product`) per product-origin Plan,
+exposes `beginProductDraft`, `acceptProductRevision`, `readProductAcceptance`, `submitTechnicalPlan`,
+`reopenProductReview`, and `productEligibility`, and writes digest-addressed acceptance snapshots to local Plan
+attachments without copying raw review comments into the Plan or sharing payloads.
+
+Accepting a product revision keeps `status: "draft"`. Submitting a technical Plan requires a matching accepted product
+revision, valid structure, and the chosen destination Agent's (`planner` or `architect`) live trusted submission turn;
+same-ID `change` → `epic` conversion runs only through `submitTechnicalPlan` (Architect only, exclusive `"catalog"`
+lock, no parent or children). The shared eligibility guard blocks unsubmitted or reopened product Plans across
+approval, deviation, multi-document review, manual advancement, preflight, execution start, resume, decomposition,
+Connect coordination (checking every member before the first mutation), and Epic decomposition. Running work survives a
+reopened product agreement unless product history is invalid. Prototypes stay local on the Plan across active life and
+out of repository commits; cross-machine portability is an internal MVP limitation with no missing-capability UI notice.
+
+**Acceptance scenario:** A `product-planner` draft captures a `## Product Agreement`, accepts with digest-addressed
+evidence while staying `draft`, dispatches one turn to `planner` or `architect` on **Accept and continue** (or none on
+**Accept and save for later**), converts `change` → `epic` on the same ID only through Architect's live trusted
+submission turn, blocks unsubmitted/reopened execution across every gate, and lets already-running work survive
+reopening.
+
+**Deferred scope:** Uploading prototypes to the Plan share server, review and annotations by other people, and shared
+prototype retention are deferred and excluded from this delivery. Existing Plan sharing remains unchanged.
+
 <a id="4-current-local-workspace-surface"></a>
 <a id="5-current-collaborative-planning-surface"></a>
 

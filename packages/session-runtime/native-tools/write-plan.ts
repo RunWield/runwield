@@ -84,7 +84,10 @@ export function createWritePlanTool(
                 return { content: [{ type: "text", text }], details: { id: receipt.id, cleanup: receipt } };
             }
             const writer = edits.id ? writerFor(edits.id) : undefined;
-            const plan = await plans.write(edits, writer, cwd);
+            const plan =
+                !edits.id && agentName === "product-planner"
+                    ? await plans.beginProductDraft(edits, undefined, cwd)
+                    : await plans.write(edits, writer, cwd);
             const details = { id: plan.id, name: plan.name, hash: planBodyHash(plan.body) };
             let text = `Saved ${details.name} (${details.id})\nHash ${details.hash}`;
             const claimed = await claimPlanningCheckout(project, cwd, plan.id).catch((error: Error) => {

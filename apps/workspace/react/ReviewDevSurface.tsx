@@ -719,6 +719,7 @@ const PLAN_DEV_VARIANTS = [
     "in-place",
     "dense",
     "project",
+    "product",
     "sequence",
     "stale",
     "read-only",
@@ -861,124 +862,162 @@ export function ReviewDevSurface({ surface, presentation = "standalone", variant
               }
             : null;
     const planPayload =
-        planVariant === "project"
+        planVariant === "product"
             ? {
-                  plan: PROJECT_PLAN_FIXTURE,
+                  planId: "dev-plan-product",
+                  plan: `# Product Draft: Saved Checkout Recovery
+
+## Product Agreement
+
+### Target Users
+Customers who close the tab or lose connectivity before completing checkout.
+
+### Outcomes & Key Journeys
+- Return to checkout with cart items and selected shipping method intact.
+- Clear expired discounts visibly without blocking payment.
+
+### Scope & Non-Goals
+- Keep local recovery state for 24 hours.
+- Non-goal: cross-device cart sync.
+
+### Acceptance Scenarios
+1. **RECOVER-1**: Reopening checkout after tab close restores items and shipping choice.
+2. **RECOVER-2**: An expired coupon displays an inline notice and lets the buyer remove it or continue.
+
+### Trade-Offs & Uncertainties
+- Discount validation depends on the pricing service returning expiry reasons.
+`,
                   token: `dev-plan-review-${planVariant}`,
                   mode: "dev",
-                  agentLabel: "Architect",
-                  classification: "PROJECT",
-                  frontmatter: { classification: "PROJECT" },
-                  plannerConversation: {
-                      enabled: true,
-                      revisedPlan: PROJECT_PLAN_FIXTURE.replace(
-                          "Old Plan links open the renamed Plan, and new links use the new name.",
-                          "Old Plan links open the renamed Plan, and the Epic identifies which saved links need checking.",
-                      ),
-                      reply: "I clarified the saved-link checks in the Epic.",
+                  agentLabel: "Product Planner",
+                  classification: "PLANNED_CHANGE",
+                  reviewKind: "product_plan",
+                  productReview: {
+                      isProductReview: true,
+                      phase: "product",
+                      destination: "planner",
                   },
+                  frontmatter: { classification: "PLANNED_CHANGE" },
                   reviewNotice: planNotice,
               }
-            : {
-                  planId: "dev-plan-feature",
-                  plan:
-                      planVariant === "questions"
-                          ? QUESTION_PLAN_FIXTURE
-                          : planVariant === "dense"
-                            ? DENSE_PLAN_FIXTURE
-                            : PLAN_FIXTURE,
-                  previousPlan: SECOND_PLAN_FIXTURE,
-                  linkedFiles: DEV_LINKED_FILES,
-                  prototypes: [
-                      {
-                          prototypeId: "checkout-flow",
-                          title: "Checkout Flow",
-                          latestRevision: {
-                              revisionId: "rev-2",
-                              title: "Checkout Flow",
-                              screens: [
-                                  { id: "cart", label: "Cart Summary" },
-                                  { id: "payment", label: "Payment Method" },
-                              ],
-                              states: [
-                                  { id: "ready", label: "Ready" },
-                                  { id: "error", label: "Validation Error" },
-                              ],
-                              initHook: "setPrototypeContext",
-                              digest: "dev-rev-2",
-                              submittedAt: "2026-01-01T00:00:00.000Z",
-                          },
-                          revisions: [
-                              {
-                                  revisionId: "rev-1",
-                                  title: "Checkout Flow",
-                                  screens: [{ id: "cart", label: "Cart Summary" }],
-                                  states: [{ id: "ready", label: "Ready" }],
-                                  digest: "dev-rev-1",
-                                  submittedAt: "2026-01-01T00:00:00.000Z",
-                              },
-                              {
-                                  revisionId: "rev-2",
-                                  title: "Checkout Flow",
-                                  screens: [
-                                      { id: "cart", label: "Cart Summary" },
-                                      { id: "payment", label: "Payment Method" },
-                                  ],
-                                  states: [
-                                      { id: "ready", label: "Ready" },
-                                      { id: "error", label: "Validation Error" },
-                                  ],
-                                  initHook: "setPrototypeContext",
-                                  digest: "dev-rev-2",
-                                  submittedAt: "2026-01-01T00:00:00.000Z",
-                              },
-                          ],
-                      },
-                  ],
-                  prototypeHtmlByRef: {
-                      "dev-plan-feature:checkout-flow@rev-1":
-                          "<!doctype html><html><body style='font-family:system-ui;padding:24px'><h1>Cart Summary (v1)</h1><p>2 items in cart.</p><button type='button'>Continue</button></body></html>",
-                      "dev-plan-feature:checkout-flow@rev-2":
-                          "<!doctype html><html><head><script>window.setPrototypeContext=function(ctx){var el=document.getElementById('ctx-badge');if(el){el.textContent='Screen: '+(ctx.screen||'-')+' | State: '+(ctx.state||'-');}var err=document.getElementById('err-banner');if(err){err.style.display=ctx.state==='error'?'block':'none';}};</script></head><body style='font-family:system-ui;padding:24px'><div id='ctx-badge' style='font-size:12px;color:#555;margin-bottom:12px'>Screen: cart | State: ready</div><h1>Checkout Flow (v2)</h1><div id='err-banner' style='display:none;padding:10px;border:1px solid #b91c1c;color:#991b1b;margin-bottom:12px'>Card number is invalid.</div><p>Review your order before paying.</p><button type='button'>Place Order</button></body></html>",
-                  },
-                  token: `dev-plan-review-${planVariant}`,
-                  mode: "dev",
-                  agentLabel: "Planner",
-                  classification: "PLANNED_CHANGE",
-                  frontmatter: {
-                      classification: "PLANNED_CHANGE",
-                      executionAgent: "frontend-engineer",
-                      collaborationRecommendation: "autonomous",
-                      delivery:
-                          planVariant === "in-place"
-                              ? { kind: "in_place" }
-                              : {
-                                    kind: "git",
-                                    target: "feature/login",
-                                    merge: planVariant === "auto-merge" ? "runwield" : "user",
+            : planVariant === "project"
+              ? {
+                    plan: PROJECT_PLAN_FIXTURE,
+                    token: `dev-plan-review-${planVariant}`,
+                    mode: "dev",
+                    agentLabel: "Architect",
+                    classification: "PROJECT",
+                    frontmatter: { classification: "PROJECT" },
+                    plannerConversation: {
+                        enabled: true,
+                        revisedPlan: PROJECT_PLAN_FIXTURE.replace(
+                            "Old Plan links open the renamed Plan, and new links use the new name.",
+                            "Old Plan links open the renamed Plan, and the Epic identifies which saved links need checking.",
+                        ),
+                        reply: "I clarified the saved-link checks in the Epic.",
+                    },
+                    reviewNotice: planNotice,
+                }
+              : {
+                    planId: "dev-plan-feature",
+                    plan:
+                        planVariant === "questions"
+                            ? QUESTION_PLAN_FIXTURE
+                            : planVariant === "dense"
+                              ? DENSE_PLAN_FIXTURE
+                              : PLAN_FIXTURE,
+                    previousPlan: SECOND_PLAN_FIXTURE,
+                    linkedFiles: DEV_LINKED_FILES,
+                    prototypes: [
+                        {
+                            prototypeId: "checkout-flow",
+                            title: "Checkout Flow",
+                            latestRevision: {
+                                revisionId: "rev-2",
+                                title: "Checkout Flow",
+                                screens: [
+                                    { id: "cart", label: "Cart Summary" },
+                                    { id: "payment", label: "Payment Method" },
+                                ],
+                                states: [
+                                    { id: "ready", label: "Ready" },
+                                    { id: "error", label: "Validation Error" },
+                                ],
+                                initHook: "setPrototypeContext",
+                                digest: "dev-rev-2",
+                                submittedAt: "2026-01-01T00:00:00.000Z",
+                            },
+                            revisions: [
+                                {
+                                    revisionId: "rev-1",
+                                    title: "Checkout Flow",
+                                    screens: [{ id: "cart", label: "Cart Summary" }],
+                                    states: [{ id: "ready", label: "Ready" }],
+                                    digest: "dev-rev-1",
+                                    submittedAt: "2026-01-01T00:00:00.000Z",
                                 },
-                  },
-                  executionPolicy: {
-                      executionAgent: "frontend-engineer",
-                      collaborationRecommendation: "autonomous",
-                      source: "canonical",
-                  },
-                  reviewContext: {
-                      projectLabel: "Personal Remote Workspace",
-                      sessionLabel: "Planner Session",
-                      sessionHref: "/projects/dev/sessions/planner-fixture",
-                      planLabel: "Keep Saved Plan Links Working After Rename",
-                      actingSession: "Planner Session",
-                      planStatus: "draft",
-                      live: true,
-                  },
-                  plannerConversation: {
-                      enabled: true,
-                      revisedPlan: PLANNER_REVISED_PLAN_FIXTURE,
-                      reply: "I made the manual check cover a Plan that was renamed twice.",
-                  },
-                  reviewNotice: planNotice,
-              };
+                                {
+                                    revisionId: "rev-2",
+                                    title: "Checkout Flow",
+                                    screens: [
+                                        { id: "cart", label: "Cart Summary" },
+                                        { id: "payment", label: "Payment Method" },
+                                    ],
+                                    states: [
+                                        { id: "ready", label: "Ready" },
+                                        { id: "error", label: "Validation Error" },
+                                    ],
+                                    initHook: "setPrototypeContext",
+                                    digest: "dev-rev-2",
+                                    submittedAt: "2026-01-01T00:00:00.000Z",
+                                },
+                            ],
+                        },
+                    ],
+                    prototypeHtmlByRef: {
+                        "dev-plan-feature:checkout-flow@rev-1":
+                            "<!doctype html><html><body style='font-family:system-ui;padding:24px'><h1>Cart Summary (v1)</h1><p>2 items in cart.</p><button type='button'>Continue</button></body></html>",
+                        "dev-plan-feature:checkout-flow@rev-2":
+                            "<!doctype html><html><head><script>window.setPrototypeContext=function(ctx){var el=document.getElementById('ctx-badge');if(el){el.textContent='Screen: '+(ctx.screen||'-')+' | State: '+(ctx.state||'-');}var err=document.getElementById('err-banner');if(err){err.style.display=ctx.state==='error'?'block':'none';}};</script></head><body style='font-family:system-ui;padding:24px'><div id='ctx-badge' style='font-size:12px;color:#555;margin-bottom:12px'>Screen: cart | State: ready</div><h1>Checkout Flow (v2)</h1><div id='err-banner' style='display:none;padding:10px;border:1px solid #b91c1c;color:#991b1b;margin-bottom:12px'>Card number is invalid.</div><p>Review your order before paying.</p><button type='button'>Place Order</button></body></html>",
+                    },
+                    token: `dev-plan-review-${planVariant}`,
+                    mode: "dev",
+                    agentLabel: "Planner",
+                    classification: "PLANNED_CHANGE",
+                    frontmatter: {
+                        classification: "PLANNED_CHANGE",
+                        executionAgent: "frontend-engineer",
+                        collaborationRecommendation: "autonomous",
+                        delivery:
+                            planVariant === "in-place"
+                                ? { kind: "in_place" }
+                                : {
+                                      kind: "git",
+                                      target: "feature/login",
+                                      merge: planVariant === "auto-merge" ? "runwield" : "user",
+                                  },
+                    },
+                    executionPolicy: {
+                        executionAgent: "frontend-engineer",
+                        collaborationRecommendation: "autonomous",
+                        source: "canonical",
+                    },
+                    reviewContext: {
+                        projectLabel: "Personal Remote Workspace",
+                        sessionLabel: "Planner Session",
+                        sessionHref: "/projects/dev/sessions/planner-fixture",
+                        planLabel: "Keep Saved Plan Links Working After Rename",
+                        actingSession: "Planner Session",
+                        planStatus: "draft",
+                        live: true,
+                    },
+                    plannerConversation: {
+                        enabled: true,
+                        revisedPlan: PLANNER_REVISED_PLAN_FIXTURE,
+                        reply: "I made the manual check cover a Plan that was renamed twice.",
+                    },
+                    reviewNotice: planNotice,
+                };
     if (planVariant === "sequence") {
         planPayload.sequenceDocuments = [
             {

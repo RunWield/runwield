@@ -80,6 +80,7 @@ export type PlanReviewDecision = {
     plan?: string;
     savedPath?: string;
     approvalAction?: PlanApprovalAction;
+    productDestination?: "planner" | "architect";
     executionAgent?: PlanExecutionAgent;
     collaborationRecommendation?: PlanCollaborationRecommendation;
     planAttrs?: Record<string, unknown>;

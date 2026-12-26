@@ -20,6 +20,7 @@ const INTEGRATION_REVIEWER_PROMPT_FILE = "integration-reviewer-prompt.md";
 const INTEGRATION_REVIEWER_VERIFY_PROMPT_FILE = "integration-reviewer-verify-prompt.md";
 const SLICER_PROMPT_FILE = "slicer-prompt.md";
 const VERIFICATION_ADVERSARY_ROLE_FILE = "verification-adversary.md";
+const PRODUCT_FEASIBILITY_REVIEWER_ROLE_FILE = "product-feasibility-reviewer.md";
 
 export type ReviewerSubAgentMode = "discovery" | "verify";
 type SubAgentDefinitionLoadMode = "barePrompt" | "fullAgent";
@@ -27,7 +28,7 @@ export type SubAgentDefinitionId = (typeof SUBAGENTS)[keyof typeof SUBAGENTS];
 
 /** The most authority a delegated role may ever receive, regardless of the requested mode. */
 export type DelegatedAuthority = "read" | "write";
-export type DelegatedRoleId = "general" | "verification-adversary";
+export type DelegatedRoleId = "general" | "verification-adversary" | "product-feasibility-reviewer";
 
 type PromptFrontMatterValue = string | number | boolean | string[] | null;
 type PromptFrontMatterAttrs = Partial<Record<string, PromptFrontMatterValue>>;
@@ -212,6 +213,11 @@ const DELEGATED_ROLES: Readonly<Record<DelegatedRoleId, DelegatedRoleDefinition>
     "verification-adversary": Object.freeze({
         id: "verification-adversary",
         overlayFile: VERIFICATION_ADVERSARY_ROLE_FILE,
+        authorityCeiling: "read",
+    }),
+    "product-feasibility-reviewer": Object.freeze({
+        id: "product-feasibility-reviewer",
+        overlayFile: PRODUCT_FEASIBILITY_REVIEWER_ROLE_FILE,
         authorityCeiling: "read",
     }),
 });

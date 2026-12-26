@@ -24,7 +24,7 @@ import {
 } from "@runwield/workflow/plan-actions";
 import { changedPlanAccepted, changedPlanPrompt, confirmChangedPlan } from "@runwield/workflow/plan-changed-text";
 import { planTakeoverPrompt, takeoverConfirmed } from "@runwield/workflow/plan-takeover";
-import { planningAgentFor } from "@runwield/workflow/routing";
+import { planningAgentForPlan } from "@runwield/workflow/routing";
 import type { SelectOption, UiAPI } from "../../../tui/api.ts";
 import { compareChildren, comparePlans, planPicker } from "./plan-picker.ts";
 
@@ -298,7 +298,7 @@ async function runMenuAction(
             const { status, execution } = plan.state;
             const worktree = execution?.mode === "worktree";
             const started = status === PlanStatuses.IN_PROGRESS || status === PlanStatuses.IMPLEMENTED;
-            const agent = agentRegistry.displayName(planningAgentFor(plan.type), project.root);
+            const agent = agentRegistry.displayName(planningAgentForPlan(plan), project.root);
             const files = worktree
                 ? ` ${agent} continues in the Plan's worktree. Its commits and uncommitted changes stay.`
                 : started

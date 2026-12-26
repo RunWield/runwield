@@ -24,7 +24,7 @@ export function createDelegateAgentDefinition<Role extends string>(
             role: Type.Optional(
                 Type.Enum([...roleIds], {
                     description:
-                        "Optional Delegated Agent Role. Omit (or use 'general') for an unspecialized delegate. Use 'verification-adversary' to have a read-only delegate attack a draft Plan's outcomes, steps, and verification claims with the cheapest counterfeit implementation; a role's authority ceiling can reduce the requested mode.",
+                        "Optional Delegated Agent Role. Omit (or use 'general') for an unspecialized delegate. Use 'verification-adversary' to have a read-only delegate attack a draft Plan's outcomes, steps, and verification claims with the cheapest counterfeit implementation. Use 'product-feasibility-reviewer' to have a read-only delegate challenge a Product Draft's promises against current capabilities, constraints, and alternatives; a role's authority ceiling can reduce the requested mode.",
                 }),
             ),
             background: Type.Optional(
