@@ -1,6 +1,5 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
 import { ArtifactReadSurface } from "./ArtifactReadSurface.tsx";
-import { RunWieldPanelIcon } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { PlanQuestionBlocks } from "./PlanQuestionBlocks.tsx";
 import { parsePlanQuestions, settlePlanQuestions } from "./plan-questions.ts";
 import { useReviewAnnotations } from "./use-review-annotations.ts";
@@ -9,12 +8,15 @@ import { updateReviewInteractionUrl } from "../browser/review-navigation.ts";
 import { RunWieldMenu, RunWieldMenuItem } from "@runwield/design-system/components/react/RunWieldMenu";
 import { RunWieldIconButton } from "@runwield/design-system/components/react/RunWieldIconButton";
 import { animateSidebarUpdate } from "@runwield/design-system/components/react/sidebar-motion";
-import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
-import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
+import {
+    RunWieldButton,
+    RunWieldPanelToggle,
+    RunWieldTabs,
+    RunWieldThinkingDots,
+} from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { RunWieldSegmentedControl } from "@runwield/design-system/components/react/RunWieldSegmentedControl";
-import { RunWieldTabs } from "@runwield/design-system/components/react/RunWieldPrimitives";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ThemeProvider } from "@plannotator/ui/components/ThemeProvider.tsx";
 import { Tooltip, TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
 import { Viewer } from "@plannotator/ui/components/Viewer.tsx";
@@ -351,6 +353,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (compactLayout && annotationsOpen) setSidebarOpen(false);
     }, [compactLayout, annotationsOpen]);
     const reviewRef = useRef(null);
+    const contentsSidebarId = useId();
+    const annotationsSidebarId = useId();
+    useLayoutEffect(() => {
+        // The imported sidebar does not accept an ID prop.
+        if (!sidebarOpen) return;
+        const aside = reviewRef.current?.querySelector(
+            ".rw-plannotator-plan-layout > aside:not([data-annotation-panel])",
+        );
+        if (aside) aside.id = contentsSidebarId;
+    }, [sidebarOpen, contentsSidebarId]);
     useEffect(() => {
         if (!compactLayout || (!sidebarOpen && !annotationsOpen)) return;
         const triggerLabel = sidebarOpen ? "Open contents sidebar" : "Open annotations sidebar";
@@ -1490,8 +1502,22 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             Decline changes
         </RunWieldButton>
     );
-    const reviewTools = (
+    const frontmatterToggleLabel = frontmatterVisible ? "Hide front matter" : "Show front matter";
+    const hasFrontmatterToggle = editorMode === "view" && !isPlanDiffActive && Boolean(parsed.frontmatter);
+    const hasReviewTools =
+        editorMode !== "edit" && (affectedPaths.length > 0 || isPlanDiffActive || editorMode === "view");
+    const renderReviewTools = (closeMenu?: () => void) => (
         <>
+            {hasFrontmatterToggle && compactLayout && (
+                <RunWieldMenuItem
+                    onClick={() => {
+                        closeMenu?.();
+                        setFrontmatterVisible((visible) => !visible);
+                    }}
+                    icon={<ToggleIcon name="frontmatter" />}
+                    label={frontmatterToggleLabel}
+                />
+            )}
             {affectedPaths.length > 0 && <AffectedFilesMenu paths={affectedPaths} onOpen={codeFilePopout.open} />}
             {isPlanDiffActive ? (
                 <span className="rw-plan-diff-context" role="status">
@@ -1566,46 +1592,55 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                         )
                     ) : (
                         <header className="rw-plannotator-toolbar">
-                            <div className="rw-plan-review-heading">
-                                <PlanReviewOptionsMenu
-                                    iconOnly
-                                    onOpenExport={() => setExportOpen(true)}
-                                    onOpenSettings={() => setSettingsOpen(true)}
-                                    onPrint={printReview}
+                            <div className="rw-plan-review-toolbar-main">
+                                <div className="rw-plan-review-heading">
+                                    <PlanReviewOptionsMenu
+                                        iconOnly
+                                        onOpenExport={() => setExportOpen(true)}
+                                        onOpenSettings={() => setSettingsOpen(true)}
+                                        onPrint={printReview}
+                                    />
+                                    <img src="/brand/logo.svg" alt="" aria-hidden="true" />
+                                    <h1>{isProductReview ? "Product Review" : "Plan Review"}</h1>
+                                    {initialPayload.mode === "dev" && (
+                                        <p className="rw-plan-review-dev-notice" role="status">
+                                            DEV MODE — Feedback and approval won’t go anywhere.
+                                        </p>
+                                    )}
+                                </div>
+                                {declineChangesButton}
+                                <PlanReviewHeaderActions
+                                    compactLayout={compactLayout}
+                                    hideDelivery={compactLayout}
+                                    showExecutionPolicyControls={showExecutionPolicyControls}
+                                    executionAgent={executionAgent}
+                                    collaborationRecommendation={collaborationRecommendation}
+                                    setExecutionPolicy={setExecutionPolicy}
+                                    disabled={
+                                        reviewRecoveryPending ||
+                                        submitting !== null ||
+                                        plannerWorking ||
+                                        waitingForRevision ||
+                                        reviewGroup?.busy
+                                    }
+                                    primaryApprovalAction={primaryApprovalAction}
+                                    isProductReview={isProductReview}
+                                    productDestination={productDestination}
+                                    onProductDestinationChange={setProductDestination}
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
+                                    sequenceCount={reviewGroup?.count}
+                                    runFirstChildOnly={attachedSequence}
+                                    onApprove={submitApprove}
+                                    isLoading={submitting === "approve"}
                                 />
-                                <img src="/brand/logo.svg" alt="" aria-hidden="true" />
-                                <h1>{isProductReview ? "Product Review" : "Plan Review"}</h1>
-                                {initialPayload.mode === "dev" && (
-                                    <p className="rw-plan-review-dev-notice" role="status">
-                                        DEV MODE — Feedback and approval won’t go anywhere.
-                                    </p>
-                                )}
                             </div>
-                            {declineChangesButton}
-                            <PlanReviewHeaderActions
-                                compactLayout={compactLayout}
-                                showExecutionPolicyControls={showExecutionPolicyControls}
-                                executionAgent={executionAgent}
-                                collaborationRecommendation={collaborationRecommendation}
-                                setExecutionPolicy={setExecutionPolicy}
-                                disabled={
-                                    reviewRecoveryPending ||
-                                    submitting !== null ||
-                                    plannerWorking ||
-                                    waitingForRevision ||
-                                    reviewGroup?.busy
-                                }
-                                primaryApprovalAction={primaryApprovalAction}
-                                isProductReview={isProductReview}
-                                productDestination={productDestination}
-                                onProductDestinationChange={setProductDestination}
-                                delivery={delivery}
-                                epic={classification === "PROJECT" && !reviewGroup}
-                                sequenceCount={reviewGroup?.count}
-                                runFirstChildOnly={attachedSequence}
-                                onApprove={submitApprove}
-                                isLoading={submitting === "approve"}
-                            />
+                            {compactLayout && delivery && !isProductReview && (
+                                <PlanDeliveryNote
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
+                                />
+                            )}
                         </header>
                     )}
                     {productAcceptanceStatus && (
@@ -1741,29 +1776,31 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 />
                             )}
                             {sidebarOpen && (
-                                <RunWieldIconButton
+                                <RunWieldPanelToggle
+                                    side="left"
+                                    collapsed={false}
+                                    label="Contents"
+                                    controls={contentsSidebarId}
                                     className="rw-plan-review-sidebar-collapse"
-                                    type="button"
-                                    onClick={() => animateSidebarUpdate(() => setSidebarOpen(false))}
+                                    ariaLabel="Collapse contents sidebar"
                                     title="Collapse contents sidebar"
-                                    aria-label="Collapse contents sidebar"
-                                >
-                                    <RunWieldPanelIcon side="left" />
-                                </RunWieldIconButton>
+                                    onClick={() => animateSidebarUpdate(() => setSidebarOpen(false))}
+                                />
                             )}
                             <main className="rw-plannotator-main-pane">
                                 <div className="rw-review-toolbar rw-plan-review-controls">
                                     <div className="rw-review-toolbar-edge rw-review-toolbar-edge-left rw-plan-review-sidebar-restore rw-plan-review-sidebar-restore-left">
                                         {!sidebarOpen && (
-                                            <RunWieldIconButton
-                                                type="button"
-                                                aria-label="Open contents sidebar"
+                                            <RunWieldPanelToggle
+                                                side="left"
+                                                collapsed={true}
+                                                label="Contents"
+                                                controls={contentsSidebarId}
+                                                showLabel
+                                                ariaLabel="Open contents sidebar"
                                                 title="Contents"
                                                 onClick={() => openSidebarTab("toc")}
-                                            >
-                                                <RunWieldPanelIcon side="left" />
-                                                <span>Contents</span>
-                                            </RunWieldIconButton>
+                                            />
                                         )}
                                     </div>
                                     <div className="rw-review-toolbar-center rw-plan-review-mode-actions">
@@ -1810,53 +1847,60 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                     onClick={showPrototypeView}
                                                     title="Prototype"
                                                 >
+                                                    <ToggleIcon name="prototype" />
                                                     <span>Prototype</span>
                                                 </button>
                                             )}
                                         </RunWieldSegmentedControl>
-                                        {editorMode === "view" && !isPlanDiffActive && parsed.frontmatter && (
-                                            <button
-                                                type="button"
+                                        {hasFrontmatterToggle && !compactLayout && (
+                                            <RunWieldIconButton
                                                 className={`rw-review-toolbar-trigger ${frontmatterVisible ? "active" : ""}`}
-                                                aria-label={
-                                                    frontmatterVisible ? "Hide front matter" : "Show front matter"
-                                                }
-                                                title={frontmatterVisible ? "Hide front matter" : "Show front matter"}
+                                                aria-label={frontmatterToggleLabel}
+                                                title={frontmatterToggleLabel}
                                                 aria-expanded={frontmatterVisible}
                                                 onClick={() => setFrontmatterVisible((visible) => !visible)}
                                             >
                                                 <ToggleIcon name="frontmatter" />
-                                                <span>
-                                                    {frontmatterVisible ? "Hide front matter" : "Show front matter"}
-                                                </span>
-                                            </button>
+                                                <span>{frontmatterToggleLabel}</span>
+                                            </RunWieldIconButton>
                                         )}
                                         {compactLayout
-                                            ? editorMode !== "edit" && (
-                                                  <RunWieldMenu label="Review tools" align="end">
-                                                      <div className="rw-compact-review-tools">{reviewTools}</div>
+                                            ? hasReviewTools && (
+                                                  <RunWieldMenu
+                                                      label="Review tools"
+                                                      align="end"
+                                                      icon={<ToggleIcon name="reviewTools" />}
+                                                  >
+                                                      {({ closeMenu }) => (
+                                                          <div className="rw-compact-review-tools">
+                                                              {renderReviewTools(closeMenu)}
+                                                          </div>
+                                                      )}
                                                   </RunWieldMenu>
                                               )
-                                            : reviewTools}
+                                            : renderReviewTools()}
                                     </div>
                                     <div className="rw-review-toolbar-edge rw-review-toolbar-edge-right rw-plan-review-sidebar-restore rw-plan-review-sidebar-restore-right">
                                         {editorMode === "edit" && !isPlanDiffActive && (
                                             <div className="rw-editor-save-controls">
                                                 <span role="status">{editorDirty ? "Unsaved changes" : "Saved"}</span>
-                                                <button
+                                                <RunWieldButton
                                                     className="rw-toolbar-button"
-                                                    type="button"
                                                     disabled={!editorDirty}
                                                     onClick={saveEditor}
                                                 >
                                                     Save
-                                                </button>
+                                                </RunWieldButton>
                                             </div>
                                         )}
                                         {!annotationsOpen && (
-                                            <RunWieldIconButton
-                                                type="button"
-                                                aria-label="Open annotations sidebar"
+                                            <RunWieldPanelToggle
+                                                side="right"
+                                                collapsed={true}
+                                                label="Annotations"
+                                                controls={annotationsSidebarId}
+                                                showLabel
+                                                ariaLabel="Open annotations sidebar"
                                                 title="Annotations"
                                                 onClick={() =>
                                                     animateSidebarUpdate(() => {
@@ -1864,10 +1908,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                         if (compactLayout) setSidebarOpen(false);
                                                     })
                                                 }
-                                            >
-                                                <RunWieldPanelIcon side="right" />
-                                                <span>Annotations</span>
-                                            </RunWieldIconButton>
+                                            />
                                         )}
                                     </div>
                                 </div>
@@ -2211,6 +2252,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                             </main>
                             {annotationsOpen && (
                                 <aside
+                                    id={annotationsSidebarId}
                                     className="rw-plan-review-annotation-sidebar"
                                     data-annotation-panel="true"
                                     data-plan-sidebar="right"
@@ -2267,15 +2309,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                 )}
                                             </div>
                                         )}
-                                        <RunWieldIconButton
+                                        <RunWieldPanelToggle
+                                            side="right"
+                                            collapsed={false}
+                                            label="Annotations"
+                                            controls={annotationsSidebarId}
                                             className="rw-plan-review-annotation-close"
-                                            type="button"
-                                            onClick={() => animateSidebarUpdate(() => setAnnotationsOpen(false))}
+                                            ariaLabel="Collapse annotations sidebar"
                                             title="Collapse annotations sidebar"
-                                            aria-label="Collapse annotations sidebar"
-                                        >
-                                            <RunWieldPanelIcon side="right" />
-                                        </RunWieldIconButton>
+                                            onClick={() => animateSidebarUpdate(() => setAnnotationsOpen(false))}
+                                        />
                                     </div>
                                     {!conversationEnabled || rightSidebarView === "annotations" ? (
                                         <>
@@ -2682,6 +2725,7 @@ function formatProductAcceptanceStatus(productReview, lifecycleStatus) {
 
 function PlanReviewHeaderActions({
     compactLayout,
+    hideDelivery = false,
     showExecutionPolicyControls,
     executionAgent,
     collaborationRecommendation,
@@ -2753,13 +2797,13 @@ function PlanReviewHeaderActions({
             )}
             {showExecutionPolicyControls &&
                 (compactLayout ? (
-                    <RunWieldMenu label="Execution options" align="end">
+                    <RunWieldMenu label="Execution options" align="end" icon={<ExecutionOptionsIcon />}>
                         <div className="rw-compact-review-tools">{executionControls}</div>
                     </RunWieldMenu>
                 ) : (
                     executionControls
                 ))}
-            {delivery && !isProductReview && <PlanDeliveryNote delivery={delivery} epic={epic} />}
+            {!hideDelivery && delivery && !isProductReview && <PlanDeliveryNote delivery={delivery} epic={epic} />}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
                 runFirstChildOnly={runFirstChildOnly}
@@ -3035,6 +3079,8 @@ function ToggleIcon({ name }) {
         view: "M2.25 12s3.75-6 9.75-6 9.75 6 9.75 6-3.75 6-9.75 6-9.75-6-9.75-6z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
         edit: "M16.862 4.487 19.5 7.125 8.25 18.375 5 19l.625-3.25L16.862 4.487z",
         changes: "M7 7h10M7 12h6M7 17h10",
+        prototype: "M4 5h16v14H4z M4 9h16 M10 9v10",
+        reviewTools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.8-2.8z",
         annotations: "M7 8h10M7 12h6m-8 8 3.5-4H19a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2z",
         engineer: "M14.7 6.3a4 4 0 0 0-5 5L4 17l3 3 5.7-5.7a4 4 0 0 0 5-5l-2.4 2.4-3-3 2.4-2.4z",
         frontend: "M4 5h16v10H4z M8 19h8 M12 15v4",
@@ -3052,6 +3098,24 @@ function ToggleIcon({ name }) {
             strokeWidth={2}
         >
             <path strokeLinecap="round" strokeLinejoin="round" d={paths[name]} />
+        </svg>
+    );
+}
+
+function ExecutionOptionsIcon() {
+    return (
+        <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+        >
+            <path d="M4 6h9M17 6h3M13 4v4M4 12h3M11 12h9M7 10v4M4 18h11M19 18h1M15 16v4" />
         </svg>
     );
 }

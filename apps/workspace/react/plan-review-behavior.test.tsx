@@ -51,6 +51,84 @@ test("compact review keeps both sidebars reachable without hiding the approval a
     }, "# Plan\n\n## Scope\n\nReview me.\n");
 });
 
+test("WS-PLAN-6: compact Plan Review uses one hamburger, a delivery sub-row, and shared review controls", async () => {
+    const revision = {
+        revisionId: "r1",
+        title: "Preview",
+        screens: [],
+        states: [],
+        digest: "preview",
+        submittedAt: "2026-01-01",
+    };
+    await withReview(
+        async ({ browser, container, button }) => {
+            await act(() => browser.happyDOM.setWindowSize({ width: 390, height: 844 }));
+            const hamburger = 'path[d="M4 6h16M4 12h16M4 18h16"]';
+            assertEquals(
+                [...container.querySelectorAll(hamburger)].map((path) =>
+                    path.closest("button").getAttribute("aria-label"),
+                ),
+                ["Options"],
+            );
+            const glyph = (name) => button(name).querySelector('svg[aria-hidden="true"] path').getAttribute("d");
+            assertEquals(new Set([glyph("Options"), glyph("Execution options"), glyph("Review tools")]).size, 3);
+            const row = container.querySelector(".rw-plan-review-toolbar-main");
+            const delivery = row.nextElementSibling;
+            assertEquals(delivery.matches(".rw-plannotator-toolbar > .rw-plan-review-delivery"), true);
+            assertStringIncludes(delivery.textContent, "feature/login");
+            assertEquals(row.contains(button("Approve & Run")), true);
+            assertEquals(row.contains(button("Execution options")), true);
+            assertEquals(Boolean(container.querySelector('button[title="Prototype"] svg[aria-hidden="true"]')), true);
+
+            const article = container.querySelector("article");
+            const menuItem = (label) =>
+                [...browser.document.querySelectorAll(".rw-menu-popup button")].find(
+                    (item) => item.textContent.trim() === label,
+                );
+            assertEquals(button("Show front matter"), undefined);
+            assertEquals(article.textContent.includes("Review details"), false);
+            await act(() => button("Review tools").click());
+            await act(() => menuItem("Show front matter").click());
+            assertStringIncludes(article.textContent, "Review details");
+            await act(() => button("Review tools").click());
+            await act(() => menuItem("Hide front matter").click());
+            assertEquals(article.textContent.includes("Review details"), false);
+            await act(() => button("Prototype").click());
+            assertEquals(button("Review tools"), undefined);
+            await act(() => button("Edit").click());
+            assertEquals(button("Review tools"), undefined);
+            assertEquals(button("Save").classList.contains("secondary-action"), true);
+            await act(() => button("View").click());
+
+            for (const panel of ["contents", "annotations"]) {
+                const open = button(`Open ${panel} sidebar`);
+                const id = open.getAttribute("aria-controls");
+                assertEquals(open.classList.contains("rw-panel-toggle"), true);
+                assertEquals(open.getAttribute("aria-expanded"), "false");
+                await act(() => open.click());
+                const close = button(`Collapse ${panel} sidebar`);
+                assertEquals(close.classList.contains("rw-panel-toggle"), true);
+                assertEquals(close.getAttribute("aria-expanded"), "true");
+                assertEquals(close.getAttribute("aria-controls"), id);
+                assertEquals(container.ownerDocument.getElementById(id)?.tagName, "ASIDE");
+                await act(() => close.click());
+                assertEquals(button(`Open ${panel} sidebar`).getAttribute("aria-controls"), id);
+            }
+            assertEquals(
+                button("Open contents sidebar").getAttribute("aria-controls") ===
+                    button("Open annotations sidebar").getAttribute("aria-controls"),
+                false,
+            );
+        },
+        "---\nsummary: Review details\n---\n\n# Plan\n\nReview me.\n",
+        {
+            previousPlan: "# Plan\n\nPrevious revision.\n",
+            frontmatter: { delivery: { kind: "git", target: "feature/login", merge: "user" } },
+            prototypes: [{ prototypeId: "preview", title: "Preview", latestRevision: revision, revisions: [revision] }],
+        },
+    );
+});
+
 test("a stale approval preserves the review and offers an actual reload", async () => {
     await withReview(async ({ container, button }) => {
         globalThis.fetch = () =>

@@ -294,6 +294,15 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     background: var(--plannotator-surface);
 }
 
+.rw-plan-review-toolbar-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-width: 0;
+    width: 100%;
+}
+
 .rw-plannotator-toolbar h1,
 .rw-plannotator-toolbar p {
     margin: 0;
@@ -1398,26 +1407,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .rw-plan-review-controls {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-    }
-
-    .rw-plan-review-controls .rw-review-toolbar-edge:empty {
-        display: none;
-    }
-
-    .rw-plan-review-controls .rw-review-toolbar-edge-right {
-        margin-left: auto;
-    }
-
-    .rw-plan-review-mode-actions {
-        order: 1;
-        flex: 1 0 100%;
-        width: 100%;
-    }
-
     .rw-plannotator-annotation-toolstrip {
         min-width: 0;
         max-width: 100%;
@@ -1752,14 +1741,39 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     .rw-plan-review .rw-plannotator-toolbar {
         min-height: 3.25rem;
         padding: 0.25rem 0.5rem;
-        flex-direction: row;
-        align-items: center;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.25rem;
+    }
+
+    .rw-plan-review-toolbar-main {
+        flex-wrap: wrap;
+        gap: 0.25rem;
     }
 
     .rw-plan-review .rw-plan-review-heading {
         flex: 1;
         flex-wrap: nowrap;
         min-width: 0;
+    }
+
+    .rw-plan-review .rw-plan-review-toolbar-main > .rw-plan-review-heading {
+        flex-basis: 10rem;
+        overflow: hidden;
+        gap: 0.25rem;
+    }
+
+    .rw-plan-review-toolbar-main .rw-plan-review-heading img {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+
+    .rw-plan-review-toolbar-main .rw-plan-review-heading .rw-menu-trigger:focus-visible {
+        outline-offset: -2px;
+    }
+
+    .rw-plan-review .rw-plannotator-toolbar > .rw-plan-review-delivery {
+        max-width: none;
     }
 
     .rw-plan-review-heading h1 {
@@ -1797,11 +1811,18 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     }
 
     .rw-plan-review-controls .rw-plan-review-mode-actions {
-        order: 0;
         flex-wrap: nowrap;
-        width: auto;
+        min-width: 0;
+        max-width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
         justify-self: center;
         gap: 0.25rem;
+        padding: 3px;
+    }
+
+    .rw-plan-review-mode-actions > .rw-document-mode-toggle {
+        flex: none;
     }
 
     .rw-plan-review-controls .rw-icon-button > span,
@@ -1816,22 +1837,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         min-height: 2.75rem;
         height: 2.75rem;
         flex: none;
-    }
-
-    .rw-plan-review-controls .rw-document-mode-toggle button {
-        width: auto !important;
-        min-width: 2.75rem;
-        min-height: 2.75rem;
-        padding-inline: 0.5rem;
-    }
-
-    .rw-plan-review-controls .rw-document-mode-toggle button span {
-        max-width: none;
-        opacity: 1;
-    }
-
-    .rw-plan-review-controls .rw-document-mode-toggle button svg {
-        display: none;
     }
 
     .rw-plan-review .rw-plannotator-plan-layout > aside:not([data-annotation-panel]),
@@ -1878,20 +1883,16 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         padding-bottom: env(safe-area-inset-bottom);
     }
 
+    .rw-plan-review-controls .rw-review-toolbar-edge-right {
+        gap: 0.25rem;
+    }
+
     .rw-plan-review .rw-editor-save-controls > span {
         display: none;
     }
-}
 
-@media (max-width: 380px) {
-    .rw-plan-review-controls .rw-document-mode-toggle button svg {
-        display: block;
-    }
-    .rw-plan-review-controls .rw-document-mode-toggle button span {
-        display: none;
-    }
-    .rw-plan-review-controls .rw-document-mode-toggle button {
-        padding-inline: 0.25rem;
+    .rw-plan-review .rw-editor-save-controls > button {
+        padding-inline: 0.45rem;
     }
 }
 

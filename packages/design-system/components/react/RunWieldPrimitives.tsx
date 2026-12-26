@@ -23,7 +23,11 @@ export interface RunWieldPanelToggleProps {
     side: "left" | "right";
     collapsed: boolean;
     label: string;
-    controls: string;
+    controls?: string;
+    className?: string;
+    showLabel?: boolean;
+    ariaLabel?: string;
+    title?: string;
     onClick: () => void;
 }
 
@@ -83,18 +87,29 @@ export function RunWieldPanelIcon({ side }: Pick<RunWieldPanelToggleProps, "side
     );
 }
 
-export function RunWieldPanelToggle({ side, collapsed, label, controls, onClick }: RunWieldPanelToggleProps) {
-    const title = `${collapsed ? "Show" : "Collapse"} ${label}`;
+export function RunWieldPanelToggle({
+    side,
+    collapsed,
+    label,
+    controls,
+    className,
+    showLabel = false,
+    ariaLabel,
+    title,
+    onClick,
+}: RunWieldPanelToggleProps) {
+    const defaultTitle = `${collapsed ? "Show" : "Collapse"} ${label}`;
     return (
         <RunWieldIconButton
-            className="rw-panel-toggle"
-            aria-label={title}
-            title={title}
+            className={classNames(["rw-panel-toggle", className])}
+            aria-label={ariaLabel ?? defaultTitle}
+            title={title ?? defaultTitle}
             aria-expanded={!collapsed}
             aria-controls={controls}
             onClick={onClick}
         >
             <RunWieldPanelIcon side={side} />
+            {showLabel && <span>{label}</span>}
         </RunWieldIconButton>
     );
 }
