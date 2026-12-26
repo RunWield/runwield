@@ -30,6 +30,48 @@ test("Plan Review starts wide with hidden front matter and can show and hide it"
     }, plan);
 });
 
+test("WS-PLAN-6: desktop Plan Review keeps delivery and front matter inline", async () => {
+    await withReview(
+        ({ container, button }) => {
+            const delivery = container.querySelector(".rw-plan-review-header-actions > .rw-plan-review-delivery");
+            assertStringIncludes(delivery.textContent, "feature/login");
+            assertEquals(delivery.parentElement.contains(button("Approve & Run")), true);
+            assertEquals(
+                button("Show front matter").matches(
+                    ".rw-plan-review-mode-actions > .rw-icon-button.rw-review-toolbar-trigger",
+                ),
+                true,
+            );
+            assertEquals(button("Review tools"), undefined);
+        },
+        plan,
+        { frontmatter: { delivery: { kind: "git", target: "feature/login", merge: "user" } } },
+    );
+});
+
+test("WS-PLAN-6: compact Workspace review keeps delivery in the Workspace approval group", async () => {
+    await withReview(
+        async ({ browser, container }) => {
+            await act(() => browser.happyDOM.setWindowSize({ width: 390, height: 844 }));
+            const actions = browser.document.querySelector(
+                "[data-workspace-header-actions] .rw-plan-review-header-actions",
+            );
+            assertStringIncludes(
+                actions.querySelector(":scope > .rw-plan-review-delivery").textContent,
+                "feature/login",
+            );
+            assertEquals(Boolean(actions.querySelector('button[aria-label="Execution options"]')), true);
+            assertEquals(Boolean(actions.querySelector(".rw-approval-split-menu")), true);
+            assertEquals(container.querySelector(".rw-plannotator-toolbar"), null);
+        },
+        plan,
+        {
+            presentation: "workspace",
+            payload: { frontmatter: { delivery: { kind: "git", target: "feature/login", merge: "user" } } },
+        },
+    );
+});
+
 test("Edit keeps front matter available while its View card is hidden", async () => {
     await withReview(async ({ container, button }) => {
         await act(() => button("Edit").click());

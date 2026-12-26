@@ -1,5 +1,4 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
-import { RunWieldPanelIcon } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { ReviewDefinition, useReviewDefinition } from "./ReviewDefinition.tsx";
 import { useReviewImageViews } from "./review-image-views.tsx";
 import { useReviewSource } from "./review-source.ts";
@@ -7,12 +6,11 @@ import { useReviewSemantic } from "./review-semantic.ts";
 import { useReviewRevision } from "./use-review-revision.ts";
 import { updateReviewInteractionUrl } from "../browser/review-navigation.ts";
 import { RunWieldMenu, RunWieldMenuItem } from "@runwield/design-system/components/react/RunWieldMenu";
-import { RunWieldIconButton } from "@runwield/design-system/components/react/RunWieldIconButton";
 import { animateSidebarUpdate } from "@runwield/design-system/components/react/sidebar-motion";
-import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
+import { RunWieldPanelToggle, RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { RunWieldSegmentedControl } from "@runwield/design-system/components/react/RunWieldSegmentedControl";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import mermaid from "mermaid";
 import { GuideView } from "@plannotator/guide-viewer/GuideView.tsx";
 import { GuideHostProvider } from "@plannotator/guide-viewer/host.tsx";
@@ -222,6 +220,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [filePanelWidth, setFilePanelWidth] = useState(FILE_PANEL_DEFAULT_WIDTH);
     const [resizingFilePanel, setResizingFilePanel] = useState(false);
     const [annotationsOpen, setAnnotationsOpen] = useReviewAnnotations(annotations.length);
+    const fileSidebarId = useId();
+    const annotationsSidebarId = useId();
     useEffect(() => {
         if (compactLayout && annotationsOpen) setFileTreeOpen(false);
     }, [compactLayout, annotationsOpen]);
@@ -1442,21 +1442,22 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                         style={{ "--rw-code-review-files-width": `${filePanelWidth}px` }}
                     >
                         {fileTreeOpen && (
-                            <aside className="rw-review-file-tree">
+                            <aside id={fileSidebarId} className="rw-review-file-tree">
                                 <div className="rw-code-file-header">
                                     <h2 className="rw-code-file-title">
                                         <FileTreeIcon />
                                         <span>Files</span>
                                     </h2>
-                                    <RunWieldIconButton
+                                    <RunWieldPanelToggle
+                                        side="left"
+                                        collapsed={false}
+                                        label="Files"
+                                        controls={fileSidebarId}
                                         className="rw-code-file-sidebar-close"
-                                        type="button"
                                         onClick={() => animateSidebarUpdate(() => setFileTreeOpen(false))}
                                         title="Collapse file sidebar"
-                                        aria-label="Collapse file sidebar"
-                                    >
-                                        <RunWieldPanelIcon side="left" />
-                                    </RunWieldIconButton>
+                                        ariaLabel="Collapse file sidebar"
+                                    />
                                 </div>
                                 <div
                                     aria-label="Resize file panel"
@@ -1504,6 +1505,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 onChange={setDiffStyle}
                                 fileTreeOpen={fileTreeOpen}
                                 annotationsOpen={annotationsOpen}
+                                fileSidebarId={fileSidebarId}
+                                annotationsSidebarId={annotationsSidebarId}
                                 onRestoreFiles={() =>
                                     animateSidebarUpdate(() => {
                                         if (compactLayout) setAnnotationsOpen(false);
@@ -1669,7 +1672,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                             </div>
                         </main>
                         {annotationsOpen && (
-                            <div className="rw-code-review-annotation-sidebar">
+                            <div id={annotationsSidebarId} className="rw-code-review-annotation-sidebar">
                                 <div className="rw-review-annotation-heading">
                                     {conversationEnabled ? (
                                         <div
@@ -1714,15 +1717,16 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                             )}
                                         </div>
                                     )}
-                                    <RunWieldIconButton
+                                    <RunWieldPanelToggle
+                                        side="right"
+                                        collapsed={false}
+                                        label="Annotations"
+                                        controls={annotationsSidebarId}
                                         className="rw-code-annotation-sidebar-close"
-                                        type="button"
                                         onClick={() => animateSidebarUpdate(() => setAnnotationsOpen(false))}
                                         title="Collapse annotations sidebar"
-                                        aria-label="Collapse annotations sidebar"
-                                    >
-                                        <RunWieldPanelIcon side="right" />
-                                    </RunWieldIconButton>
+                                        ariaLabel="Collapse annotations sidebar"
+                                    />
                                 </div>
                                 {rightSidebarView === "annotations" ? (
                                     <>
@@ -1928,6 +1932,8 @@ function DiffStyleToggle({
     onChange,
     fileTreeOpen,
     annotationsOpen,
+    fileSidebarId,
+    annotationsSidebarId,
     onRestoreFiles,
     onRestoreAnnotations,
     aiReviewAvailable,
@@ -1955,10 +1961,16 @@ function DiffStyleToggle({
             <div className="rw-review-toolbar-edge rw-review-toolbar-edge-left rw-code-diff-left-controls">
                 <div className="rw-code-diff-sidebar-restore rw-code-diff-sidebar-restore-left">
                     {!fileTreeOpen && (
-                        <RunWieldIconButton type="button" onClick={onRestoreFiles}>
-                            <RunWieldPanelIcon side="left" />
-                            <span>Files</span>
-                        </RunWieldIconButton>
+                        <RunWieldPanelToggle
+                            side="left"
+                            collapsed
+                            label="Files"
+                            controls={fileSidebarId}
+                            showLabel
+                            ariaLabel="Files"
+                            title="Files"
+                            onClick={onRestoreFiles}
+                        />
                     )}
                 </div>
                 <div className="rw-guide-actions">
@@ -2041,10 +2053,16 @@ function DiffStyleToggle({
                 </button>
                 <div className="rw-code-diff-sidebar-restore rw-code-diff-sidebar-restore-right">
                     {!annotationsOpen && (
-                        <RunWieldIconButton type="button" onClick={onRestoreAnnotations}>
-                            <RunWieldPanelIcon side="right" />
-                            <span>Annotations</span>
-                        </RunWieldIconButton>
+                        <RunWieldPanelToggle
+                            side="right"
+                            collapsed
+                            label="Annotations"
+                            controls={annotationsSidebarId}
+                            showLabel
+                            ariaLabel="Annotations"
+                            title="Annotations"
+                            onClick={onRestoreAnnotations}
+                        />
                     )}
                 </div>
             </div>

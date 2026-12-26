@@ -928,6 +928,7 @@ Customers who close the tab or lose connectivity before completing checkout.
                               : PLAN_FIXTURE,
                     previousPlan: SECOND_PLAN_FIXTURE,
                     linkedFiles: DEV_LINKED_FILES,
+                    affectedPaths: Object.keys(DEV_LINKED_FILES),
                     prototypes: [
                         {
                             prototypeId: "checkout-flow",
