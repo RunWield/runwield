@@ -354,11 +354,9 @@ export async function classifyRootSessionLocator(
     const canonicalCurrentProjects: FileSessionProject[] = [];
     const exactHistoricalProjects: FileSessionProject[] = [];
     const canonicalHistoricalProjects: FileSessionProject[] = [];
-    for (const project of sessionProjects) {
-        // A linked worktree can match by identity without sitting under either recorded root.
-        // Otherwise only projects with a possible current or historical path match can affect admission.
+    // A verified identity takes precedence over path matches, including a parent Project.
+    for (const project of identity ? [] : sessionProjects) {
         if (
-            project.projectId !== identity?.id &&
             ![project.currentRoot, project.registeredRoot].some(
                 (root) => requestedCwd === resolve(root) || isSameOrInsidePath(realCwd, root),
             )

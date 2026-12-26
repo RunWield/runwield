@@ -12,6 +12,8 @@ import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     ensureRootAgentSession,
     markRootAgentSwitch,
+    installRootForAgentSwitch,
+    releaseWorkflowForAgentSwitch,
     runRootTurn,
     shouldReuseExistingRootSession,
 } from "@runwield/session-runtime/host/native-session";
@@ -22,7 +24,6 @@ import {
     type ThinkingLevel,
 } from "@runwield/session-runtime/host";
 import { emitSystemStatus } from "./event-publication.ts";
-import { isPlanningAgent } from "./planning-checkout.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -99,17 +100,6 @@ interface AgentHandlerMetadata {
 const switchMetadata = new WeakMap<HostedSession, AgentSwitchMetadata>();
 
 const handlerMetadata = new WeakMap<AgentHandler, AgentHandlerMetadata>();
-
-async function releaseActiveWorkflowAfterUserSwitch(hostedSession: HostedSession, agentName: string) {
-    if (!isPlanningAgent(agentName)) await hostedSession.leaveDraft?.();
-    const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
-    if (!workflow) return;
-    const planName = typeof workflow.planName === "string" && workflow.planName ? workflow.planName : "quick-fix";
-    await hostedSession.leaveActiveExecutionWorkflow();
-    return planName === "quick-fix"
-        ? `RunWield released the QUICK_FIX workflow. There is no resumable Plan, and working-tree edits remain in place.`
-        : `RunWield released the workflow for ${planName}. Plan and worktree recovery evidence remain available through /load-plan.`;
-}
 
 /**
  * Release the selected Agent for RunWield-owned work without disposing its context.
@@ -235,12 +225,15 @@ export async function switchActiveAgent(
         !customRootConfigurationProvided,
     );
 
+    let releaseMessage: string | undefined;
     if (!shouldRebuildRoot && canReuseHandler) {
-        completeOwnedTransition();
-        if (options.releaseActiveWorkflow) {
-            const message = await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
-            if (message) emitSystemStatus(hostedSession, message);
+        try {
+            if (options.releaseActiveWorkflow)
+                releaseMessage = await releaseWorkflowForAgentSwitch(hostedSession, agentName);
+        } finally {
+            completeOwnedTransition();
         }
+        if (releaseMessage) emitSystemStatus(hostedSession, releaseMessage);
         return { ok: true, agentName, model: options.model, changed: false };
     }
 
@@ -263,11 +256,9 @@ export async function switchActiveAgent(
 
     if (shouldRebuildRoot) {
         try {
-            await ensureRootAgentSession({
-                hostedSession,
-                ...rootOptions,
-                activeHandler: handler,
-            });
+            const root = { hostedSession, ...rootOptions, activeHandler: handler };
+            if (options.releaseActiveWorkflow) ({ releaseMessage } = await installRootForAgentSwitch(root));
+            else await ensureRootAgentSession(root);
         } catch (error) {
             completeOwnedTransition();
             throw error;
@@ -277,6 +268,13 @@ export async function switchActiveAgent(
             throw new Error("switchActiveAgent: root builder did not atomically commit the staged Agent handler");
         }
     } else {
+        try {
+            if (options.releaseActiveWorkflow)
+                releaseMessage = await releaseWorkflowForAgentSwitch(hostedSession, agentName);
+        } catch (error) {
+            completeOwnedTransition();
+            throw error;
+        }
         hostedSession.setActiveOnMessage(handler);
     }
     completeOwnedTransition();
@@ -292,8 +290,6 @@ export async function switchActiveAgent(
     }
     switchMetadata.set(hostedSession, nextMetadata);
     const changed = shouldRebuildRoot || previousAgentName !== agentName || !canReuseHandler;
-    const releaseMessage =
-        options.releaseActiveWorkflow && (await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName));
     if (changed) {
         appendDebugLog(
             options.debugLogPath,

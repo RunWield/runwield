@@ -319,7 +319,6 @@ export class RuntimeLifecycle {
             transcriptPath,
             currentSegmentId: segment.segmentId,
             launchCwd: segment.transcriptCwd,
-            launchSource: session.source,
             name: name ?? session.displayName,
             activeAgent: null,
             workflowContext: null,
@@ -392,7 +391,6 @@ export class RuntimeLifecycle {
                     resumed?.launchCwd ??
                     this.services.sessionStore?.readSessionManifest(cataloged.runwieldSessionId, cataloged.projectId)
                         ?.transcriptCwd,
-                launchSource: cataloged.source,
                 name: options.name ?? null,
                 activeAgent: options.activeAgent ?? null,
                 model: options.model ?? null,

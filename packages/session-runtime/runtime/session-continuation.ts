@@ -1,10 +1,7 @@
 import { findLatestSavedSession, getRunWieldSessionsBaseDir } from "../persistence/local-root-session.ts";
-import {
-    admittedTranscriptCheckout,
-    currentResumeSegment,
-    SessionCheckoutUnavailable,
-} from "../persistence/session-checkout.ts";
-import { catalogedTranscriptCheckout } from "./cataloged-checkout.ts";
+import { currentResumeSegment, SessionCheckoutUnavailable } from "../persistence/session-checkout.ts";
+import { readTranscriptEntries } from "../persistence/read-transcript.ts";
+import { catalogedTranscriptCheckout, uncatalogedTranscriptDirectory } from "./cataloged-checkout.ts";
 import { listManifests, listProjectsFromDisk, sessionDirForProject } from "../persistence/file-session-storage.ts";
 
 interface AvailableSessionContinuation {
@@ -49,20 +46,23 @@ export async function resolveSessionContinuation(
     }
     const locator = latest?.locator;
     if (locator) {
-        const admitted = admittedTranscriptCheckout(cwd, locator.sessionPath, locator.headerCwd);
-        if (admitted === null)
+        try {
+            const admitted = await uncatalogedTranscriptDirectory(
+                locator,
+                await readTranscriptEntries(locator.sessionPath),
+            );
             return {
-                kind: "checkout_unavailable",
-                message: new SessionCheckoutUnavailable(locator.piSessionId, locator.headerCwd).message,
+                kind: "available",
+                sessionId: locator.piSessionId,
+                sessionPath: locator.sessionPath,
+                cwd: admitted ?? locator.headerCwd,
+                resumeCwd: admitted ?? cwd,
+                managed: false,
             };
-        return {
-            kind: "available",
-            sessionId: locator.piSessionId,
-            sessionPath: locator.sessionPath,
-            cwd: admitted ?? locator.headerCwd,
-            resumeCwd: admitted ?? cwd,
-            managed: false,
-        };
+        } catch (error) {
+            if (!(error instanceof SessionCheckoutUnavailable)) throw error;
+            return { kind: "checkout_unavailable", message: error.message };
+        }
     }
     return null;
 }

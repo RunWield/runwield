@@ -343,7 +343,10 @@ export class RuntimeLifecycleLoading {
             ownerCoordinationStore.sessionStorageDirectory ?? ownerCoordinationStore.path,
             manifest,
             segment,
-            options.independentOperation ? { independentOperation: true } : undefined,
+            {
+                independentOperation: options.independentOperation,
+                selectedSessionId: cataloged ? undefined : sessionId,
+            },
         );
         const resumeCwd =
             options.independentOperation && admitted.kind !== "execution" ? await realpath(cwd) : admitted.cwd;

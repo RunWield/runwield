@@ -12,12 +12,17 @@ import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
 import { readPlanAssociations } from "../plan-association.ts";
 import { readSavedTranscriptSegment } from "../session-transcript-manifest.ts";
 import { readPersistedPendingSegmentContinuation } from "../workflow-context-session.ts";
+import { importedSessionId } from "../persistence/file-session-catalog-manifest.ts";
+import type { CatalogSafeRootSessionLocator } from "../persistence/local-root-session.ts";
+import type { TranscriptEntry } from "../transcript-records.ts";
 import { requireStoredSessionProjectRoot } from "../persistence/file-session-storage.ts";
 import type { FileSessionManifest, SessionTranscriptSegment } from "../persistence/file-session-store-types.ts";
 import {
     admittedTranscriptCheckout,
     catalogedTranscriptStorageBinding,
     currentTranscriptStorageCheckout,
+    isExactCheckoutPath,
+    launcherTranscriptProject,
     registeredExecutionProjectRoot,
     SessionCheckoutUnavailable,
     verifiedLaunchCheckout,
@@ -169,6 +174,16 @@ function executionProjectRoot(baseDir: string, manifest: FileSessionManifest, bi
     return current;
 }
 
+async function isMissingCheckout(cwd: string) {
+    try {
+        await lstat(cwd);
+        return false;
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        return true;
+    }
+}
+
 async function publishedExecutionRoot(
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
@@ -177,13 +192,7 @@ async function publishedExecutionRoot(
     workflow: ActiveExecutionWorkflow | null | undefined,
     committed?: CommittedExecution,
 ): Promise<string | undefined> {
-    const executionCwd = workflow?.executionCwd ?? segment.transcriptCwd;
-    try {
-        await lstat(executionCwd);
-        return;
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
+    if (!(await isMissingCheckout(workflow?.executionCwd ?? segment.transcriptCwd))) return;
     if (workflow?.triageMeta?.planId) {
         if (await confirmExecutionDelivery(projectRoot, manifest.projectId, workflow)) return projectRoot;
         return;
@@ -211,13 +220,15 @@ export async function releasedSessionProjectRoot(
 ): Promise<string | undefined> {
     if (!belongsToManifest(manifest, segment)) return;
     const committed = await readSavedWorkflow(segment);
-    const current = committed?.snapshot?.workflow;
-    const retired = committed?.retiredWorkflow;
+    if (committed.releasedByAgentSwitch) return;
+    const current = committed.snapshot?.workflow;
+    const retired = committed.retiredWorkflow;
     const workflow = current?.executionCwd
         ? current
         : isExecutionSegment(segment) &&
             retired?.executionCwd &&
-            (await isSameFilesystemPath(retired.executionCwd, segment.transcriptCwd))
+            (retired.executionCwd === segment.transcriptCwd ||
+                (await isSameFilesystemPath(retired.executionCwd, segment.transcriptCwd)))
           ? retired
           : undefined;
     if (!workflow && !isExecutionSegment(segment)) return;
@@ -250,33 +261,77 @@ async function matchesRecordedExecution(
     );
 }
 
+async function verifiedExecutionDirectory(
+    projectRoot: string,
+    projectId: string,
+    cwd: string,
+    workflow: ActiveExecutionWorkflow | null | undefined,
+) {
+    try {
+        return (
+            isExactCheckoutPath(cwd) &&
+            matchesProject(cwd, projectRoot, projectId) &&
+            (await matchesRecordedExecution(projectRoot, cwd, workflow))
+        );
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        return false;
+    }
+}
+
+async function resumePlanningDirectory(
+    project: Project,
+    sessionId: string,
+    manager: SessionManager,
+    checkoutOwnerId?: string,
+) {
+    const agent = await resolveResumeAgentName(manager);
+    if (isPlanningAgent(agent) || agent === agentRegistry.ids.primary.SLICER)
+        return await savedPlanningDirectory(project, sessionId, manager, checkoutOwnerId);
+}
+
+/** Resolve the first transcript before cataloging. Inspection and continuation do not create a Session. */
+export async function uncatalogedTranscriptDirectory(
+    locator: CatalogSafeRootSessionLocator,
+    entries: TranscriptEntry[],
+) {
+    const { cwd: launcherCwd, sessionPath: transcriptPath, piSessionId, headerCwd } = locator;
+    const project = launcherTranscriptProject(launcherCwd, transcriptPath);
+    if (!project) return undefined;
+    const manager = SessionManager.inMemory(headerCwd, undefined, entries);
+    const active = observeExecutionWorkflow(manager).snapshot?.workflow;
+    const cwd = active?.executionCwd;
+    if (!cwd) {
+        return (
+            (await resumePlanningDirectory(project, piSessionId, manager, importedSessionId(transcriptPath))) ??
+            verifiedLaunchCheckout(piSessionId, { projectId: project.id, transcriptPath }, headerCwd)
+        );
+    }
+    try {
+        if (await verifiedExecutionDirectory(project.root, project.id, cwd, active)) return cwd;
+        if ((await isMissingCheckout(cwd)) && (await confirmExecutionDelivery(project.root, project.id, active)))
+            return project.root;
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new SessionCheckoutUnavailable(piSessionId, cwd, error);
+    }
+    throw new SessionCheckoutUnavailable(piSessionId, cwd);
+}
+
 async function resolveExecutionCheckout(
     baseDir: string,
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
     binding: Project | undefined,
     active: ActiveExecutionWorkflow | null | undefined,
-    retired: ActiveExecutionWorkflow | undefined,
     committed?: CommittedExecution,
 ): Promise<CatalogedSessionCheckout | null> {
     try {
         const projectRoot = executionProjectRoot(baseDir, manifest, binding);
-        const originalCwd = active?.executionCwd || segment.transcriptCwd;
-        const workflow =
-            active ??
-            (retired?.executionCwd && (await isSameFilesystemPath(retired.executionCwd, originalCwd))
-                ? retired
-                : undefined);
-        const originalBinding = binding?.root === originalCwd ? binding : undefined;
-        const cwd = originalBinding ? currentTranscriptStorageCheckout(originalBinding)?.cwd : originalCwd;
-        if (
-            cwd &&
-            matchesProject(cwd, projectRoot, manifest.projectId) &&
-            (await matchesRecordedExecution(projectRoot, cwd, workflow))
-        ) {
+        const cwd = active?.executionCwd ?? segment.transcriptCwd;
+        if (await verifiedExecutionDirectory(projectRoot, manifest.projectId, cwd, active))
             return { cwd, kind: "execution" };
-        }
-        const release = await publishedExecutionRoot(manifest, segment, projectRoot, binding, workflow, committed);
+        const release = await publishedExecutionRoot(manifest, segment, projectRoot, binding, active, committed);
         return release ? { cwd: release, kind: "execution" } : null;
     } catch {
         // Failed checkout verification provides no authority for another checkout.
@@ -290,12 +345,11 @@ export async function liveExecutionCheckout(
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment | undefined,
     active: ActiveExecutionWorkflow | null,
-    retired: ActiveExecutionWorkflow | undefined,
 ) {
-    if (!segment || !belongsToManifest(manifest, segment)) return undefined;
-    if (!active?.executionCwd && !isExecutionSegment(segment)) return undefined;
+    if (!active || !segment || !belongsToManifest(manifest, segment)) return undefined;
+    if (!active.executionCwd && !isExecutionSegment(segment)) return undefined;
     const binding = catalogedTranscriptStorageBinding(manifest.projectId, segment.transcriptPath);
-    return await resolveExecutionCheckout(baseDir, manifest, segment, binding, active, retired);
+    return await resolveExecutionCheckout(baseDir, manifest, segment, binding, active);
 }
 
 /** Resolve the saved checkout shared by resume, startup, and dormant commands. */
@@ -304,62 +358,52 @@ export async function catalogedTranscriptCheckout(
     baseDir: string,
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
-    options?: { independentOperation: true },
+    options?: { independentOperation?: boolean; selectedSessionId?: string },
 ): Promise<CatalogedSessionCheckout> {
+    const sessionId = options?.selectedSessionId ?? manifest.runwieldSessionId;
     if (!belongsToManifest(manifest, segment))
         throw new Error("The saved segment does not belong to the selected Session.");
     const binding = catalogedTranscriptStorageBinding(manifest.projectId, segment.transcriptPath);
     const observed = await readSavedWorkflow(segment);
-    const active = observed?.snapshot?.workflow;
-    if (active?.executionCwd || isExecutionSegment(segment)) {
-        const execution = await resolveExecutionCheckout(
-            baseDir,
-            manifest,
-            segment,
-            binding,
-            active,
-            observed.retiredWorkflow,
-            observed,
-        );
-        if (!execution)
-            throw new SessionCheckoutUnavailable(
-                manifest.runwieldSessionId,
-                active?.executionCwd ?? segment.transcriptCwd,
-            );
+    const active = observed.snapshot?.workflow;
+    const executionSegment = isExecutionSegment(segment);
+    const detached = !active && (observed.releasedByAgentSwitch || observed.clearsExecution);
+    if (executionSegment && detached && !observed.releasedByAgentSwitch) {
+        // Older clears did not record why the workflow ended. Only publication proof can select its landing checkout.
+        const released = await releasedSessionProjectRoot(baseDir, manifest, segment);
+        if (released) return { cwd: released, kind: "execution" };
+    }
+    if (active?.executionCwd || (executionSegment && !detached)) {
+        const execution = await resolveExecutionCheckout(baseDir, manifest, segment, binding, active, observed);
+        if (!execution) throw new SessionCheckoutUnavailable(sessionId, active?.executionCwd ?? segment.transcriptCwd);
         return execution;
     }
-    if (!options?.independentOperation) {
-        const agent = await resolveResumeAgentName(observed.manager);
-        if (binding && (isPlanningAgent(agent) || agent === agentRegistry.ids.primary.SLICER)) {
-            const cwd = await savedPlanningDirectory(binding, manifest.runwieldSessionId, observed.manager);
+    if (!options?.independentOperation || executionSegment) {
+        if (!options?.independentOperation && binding) {
+            const cwd = await resumePlanningDirectory(binding, sessionId, observed.manager, manifest.runwieldSessionId);
             if (cwd) return { cwd, kind: "registered" };
         }
         return {
-            cwd: verifiedLaunchCheckout(
-                manifest.runwieldSessionId,
-                manifest.segments[0],
-                manifest.transcriptCwd,
-                manifest.source,
-            ),
+            cwd: verifiedLaunchCheckout(sessionId, manifest.segments[0], manifest.transcriptCwd),
             kind: binding ? "registered" : "legacy",
         };
     }
-    const admitted = admittedTranscriptCheckout(launcherCwd, segment.transcriptPath, segment.transcriptCwd);
-    if (admitted === null) throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, segment.transcriptCwd);
+    const admitted = admittedTranscriptCheckout(launcherCwd, sessionId, segment.transcriptPath, segment.transcriptCwd);
+    if (admitted === null) throw new SessionCheckoutUnavailable(sessionId, segment.transcriptCwd);
     if (admitted) return { cwd: admitted, kind: "registered" };
     if (binding) {
         const current = currentTranscriptStorageCheckout(binding);
-        if (!current) throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, segment.transcriptCwd);
+        if (!current) throw new SessionCheckoutUnavailable(sessionId, segment.transcriptCwd);
         if (current.historicalRoots.includes(segment.transcriptCwd)) return { cwd: current.cwd, kind: "registered" };
         if (matchesProject(segment.transcriptCwd, current.cwd, manifest.projectId)) {
             return { cwd: segment.transcriptCwd, kind: "registered" };
         }
-        throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, segment.transcriptCwd);
+        throw new SessionCheckoutUnavailable(sessionId, segment.transcriptCwd);
     }
     const projectRoot = requireStoredSessionProjectRoot(baseDir, manifest.projectId);
     const cwd = segment.transcriptCwd;
     if (cwd === projectRoot || matchesProject(cwd, projectRoot, manifest.projectId)) return { cwd, kind: "legacy" };
-    throw new SessionCheckoutUnavailable(manifest.runwieldSessionId, cwd);
+    throw new SessionCheckoutUnavailable(sessionId, cwd);
 }
 
 function matchesProject(cwd: string, root: string, id: string) {

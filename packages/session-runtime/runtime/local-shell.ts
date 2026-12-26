@@ -5,6 +5,7 @@ import { describeRuntimeTool } from "../tool-event-title.ts";
 import { spawnForegroundShell } from "@runwield/resources/process";
 
 import { getRuntimeRootAgentSession } from "./support.ts";
+import { checkPlanningCheckoutWriter } from "../planning-checkout.ts";
 import { hostedCommandDirectory } from "./cataloged-directory.ts";
 import { SESSION_CHECKOUT_UNAVAILABLE } from "../persistence/session-checkout.ts";
 
@@ -106,6 +107,19 @@ export class RuntimeLocalShell {
                     message: SESSION_CHECKOUT_UNAVAILABLE,
                 });
                 return { ok: false, exitCode: 1, output: SESSION_CHECKOUT_UNAVAILABLE, error: "checkout_unavailable" };
+            }
+        }
+        if (!this.services.remotePersistence) {
+            try {
+                await checkPlanningCheckoutWriter(session, cwd);
+            } catch (error) {
+                if (!(error instanceof Error)) throw error;
+                this.events.emitSessionEvent(sessionId, {
+                    type: RuntimeEventTypes.SYSTEM_STATUS,
+                    level: "error",
+                    message: error.message,
+                });
+                return { ok: false, exitCode: 1, output: error.message, error: "planning_checkout_writer_required" };
             }
         }
         if (capability?.signal?.aborted) return { ok: false, exitCode: 130, output: "", canceled: true };

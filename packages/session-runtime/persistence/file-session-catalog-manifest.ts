@@ -8,6 +8,10 @@ import type {
 } from "./file-session-store-types.ts";
 import { FILE_SESSION_STORE_VERSION, isoNow } from "./file-session-storage.ts";
 
+export function importedSessionId(transcriptPath: string) {
+    return `import-${createHash("sha256").update(realpathSync.native(transcriptPath)).digest("hex")}`;
+}
+
 /** Initialize the saved metadata for a transcript. */
 export function createInitialSessionManifest(
     projectId: string,
@@ -19,7 +23,7 @@ export function createInitialSessionManifest(
     const runwieldSessionId =
         locator.source === "created"
             ? (locator.idFactory?.() ?? crypto.randomUUID())
-            : `import-${createHash("sha256").update(realpathSync.native(safe.sessionPath)).digest("hex")}`;
+            : importedSessionId(safe.sessionPath);
     const segmentId = `${runwieldSessionId}-segment-0`;
     const segment: SessionTranscriptSegment = {
         segmentId,

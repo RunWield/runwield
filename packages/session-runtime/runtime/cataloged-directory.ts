@@ -8,10 +8,11 @@ import {
     currentResumeSegment,
     currentTranscriptStorageCheckout,
     requireTranscriptProjectRoot,
+    SessionCheckoutUnavailable,
 } from "../persistence/session-checkout.ts";
 export { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import type { RuntimeServices } from "./base.ts";
-import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
+import { readExecutionWorkflowSnapshot } from "../execution-workflow-snapshot.ts";
 
 /** Resolve the checkout admitted by the catalog for an existing Session. */
 export function catalogedSessionDirectory(
@@ -74,10 +75,9 @@ async function checkedLiveCommandDirectory(
     const manager = hosted.getRootSessionManager();
     const transcriptPath = manager?.getSessionFile?.();
     const segment = manifest.segments.find((item) => item.segmentId === hosted.getManagedMetadata()?.currentSegmentId);
-    const active = hosted.getActiveExecutionWorkflow();
-    const { retiredWorkflow } = observeExecutionWorkflow(manager);
+    const active = hosted.getActiveExecutionWorkflow() ?? readExecutionWorkflowSnapshot(manager)?.workflow ?? null;
     const baseDir = store.sessionStorageDirectory ?? store.path;
-    const execution = await liveExecutionCheckout(baseDir, manifest, segment, active, retiredWorkflow);
+    const execution = await liveExecutionCheckout(baseDir, manifest, segment, active);
     if (execution !== undefined) {
         if (execution && (await isSameFilesystemPath(execution.cwd, cwd))) return cwd;
         throw new Error("The Session checkout no longer belongs to this Project.");
@@ -124,7 +124,10 @@ export async function catalogedCommandDirectory(
         store.sessionStorageDirectory ?? store.path,
         manifest,
         segment,
-    );
+    ).catch((error) => {
+        if (!(error instanceof SessionCheckoutUnavailable)) throw error;
+        throw new Error("The Session checkout no longer belongs to this Project.", { cause: error });
+    });
     return selected.cwd;
 }
 
