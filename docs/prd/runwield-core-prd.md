@@ -1301,6 +1301,11 @@ post-validation context, once. Review quality is judged by useful convergence an
 - **CORE-REV-8** Accepted full and short rounds save their required scopes. A new issue counts once on entry;
   subsequent rejections count as still failing or reopened under the same ID. An accepted approval with no blockers
   records zero findings. Rejected or replayed verdicts, confirmed fixes, and advisories add no blocking findings.
+- **CORE-REV-9** When the local target branch commits and diverges from the recorded upstream execution base while
+  sharing Git history, validation and all review surfaces (including AI review, repair context, Code Review, and
+  before-file reads) compare against the common ancestor closer to execution `HEAD`, excluding both upstream and
+  local-only target commits without pausing or changing local branches. Unrelated target histories still stop review
+  with a recoverable comparison error.
 - Given a missing Plan requirement, the finding stays visible through repair until the Reviewer confirms the fix.
 - Given user Git settings that change diff prefixes, colors, external diff output, or relative paths, review lists every
   changed file with its repository path and requires reading it.

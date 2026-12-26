@@ -31,38 +31,42 @@ async function reviewBase(cwd: string, target: string, explicitRef?: string) {
     }
 }
 
-// The live target must contain the fetched tip before it can replace that tip in the review comparison.
-async function refreshedTarget(cwd: string, current: string, initial?: string) {
-    if (!initial || initial === current) return current;
-    const refreshed = await revision(cwd, `${initial}^{commit}`);
+async function mergeBase(cwd: string, left: string, right: string): Promise<string | undefined> {
     const result = await captureForegroundProcess("git", {
         cwd,
-        args: ["--no-replace-objects", "merge-base", current, refreshed],
+        args: ["--no-replace-objects", "merge-base", left, right],
     });
-    if (result.success) {
-        const ancestor = new TextDecoder().decode(result.stdout).trim();
-        if (!ancestor)
-            throw new WorktreeReviewComparisonError("Git did not return a merge base for the review target.");
-        if (ancestor === current) return refreshed;
-        if (ancestor === refreshed) return current;
-    } else if (result.code !== 1) {
-        throw new WorktreeReviewComparisonError(new TextDecoder().decode(result.stderr).trim());
-    }
-    throw new WorktreeReviewTargetError(
-        "The review target has diverged from the upstream commit used to start execution. Reconcile the target, then retry review.",
-    );
+    if (result.code === 1) return undefined;
+    if (!result.success) throw new WorktreeReviewComparisonError(new TextDecoder().decode(result.stderr).trim());
+    const ancestor = new TextDecoder().decode(result.stdout).trim();
+    if (!ancestor) throw new WorktreeReviewComparisonError("Git did not return a merge base for the review target.");
+    return ancestor;
 }
 
 async function commonBase(cwd: string, base: string, head: string) {
-    const result = await captureForegroundProcess("git", {
-        cwd,
-        args: ["--no-replace-objects", "merge-base", base, head],
-    });
-    if (result.code === 1)
-        throw new WorktreeReviewTargetError("The review target and checkout have no common ancestor.");
-    if (!result.success) throw new WorktreeReviewComparisonError(new TextDecoder().decode(result.stderr).trim());
-    const ancestor = new TextDecoder().decode(result.stdout).trim();
+    const ancestor = await mergeBase(cwd, base, head);
+    if (!ancestor) throw new WorktreeReviewTargetError("The review target and checkout have no common ancestor.");
     return ancestor;
+}
+
+async function reviewAncestor(cwd: string, current: string, head: string, initial?: string) {
+    if (!initial || initial === current) return await commonBase(cwd, current, head);
+    const refreshed = await revision(cwd, `${initial}^{commit}`);
+    const targetBase = await mergeBase(cwd, current, refreshed);
+    if (!targetBase) throw new WorktreeReviewTargetError("The review target and checkout have no common ancestor.");
+    if (targetBase === current) return await commonBase(cwd, refreshed, head);
+    if (targetBase === refreshed) return await commonBase(cwd, current, head);
+
+    // Shared history, diverged local target and recorded upstream tip: use the common ancestor closer to execution HEAD.
+    const fromRefreshed = await commonBase(cwd, refreshed, head);
+    const fromCurrent = await commonBase(cwd, current, head);
+    if (fromCurrent === fromRefreshed) return fromRefreshed;
+    const closer = await mergeBase(cwd, fromCurrent, fromRefreshed);
+    if (closer === fromCurrent) return fromRefreshed;
+    if (closer === fromRefreshed) return fromCurrent;
+    throw new WorktreeReviewTargetError(
+        "The review target has diverged from the upstream commit used to start execution and both histories are in this checkout. Reconcile the target, then retry review.",
+    );
 }
 
 export async function captureWorktreeTree(cwd: string) {
@@ -169,12 +173,11 @@ export async function captureReviewCandidate(cwd: string, comparison: ReviewComp
             { cause },
         );
     });
-    const base = await refreshedTarget(cwd, current, comparison.initialTargetCommit);
     const ref = comparison.head.kind === "worktree" ? "HEAD" : comparison.head.ref;
     const head = await revision(cwd, `${ref}^{commit}`).catch((cause) => {
         throw new WorktreeReviewComparisonError(`The execution ${ref} is unavailable.`, { cause });
     });
-    const ancestor = await commonBase(cwd, base, head);
+    const ancestor = await reviewAncestor(cwd, current, head, comparison.initialTargetCommit);
     const tree = comparison.head.kind === "worktree" ? await captureWorktreeTree(cwd) : head;
     return { head, ancestor, tree, diff: await diffTrees(cwd, ancestor, tree) };
 }
@@ -257,8 +260,8 @@ export async function readWorktreeReviewBaseFile(
     initialTargetCommit?: string,
 ) {
     const current = await reviewBase(cwd, target, explicitRef);
-    const base = await refreshedTarget(cwd, current, initialTargetCommit);
-    const tree = await commonBase(cwd, base, await revision(cwd, "HEAD^{commit}"));
+    const head = await revision(cwd, "HEAD^{commit}");
+    const tree = await reviewAncestor(cwd, current, head, initialTargetCommit);
     const entry = `${tree}:${path}`;
     try {
         if ((await git(cwd, ["cat-file", "-t", entry])).trim() !== "blob") return null;

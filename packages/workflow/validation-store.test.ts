@@ -328,6 +328,100 @@ test("CORE-VAL-6: publication and archive preserve matching Plan and Delivery Re
     assert.equal(await plans.deliveryReport(plan.id), json);
 });
 
+test("CORE-REV-9: validation and review recover when local target diverges from the recorded upstream base", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-validation-diverged-"));
+    const remote = await mkdtemp(join(tmpdir(), "runwield-validation-diverged-remote-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    t.after(() => rm(remote, { recursive: true, force: true }));
+    const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "user.email", "test@example.com");
+    git(root, "config", "user.name", "Validation test");
+    await writeFile(join(root, "source.txt"), "before\n");
+    await writeFile(join(root, ".gitignore"), ".ci-cache/\n.wld/\n");
+    git(root, "add", "source.txt", ".gitignore");
+    git(root, "commit", "-qm", "Base");
+    git(remote, "init", "-q", "--bare");
+    git(root, "remote", "add", "origin", remote);
+    git(root, "push", "-qu", "origin", "main");
+
+    // Advance origin/main ahead of local main so execution starts at targetCommit (B) while local main stays at A.
+    git(root, "checkout", "-q", "--detach", "HEAD");
+    await writeFile(join(root, "upstream.txt"), "Upstream only\n");
+    git(root, "add", "upstream.txt");
+    git(root, "commit", "-qm", "Upstream base");
+    const targetCommit = git(root, "rev-parse", "HEAD");
+    git(root, "push", "-q", "origin", "HEAD:refs/heads/main");
+    git(root, "fetch", "-q", "origin");
+    git(root, "switch", "-q", "main");
+
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({ name: "diverged-target", body: "# Plan\n\nUpdate source.txt." });
+    const writer = await plans.lock(plan.id, "test");
+    const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+    const workspace = await projectGit.prepareWorktree(project, plan.id, "main", targetCommit);
+    await plans.start(writer, planRevision(approved), {
+        mode: "worktree",
+        baseBranch: "main",
+        baseCommit: git(workspace.path, "rev-parse", "HEAD"),
+        baselineTree: git(workspace.path, "rev-parse", "HEAD^{tree}"),
+        targetCommit,
+    });
+    await writeFile(join(workspace.path, "source.txt"), "after\n");
+    git(workspace.path, "commit", "-qam", "Implementation");
+    const implemented = await plans.advance(writer, {
+        type: "implement",
+        commit: git(workspace.path, "rev-parse", "HEAD"),
+    });
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
+    const args = {
+        projectRoot: root,
+        planName: plan.name,
+        writer,
+        expectedExecutionId: implemented.state.executionId,
+        runtime: { kind: "host" as const },
+    };
+
+    const repair = request(await runValidationAttempt(args), "repair");
+
+    // Diverge local main from targetCommit while validation repair runs.
+    await writeFile(join(root, "local.txt"), "Local only\n");
+    git(root, "add", "local.txt");
+    git(root, "commit", "-qm", "Local commit during repair");
+    const localMain = git(root, "rev-parse", "HEAD");
+
+    await writeFile(join(workspace.path, "source.txt"), "fixed\n");
+    git(workspace.path, "commit", "-qam", "Fix implementation");
+    const reviewer = request(
+        await runValidationAttempt({
+            ...args,
+            hostResume: { kind: "task_completed", identity: repair.identity, report: "Fixed the implementation." },
+        }),
+        "reviewer",
+    );
+    assert.ok(reviewer.fullDiff.includes("+fixed"), "Reviewer diff did not include the branch fix.");
+    assert.equal(reviewer.fullDiff.includes("Upstream only"), false);
+    assert.equal(reviewer.fullDiff.includes("Local only"), false);
+
+    const result = await runValidationAttempt({
+        ...args,
+        hostResume: {
+            kind: "reviewer",
+            identity: reviewer.identity,
+            outcome: { approved: true },
+            coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+        },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(git(root, "rev-parse", "main"), localMain);
+    assert.equal(git(remote, "show", "refs/heads/main:source.txt"), "fixed");
+    assert.equal(git(remote, "show", "refs/heads/main:upstream.txt"), "Upstream only");
+});
+
 test("CORE-VAL-1 and CORE-VAL-3: publication reports fresh per-test results and a missing tag after resume", async (t) => {
     const { root, git, plans, plan, workspace, args } = await gitValidationFixture(
         t,
