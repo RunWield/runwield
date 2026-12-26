@@ -548,6 +548,13 @@ fix and a Review Advisory are not recurring findings.
 **Review Advisory**: A non-blocking Semantic Review finding that explains an ambiguity in the approved Plan without
 preventing implementation approval. _Avoid_: Review Issue, warning, waived defect
 
+**Local Prototype (Prototype Revision)**: A self-contained single-file HTML prototype sealed onto a saved Plan in the
+local Plan Store (`prototypes/<prototypeId>/<revisionId>.html`). Revisions are immutable, deduplicated by content and
+manifest, retained across Plan rename/archive/restore, and excluded from Git commits, delivery copies, and Shared Spaces.
+Plan Review can inspect and annotate prototype revisions, screens, and states in a sandboxed `HtmlViewer`, carrying
+queued prototype feedback into review conversation and execution handoff. _Avoid_: Shared Plan attachment, repository
+fixture
+
 **Review Override**: A proposed one-delivery user decision to accept a specific Review Issue without changing the Plan
 requirement. It is not a Plan Deviation and does not become future Plan authority. _Avoid_: Plan Deviation, Review
 Advisory, permanent waiver

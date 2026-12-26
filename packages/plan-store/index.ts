@@ -21,7 +21,16 @@ import type {
     PlanSettings,
     PlanWriter,
     PlanSummary,
+    PrototypeEntry,
+    PrototypeListItem,
+    PrototypeRevision,
+    PrototypeRevisionRef,
+    PrototypeScreen,
+    PrototypeState,
+    ReadPrototypeResult,
     StorageAdapter,
+    SubmitPrototypeInput,
+    SubmitPrototypeResult,
     ValidationMeasurement,
 } from "./adapter.ts";
 import { records } from "./work-records.ts";
@@ -29,6 +38,8 @@ import {
     addValidationMeasurements,
     availableName,
     resolve,
+    validDocumentId,
+    validatePrototypesMetadata,
     withPlanLocks,
     planRevision,
     planBodyHash,
@@ -40,12 +51,22 @@ export type {
     Entry,
     DocumentKind,
     Plan,
+    PlanPrototypesMetadata,
     PlanSummary,
     PlanType,
     PlanSettings,
     PlanWriter,
+    PrototypeEntry,
+    PrototypeListItem,
+    PrototypeRevision,
+    PrototypeRevisionRef,
+    PrototypeScreen,
+    PrototypeState,
+    ReadPrototypeResult,
     StorageAdapter,
     StoredDocument,
+    SubmitPrototypeInput,
+    SubmitPrototypeResult,
     ReviewIssueCounts,
     ReviewRoundCounts,
     ValidationCounts,
@@ -651,6 +672,206 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (plan.deliveryReportAttachment)
             return new TextDecoder().decode(await attachment(plan.id, plan.deliveryReportAttachment));
     }
+    const MAX_PROTOTYPE_BYTES = 8 * 1024 * 1024;
+    function normalizePrototypeItems(items: PrototypeScreen[] | PrototypeState[], label: string): PrototypeScreen[] {
+        if (!Array.isArray(items)) throw new Error(`Prototype ${label} must be an array.`);
+        const seen = new Set<string>();
+        const normalized: PrototypeScreen[] = [];
+        for (const item of items) {
+            if (!item || typeof item.id !== "string" || !validDocumentId(item.id)) {
+                throw new Error(`Invalid prototype ${label} ID: ${String(item?.id)}`);
+            }
+            const trimmedLabel = typeof item.label === "string" ? item.label.trim() : "";
+            if (!trimmedLabel) {
+                throw new Error(`Prototype ${label} "${item.id}" requires a non-empty label.`);
+            }
+            if (seen.has(item.id)) {
+                throw new Error(`Duplicate prototype ${label} ID: "${item.id}".`);
+            }
+            seen.add(item.id);
+            normalized.push({ id: item.id, label: trimmedLabel });
+        }
+        return normalized;
+    }
+    function prototypeManifestKey(manifest: {
+        title: string;
+        screens: PrototypeScreen[];
+        states: PrototypeState[];
+        initHook?: string;
+    }): string {
+        return JSON.stringify({
+            title: manifest.title,
+            screens: manifest.screens,
+            states: manifest.states,
+            initHook: manifest.initHook ?? null,
+        });
+    }
+    function submitPrototype(
+        ref: string,
+        input: SubmitPrototypeInput,
+        writer?: PlanWriter,
+        expectedRevision?: string,
+    ): Promise<SubmitPrototypeResult> {
+        if (!validDocumentId(input.prototypeId)) {
+            throw new Error(`Invalid prototype ID: ${input.prototypeId}`);
+        }
+        const title = typeof input.title === "string" ? input.title.trim() : "";
+        if (!title) throw new Error("Prototype title must not be empty.");
+        if (typeof input.html !== "string" || !input.html.trim()) {
+            throw new Error("Prototype HTML must not be empty.");
+        }
+        if (Buffer.byteLength(input.html, "utf8") > MAX_PROTOTYPE_BYTES) {
+            throw new Error(`Prototype HTML exceeds ${MAX_PROTOTYPE_BYTES} bytes.`);
+        }
+        const screens = normalizePrototypeItems(input.screens, "screen");
+        const states = normalizePrototypeItems(input.states, "state");
+        const initHook = input.initHook !== undefined ? input.initHook.trim() : undefined;
+        if (initHook !== undefined && !/^[a-zA-Z_$][a-zA-Z0-9_$.]{0,63}$/.test(initHook)) {
+            throw new Error(`Invalid prototype initHook: "${initHook}".`);
+        }
+        const digest = createHash("sha256").update(input.html, "utf8").digest("hex");
+        const targetManifest = prototypeManifestKey({ title, screens, states, initHook });
+        return mutate(ref, writer, async (plan) => {
+            checkRevision(plan, expectedRevision);
+            const existingMeta = validatePrototypesMetadata(plan.prototypes) ?? { version: 1 as const, items: [] };
+            const existingEntry = existingMeta.items.find((item) => item.prototypeId === input.prototypeId);
+            const matchingRevision = existingEntry?.revisions.find(
+                (rev) => rev.digest === digest && prototypeManifestKey(rev) === targetManifest,
+            );
+            if (matchingRevision && existingEntry) {
+                if (existingEntry.retiredAt) {
+                    const updatedItems = existingMeta.items.map((item) =>
+                        item.prototypeId === input.prototypeId
+                            ? { prototypeId: item.prototypeId, title: item.title, revisions: item.revisions }
+                            : item,
+                    );
+                    await storage.save({ ...plan, prototypes: { version: 1, items: updatedItems } }, plan);
+                }
+                return {
+                    ref: { planId: plan.id, prototypeId: input.prototypeId, revisionId: matchingRevision.revisionId },
+                    revision: matchingRevision,
+                    deduplicated: true,
+                };
+            }
+            const usedRevisionIds = new Set(existingEntry?.revisions.map((rev) => rev.revisionId) ?? []);
+            let nextNumber = (existingEntry?.revisions.length ?? 0) + 1;
+            let revisionId = `rev-${nextNumber}`;
+            while (usedRevisionIds.has(revisionId)) {
+                nextNumber += 1;
+                revisionId = `rev-${nextNumber}`;
+            }
+            await storage.putPrototype(plan, input.prototypeId, revisionId, input.html);
+            const newRevision: PrototypeRevision = {
+                revisionId,
+                title,
+                screens,
+                states,
+                ...(initHook ? { initHook } : {}),
+                digest,
+                submittedAt: new Date().toISOString(),
+            };
+            const updatedEntry: PrototypeEntry = existingEntry
+                ? {
+                      prototypeId: existingEntry.prototypeId,
+                      title,
+                      revisions: [...existingEntry.revisions, newRevision],
+                  }
+                : {
+                      prototypeId: input.prototypeId,
+                      title,
+                      revisions: [newRevision],
+                  };
+            const updatedItems = existingEntry
+                ? existingMeta.items.map((item) => (item.prototypeId === input.prototypeId ? updatedEntry : item))
+                : [...existingMeta.items, updatedEntry];
+            const next: Plan = {
+                ...plan,
+                prototypes: { version: 1, items: updatedItems },
+            };
+            await storage.save(next, plan);
+            return {
+                ref: { planId: plan.id, prototypeId: input.prototypeId, revisionId },
+                revision: newRevision,
+                deduplicated: false,
+            };
+        });
+    }
+    async function listPrototypes(ref: string, options?: { includeRetired?: boolean }): Promise<PrototypeListItem[]> {
+        const plan = await get(ref);
+        const meta = validatePrototypesMetadata(plan.prototypes);
+        if (!meta) return [];
+        return meta.items
+            .filter((item) => options?.includeRetired || !item.retiredAt)
+            .map((item) => ({
+                prototypeId: item.prototypeId,
+                title: item.title,
+                ...(item.retiredAt ? { retiredAt: item.retiredAt } : {}),
+                latestRevision: item.revisions[item.revisions.length - 1],
+                revisions: [...item.revisions],
+            }));
+    }
+    async function readPrototype(
+        ref: PrototypeRevisionRef,
+        options?: { requestingPlanId?: string },
+    ): Promise<ReadPrototypeResult> {
+        if (!validDocumentId(ref.planId)) throw new Error(`Invalid Plan ID: ${ref.planId}`);
+        if (!validDocumentId(ref.prototypeId)) throw new Error(`Invalid prototype ID: ${ref.prototypeId}`);
+        if (!validDocumentId(ref.revisionId)) throw new Error(`Invalid revision ID: ${ref.revisionId}`);
+        const plan = await getById(ref.planId);
+        if (options?.requestingPlanId && options.requestingPlanId !== plan.id) {
+            const requester = await getById(options.requestingPlanId);
+            if (requester.parentId !== plan.id) {
+                throw new Error(
+                    `Cross-Plan prototype access denied: ${options.requestingPlanId} cannot read ${plan.id}.`,
+                );
+            }
+        }
+        const meta = validatePrototypesMetadata(plan.prototypes);
+        const entry = meta?.items.find((item) => item.prototypeId === ref.prototypeId);
+        if (!entry) throw new Error(`Prototype "${ref.prototypeId}" not found on Plan "${plan.id}".`);
+        const revision = entry.revisions.find((rev) => rev.revisionId === ref.revisionId);
+        if (!revision) {
+            throw new Error(
+                `Prototype "${ref.prototypeId}" revision "${ref.revisionId}" not found on Plan "${plan.id}".`,
+            );
+        }
+        const html = await storage.readPrototype(plan, entry.prototypeId, revision.revisionId);
+        const actualDigest = createHash("sha256").update(html, "utf8").digest("hex");
+        if (actualDigest !== revision.digest) {
+            throw new Error(
+                `Prototype "${entry.prototypeId}" revision "${revision.revisionId}" failed integrity check.`,
+            );
+        }
+        return {
+            ref: { planId: plan.id, prototypeId: entry.prototypeId, revisionId: revision.revisionId },
+            title: entry.title,
+            revision,
+            html,
+            ...(entry.retiredAt ? { retiredAt: entry.retiredAt } : {}),
+        };
+    }
+    function retirePrototype(
+        ref: string,
+        prototypeId: string,
+        writer?: PlanWriter,
+        expectedRevision?: string,
+    ): Promise<Plan> {
+        if (!validDocumentId(prototypeId)) throw new Error(`Invalid prototype ID: ${prototypeId}`);
+        return mutate(ref, writer, async (plan) => {
+            checkRevision(plan, expectedRevision);
+            const meta = validatePrototypesMetadata(plan.prototypes);
+            const entry = meta?.items.find((item) => item.prototypeId === prototypeId);
+            if (!meta || !entry) throw new Error(`Prototype "${prototypeId}" not found on Plan "${plan.id}".`);
+            if (entry.retiredAt) return plan;
+            const retiredAt = new Date().toISOString();
+            const updatedItems = meta.items.map((item) =>
+                item.prototypeId === prototypeId ? { ...item, retiredAt } : item,
+            );
+            const next: Plan = { ...plan, prototypes: { version: 1, items: updatedItems } };
+            await storage.save(next, plan);
+            return next;
+        });
+    }
     async function summaries(archived = false) {
         const entries = await storage.listPlanSummaries(archived);
         if (archived) return entries;
@@ -680,6 +901,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         manualQa,
         saveDeliveryReport,
         deliveryReport,
+        submitPrototype,
+        listPrototypes,
+        readPrototype,
+        retirePrototype,
         lock,
         unlock,
         clearLock,

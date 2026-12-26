@@ -37,6 +37,8 @@ export interface RuntimeToolTitleArgs {
     library?: string;
     url?: string;
     planName?: string;
+    planId?: string;
+    prototypeId?: string;
     action?: string;
     id?: string | number;
     content?: string;
@@ -162,6 +164,10 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
         const action =
             toolName === "read_plan" ? "Read Plan" : (PLAN_WRITE_ACTIONS.get(args?.mode ?? "") ?? "Save Plan draft");
         const target = args?.name || args?.id;
+        return target ? `${action}: ${target}` : action;
+    } else if (toolName === "plan_prototype") {
+        const action = args?.action ? `Prototype ${args.action}` : "Prototype";
+        const target = args?.prototypeId || args?.planId;
         return target ? `${action}: ${target}` : action;
     } else if (toolName === "plan_written") {
         const planName = String(args?.planName || "")

@@ -194,6 +194,7 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
                     approvalFeedback: reviewFeedback,
                     approvalImages: options.approvalImageSegmentId ? undefined : reviewImages,
                     approvalImageSegmentId: options.approvalImageSegmentId,
+                    approvalPrototypeAnnotations: options.reviewPrototypeAnnotations,
                     reviewOperationId: approval?.reviewOperationId,
                     preparedEvidence: prepared.evidence,
                     activeWorkflow: active,
@@ -216,6 +217,7 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
             reviewImages,
             active.executionAgent,
             options.resumePreviousRequest,
+            options.reviewPrototypeAnnotations,
         );
         return await settle(session, attempt, turn);
     } catch (error) {

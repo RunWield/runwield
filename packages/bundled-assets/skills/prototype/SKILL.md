@@ -28,23 +28,23 @@ backend module → logic; a page or component → UI) and state the assumption a
 ## Mandatory location and launch contract
 
 1. **Write prototypes only under the ignored root:** `prototypes/<kebab-case-slug>/`.
-   - Slugs use lowercase letters/numbers separated by single dashes, e.g. `plan-review-toolbar`.
-   - Before writing executable files, run `git check-ignore prototypes/<slug>/` and stop if it is not ignored.
-   - Never add prototype imports, routes, switchers, CSS, or marker comments under `src/` or another tracked production
-     directory.
+    - Slugs use lowercase letters/numbers separated by single dashes, e.g. `plan-review-toolbar`.
+    - Before writing executable files, run `git check-ignore prototypes/<slug>/` and stop if it is not ignored.
+    - Never add prototype imports, routes, switchers, CSS, or marker comments under `src/` or another tracked production
+      directory.
 2. **Use one local folder shape:**
-   - `README.md` — question, assumptions, run command, and eventual answer.
-   - project-native local task config — `package.json` in RunWield and npm projects, `Makefile`/`justfile`
-     where that is the existing convention.
-   - source files for the UI or logic branch.
+    - `README.md` — question, assumptions, run command, and eventual answer.
+    - project-native local task config — `package.json` in RunWield and npm projects, `Makefile`/`justfile`
+      where that is the existing convention.
+    - source files for the UI or logic branch.
 3. **Launch with one command.** In RunWield, create a local `package.json` with a `scripts.dev` command and run:
 
-   ```bash
-   bun run prototype <slug>
-   ```
+    ```bash
+    bun run prototype <slug>
+    ```
 
-   In other projects, use the equivalent committed generic launcher or document the project-native command in the
-   prototype README; do not add a new production-root task per prototype.
+    In other projects, use the equivalent committed generic launcher or document the project-native command in the
+    prototype README; do not add a new production-root task per prototype.
 
 ## Rules that apply to both
 
@@ -60,6 +60,21 @@ backend module → logic; a page or component → UI) and state the assumption a
    state so the user can see what changed.
 6. **Delete or absorb when done.** When the prototype has answered its question, either delete it or fold the validated
    decision into the real code — don't leave it rotting in the repo.
+
+## Disposable scratch experiments vs. sealed Plan submissions
+
+A prototype can serve two distinct roles:
+
+1. **Disposable scratch experiment** (the default above): throwaway code under ignored `prototypes/<kebab-case-slug>/`
+   used to answer an open design or logic question fast, then deleted or absorbed.
+2. **Sealed Plan submission**: a self-contained single-file HTML prototype sealed onto a saved Plan with
+   `plan_prototype` (`action: "submit"`) so the user can inspect and annotate interactive screens and states inside
+   Plan Review. Sealed submissions:
+    - are stored as immutable revisions (`rev-1`, `rev-2`, ...) inside the local Plan Store alongside the Plan;
+    - declare explicit `screens` and `states` (and an optional `initHook` function name) so Plan Review can switch
+      between them;
+    - are retained across Plan rename, archive, and restore, and are never committed to Git, copied into delivery
+      artifacts, or sent to Shared Spaces.
 
 ## When done
 

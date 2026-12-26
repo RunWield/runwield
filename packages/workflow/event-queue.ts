@@ -52,6 +52,7 @@ export interface PlanReviewEventPayload {
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
     images?: { base64: string; mimeType: string }[];
+    prototypeAnnotations?: import("./segment-handoff.ts").PrototypeHandoffAnnotation[];
 }
 
 /** Identifies the agent that finished its task and carries its completion message. */

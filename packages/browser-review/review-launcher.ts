@@ -13,6 +13,7 @@ import process from "node:process";
 import { startReviewWorkspaceServer } from "./server/review-server.ts";
 import type { TriageMeta } from "@runwield/workflow/state";
 import { readPlanReviewExecutionPolicy, buildPlanReviewExecutionPolicyPayload } from "./react/plan-review-policy.ts";
+import type { PrototypeListItem } from "@runwield/plan-store";
 import type {
     ReviewConversation,
     ReviewDecisionValue,
@@ -65,6 +66,7 @@ interface PlanReviewPayload {
     savedConversation?: boolean;
     reviewRevisionUrl?: string;
     reviewRevision?: number;
+    prototypes?: PrototypeListItem[];
 }
 
 interface ReviewSurfaceReady {
@@ -87,6 +89,7 @@ interface PlanReviewSurfaceOptions {
     previousPlan?: string;
     changed?: boolean;
     frontmatter?: TriageMeta;
+    prototypes?: PrototypeListItem[];
     reviewConversation?: ReviewConversation;
     agentLabel?: string;
     token?: string;
@@ -103,6 +106,7 @@ interface PlanReviewSurfaceContent {
     changed?: boolean;
     documentRevision: string;
     frontmatter: TriageMeta;
+    prototypes?: PrototypeListItem[];
     sequenceDocuments?: SequenceReviewPresentation[];
     onDecision: ReviewDecisionSink;
 }
@@ -309,16 +313,19 @@ function workspaceServer<TDecision>(options: Parameters<typeof startReviewWorksp
 }
 
 function displayedSequenceDocuments(documents: SequenceReviewPresentation[] | undefined) {
-    return documents?.map(({ planId, planName, planPath, plan, revision, previousPlan, changed, frontmatter }) => ({
-        planId,
-        planName,
-        planPath,
-        plan,
-        revision,
-        previousPlan,
-        changed,
-        frontmatter,
-    }));
+    return documents?.map(
+        ({ planId, planName, planPath, plan, revision, previousPlan, changed, frontmatter, prototypes }) => ({
+            planId,
+            planName,
+            planPath,
+            plan,
+            revision,
+            previousPlan,
+            changed,
+            frontmatter,
+            ...(prototypes ? { prototypes } : {}),
+        }),
+    );
 }
 
 export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
@@ -331,6 +338,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     previousPlan,
     changed,
     frontmatter = {},
+    prototypes,
     reviewConversation,
     agentLabel,
     token = crypto.randomUUID(),
@@ -358,6 +366,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
         changed,
         classification: frontmatter.classification,
         frontmatter,
+        ...(prototypes?.length ? { prototypes } : {}),
         documentRevision,
         executionPolicy: buildPlanReviewExecutionPolicyPayload(readPlanReviewExecutionPolicy({ frontmatter }, null)),
         ...((agentLabel || reviewConversation) && {
@@ -391,6 +400,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
                         readPlanReviewExecutionPolicy({ frontmatter: source.frontmatter }, null),
                     ),
                     sequenceDocuments: displayedSequenceDocuments(source.sequenceDocuments),
+                    prototypes: source.prototypes,
                 },
             };
         });

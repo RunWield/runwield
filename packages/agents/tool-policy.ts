@@ -34,6 +34,7 @@ const PROTECTED_TOOL_NAMES: readonly string[] = Object.freeze([
     "triage_report",
     "read_plan",
     "write_plan",
+    "plan_prototype",
     "artifact_written",
     "review_complete",
     "qa_checklist_generated",

@@ -12,7 +12,14 @@ import {
     writeTextAtomically,
 } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
-import { planBodyHash, planSummary, planTitle } from "./adapter.ts";
+import {
+    planBodyHash,
+    planSummary,
+    planTitle,
+    reservedDeviceName,
+    validDocumentId,
+    validatePrototypesMetadata,
+} from "./adapter.ts";
 import type {
     DocumentKind,
     Entry,
@@ -43,11 +50,7 @@ function missing(error: Error & { code?: string }): boolean {
 }
 
 function validId(id: string): boolean {
-    return /^[a-z\d][a-z\d_-]{0,127}$/i.test(id) && !reservedDeviceName(id);
-}
-
-function reservedDeviceName(name: string): boolean {
-    return /^(con|nul|prn|aux|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name);
+    return validDocumentId(id);
 }
 
 function checkedId(id: string): string {
@@ -138,9 +141,16 @@ function readMetadata(
     body?: string,
 ): Metadata {
     // A family move archives the child, but does not move it to the staged destination.
-    if (location.archived && pendingArchive?.name === location.name && pendingArchive.parentId === location.parentId)
-        return pendingArchive;
-    return pendingEdit && body !== undefined && pendingEdit.digest === planBodyHash(body) ? pendingEdit.next : saved;
+    const resolved =
+        location.archived && pendingArchive?.name === location.name && pendingArchive.parentId === location.parentId
+            ? pendingArchive
+            : pendingEdit && body !== undefined && pendingEdit.digest === planBodyHash(body)
+              ? pendingEdit.next
+              : saved;
+    if (resolved.kind === "plan" && resolved.prototypes !== undefined) {
+        validatePrototypesMetadata(resolved.prototypes);
+    }
+    return resolved;
 }
 
 function serializeMetadata(document: StoredDocument): string {
@@ -381,6 +391,24 @@ export function filesystemStorage(
         },
         async readAttachment(entry, digest) {
             return readFile(join(await directoryFor(entry), "attachments", checkedId(digest)));
+        },
+        async putPrototype(entry, prototypeId, revisionId, html) {
+            const protoDir = join(await directoryFor(entry), "prototypes", checkedId(prototypeId));
+            await assertContainedPath(root, protoDir);
+            await mkdir(protoDir, { recursive: true });
+            const targetPath = join(protoDir, `${checkedId(revisionId)}.html`);
+            await assertContainedPath(root, targetPath);
+            await atomicWriteTextFile(targetPath, html);
+        },
+        async readPrototype(entry, prototypeId, revisionId) {
+            const targetPath = join(
+                await directoryFor(entry),
+                "prototypes",
+                checkedId(prototypeId),
+                `${checkedId(revisionId)}.html`,
+            );
+            await assertContainedPath(root, targetPath);
+            return readFile(targetPath, "utf8");
         },
         async remove(entry) {
             const directory = await directoryFor(entry);

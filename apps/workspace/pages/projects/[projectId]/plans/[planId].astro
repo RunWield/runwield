@@ -118,6 +118,7 @@ const reviewPayload = plan && liveReview
         mode: "workspace",
         csrfToken: Astro.cookies.get("rw_owner_csrf")?.value || "",
         sequenceDocuments: liveReview.request?.planReview?.sequenceDocuments,
+        prototypes: liveReview.request?.planReview?.prototypes,
         plan: liveReview.request?.planReview?.plan ?? plan.markdown ?? plan.body ?? "",
         documentRevision: liveReview.request?.planReview?.documentRevision,
         frontmatter: liveReview.request?.planReview?.frontmatter,
@@ -147,6 +148,7 @@ const reviewPayload = plan && liveReview
         interactionId,
         operationStatusUrl: `/api/owner/session-operations/${encodeURIComponent(operationId)}?view=plan-review`,
         planDetailUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}`,
+        prototypeReadUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/plans`,
         progressUrl: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${
             encodeURIComponent(sessionId)
         }`,

@@ -17,6 +17,7 @@ interface PagePayload {
     plan: string;
     previousPlan?: string;
     documentRevision: string;
+    prototypeReadUrl?: string;
 }
 
 async function reviewPage(url: string): Promise<PagePayload> {
@@ -283,4 +284,140 @@ test("approving the displayed draft preserves external line wrapping with the sa
     const saved = await plans.get(draft.id);
     assertEquals(saved.body, rewrapped);
     assertEquals(saved.state.approvedHash, snapshot.documents[0].hash);
+});
+
+test("standalone Plan review sets prototypeReadUrl, serves prototypes in conversation refresh, and updates documentRevision", async (t) => {
+    const cwd = await makeTempDirectory({ prefix: "plan-review-proto-" });
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const draft = await plans.write({ name: "proto-plan", body: "# Plan\n\nReview the prototype.\n" });
+    await plans.submitPrototype(draft.id, {
+        prototypeId: "checkout",
+        title: "Checkout",
+        html: "<!doctype html><html><body><p>v1</p></body></html>",
+        screens: [{ id: "cart", label: "Cart" }],
+        states: [{ id: "default", label: "Default" }],
+    });
+    const firstSnapshot = await capturePlanReview(plans, draft.id);
+    await plans.submitPrototype(draft.id, {
+        prototypeId: "checkout",
+        title: "Checkout",
+        html: "<!doctype html><html><body><p>v2</p></body></html>",
+        screens: [{ id: "cart", label: "Cart" }],
+        states: [{ id: "default", label: "Default" }],
+    });
+    const secondSnapshot = await capturePlanReview(plans, draft.id);
+    assertEquals(firstSnapshot.version.documentRevision === secondSnapshot.version.documentRevision, false);
+
+    const result = await submitPlanForReview({
+        cwd,
+        planId: draft.id,
+        planName: draft.name,
+        planContent: draft.body,
+        expectedRevision: secondSnapshot.documents[0].hash,
+        displayedVersion: secondSnapshot.version,
+        prototypes: secondSnapshot.documents[0].prototypes,
+        reviewConversation: {
+            id: "proto-review-conv",
+            agentLabel: "Planner",
+            revision: 1,
+            completed: false,
+            events: [],
+            onExit: () => {},
+        },
+        refreshPlanReview: async () => reviewRequest(await capturePlanReview(plans, draft.id), "Planner", cwd),
+        browser: reviewBrowser(async (url) => {
+            const page = await reviewPage(url);
+            assertEquals(page.prototypeReadUrl, "/api/plan-prototype");
+            const token = new URL(url).searchParams.get("token") ?? "";
+            const protoResponse = await fetch(
+                `${new URL(url).origin}${page.prototypeReadUrl}?planId=${encodeURIComponent(draft.id)}&prototypeId=checkout&revisionId=${encodeURIComponent(secondSnapshot.documents[0].prototypes![0].latestRevision.revisionId)}`,
+                { headers: { "x-runwield-workspace-token": token } },
+            );
+            assertEquals(protoResponse.status, 200);
+            const convResponse = await fetch(`${new URL(url).origin}/api/review/conversation`, {
+                headers: { "x-runwield-workspace-token": token },
+            });
+            assertEquals(convResponse.status, 200);
+            const conv = (await convResponse.json()) as { prototypes?: { prototypeId: string }[] };
+            assertEquals(conv.prototypes?.[0]?.prototypeId, "checkout");
+            assertEquals(
+                (
+                    await answer(url, {
+                        documentRevision: page.documentRevision,
+                        plan: page.plan,
+                        approvalAction: "save",
+                    })
+                ).status,
+                200,
+            );
+        }),
+    });
+    assertEquals(result.approved, true);
+});
+
+test("standalone Sequence review preserves child prototypes and serves GET /api/plan-prototype for child Plans", async (t) => {
+    const cwd = await makeTempDirectory({ prefix: "seq-review-proto-" });
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "seq-parent", type: "sequence", body: "# Sequence\n\nOverview.\n" });
+    const child = await plans.write({
+        name: "seq-child",
+        parentId: parent.id,
+        body: "# Child\n\nChild prototype.\n",
+    });
+    await plans.submitPrototype(child.id, {
+        prototypeId: "child-flow",
+        title: "Child Flow",
+        html: "<!doctype html><html><body><p>child v1</p></body></html>",
+        screens: [{ id: "main", label: "Main" }],
+        states: [{ id: "default", label: "Default" }],
+    });
+    const snapshot = await capturePlanReview(plans, parent.id);
+    const request = reviewRequest(snapshot, "Planner", cwd);
+
+    const result = await submitPlanForReview({
+        cwd,
+        planId: parent.id,
+        planName: parent.name,
+        planContent: parent.body,
+        expectedRevision: snapshot.documents[0].hash,
+        displayedVersion: snapshot.version,
+        sequenceDocuments: request.sequenceDocuments,
+        browser: reviewBrowser(async (url) => {
+            const page = (await reviewPage(url)) as unknown as {
+                documentRevision: string;
+                prototypeReadUrl?: string;
+                sequenceDocuments?: Array<{
+                    planId: string;
+                    plan: string;
+                    prototypes?: Array<{ prototypeId: string; latestRevision: { revisionId: string } }>;
+                }>;
+            };
+            const childDoc = page.sequenceDocuments?.find((doc) => doc.planId === child.id);
+            assertEquals(childDoc?.prototypes?.[0]?.prototypeId, "child-flow");
+            const token = new URL(url).searchParams.get("token") ?? "";
+            const revisionId = childDoc!.prototypes![0].latestRevision.revisionId;
+            const protoResponse = await fetch(
+                `${new URL(url).origin}${page.prototypeReadUrl}?planId=${encodeURIComponent(child.id)}&prototypeId=child-flow&revisionId=${encodeURIComponent(revisionId)}`,
+                { headers: { "x-runwield-workspace-token": token } },
+            );
+            assertEquals(protoResponse.status, 200);
+            const protoPayload = (await protoResponse.json()) as { html?: string };
+            assertEquals(protoPayload.html?.includes("child v1"), true);
+            assertEquals(
+                (
+                    await answer(url, {
+                        documentRevision: page.documentRevision,
+                        documents: page.sequenceDocuments!.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                        approvalAction: "save",
+                    })
+                ).status,
+                200,
+            );
+        }),
+    });
+    assertEquals(result.approved, true);
 });

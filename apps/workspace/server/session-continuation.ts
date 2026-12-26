@@ -29,6 +29,7 @@ import type { BrowserNotificationPolicy } from "@runwield/session-runtime/notifi
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { ThinkingLevel } from "@runwield/session-runtime/host";
+import type { PrototypeHandoffAnnotation } from "@runwield/workflow/segment-handoff";
 interface CodeReviewDisplay {
     revision: string;
     trees: ReviewTrees;
@@ -192,6 +193,7 @@ function safePlanReviewReference(request: RuntimeInteractionRequest) {
         planId,
         planName,
         sequenceDocuments: meta.sequenceDocuments?.map(({ body: _body, ...document }) => document),
+        prototypes: meta.prototypes,
         agentLabel: typeof meta.agentLabel === "string" && meta.agentLabel.trim() ? meta.agentLabel.trim() : "Planner",
         classification,
         expectedRevision: meta.expectedRevision,
@@ -278,6 +280,28 @@ interface ReviewDecisionInput extends RuntimeInteractionResponseMetadata {
     documents?: SequenceDocumentDecision[];
 }
 
+function readPrototypeAnnotations(
+    value: readonly PrototypeHandoffAnnotation[] | undefined,
+): PrototypeHandoffAnnotation[] {
+    if (!Array.isArray(value)) return [];
+    const result: PrototypeHandoffAnnotation[] = [];
+    for (const item of value) {
+        if (!item || typeof item !== "object" || !item.prototypeRef || typeof item.prototypeRef !== "object") continue;
+        const { planId, prototypeId, revisionId } = item.prototypeRef;
+        if (typeof planId !== "string" || typeof prototypeId !== "string" || typeof revisionId !== "string") continue;
+        result.push({
+            prototypeRef: { planId, prototypeId, revisionId },
+            ...(typeof item.prototypeTitle === "string" && { prototypeTitle: item.prototypeTitle }),
+            ...(typeof item.screen === "string" && { screen: item.screen }),
+            ...(typeof item.state === "string" && { state: item.state }),
+            ...(typeof item.anchor === "string" && { anchor: item.anchor }),
+            ...(typeof item.originalText === "string" && { originalText: item.originalText }),
+            ...(typeof item.comment === "string" && { comment: item.comment }),
+        });
+    }
+    return result;
+}
+
 async function workspacePlanReviewAnswer(
     response: RuntimeInteractionResponse,
     review: NonNullable<ReturnType<typeof safePlanReviewReference>>,
@@ -290,16 +314,19 @@ async function workspacePlanReviewAnswer(
     if (response.outcome === "canceled" || decision.canceled === true || decision.exit === true)
         return { outcome: "canceled" };
     const { approved, approvalAction, feedback, plan, deviationReason } = decision;
+    const prototypeAnnotations = readPrototypeAnnotations(decision.prototypeAnnotations);
     let documents: SequenceDocumentDecision[] | undefined;
     if (review.sequenceDocuments && Array.isArray(decision.documents)) {
         const planIds = new Set(review.sequenceDocuments.map(({ planId }) => planId));
         documents = decision.documents.map((document) => {
             if (!document || !planIds.delete(document.planId))
                 throw new Error("Plan review must identify each document by its own Plan ID.");
+            const docPrototypeAnnotations = readPrototypeAnnotations(document.prototypeAnnotations);
             return {
                 planId: document.planId,
                 plan: typeof document.plan === "string" ? document.plan : undefined,
                 feedback: typeof document.feedback === "string" ? document.feedback : undefined,
+                ...(docPrototypeAnnotations.length > 0 && { prototypeAnnotations: docPrototypeAnnotations }),
             };
         });
     }
@@ -322,6 +349,7 @@ async function workspacePlanReviewAnswer(
             deviationReason: typeof deviationReason === "string" ? deviationReason : undefined,
             conversationTurn: decision.conversationTurn === true,
             documentRevision: review.documentRevision,
+            ...(prototypeAnnotations.length > 0 && { prototypeAnnotations }),
             ...(documents && { sequenceDecision: { approved: approved === true, documents } }),
             ...(images.length && { images }),
         },

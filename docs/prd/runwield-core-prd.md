@@ -3565,6 +3565,20 @@ ledgers contain no credential value. Status reports only whether credentials are
 **Acceptance scenario:** Given configured credentials and a delivery, authentication receives the credentials, while
 settings, status, ledger, and observation contain none. Credentials and host identity files have owner-only modes.
 
+### Retained Local Prototype Storage and Tooling
+
+**Requirement: Store and serve sealed local prototype revisions on saved Plans.** `@runwield/plan-store` provides
+Plan-scoped `submitPrototype`, `listPrototypes`, `readPrototype`, and `retirePrototype` operations with versioned
+metadata (`version: 1`), SHA-256 integrity checks, content + manifest deduplication, optimistic `expectedRevision`
+checks, and atomic writes under `<planDir>/prototypes/<prototypeId>/<revisionId>.html`. The `plan_prototype` tool
+exposes `submit`, `list`, `read`, and `retire` while enforcing workspace containment and cross-Plan isolation (parent
+Plans may only be read by themselves or their direct children). Prototypes are retained across Plan rename, archive,
+and restore, removed on family deletion, and excluded from Git commits, delivery copies, and Plan sharing.
+
+**Acceptance scenario:** Submitting a contained HTML file seals `rev-1`, deduplicates identical re-submissions, rejects
+stale `expectedRevision` or path escapes, retains revisions across rename/archive/restore, and omits prototype bytes and
+metadata from shared payloads and delivery copies.
+
 <a id="4-current-local-workspace-surface"></a>
 <a id="5-current-collaborative-planning-surface"></a>
 

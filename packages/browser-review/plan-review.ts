@@ -23,6 +23,7 @@ interface SubmitPlanForReviewOptions extends Pick<
     | "reviewConversation"
     | "agentLabel"
     | "triageMeta"
+    | "prototypes"
     | "onOutput"
 > {
     cwd: string;
@@ -51,6 +52,7 @@ export async function submitPlanForReview({
     reviewConversation,
     agentLabel,
     triageMeta,
+    prototypes,
     onOutput,
     onSurfaceReady,
     signal,
@@ -78,6 +80,7 @@ export async function submitPlanForReview({
         previousPlan,
         changed,
         frontmatter: triageMeta,
+        prototypes,
         reviewConversation,
         agentLabel,
         browser,
@@ -100,6 +103,7 @@ export async function submitPlanForReview({
                     frontmatter: latest.triageMeta ?? {},
                     documentRevision: latest.displayedVersion?.documentRevision ?? expectedRevision,
                     sequenceDocuments: latest.sequenceDocuments,
+                    prototypes: latest.prototypes,
                     onDecision: checkDecision,
                 };
             }),

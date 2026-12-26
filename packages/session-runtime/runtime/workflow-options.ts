@@ -90,6 +90,7 @@ export interface RuntimeExecutePlanOptions {
     routerMessage?: string;
     reviewFeedback?: string;
     reviewImages?: Array<{ base64: string; mimeType: string }>;
+    reviewPrototypeAnnotations?: import("@runwield/workflow/segment-handoff").PrototypeHandoffAnnotation[];
     approvalImageSegmentId?: string;
     approvalEvidence?: PlanActionEvidence;
     prepareSegmentHandoff?: boolean;

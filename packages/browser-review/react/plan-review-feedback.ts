@@ -2,6 +2,7 @@ import { parsePlanQuestions, formatPlanQuestionAnswers, type PlanQuestionAnswer 
 import type { Annotation, Block, CodeAnnotation, ImageAttachment } from "@plannotator/ui/types.ts";
 import { exportAnnotations, exportCodeFileAnnotations } from "@plannotator/ui/utils/parser.ts";
 import { composeRunWieldPlanFeedback } from "./plan-review-direct-edits.ts";
+import { formatPrototypeAnnotationsFeedback, type PrototypeAnnotationItem } from "./plan-review-prototypes.ts";
 
 const NO_CHANGES = "No changes detected.";
 
@@ -10,6 +11,7 @@ export interface PlanReviewFeedbackInput {
     annotations: Annotation[];
     globalAttachments: ImageAttachment[];
     codeAnnotations: CodeAnnotation[];
+    prototypeAnnotations?: PrototypeAnnotationItem[];
     basePlan: string;
     reviewedPlan: string;
     questionAnswers?: PlanQuestionAnswer[];
@@ -22,12 +24,13 @@ export function buildPlanReviewFeedback(input: PlanReviewFeedbackInput): string 
         : NO_CHANGES;
     const planFeedback = composeRunWieldPlanFeedback(annotationFeedback, input.basePlan, input.reviewedPlan);
     const codeFeedback = exportCodeFileAnnotations(input.codeAnnotations).trim();
+    const prototypeFeedback = formatPrototypeAnnotationsFeedback(input.prototypeAnnotations);
 
     const questionFeedback = formatPlanQuestionAnswers(
         parsePlanQuestions(input.reviewedPlan),
         input.questionAnswers ?? [],
     );
-    const sections = [planFeedback, codeFeedback, questionFeedback].filter(
+    const sections = [planFeedback, codeFeedback, prototypeFeedback, questionFeedback].filter(
         (section) => section && section !== NO_CHANGES,
     );
     return sections.join("\n\n") || NO_CHANGES;

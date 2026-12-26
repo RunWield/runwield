@@ -5,6 +5,8 @@ import type { ReviewSnapshot, ReviewTrees } from "@runwield/projects";
  */
 
 import type { TriageMeta } from "@runwield/workflow/state";
+import type { PrototypeListItem } from "@runwield/plan-store";
+import type { PrototypeHandoffAnnotation } from "@runwield/workflow/segment-handoff";
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
@@ -130,6 +132,7 @@ export interface SequenceReviewPresentation {
     frontmatter: TriageMeta;
     previousPlan?: string;
     changed?: boolean;
+    prototypes?: PrototypeListItem[];
 }
 
 export interface SequenceDocumentDecision {
@@ -138,6 +141,7 @@ export interface SequenceDocumentDecision {
     plan?: string;
     annotations?: readonly CodeReviewAnnotation[];
     globalAttachments?: readonly RuntimeInteractionImageReference[];
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
 }
 
 export interface SequenceReviewDecision {
@@ -178,6 +182,8 @@ export interface RuntimeInteractionRequestMetadata {
     displayedVersion?: PlanReviewVersion;
     refreshPlanReview?(): Promise<import("./plan-review.ts").PlanReviewRequest>;
     reviewConversation?: ReviewConversation;
+    prototypes?: PrototypeListItem[];
+    prototypeReadUrl?: string;
     agentLabel?: string;
     planTitle?: string;
     planContent?: string;
@@ -237,6 +243,7 @@ export interface RuntimeInteractionResponseMetadata {
     url?: string;
     images?: readonly (RuntimeInteractionReviewImage | RuntimeInteractionImageReference)[];
     annotations?: readonly CodeReviewAnnotation[];
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
     sequenceDecision?: SequenceReviewDecision;
     committedPlanReview?: ReviewAnswerReference;
     recoveryRequired?: RuntimeInteractionReviewRecovery;

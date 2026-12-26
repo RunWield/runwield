@@ -15,7 +15,7 @@ import {
     type ReviewSnapshot,
     type ReviewTrees,
 } from "@runwield/projects";
-import { openPlanStore } from "@runwield/plan-store";
+import { openPlanStore, type PrototypeListItem } from "@runwield/plan-store";
 import { extractYaml, splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { savedAttachmentResponse } from "../saved-markdown.ts";
 import {
@@ -342,6 +342,41 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                     if (imageRequest) return await reviewSnapshotImageApi(request);
                     return await reviewFileContentApi(request, { cwd });
                 }
+                if (request.method === "GET" && url.pathname === "/api/plan-prototype") {
+                    if (!hasReviewAssetToken(request, token)) {
+                        return new Response("Review token required.", { status: 401 });
+                    }
+                    if (reviewType !== "plan") {
+                        return Response.json(
+                            { error: "Prototypes are only available during Plan review." },
+                            { status: 404 },
+                        );
+                    }
+                    const targetPlanId = url.searchParams.get("planId") || reviewPayload.planId || "";
+                    const prototypeId = url.searchParams.get("prototypeId") || "";
+                    const revisionId = url.searchParams.get("revisionId") || "";
+                    const allowedPlans = new Set([
+                        ...(reviewPayload.planId ? [reviewPayload.planId] : []),
+                        ...(reviewPayload.sequenceDocuments?.map((doc) => doc.planId) || []),
+                    ]);
+                    if (!targetPlanId || !allowedPlans.has(targetPlanId)) {
+                        return Response.json({ error: "Plan is outside this review." }, { status: 403 });
+                    }
+                    const project = projects.inspect(cwd);
+                    if (!project) return Response.json({ error: "No saved Project." }, { status: 404 });
+                    try {
+                        const result = await openPlanStore(project).plans.readPrototype(
+                            { planId: targetPlanId, prototypeId, revisionId },
+                            { requestingPlanId: targetPlanId },
+                        );
+                        return Response.json(result, { headers: { "cache-control": "no-store" } });
+                    } catch (error) {
+                        return Response.json(
+                            { error: error instanceof Error ? error.message : String(error) },
+                            { status: 404 },
+                        );
+                    }
+                }
                 if (request.method === "GET" && url.pathname === "/api/open-in/apps") {
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
@@ -409,6 +444,13 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             }),
                             error: reviewConversation.error,
                             sequenceDocuments: reviewSequenceDocuments(cwd, reviewPayload.sequenceDocuments),
+                            ...(reviewType === "plan"
+                                ? {
+                                      prototypes: Array.isArray(reviewPayload.prototypes)
+                                          ? reviewPayload.prototypes
+                                          : [],
+                                  }
+                                : {}),
                             previousPlan: reviewType === "plan" ? reviewPayload.previousPlan : undefined,
                             changed: reviewType === "plan" ? reviewPayload.changed : undefined,
                             plan: typeof reviewPayload.plan === "string" ? reviewPayload.plan : "",
@@ -480,6 +522,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             )
                                 reviewPayload.reviewRevision += 1;
                             Object.assign(reviewPayload, refreshed.payload);
+                            reviewPayload.prototypes = refreshed.payload.prototypes;
                             options.onDecision = refreshed.onDecision;
                         }
                     }
@@ -528,6 +571,7 @@ function currentReviewPagePayload({ cwd, reviewPayload, reviewType, token }: Cur
     if (reviewType === "plan") {
         if (typeof payload.planPath === "string") payload.planPath = relativeReviewPlanPath(cwd, payload.planPath);
         payload.sequenceDocuments = reviewSequenceDocuments(cwd, payload.sequenceDocuments);
+        if (typeof payload.prototypeReadUrl !== "string") payload.prototypeReadUrl = "/api/plan-prototype";
     }
     delete payload.agentCwd;
     return payload;
@@ -679,6 +723,8 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
         artifactPath?: string;
         imageBaseDir?: string;
         notices?: string[];
+        prototypes?: PrototypeListItem[];
+        prototypeReadUrl?: string;
     };
 
 interface ReviewRoundOptions {

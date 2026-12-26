@@ -16,6 +16,16 @@ import { readPublicationRepairCheckout } from "./isolated-publication.ts";
 
 export type HandoffImage = { base64: string; mimeType: string };
 
+export type PrototypeHandoffAnnotation = {
+    prototypeRef: { planId: string; prototypeId: string; revisionId: string };
+    prototypeTitle?: string;
+    screen?: string;
+    state?: string;
+    anchor?: string;
+    originalText?: string;
+    comment?: string;
+};
+
 type SegmentExecutionState = { executionCwd?: string; baselineTree?: string };
 
 /**
@@ -29,7 +39,12 @@ export type ExecutionSegmentContinuation = {
     kind: "execution";
     session: { runwieldSessionId: string; stableSessionId?: string };
     plan: { planId: string; planName: string; approvedRevision: string; approvedStatus: string; markdown: string };
-    approval: { feedback?: string; images: HandoffImage[]; imageSegmentId?: string };
+    approval: {
+        feedback?: string;
+        images: HandoffImage[];
+        imageSegmentId?: string;
+        prototypeAnnotations?: PrototypeHandoffAnnotation[];
+    };
     reviewOperationId?: string;
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: ActiveExecutionWorkflow;
@@ -116,6 +131,7 @@ export type BuildExecutionContinuationArgs = {
     approvalFeedback?: string;
     approvalImages?: HandoffImage[];
     approvalImageSegmentId?: string;
+    approvalPrototypeAnnotations?: PrototypeHandoffAnnotation[];
     reviewOperationId?: string;
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: ActiveExecutionWorkflow;
@@ -163,6 +179,9 @@ function buildExecutionSegmentContinuation(args: BuildExecutionContinuationArgs)
             feedback: args.approvalFeedback,
             images: normalizeImages(args.approvalImages || []),
             ...(args.approvalImageSegmentId && { imageSegmentId: args.approvalImageSegmentId }),
+            ...(args.approvalPrototypeAnnotations?.length
+                ? { prototypeAnnotations: args.approvalPrototypeAnnotations }
+                : {}),
         },
         ...(args.reviewOperationId && { reviewOperationId: args.reviewOperationId }),
         preparedEvidence: args.preparedEvidence,

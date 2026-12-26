@@ -1,6 +1,7 @@
 /** @module ui/workspace/routes/owner-api */
 
 import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { openPlanStore } from "@runwield/plan-store";
 import {
     ProjectChoiceRequiredError,
     projects,
@@ -776,6 +777,29 @@ interface PlanDocumentBody {
     revision?: string;
     expectedBodyHash?: string;
 }
+export async function ownerProjectPlanPrototypeApi(
+    ctx: OwnerRouteContext<
+        OwnerStoreState,
+        { projectId: string; planId: string; prototypeId: string; revisionId: string }
+    >,
+) {
+    try {
+        const { projectId, planId, prototypeId, revisionId } = ctx.params;
+        const root = requireOwnerProjectRoot(ctx.state.store, projectId);
+        const project = projects.inspect(root);
+        if (!project) return ownerJson({ error: "No saved Project for this folder." }, 404);
+        const requestUrl = new URL(ctx.req.url);
+        const requestingPlanId = requestUrl.searchParams.get("requestingPlanId") || planId;
+        const result = await openPlanStore(project).plans.readPrototype(
+            { planId, prototypeId, revisionId },
+            { requestingPlanId },
+        );
+        return ownerJson(result);
+    } catch (error) {
+        return ownerErrorJson(error, 404);
+    }
+}
+
 export async function ownerProjectPlanDocumentApi(ctx: OwnerRouteContext<OwnerStoreState, ProjectDocumentParams>) {
     try {
         const { projectId, planId, document } = ctx.params;

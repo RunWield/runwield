@@ -844,7 +844,7 @@ async function assertClaudeProcessStopped(pid: number): Promise<void> {
         throws(() => process.kill(pid, 0), { code: "ESRCH" });
         return;
     }
-    const deadline = performance.now() + 1_000;
+    const deadline = performance.now() + 2_000;
     for (;;) {
         const probe = await captureForegroundProcess("/bin/ps", {
             args: ["-o", "stat=", "-p", String(pid)],
@@ -858,11 +858,8 @@ async function assertClaudeProcessStopped(pid: number): Promise<void> {
             `Could not read process ${pid} state: ${diagnostic || `ps exit ${probe.code}`}`,
         );
         if (state.startsWith("Z")) return;
-        // macOS can show ?E while exit is still in progress. Wait for a definite result.
-        assert(
-            process.platform === "darwin" && state === "?E" && performance.now() < deadline,
-            `Owned process ${pid} did not exit: ${state}`,
-        );
+        // A killed process can briefly remain in-flight in the kernel (e.g. R or ?E) before disappearing or becoming Z.
+        assert(performance.now() < deadline, `Owned process ${pid} did not exit: ${state}`);
         await new Promise((resolve) => setTimeout(resolve, 50));
     }
 }

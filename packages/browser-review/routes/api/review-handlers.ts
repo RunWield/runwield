@@ -10,6 +10,8 @@ import type {
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { PlanQuestionAnswer } from "../../react/plan-questions.ts";
 
+import type { PrototypeHandoffAnnotation } from "../../react/plan-review-prototypes.ts";
+
 interface ReviewImageInput {
     path: string;
     name: string;
@@ -37,6 +39,7 @@ export interface ReviewDecisionFields {
     conversationTurn?: boolean;
     exit?: boolean;
     canceled?: boolean;
+    prototypeAnnotations?: PrototypeHandoffAnnotation[];
 }
 
 export type ReviewDecision = SequenceReviewDecision &
@@ -155,6 +158,7 @@ export async function reviewDecisionApi(ctx: ReviewRequestContext) {
             }),
             feedback: typeof body.feedback === "string" ? body.feedback : undefined,
             annotations: Array.isArray(body.annotations) ? body.annotations : [],
+            ...reviewPrototypeDecisionFields(body),
             ...reviewImageDecisionFields(body),
             plan: typeof body.plan === "string" ? body.plan : undefined,
             savedPath: readPlanSavePath(body.planSave),
@@ -172,6 +176,7 @@ export async function reviewDenyApi(ctx: ReviewRequestContext) {
         ...(body.conversationTurn === true && { conversationTurn: true }),
         feedback: typeof body.feedback === "string" ? body.feedback : "",
         annotations: Array.isArray(body.annotations) ? body.annotations : [],
+        ...reviewPrototypeDecisionFields(body),
         ...reviewImageDecisionFields(body),
         plan: typeof body.plan === "string" ? body.plan : undefined,
         savedPath: readPlanSavePath(body.planSave),
@@ -189,6 +194,20 @@ export async function reviewFeedbackApi(ctx: ReviewRequestContext) {
         ...reviewImageDecisionFields(body),
         agentSwitch: typeof body.agentSwitch === "string" ? body.agentSwitch : undefined,
     }));
+}
+
+function reviewPrototypeDecisionFields(body: ReviewRequestBody) {
+    if (!Array.isArray(body.prototypeAnnotations) || !body.prototypeAnnotations.length) return {};
+    const valid = body.prototypeAnnotations.filter(
+        (item): item is PrototypeHandoffAnnotation =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            Boolean(item.prototypeRef) &&
+            typeof item.prototypeRef.planId === "string" &&
+            typeof item.prototypeRef.prototypeId === "string" &&
+            typeof item.prototypeRef.revisionId === "string",
+    );
+    return valid.length > 0 ? { prototypeAnnotations: valid } : {};
 }
 
 function reviewImageDecisionFields(body: ReviewRequestBody) {
