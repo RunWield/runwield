@@ -1,3 +1,4 @@
+import { findProductAcceptanceHandoff, workflowEvents } from "@runwield/workflow/events";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { RuntimeInteractionTypes } from "../interactions.ts";
@@ -148,6 +149,13 @@ function bindPlanWorkflow(runtime: SessionRuntime, session: HostedSession) {
         },
         reviewPlan: (request: Parameters<typeof requestSessionPlanReview>[3]) =>
             requestSessionPlanReview(runtime, id, cwd, request),
+        readProductAcceptanceHandoff: (planId: string, acceptedRevisionId: string) =>
+            findProductAcceptanceHandoff(session, planId, acceptedRevisionId),
+        recordProductAcceptanceHandoff: (outcome: import("@runwield/workflow/events").PlanReviewEventPayload) => {
+            const queue = workflowEvents(session);
+            const event = queue.publish({ toolCallId: crypto.randomUUID(), kind: "plan_review", payload: outcome });
+            queue.settle(event);
+        },
         activateForPlan: async (title: string) => {
             if (activated) return;
             activated = true;

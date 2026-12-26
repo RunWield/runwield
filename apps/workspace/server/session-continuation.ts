@@ -203,6 +203,28 @@ function safePlanReviewReference(request: RuntimeInteractionRequest) {
         planPath: meta.planPath,
         previousPlan: meta.previousPlan,
         changed: meta.changed === true,
+        ...(meta.reviewKind === "product_plan" || meta.reviewKind === "plan_written"
+            ? { reviewKind: meta.reviewKind }
+            : {}),
+        ...(meta.productReview &&
+        typeof meta.productReview.isProductReview === "boolean" &&
+        typeof meta.productReview.phase === "string"
+            ? {
+                  productReview: {
+                      isProductReview: meta.productReview.isProductReview,
+                      phase: meta.productReview.phase,
+                      ...(meta.productReview.destination === "planner" || meta.productReview.destination === "architect"
+                          ? { destination: meta.productReview.destination }
+                          : {}),
+                      ...(typeof meta.productReview.acceptedRevisionId === "string" && {
+                          acceptedRevisionId: meta.productReview.acceptedRevisionId,
+                      }),
+                      ...(typeof meta.productReview.agreementHash === "string" && {
+                          agreementHash: meta.productReview.agreementHash,
+                      }),
+                  },
+              }
+            : {}),
     };
 }
 
@@ -313,7 +335,23 @@ async function workspacePlanReviewAnswer(
     }
     if (response.outcome === "canceled" || decision.canceled === true || decision.exit === true)
         return { outcome: "canceled" };
-    const { approved, approvalAction, feedback, plan, deviationReason } = decision;
+    const { approved, approvalAction, productDestination, feedback, plan, deviationReason } = decision;
+    const isProductReview = Boolean(review.productReview?.isProductReview);
+    const isProductAction = approvalAction === "product_continue" || approvalAction === "product_save";
+    if (approved === true && isProductReview && !isProductAction) {
+        throw new Error('Product review requires "product_continue" or "product_save".');
+    }
+    if (approved === true && !isProductReview && isProductAction) {
+        throw new Error("Product acceptance actions apply only to product review.");
+    }
+    if (
+        approved === true &&
+        isProductAction &&
+        productDestination !== "planner" &&
+        productDestination !== "architect"
+    ) {
+        throw new Error('Choose "planner" or "architect" as the technical destination.');
+    }
     const prototypeAnnotations = readPrototypeAnnotations(decision.prototypeAnnotations);
     let documents: SequenceDocumentDecision[] | undefined;
     if (review.sequenceDocuments && Array.isArray(decision.documents)) {
@@ -341,9 +379,14 @@ async function workspacePlanReviewAnswer(
         _meta: {
             approved,
             approvalAction:
-                approvalAction === "run" || approvalAction === "save" || approvalAction === "decompose"
+                approvalAction === "run" ||
+                approvalAction === "save" ||
+                approvalAction === "decompose" ||
+                approvalAction === "product_continue" ||
+                approvalAction === "product_save"
                     ? approvalAction
                     : undefined,
+            ...(productDestination === "planner" || productDestination === "architect" ? { productDestination } : {}),
             feedback: typeof feedback === "string" ? feedback : undefined,
             plan: typeof plan === "string" ? plan : undefined,
             deviationReason: typeof deviationReason === "string" ? deviationReason : undefined,

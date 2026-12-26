@@ -2,7 +2,7 @@
     "skills": [
         {
             "source": "packages/agents/definitions/ideator.md",
-            "sourceHash": "15b2aa24abd0e8b3f2b7ea645b97dfa863a0cbce486ff9e8c44213d43ed4a446",
+            "sourceHash": "72eedac6fecff0dc5c441d447a7028a112dcfe8734d94a557466b3d9c0813db3",
             "skill": "skills/ideator/SKILL.md",
             "skillHash": "57735abb8bbe196fd937ec6396d0faabf6b4748bacf299fe57daf4cbdb2ee888",
             "supportFiles": [

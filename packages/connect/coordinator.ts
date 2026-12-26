@@ -1783,15 +1783,6 @@ async function applySavedReview(
                         if (outcome.kind === "approved") {
                             const eligibility = await plans.productEligibility(plan.id, "technical_review");
                             if (!eligibility.eligible) throw new Error(eligibility.message);
-                        } else if (
-                            outcome.kind === "feedback" &&
-                            plan.state.approvedHash &&
-                            document.beforeHash !== document.approvedHash &&
-                            document.beforeHash === document.afterHash &&
-                            plan.state.status !== PlanStatuses.ON_HOLD
-                        ) {
-                            const eligibility = await plans.productEligibility(plan.id, "technical_review");
-                            if (!eligibility.eligible) throw new Error(eligibility.message);
                         }
                     }
                     await checkpoint?.({ ...current, review: { ...current.review!, submission } });

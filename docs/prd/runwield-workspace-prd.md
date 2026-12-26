@@ -1328,7 +1328,7 @@ drops excluded notes from approval.
 ### Product Review and Technical Handoff
 
 **Requirement: Review product drafts explicitly before technical planning.** When a Plan is in product planning
-(`product_draft` or `reopened`), `PlanReviewSurface` presents **Product Review** with a **Planner** / **Architect**
+(`product.phase: "product"`, either initial or reopened after acceptance), `PlanReviewSurface` presents **Product Review** with a **Planner** / **Architect**
 destination selector and two product-acceptance actions: **Accept and continue** (records product acceptance, keeps
 `draft` status, and dispatches one planning turn to the chosen Agent with accepted agreement text, active prototype
 revisions, feasibility findings, decisions, uncertainties, and still-queued feedback) and **Accept and save for later**

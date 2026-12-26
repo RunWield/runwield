@@ -411,6 +411,28 @@ export function rootTaskCompletionReceipts(host: WorkflowEventHost) {
     return readDurableWorkflowEvents(host).filter(isTaskCompletion);
 }
 
+/** @internal Finds the latest saved product acceptance handoff event for a Plan revision, including settled events. */
+export function findProductAcceptanceHandoff(
+    host: WorkflowEventHost,
+    planId: string,
+    productAcceptanceId: string,
+): PlanReviewEventPayload | undefined {
+    const events = readDurableWorkflowEvents(host);
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+        const event = events[i];
+        if (event.kind !== "plan_review") continue;
+        const payload = event.payload as PlanReviewEventPayload;
+        if (
+            (payload.outcome === "product_accepted_saved" || payload.outcome === "product_accepted_continue") &&
+            payload.productAcceptanceId === productAcceptanceId &&
+            (!payload.triageMeta?.planId || payload.triageMeta.planId === planId)
+        ) {
+            return payload;
+        }
+    }
+    return undefined;
+}
+
 /** @internal Finds an accepted report without claiming or writing it. */
 export function findAcceptedTaskCompletion(
     host: WorkflowEventHost,

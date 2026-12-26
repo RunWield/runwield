@@ -304,3 +304,54 @@ test("agreement edits and prototype changes reopen product review while preservi
         expect(agreementEdited.product?.phase).toBe("product");
     });
 });
+
+test("saveReview checks product eligibility on the post-edit product state before saving", async () => {
+    await withTempPlanStore(async ({ plans }) => {
+        const created = await plans.beginProductDraft({
+            name: "review-edit-clears-submission",
+            type: "change",
+            body: "## Product Agreement\n\nPreserve cart items locally.\n",
+        });
+        await withLock(plans, created.id, "owner", (writer) =>
+            plans.acceptProductRevision({
+                id: created.id,
+                writer,
+                expectedRevision: planRevision(created),
+                destination: "planner",
+                acceptedBy: "owner",
+            }),
+        );
+        const accepted = await plans.get(created.id);
+        const submitted = await withLock(plans, created.id, "planner", (writer) =>
+            plans.submitTechnicalPlan({
+                id: created.id,
+                writer,
+                expectedRevision: planRevision(accepted),
+                agentName: "planner",
+                turnId: "turn-1",
+                trustedSubmissionTurn: true,
+            }),
+        );
+        expect(submitted.product?.phase).toBe("submitted");
+
+        await expect(
+            withLock(plans, created.id, "owner", (writer) =>
+                plans.saveReview({
+                    documents: [
+                        {
+                            writer,
+                            expectedRevision: planRevision(submitted),
+                            body: `${submitted.body}\n## Implementation\n\nUnreviewed technical change.\n`,
+                        },
+                    ],
+                    approved: true,
+                }),
+            ),
+        ).rejects.toThrow();
+
+        const unchanged = await plans.get(created.id);
+        expect(unchanged.state.status).toBe("draft");
+        expect(unchanged.body).toBe(submitted.body);
+        expect(unchanged.product?.phase).toBe("submitted");
+    });
+});

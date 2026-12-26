@@ -119,7 +119,7 @@ export type PlanApprovalAction = "run" | "save" | "decompose" | "product_continu
 export type ProductReviewDestination = "planner" | "architect";
 
 export interface ProductReviewMetadata {
-    isProductReview: true;
+    isProductReview: boolean;
     phase: string;
     destination?: ProductReviewDestination;
     acceptedRevisionId?: string;

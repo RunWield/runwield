@@ -227,8 +227,9 @@ test("delegate_agent rejects an unknown role before a child session starts", asy
     assertEquals(result.isError, true);
     assertEquals(result.details.ok, false);
     assertEquals(result.details.error, "unknown_role");
-    assertEquals(result.details.validRoles, ["general", "verification-adversary"]);
+    assertEquals(result.details.validRoles, ["general", "verification-adversary", "product-feasibility-reviewer"]);
     assertStringIncludes(result.content[0].text, "verification-adversary");
+    assertStringIncludes(result.content[0].text, "product-feasibility-reviewer");
     assertEquals(hostedSession.getDelegatedAgentLeaseState(), { readers: 0, writer: false });
 });
 

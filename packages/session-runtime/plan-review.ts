@@ -36,7 +36,7 @@ export interface PlanConversationRequest {
     prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
 }
 
-function formatPrototypeHandoffSummary(items: readonly PrototypeHandoffAnnotation[] | undefined): string {
+export function formatPrototypeHandoffSummary(items: readonly PrototypeHandoffAnnotation[] | undefined): string {
     if (!items?.length) return "";
     const lines = ["### Prototype Annotations", ""];
     for (const item of items) {
@@ -313,7 +313,7 @@ export function reviewRequest(
         triageMeta: { ...planTriage(plan, triageMeta), ...(delivery && { delivery }) },
         classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
         ...(prototypes?.length ? { prototypes } : {}),
-        ...(isProductReview
+        ...(plan.productOrigin || plan.product
             ? (() => {
                   const acceptedRev = plan.product?.currentAcceptedRevisionId
                       ? plan.product.acceptedRevisions.find(
@@ -321,9 +321,9 @@ export function reviewRequest(
                         )
                       : undefined;
                   return {
-                      reviewKind: "product_plan" as const,
+                      reviewKind: isProductReview ? ("product_plan" as const) : ("plan_written" as const),
                       productReview: {
-                          isProductReview: true as const,
+                          isProductReview,
                           phase: plan.product?.phase ?? "invalid",
                           ...(plan.product?.destination && { destination: plan.product.destination }),
                           ...(plan.product?.currentAcceptedRevisionId && {
@@ -333,9 +333,7 @@ export function reviewRequest(
                       },
                   };
               })()
-            : plan.productOrigin || plan.product
-              ? { reviewKind: "plan_written" as const }
-              : {}),
+            : {}),
         ...(plan.type === "sequence" && { sequenceDocuments: snapshot.documents.map(presentation) }),
     };
 }
@@ -437,21 +435,12 @@ export async function saveReviewDecision(
             if (answer.plan !== undefined && answer.plan !== current.body) {
                 current = await plans.write({ id: current.id, body: answer.plan }, primaryWriter);
             }
-            const feedback = reviewFeedback(answer);
             const result = await plans.acceptProductRevision({
                 id: primary.id,
                 writer: primaryWriter,
                 expectedRevision: planRevision(current),
                 destination,
                 acceptedBy: "owner",
-                ...(feedback && {
-                    queuedFeedback: [
-                        {
-                            id: crypto.randomUUID(),
-                            text: feedback,
-                        },
-                    ],
-                }),
             });
             return result.plan;
         } catch (error) {

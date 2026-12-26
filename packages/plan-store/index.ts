@@ -445,7 +445,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return insert({ ...input, name: input.name, body: input.body }, undefined, false, planningCwd, true);
     }
 
-    async function acceptProductRevision(input: AcceptProductRevisionInput): Promise<AcceptProductRevisionResult> {
+    function acceptProductRevision(input: AcceptProductRevisionInput): Promise<AcceptProductRevisionResult> {
         if (input.destination !== "planner" && input.destination !== "architect") {
             throw new Error('Choose "planner" or "architect" as the technical destination.');
         }
@@ -562,11 +562,11 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return JSON.parse(new TextDecoder().decode(bytes)) as ProductAcceptanceEvidence;
     }
 
-    async function submitTechnicalPlan(input: SubmitTechnicalPlanInput): Promise<Plan> {
+    function submitTechnicalPlan(input: SubmitTechnicalPlanInput): Promise<Plan> {
         if (!input.turnId?.trim()) {
             throw new Error("Technical submission requires a live planning turn ID.");
         }
-        const submit = async (entries: Entry[] = []) =>
+        const submit = (entries: Entry[] = []) =>
             mutate(input.id, input.writer, async (plan) => {
                 checkRevision(plan, input.expectedRevision);
                 if (input.expectedPlanHash !== undefined) {
@@ -641,7 +641,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return submit();
     }
 
-    async function reopenProductReview(input: ReopenProductReviewInput): Promise<Plan> {
+    function reopenProductReview(input: ReopenProductReviewInput): Promise<Plan> {
         return mutate(input.id, input.writer, async (plan) => {
             checkRevision(plan, input.expectedRevision);
             const history = productHistoryOrThrow(plan);
@@ -970,35 +970,31 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 });
                 // Check product eligibility for EVERY document in the group before writing ANY document.
                 if (approved) {
-                    const parentById = new Map(current.map((plan) => [plan.id, plan]));
-                    for (let i = 0; i < current.length; i += 1) {
-                        const original = current[i];
-                        const body = documents[i].body ?? original.body;
-                        const candidate: Plan = { ...original, body };
-                        const parentInGroup = original.parentId ? parentById.get(original.parentId) : undefined;
-                        if (parentInGroup) {
-                            const parentIndex = current.findIndex((p) => p.id === parentInGroup.id);
-                            const parentBody =
-                                parentIndex >= 0
-                                    ? (documents[parentIndex].body ?? parentInGroup.body)
-                                    : parentInGroup.body;
+                    const nextById = new Map(updates.map(({ next }) => [next.id, next]));
+                    for (const { plan: original, next } of updates) {
+                        const parentNext = original.parentId ? nextById.get(original.parentId) : undefined;
+                        if (parentNext) {
                             const parentEligibility = evaluateProductEligibility({
-                                productOrigin: parentInGroup.productOrigin,
-                                product: parentInGroup.product,
-                                body: parentBody,
-                                prototypeRefs: activePrototypeRefs(parentInGroup),
+                                productOrigin: parentNext.productOrigin,
+                                product: parentNext.product,
+                                body: parentNext.body,
+                                prototypeRefs: activePrototypeRefs(parentNext),
                                 action: "technical_review",
-                                status: parentInGroup.state.status,
-                                heldFromStatus: parentInGroup.state.heldFromStatus,
+                                status: parentNext.state.status,
+                                heldFromStatus: parentNext.state.heldFromStatus,
                             });
-                            if (!parentEligibility.eligible && !isRunningPlanStatus(original.state.status)) {
+                            const stillRunning =
+                                isRunningPlanStatus(original.state.status) ||
+                                (original.state.status === PlanStatuses.ON_HOLD &&
+                                    original.state.heldFromStatus === PlanStatuses.IN_PROGRESS);
+                            if (!parentEligibility.eligible && !stillRunning) {
                                 throw new Error(
                                     parentEligibility.message ??
-                                        `Parent Plan "${parentInGroup.name}" is not eligible for approval.`,
+                                        `Parent Plan "${parentNext.name}" is not eligible for approval.`,
                                 );
                             }
                         }
-                        await assertProductEligibility(candidate, "technical_review");
+                        await assertProductEligibility(next, "technical_review");
                     }
                 }
                 for (const { plan, next, edited } of updates) {

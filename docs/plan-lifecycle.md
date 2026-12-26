@@ -43,8 +43,9 @@ and displayed versions of all documents before it applies the first change.
 ## Product-origin Plans
 
 A Plan created by `product-planner` carries `productOrigin: true` and typed versioned product-planning metadata
-(`product.phase`: `product_draft`, `accepted`, `submitted`, or `reopened`). Ordinary technical Plans need no product
-history. Adding a prototype alone does not create product origin.
+(`product.phase`: `product`, `technical`, or `submitted`). Reopening after acceptance returns `product.phase` to
+`product` and records `lastReopenedFromRevisionId`. Ordinary technical Plans need no product history. Adding a
+prototype alone does not create product origin.
 
 The editable `## Product Agreement` section is hashed together with stably ordered active `PrototypeRevisionRef`s via
 `productAgreementHash` (distinct from `planRevision` and `approvalHash`). Accepting a product revision writes a

@@ -98,11 +98,12 @@ export async function submitPlanForReview({
     hostedSession,
     cwd = hostedSession.cwd,
     triageMeta,
-    agentName = "planner",
+    agentName,
     intent = "submit",
     signal,
     onUpdate,
 }: PlanReviewSubmission): Promise<PlanReviewToolResult> {
+    const displayAgentName = agentName ?? "planner";
     const capability = hostedSession.getManagedOperationCapability();
     capability?.assertLive();
     signal?.throwIfAborted();
@@ -127,7 +128,7 @@ export async function submitPlanForReview({
         : agentName === "product-planner"
           ? await plans.beginProductDraft(edits, undefined, cwd)
           : await plans.write(edits, undefined, cwd);
-    const writerOwner = `${agentName} Session ${identity?.runwieldSessionId || "review"}`;
+    const writerOwner = `${displayAgentName} Session ${identity?.runwieldSessionId || "review"}`;
     const retained = hostedSession.getPlanningWriter?.(project.id, selected.id);
     try {
         const review = async (writer: PlanWriter) => {
@@ -138,24 +139,48 @@ export async function submitPlanForReview({
                 edits.type !== undefined &&
                 edits.type !== selected.type;
             const writeEdits = isProductTypeConversion ? { ...edits, type: undefined } : edits;
+            const needsTechnicalSubmission = (candidate: typeof selected) =>
+                intent === "submit" &&
+                (candidate.productOrigin || candidate.product) &&
+                !isProductReviewSession(candidate, agentName ?? "") &&
+                agentName !== "product-planner" &&
+                (candidate.product?.phase !== "submitted" || isProductTypeConversion);
+            const liveTurnId = hostedSession.getActiveTurnId?.()?.trim() || "";
+            const liveAgentName = hostedSession.getActiveAgentInfo?.()?.agentName?.trim() || "";
+            const checkTrustedTechnicalTurn = (): { agentName: "planner" | "architect"; turnId: string } => {
+                if (!agentName || (agentName !== "planner" && agentName !== "architect")) {
+                    throw new Error("Technical submission requires an explicit Planner or Architect agent.");
+                }
+                if (!liveTurnId || liveAgentName !== agentName) {
+                    throw new Error(
+                        "Technical submission requires the chosen Agent's live turn; start a live planning turn before submitting.",
+                    );
+                }
+                return { agentName, turnId: liveTurnId };
+            };
+            if (
+                needsTechnicalSubmission(selected) ||
+                (edits.id &&
+                    hasPlanEdits(writeEdits) &&
+                    (selected.productOrigin || selected.product) &&
+                    !isProductReviewSession(selected, agentName ?? "") &&
+                    agentName !== "product-planner")
+            ) {
+                checkTrustedTechnicalTurn();
+            }
             let plan =
                 edits.id && hasPlanEdits(writeEdits)
                     ? await plans.write(writeEdits, writer)
                     : await plans.checkWriter(writer, edits.expectedHash);
             assertPlanningWrite(plan.state);
-            if (
-                intent === "submit" &&
-                (plan.productOrigin || plan.product) &&
-                !isProductReviewSession(plan, agentName) &&
-                (agentName === "planner" || agentName === "architect") &&
-                (plan.product?.phase !== "submitted" || isProductTypeConversion)
-            ) {
+            if (needsTechnicalSubmission(plan)) {
+                const trusted = checkTrustedTechnicalTurn();
                 plan = await plans.submitTechnicalPlan({
                     id: plan.id,
                     writer,
                     expectedRevision: planRevision(plan),
-                    agentName,
-                    turnId: toolCallId,
+                    agentName: trusted.agentName,
+                    turnId: trusted.turnId,
                     trustedSubmissionTurn: true,
                     ...(isProductTypeConversion && (edits.type === "change" || edits.type === "epic")
                         ? { targetType: edits.type }
@@ -208,7 +233,7 @@ export async function submitPlanForReview({
                     const reviewed = await requestRecoverablePlanReview({
                         requestReview: async () => {
                             snapshot = await capturePlanReview(plans, plan.id, project);
-                            const review = reviewRequest(snapshot, agentName, project.root, meta);
+                            const review = reviewRequest(snapshot, displayAgentName, project.root, meta);
                             return decodePlanReview(
                                 await request({
                                     type: RuntimeInteractionTypes.PLAN_REVIEW,
@@ -219,7 +244,7 @@ export async function submitPlanForReview({
                                         refreshPlanReview: async () =>
                                             reviewRequest(
                                                 await capturePlanReview(plans, plan.id, project),
-                                                agentName,
+                                                displayAgentName,
                                                 project.root,
                                                 meta,
                                             ),
@@ -296,7 +321,7 @@ export async function submitPlanForReview({
                                 capability?.recordLastPlanReview?.({
                                     planId: accepted.id,
                                     planName: accepted.name,
-                                    planningAgentName: agentName,
+                                    planningAgentName: displayAgentName,
                                     submission: reviewAnswerReference(snapshot, answer),
                                     ...(hostedSession.localInputSurface === "workspace" && {
                                         workspaceSubmission: true,

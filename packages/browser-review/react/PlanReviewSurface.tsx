@@ -597,6 +597,11 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const { classification, executionAgent, collaborationRecommendation } = executionPolicy;
     const isProductReview = Boolean(initialPayload.productReview?.isProductReview);
+    const lifecycleStatus =
+        initialPayload.reviewContext?.planStatus ||
+        initialPayload.expectedStatus ||
+        (typeof parsed.frontmatter?.status === "string" ? parsed.frontmatter.status : "");
+    const productAcceptanceStatus = formatProductAcceptanceStatus(initialPayload.productReview, lifecycleStatus);
     const [productDestination, setProductDestination] = useState<"planner" | "architect">(
         initialPayload.productReview?.destination === "architect" ? "architect" : "planner",
     );
@@ -1605,6 +1610,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 isLoading={submitting === "approve"}
                             />
                         </header>
+                    )}
+                    {productAcceptanceStatus && (
+                        <section
+                            className={`rw-plan-review-notice state-${productAcceptanceStatus.state}`}
+                            role="status"
+                            aria-label="Product acceptance status"
+                        >
+                            <strong>{productAcceptanceStatus.title}</strong>
+                            {productAcceptanceStatus.message ? <p>{productAcceptanceStatus.message}</p> : null}
+                        </section>
                     )}
                     {reviewNotice && (
                         <section
@@ -2635,6 +2650,37 @@ function PlanApprovalWarning({ agentLabel, onCancel, onAsk, onApprove }) {
             </div>
         </dialog>
     );
+}
+
+function formatProductAcceptanceStatus(productReview, lifecycleStatus) {
+    if (!productReview) return null;
+    const phaseLabel =
+        productReview.phase === "product"
+            ? productReview.acceptedRevisionId
+                ? "Product reopened"
+                : "Product draft"
+            : productReview.phase === "technical"
+              ? "Product accepted"
+              : productReview.phase === "submitted"
+                ? "Technical plan submitted"
+                : "Invalid product history";
+    const details = [
+        productReview.acceptedRevisionId ? `Accepted revision: ${productReview.acceptedRevisionId}` : "",
+        productReview.destination
+            ? `Destination: ${productReview.destination === "architect" ? "Architect" : "Planner"}`
+            : "",
+        lifecycleStatus ? `Lifecycle: ${lifecycleStatus}` : "",
+    ].filter(Boolean);
+    return {
+        state:
+            productReview.phase === "invalid"
+                ? "recovery"
+                : productReview.phase === "product" && productReview.acceptedRevisionId
+                  ? "stale"
+                  : "info",
+        title: phaseLabel,
+        message: details.join(" · "),
+    };
 }
 
 function PlanReviewHeaderActions({
