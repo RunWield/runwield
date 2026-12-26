@@ -143,8 +143,8 @@ test("cymbal tools map public params to cymbal commands", async () => {
     const cases = [
         {
             name: "code_search",
-            params: { query: "AuthHandler", textSearch: true },
-            args: ["--no-federate", "search", "--text", "AuthHandler"],
+            params: { query: "AuthHandler" },
+            args: ["--no-federate", "search", "AuthHandler"],
         },
         { name: "code_structure", params: {}, args: ["--no-federate", "structure"] },
         { name: "code_impls", params: { symbol: "Session" }, args: ["--no-federate", "impls", "Session"] },

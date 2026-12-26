@@ -64,7 +64,7 @@ function firstText(result: Awaited<ReturnType<typeof executeTool>>): string {
 test("every Cymbal invocation starts with no-federate", async () => {
     const { calls, getTool } = setup(() => ({ code: 0, stdout: "ok", stderr: "" }));
 
-    await executeTool(getTool("code_search"), { query: "Session", textSearch: true });
+    await executeTool(getTool("code_search"), { query: "Session" });
     await executeTool(getTool("code_structure"), {});
     await executeTool(getTool("code_show"), { target: "file.ts" });
 
@@ -72,7 +72,7 @@ test("every Cymbal invocation starts with no-federate", async () => {
         assertEquals(call.command, "cymbal");
         assertEquals(call.args[0], "--no-federate");
     }
-    assertEquals(calls[0]?.args, ["--no-federate", "search", "--text", "Session"]);
+    assertEquals(calls[0]?.args, ["--no-federate", "search", "Session"]);
 });
 
 test("code_search finds bare hyphenated command names in source", async () => {
@@ -87,29 +87,6 @@ test("code_search finds bare hyphenated command names in source", async () => {
 
     assertEquals(firstText(result), match);
     assertEquals(toolFailed(result), false);
-});
-
-test("code_search matches punctuation literally only when requested", async () => {
-    const query = "load-plan.ts";
-    const { getTool } = setup((_command, args) => {
-        const exactMatch = "apps/cli/registry.ts:1: load-plan.ts";
-        const regexMatch = "apps/cli/registry.ts:2: load-planXts";
-        if (args.includes("--text") && args.at(-1) === "load-plan\\.ts") {
-            return { code: 0, stdout: exactMatch, stderr: "" };
-        }
-        if (args.includes("--text") && args.at(-1) === query) {
-            return { code: 0, stdout: `${exactMatch}\n${regexMatch}`, stderr: "" };
-        }
-        return { code: 1, stdout: "", stderr: "Expected a text search" };
-    });
-    const tool = getTool("code_search");
-
-    const literal = await executeTool(tool, { query, literal: true });
-    const regex = await executeTool(tool, { query, textSearch: true });
-
-    assertMatch(firstText(literal), /load-plan\.ts/);
-    assert(!firstText(literal).includes("load-planXts"));
-    assertMatch(firstText(regex), /load-planXts/);
 });
 
 test("Cymbal failures strip Usage tail and return text", async () => {

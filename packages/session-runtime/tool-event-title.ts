@@ -31,7 +31,6 @@ export interface RuntimeToolTitleArgs {
     TaskId?: string;
     pattern?: string;
     query?: string;
-    textSearch?: boolean;
     target?: string;
     file?: string;
     symbol?: string;
@@ -134,8 +133,7 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
     } else if (toolName === "ls") {
         headerArgs = args?.path || ".";
     } else if (toolName === "code_search") {
-        const query = args?.query || "";
-        headerArgs = args?.textSearch ? `${query} (text)` : query;
+        headerArgs = args?.query || "";
     } else if (toolName === "code_show") {
         headerArgs = args?.target || "";
     } else if (toolName === "code_outline") {

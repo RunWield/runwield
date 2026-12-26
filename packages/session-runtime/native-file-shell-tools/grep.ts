@@ -262,11 +262,12 @@ export function createRunWieldGrepToolDefinition(cwd: string): RunWieldGrepToolD
     const tool = original as ToolDefinition as RunWieldGrepToolDefinition;
 
     tool.description =
-        "Search file contents for a pattern. Accepts one path, multiple paths, or shell-style path text such as 'src tests'. Respects .gitignore.";
-    tool.promptSnippet = "Search file contents across one or more paths (respects .gitignore)";
+        "Search file contents for exact text or regex across configs, docs, comments, and source. Accepts one path, multiple paths, or shell-style path text such as 'src tests'. Respects .gitignore. Use code_search for indexed symbol lookup when available.";
+    tool.promptSnippet = "Search exact text or regex in files across one or more paths (respects .gitignore)";
     tool.promptGuidelines = [
         "Use grep path as a string for one path, an array for multiple paths, or shell-style text like 'src tests'",
         "Use glob for file filtering, or include a path glob such as 'docs/plans/feature*.md'",
+        "Use code_search for indexed symbol lookup when available",
     ];
     tool.parameters = grepSchema;
     tool.prepareArguments = prepareGrepArguments;
