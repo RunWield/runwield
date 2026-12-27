@@ -43,6 +43,7 @@ test("focused runs keep separate reports and timing histories without replacing 
                 "scripts/bun-test-sandbox.ts",
                 "scripts/check-bun-runtime.ts",
                 "scripts/ci-files.ts",
+                "scripts/compile-command-test-name.ts",
                 "scripts/retain-test-evidence.ts",
                 "scripts/run-tests.ts",
                 "scripts/run-with-snip.ts",
