@@ -31,7 +31,7 @@
         "@runwield/bundled-assets": "workspace:*",
         "@runwield/session-runtime": "workspace:*",
         "@zag-js/dialog": "1.49.5",
-        "@zag-js/preact": "1.45.0",
+        "@zag-js/preact": "1.49.5",
         "preact": "11.0.1",
         "quikdown": "1.2.23",
         "react": "19.3.1",
