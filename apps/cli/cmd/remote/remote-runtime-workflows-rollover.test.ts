@@ -301,12 +301,20 @@ test("remote rollover restores workflow and tutorial metadata and execution owne
         const first = await client.read();
         assertEquals(first.ok, true, first.error);
         assert(first.savedId);
+        const name = "Laptop repair Session";
+        await client.send({ kind: "rename", text: name });
+        assertEquals((await client.read()).name, name);
         await client.send({ kind: "seed-rollover-context" });
         const seeded = await client.read();
         assertEquals(seeded.ok, true, seeded.error);
         await client.send({ kind: "rollover", segmentKind: "semantic_repair" });
         const rolled = await client.read();
         assertEquals(rolled.ok, true, rolled.error);
+        assertEquals(rolled.name, name);
+        const successor = f.store.getCurrentSessionSegment(first.savedId);
+        assert(successor);
+        const entries = parseRemoteSessionTranscript(f.store.readSessionTranscript(successor));
+        assert(entries.some((entry) => entry.type === "session_info" && entry.name === name));
         assertEquals(rolled.workflowContext?.planName, "remote-rollover");
         assertEquals(rolled.tutorialContext?.shownExplanationIds, ["rollover"]);
         await client.send({ kind: "turn", text: "Continue with the saved workflow." });
@@ -320,6 +328,7 @@ test("remote rollover restores workflow and tutorial metadata and execution owne
         await resumed.send({ kind: "load", sessionId: first.savedId });
         const loaded = await resumed.read();
         assertEquals(loaded.ok, true, loaded.error);
+        assertEquals(loaded.name, name);
         assertEquals(loaded.workflowContext?.planName, "remote-rollover");
         assertEquals(loaded.tutorialContext?.shownExplanationIds, ["rollover"]);
         await resumed.send({ kind: "turn", text: "Recover saved execution ownership." });

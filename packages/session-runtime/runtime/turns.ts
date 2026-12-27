@@ -51,7 +51,7 @@ type RuntimeLifecycleDependency = Pick<
 >;
 type RuntimeManagedOperationsDependency = Pick<
     RuntimeManagedOperations,
-    "currentCapability" | "hasOperation" | "runManagedOperation"
+    "awaitSettlement" | "currentCapability" | "hasOperation" | "isCurrentContext" | "runManagedOperation"
 >;
 type RuntimeQueuesDependency = Pick<
     RuntimeQueues,
@@ -616,7 +616,7 @@ export class RuntimeTurns {
                     };
                 }
                 const invocation = operationOptions.namedInvocationPayload;
-                if (invocation && !hostedSession.getRootSessionManager()?.getSessionName?.() && !managed.name) {
+                if (invocation && !hostedSession.getSessionName()) {
                     const renamed = await this.settings.renameSession(sessionId, invocation.source.name);
                     if (!renamed.ok) throw new Error(`Could not name the Session: ${renamed.error}`);
                 }
@@ -654,7 +654,10 @@ export class RuntimeTurns {
         if (result.ok && executionToStart) {
             planningSignal?.throwIfAborted();
             // Start execution after the planning turn has settled in this agent.
-            const executionResult = await this.workflows.executeApprovedPlan(sessionId, executionToStart);
+            const executionResult = await this.workflows.executeApprovedPlan(sessionId, executionToStart, {
+                suppressEpicContinuation: true,
+            });
+            result._validationResult = executionResult;
             if (executionResult.error) {
                 result.ok = false;
                 result.error = executionResult.error;
@@ -691,16 +694,20 @@ export class RuntimeTurns {
     }
 
     async rollManagedSessionSegment(sessionId: string, options: SegmentRolloverRequest) {
+        while (this.managedOperations.hasOperation(sessionId)) {
+            const capability = this.managedOperations.currentCapability(sessionId);
+            if (capability && this.managedOperations.isCurrentContext(sessionId, capability)) {
+                throw new Error("Session rollover requires a settled operation");
+            }
+            await this.managedOperations.awaitSettlement(sessionId);
+        }
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.rollManagedSessionSegment: session not found");
-        if (this.services.remotePersistence) {
-            if (this.managedOperations.hasOperation(sessionId))
-                throw new Error("Session rollover requires a settled operation");
-            return await this.services.remotePersistence.rollover(hostedSession, options);
-        }
+        const request = { ...options, sessionName: hostedSession.getSessionName() ?? undefined };
+        if (this.services.remotePersistence)
+            return await this.services.remotePersistence.rollover(hostedSession, request);
         if (!this.services.sessionStore) throw new Error("Session storage is unavailable");
-        if (this.managedOperations.hasOperation(sessionId)) throw new Error("This execution is still running");
-        return await rollSessionTranscriptSegment({ ...options, hostedSession, store: this.services.sessionStore });
+        return await rollSessionTranscriptSegment({ ...request, hostedSession, store: this.services.sessionStore });
     }
 
     cancelSession(sessionId: string, intent: "cancel" | "stop" = "cancel"): CancelSessionResult {

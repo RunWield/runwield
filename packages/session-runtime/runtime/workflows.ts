@@ -19,6 +19,7 @@ import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest, buildReReviewRevisionRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus } from "../event-publication.ts";
+import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "../validation-progress.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { readPersistedPendingSegmentContinuationEntry } from "../workflow-context-session.ts";
 import { loadPlanActionEvidence, planActionEvidenceMismatch } from "@runwield/workflow/plan-actions";
@@ -503,7 +504,11 @@ export class RuntimeWorkflows {
         return result;
     }
 
-    async executeApprovedPlan(sessionId: string, options: RuntimeExecutePlanOptions): Promise<RuntimeValidationResult> {
+    async executeApprovedPlan(
+        sessionId: string,
+        options: RuntimeExecutePlanOptions,
+        validationOptions?: Pick<RuntimeValidationOptions, "suppressEpicContinuation">,
+    ): Promise<RuntimeValidationResult> {
         const result = await this.executePlan(sessionId, options);
         if (result.error || !result.executionComplete) return result;
         return (
@@ -511,6 +516,7 @@ export class RuntimeWorkflows {
                 planName: options.planName,
                 triageMeta: options.triageMeta,
                 executionContext: result.executionContext,
+                ...validationOptions,
             })) || result
         );
     }
@@ -829,7 +835,7 @@ export class RuntimeWorkflows {
         const key = `${sessionId}:${handoff.repairGeneration}`;
         const pending = this.repairHandoffs.get(key);
         if (pending) return pending;
-        const operation = this.openValidationRepairSegment(sessionId, options, handoff);
+        const operation = this.startValidationRepair(sessionId, options, handoff);
         this.repairHandoffs.set(key, operation);
         try {
             return await operation;
@@ -838,18 +844,48 @@ export class RuntimeWorkflows {
         }
     }
 
-    private async openValidationRepairSegment(
+    private async startValidationRepair(
         sessionId: string,
         options: RuntimeValidationRepairOptions,
         handoff: ValidationRepairHandoff,
     ): Promise<RuntimeValidationResult | null> {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                if (!(await this.openValidationRepairSegment(sessionId, options.planName, handoff))) return null;
+                break;
+            } catch (error) {
+                if (attempt === 0) continue;
+                const session = this.services.sessionHost.getSession(sessionId) ?? undefined;
+                const progress = getCurrentValidationProgress(session);
+                const ciFailed = progress?.checks.ci === "failed";
+                const repair = ciFailed ? "CI repair" : "validation repair";
+                const savedResult = ciFailed ? "failed check" : "validation result";
+                const reason = error instanceof Error ? error.message : String(error);
+                const message = `The ${repair} could not start. Reason: ${reason}\nThe ${savedResult} and your work are saved. Choose Resume repair to start the repair.`;
+                emitRunWieldSystemStatus(
+                    session,
+                    message,
+                    "warning",
+                    progress && { ...progress, outcome: "paused", stage: "engineer_repair", message },
+                );
+                return { kind: "paused", reason: message, planName: options.planName };
+            }
+        }
+        // Only opening the segment is retried. Validation owns the repair turn once the segment is selected.
+        return await this.runValidation(sessionId, { ...options, skipPendingSegmentResume: true });
+    }
+
+    private async openValidationRepairSegment(
+        sessionId: string,
+        planName: string,
+        handoff: ValidationRepairHandoff,
+    ): Promise<boolean> {
         const session = this.services.sessionHost.getSession(sessionId);
         const managed = session?.getManagedMetadata();
         const workflow = session?.getActiveExecutionWorkflow();
         const planId = workflow?.triageMeta.planId;
         if (!session || !managed || !workflow || !planId)
             throw new Error("The validation repair requires its saved Session and Plan.");
-        const resumeOptions = { ...options, skipPendingSegmentResume: true };
         const root = workflow.projectRoot || session.cwd;
         const plans = savedPlans(root);
         if (!workflow.writer) throw new Error("The Plan writer is required to start its repair.");
@@ -858,7 +894,7 @@ export class RuntimeWorkflows {
         if (
             plan.archived ||
             plan.id !== planId ||
-            plan.name !== options.planName ||
+            plan.name !== planName ||
             !checkpoint ||
             plan.state.executionId !== workflow.executionId ||
             approvalHash(plan.body) !== plan.state.approvedHash
@@ -866,9 +902,7 @@ export class RuntimeWorkflows {
             throw new Error("The saved Plan or repair changed. Reopen the Plan to continue.");
         const selected = readSavedRepairSegment(session)?.repair;
         if (selected?.repair.repairGeneration === handoff.repairGeneration)
-            return workflowSegmentHandoffs.matchesPendingRepair(checkpoint, selected)
-                ? this.runValidation(sessionId, resumeOptions)
-                : null;
+            return workflowSegmentHandoffs.matchesPendingRepair(checkpoint, selected);
         const current = await loadPlanActionEvidence(root, planId);
         if (current.kind !== "success") throw new Error(current.message);
         if (current.evidence.revision !== planRevision(plan) || current.evidence.executionId !== workflow.executionId)
@@ -909,7 +943,7 @@ export class RuntimeWorkflows {
             transcriptCwd: workflow.executionCwd,
             continuation,
         });
-        return this.runValidation(sessionId, resumeOptions);
+        return true;
     }
 
     private async resumeSavedValidationRepair(

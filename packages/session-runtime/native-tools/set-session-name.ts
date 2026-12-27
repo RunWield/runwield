@@ -41,6 +41,7 @@ export function createSetSessionNameTool({ hostedSession }: SetSessionNameToolOp
             }
 
             sessionManager.appendSessionInfo(name);
+            hostedSession.setSessionName(name);
             emitHostedSessionRuntimeEvent(hostedSession, { type: RuntimeEventTypes.SESSION_RENAMED, name });
 
             return {

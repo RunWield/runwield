@@ -438,7 +438,6 @@ class RemoteSessionOwner {
             piSessionId,
             transcriptPath,
             currentSegmentId: segmentId,
-            name: null,
             activeAgent: null,
             workflowContext: readPersistedWorkflowContext(manager),
             tutorialContext: readPersistedTutorialContext(manager),

@@ -266,7 +266,6 @@ export class RuntimeReads {
                   ? { displayName: "Reviewer", model: "", provider: "", agentName: agentRegistry.ids.primary.REVIEWER }
                   : null;
         const activeAgentInfo = reviewerInfo || foregroundAgent;
-        const liveSessionName = sessionManager?.getSessionName?.() || "";
         const managedThinkingLevel = managedDormant ? managed?.thinkingLevel || "" : "";
         const artifacts =
             managed && this.services.sessionStore
@@ -284,7 +283,7 @@ export class RuntimeReads {
             id: session.id,
             cwd: session.cwd,
             sessionManagerId,
-            name: liveSessionName || activeSessionInfo?.name || managed?.name || pendingCreation?.name || null,
+            name: session.getSessionName() ?? pendingCreation?.name ?? null,
             sessionStats: activeSessionInfo
                 ? {
                       userMessages: activeSessionInfo.userMessages,

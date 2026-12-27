@@ -77,6 +77,7 @@ export interface RuntimeClientCommand {
         | "reopen-review"
         | "artifact"
         | "seed-rollover-context"
+        | "rename"
         | "rollover"
         | "memory"
         | "core-prompt"
@@ -133,6 +134,7 @@ interface WorkflowSystemStatus {
 }
 export interface RuntimeClientReport {
     kind: string;
+    name?: string | null;
     text?: string;
     activeAgent?: string | null;
     ok?: boolean;
@@ -223,6 +225,7 @@ const report = (kind: string, ok?: boolean, error?: string, submittedRequest?: s
             submittedRequest,
             sessionId,
             savedId: snapshot?.managed?.runwieldSessionId,
+            name: snapshot?.name,
             managed: Boolean(snapshot?.managed),
             dormant: runtime.isManagedSessionDormant(sessionId),
             workflowContext: snapshot?.workflowContext,
@@ -581,6 +584,9 @@ async function runCommands() {
                 );
                 if (!result.ok) throw new Error("Workflow could not be saved");
                 report("seed-rollover-context", true);
+            } else if (command.kind === "rename") {
+                const result = await runtime.renameSession(sessionId, command.text ?? "");
+                report("rename", result.ok, result.error);
             } else if (command.kind === "rollover") {
                 const result = await runtime.rollManagedSessionSegment(sessionId, {
                     kind: command.segmentKind || "execution",
@@ -591,6 +597,7 @@ async function runCommands() {
                         kind: "rollover",
                         ok: true,
                         rollover: result,
+                        name: runtime.getSessionSnapshot(sessionId)?.name,
                         savedId: result.runwieldSessionId,
                         workflowContext: runtime.getSessionSnapshot(sessionId)?.workflowContext,
                         tutorialContext: runtime.getSessionSnapshot(sessionId)?.tutorialContext,

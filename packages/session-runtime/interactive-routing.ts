@@ -191,7 +191,7 @@ function applyAutoSessionName(
 ): void {
     if (!sessionManager) return;
 
-    const existingName = sanitizeSessionName(sessionManager.getSessionName?.() || "");
+    const existingName = hostedSession.getSessionName();
     if (existingName) {
         emitHostedSessionRuntimeEvent(hostedSession, { type: RuntimeEventTypes.SESSION_RENAMED, name: existingName });
         return;
@@ -201,6 +201,7 @@ function applyAutoSessionName(
     if (!sessionName) return;
 
     sessionManager.appendSessionInfo?.(sessionName);
+    hostedSession.setSessionName(sessionName);
     emitHostedSessionRuntimeEvent(hostedSession, { type: RuntimeEventTypes.SESSION_RENAMED, name: sessionName });
 }
 
