@@ -104,7 +104,7 @@
         "@earendil-works/pi-coding-agent": "1.10.0",
         "@earendil-works/pi-mcp": "1.10.0",
         "@earendil-works/pi-tui": "1.10.0",
-        "@lezer/common": "1.5.3",
+        "@lezer/common": "1.5.7",
         "@lezer/highlight": "1.2.5",
         "@modelcontextprotocol/sdk": "1.32.2",
         "@pierre/diffs": "^1.7.2",
