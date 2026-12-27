@@ -403,11 +403,15 @@ Run locally and adapt the harness to your Project.
 - Remove installed theme packages with `wld remove <source>`.
 - Reset to the built-in theme when the active external theme is removed.
 
+## RunWield Connect
+
+- Use Connect inside [Claude Code](user-documentation/connect-claude-code.md) or
+  [Codex](user-documentation/connect-codex.md). Both plugins use the same MCP server and Core workflow coordinator.
+- Keep the conversation and model calls in your host. Core saves Plans, review decisions, recovery, and delivery evidence.
+- See each host guide for tested versions and scope. RunWield's Claude CLI execution backend is a separate Core feature.
+
 ## What is still ahead
 
-- **RunWield Connect:** an attached workflow inside external hosts. The first planned preview targets Claude Code;
-  durable host actions and fresh-process outcomes remain work in progress. Existing Claude CLI execution inside RunWield
-  is a separate capability, not proof that Connect has shipped.
 - **Reusable software-factory components:** a product direction, not an already delivered independent component suite.
 - **Remote Session-save redesign:** the October laptop-owned SSH save proof supports design review only, not production
   adoption.
@@ -419,7 +423,7 @@ Run locally and adapt the harness to your Project.
 - [Core capabilities and maturity](prd/runwield-core-prd.md)
 - [Workspace capabilities](prd/runwield-workspace-prd.md)
 - [ACP compatibility](prd/runwield-acp-protocol-prd.md)
-- [Connect target scope](prd/runwield-connect-prd.md)
+- [Connect capabilities and maturity](prd/runwield-connect-prd.md)
 - [Session workflows](user-documentation/sessions.md), [MCP](user-documentation/mcp.md),
   [settings](user-documentation/settings.md), and [Plan lifecycle](plan-lifecycle.md)
 - [Delivery records](work-records/)
