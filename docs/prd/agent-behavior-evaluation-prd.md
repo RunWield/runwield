@@ -56,38 +56,17 @@ tool calls before triage, and repeated or forbidden tool attempts.
 
 #### Semantic Reviewer
 
-**Current requirement: Evaluate the production Reviewer on every admitted discovery package.** The interim
-`bun scripts/run-reviewer-benchmark.ts` runner evaluates 33 admitted discovery cases in 17 synthetic Bun ^1.4.0
-TypeScript packages: RV-D01–D16 A/B and RV-M01 A. `--scenarios all` discovers every package containing `scenario.yaml`, ordered by scenario
-ID then variant. The original nine-case `--scenarios smoke` set is unchanged. The runner uses the effective Reviewer
-model, production prompt, tools, inspection gate, nudges, and `review_complete` through `runReviewerRound`, with
-round 1 and an empty ledger. It does not run outer workflow lifecycle or Delivery Evidence writes.
+**Current requirement: Evaluate the production Reviewer.** Evaluators can run the full set of discovery cases or a
+smaller, stable comparison set. Reports distinguish correct review decisions, approval of clean code, and the quality
+of individual findings.
 
-The [one-trial baseline](../evaluation/reviewer-benchmark-results/2026-10-baseline-smoke.md) completed RV-D04 A/B,
-RV-D05 A/B, RV-D12 A/B, RV-D13 A/B, and RV-M01 A: nine complete rounds, mechanical decisions 7/9, and clean approval
-2/4. The owner accepted all 13 findings; under the historical scoring rules, the original oracle needed corrections
-before semantic scoring. The paid baseline measures revision 1 only. Later fixture revisions widened Bun compatibility.
-Each run records its exact Bun version and fixture hashes. The [full discovery report](../evaluation/reviewer-benchmark-results/2026-10-discovery-pairs.md) records one
-trial on all 33 cases before the revision-2 repairs to RV-D06–D08 and RV-D10. Current fixtures retain their planted A
-defects while checking conflicting authority hints, truthful cancellation settlement, recorded completion delivery, and
-fresh retry diagnostics. RV-D08 revision 3 checks exactly one validation-owned consumption and transition for
-recorded, live, and recovered repairs. Its defective public suite fails with a declared assertion while its clean twin
-passes. The saved run does not measure these repaired revisions. Changed smoke fixtures cannot show a
-trend against the baseline.
-Mechanical decision accuracy and clean approval are separate from finding quality. Evidence-path matches are
-suggestions, never recall.
+After the run, the owner checks each case's expected result and the Reviewer's blocking findings against the code.
+If the expected result is wrong or the Reviewer uncovers a valid defect the case missed, the report excludes that
+case from every score and explains why. Other cases can still score. The excluded case needs correction and a new run.
 
-The owner judges each fixture together with the Reviewer's results after the paid run, not as a pre-run requirement.
-Human `adjudications.json` accepts an optional `oracleVerdicts` list of `{ caseId, verdict, note? }`, with verdict
-`confirmed` or `fixture_needs_repair`, alongside blocking-finding labels. A `fixture_needs_repair` verdict or any
-`novel_valid` finding excludes the entire case from every score: decision accuracy, clean approval, variant/group
-splits, recall, precision, and severe-defect recall. Other cases still score. Reports retain excluded cases and reasons
-under fixtures needing repair. Repair the fixture and rerun the revised fixture before it can score.
-
-Semantic status stays `pending adjudication` while a counted case lacks an oracle verdict or any of its blocking
-findings lacks a label; otherwise it is `scored`. Older files without verdicts remain valid but pending. Unknown
-cases, duplicate verdicts, unknown verdict values, and a `confirmed` verdict with a `novel_valid` finding stop scoring.
-Invalid or stale finding labels also stop scoring.
+The [initial baseline](../evaluation/reviewer-benchmark-results/2026-10-baseline-smoke.md) and
+[full discovery report](../evaluation/reviewer-benchmark-results/2026-10-discovery-pairs.md) apply only to the case
+versions tested. Results from revised cases cannot establish a trend against those earlier runs.
 
 **Target requirement: Compare discovery and repair judgment.** Compare the current discovery prompt with the proposed
 Review Reconnaissance prompt on paired fixtures with the same model configuration and repository context. Report:
@@ -104,21 +83,19 @@ Review Reconnaissance prompt on paired fixtures with the same model configuratio
 A blocking finding requires repository evidence. Reports retain supported findings rather than risks ruled out during
 review. Recall, precision, clean approval, and severe misses remain separate measures.
 
-The shared harness, candidate prompt authoring/comparison, repeated trials, RV-M02–M06 multi-defect fixtures, and
-RV-R01–R06 repair-state scenarios remain target. One-trial runs do not establish stability, a prompt improvement, or a
-model support decision.
+The shared harness, prompt comparisons, repeated trials, and additional cases covering multiple defects and repairs
+remain targets. A single trial cannot establish stability, prompt improvement, or model support.
 
 **Current acceptance scenarios:**
 
-- Given `--scenarios all`, the runner admits all 17 packages before model calls and records all 33 cases in the discovery report.
-- Given a finding that cites an oracle path but has no human label, recall stays pending rather than counting a match.
-- Given confirmed counted cases and fully adjudicated findings, recall counts distinct matched defects, precision
-  penalizes duplicates and unsupported findings, and high/critical recall remains separate.
-- Given a `fixture_needs_repair` verdict or a `novel_valid` label on a case, that case leaves every score and is
-  listed as needing repair, and the other cases still score.
-- Given a counted case without an oracle verdict, semantic scores stay pending.
-- Given `confirmed` and `novel_valid` on the same case, scoring reports invalid adjudications.
-- Given an older adjudications file without oracle verdicts, scoring accepts it and keeps semantic scores pending.
+- When an evaluator selects the full set, RunWield checks every case before making any paid model calls and reports
+  the outcome of each case.
+- When a case or a blocking finding still needs the owner's judgment, finding quality stays pending. This includes
+  older results that lack a judgment on the case. Citing the right file alone earns no credit.
+- When the owner confirms a case and judges its findings, recall counts distinct defects found. Duplicate and
+  unsupported findings reduce precision. The report shows recall for high and critical defects separately.
+- When the owner's judgments conflict, refer to outdated findings, or include invalid or duplicate verdicts,
+  RunWield stops scoring and reports the problem.
 
 Scorecards, fixtures, and the current runner:
 

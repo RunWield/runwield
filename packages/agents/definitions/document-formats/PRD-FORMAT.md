@@ -1,12 +1,28 @@
 # PRD Format
 
-Read this guidance before writing or revising a PRD, or deriving an Epic or Plan from one. Follow the user's project
-document locations and conventions; use `docs/prd/<feature-name>.md` when none exist. Preserve the user's decisions and
-existing substantive content when revising a document.
+Follow the project’s document locations and conventions. When none exist, use `docs/prd/<feature-name>.md`.
+Adapt the template to the product question. Preserve the user’s decisions and substantive requirements when
+revising a PRD, even when you remove details of the original solution.
 
-Use the structure below as the default. Scale the detail to the product question; headings are a guide to a coherent
-proposal, not a reason to invent content. Existing PRDs may organize the same information differently. Do not copy an
-old PRD's implementation-heavy sections merely because they already exist.
+## Product Requirements
+
+A PRD defines what users need, why it matters, and how success will be judged.
+
+**Do not include implementation details anywhere in a PRD.** Apply this rule to new requirements, revisions,
+examples, diagrams, risk mitigations, and acceptance scenarios.
+
+- Keep public behavior precise. Name a keyboard shortcut, command, supported format, or compatibility constraint
+  when users or integrations depend on it. Explain the impact and source of external constraints.
+- Describe the outcome of a failure, such as keeping an unsent draft after a disconnect. Leave out storage layouts,
+  locking, retry algorithms, internal APIs, and other mechanisms. Put architecture decisions in ADRs and
+  implementation steps and regression checks in Plans.
+- Keep interactions and accessibility requirements in the PRD. Put reusable visual conventions in the project’s
+  design system when one exists and link to them.
+- Use agreed success measures. Do not turn a workaround, a test, or an existing limitation into a product promise.
+  Preserve the user's scope without inventing guarantees or extra recovery cases.
+
+Before finalizing, ask whether a different implementation could deliver the same promised behavior. If so,
+describe the behavior and remove the prescribed solution.
 
 ## Document Roles and Lifecycle
 
@@ -18,10 +34,21 @@ link to the affected capability in its owning PRD. Keep each requirement authori
 link to it and describe only their own additional behavior. If no owner exists, use the project's existing convention or
 propose the smallest useful home rather than creating a parallel spec system.
 
-After implementation, reconcile changed capability requirements and scenarios with the delivered behavior and accepted
-product decisions. Preserve unresolved requirements as target or deferred scope, with remaining work in Plans. Follow
-the project's policy for retaining, consolidating, archiving, or removing completed proposals. Never delete unique
-requirements or imply something shipped merely because a Plan or proposal exists.
+Follow the project's policy for completed proposals. Preserve unique requirements when consolidating or archiving
+a proposal. A Plan or proposal alone does not establish that a capability is available.
+
+## When a Plan needs a PRD update
+
+Only Plans that change a product promise or its availability need a PRD update. Update the owning PRD
+**in the same change as the code** that delivers the promised behavior.
+
+- If planning uncovers a new capability, include a step to add it to the owning PRD when the code delivers it.
+  Describe what users or integrations can do and give a representative acceptance scenario.
+- If a Plan delivers one or more documented capabilities, update each capability’s status. Add or revise scenarios
+  where needed. Mark only the delivered behavior current. Keep the rest labeled target or deferred.
+- If the change alters or retires a promise, revise the affected requirements, scenarios, and references.
+- If a fix restores documented behavior or a refactor preserves it, leave the PRD unchanged. Put reproduction
+  steps and regression checks in the Plan.
 
 ## Capability Requirements
 
@@ -36,26 +63,17 @@ Each capability needs:
 - **Scope and maturity:** distinguish current supported behavior, agreed target behavior, and deferred or unresolved
   proposals. Label a mixed capability's individual requirements where needed. A requirement is a product commitment, not
   proof of implementation or a new Plan lifecycle status.
-- **Named, observable requirements:** what the user can do, what result they receive, and relevant constraints. Use
-  plain language; MUST/SHOULD notation is optional. Keep library choices, storage schemas, internal locks, algorithms,
-  and implementation steps in ADRs and Plans unless they are explicit user-facing commitments.
-- **Representative acceptance scenarios:** a starting condition, action or event, and observable result. Cover the
-  normal journey and consequential boundaries such as refusal, cancellation, missing access, or recovery when relevant.
-  Scenarios specify behavior; they are not automatically executable tests. Do not invent edge cases or guarantees to
-  fill a template. Detailed test cases and commands belong in Plans.
+- **Named, observable requirements.** State what users or integrations can do, what happens, and any product
+  constraints. Include interactions and accessibility needs that people rely on.
+- **Representative acceptance scenarios.** Describe the starting condition, action, and observable result.
+  Include a failure or recovery scenario only when it illustrates a distinct product promise. Put detailed
+  test cases, recovery variants, and verification commands in the Plan.
 - **Links to shared requirements** instead of copies. Cross-capability journeys may reference several owners and state
   the additional outcome at their intersection.
 
-For a change, identify the requirements being added, changed, or removed and the existing behavior that must survive.
-Use prose or a short change list in the proposal; no separate delta-spec files or mandatory new tooling. Do not rewrite
-current behavior as already delivered while planning. As part of planned change plans, update the owning capability and
-its scenarios at the same time as the code, retain unmet product intent explicitly, and fix affected references. A
-workaround or passing test does not silently redefine the owner's intended product.
-
-Ideator shapes capability outcomes and scenarios with the user. Planner links affected capabilities from the Plan, turns
-their scenarios into discriminating verification, and includes required PRD updates in implementation scope. Architect
-preserves those outcomes across the Epic and identifies which child work must fulfill and update them. None should
-require the user to rewrite unrelated PRDs before a bounded change can proceed.
+Ideator agrees on outcomes and scenarios with the user. Planner links the relevant capabilities, identifies
+what must stay unchanged, and turns scenarios into checks. Architect preserves those outcomes across the Epic,
+including journeys that span child Plans. Follow the project's conventions without requiring extra documents.
 
 ### Scenario IDs
 
@@ -115,12 +133,14 @@ producing a prototype an automatic prerequisite.
 
 **Scope and maturity:** Current, target, or deferred; identify mixed scope explicitly.
 
-**Requirement: <Observable behavior>.** State the outcome and relevant product constraints.
+**Requirement: <Observable behavior>.** Describe the outcome and relevant product constraints. Exclude
+implementation details.
 
 **Acceptance scenarios:**
 
 - **EXPORT-1** Given <starting condition>, when <action or event>, then <observable result>.
-- **EXPORT-2** Given <consequential boundary>, when <action or event>, then <expected refusal, preservation, or recovery>.
+
+Add another scenario only if it shows a distinct outcome users or integrations rely on.
 
 **Shared requirements:** Link the owning capability for behavior this capability depends on; omit if unnecessary.
 
@@ -171,35 +191,8 @@ discussion log.
 
 ## Supporting Material
 
-Add other sections only when needed to understand the proposal, such as sourced product constraints or proposed domain
-language. Keep proposed terminology distinct from the implemented glossary. Link architectural decisions for rationale
-and constraints; link Plans for implementation details and remaining work. Do not turn supporting material into a second
-implementation specification.
-
-## Product Requirements
-
-A PRD defines what users need, why it matters, and how success will be judged. It is not an implementation design. Apply
-this distinction when reading, writing, or turning a PRD into an Epic or Plan.
-
-- Start with the problem, intended users, business goal, and expected value.
-- Describe the user's journey and stories: "As a [user], I can [action], so that [benefit]." Plain scenarios are equally
-  useful; do not force every requirement into a template.
-- State observable outcomes, scope, exclusions, and acceptance scenarios. Use agreed success measures; do not invent
-  latency targets, delivery guarantees, or additional product obligations to make a document look complete.
-- Include technical constraints only when they are explicit product commitments or necessary external constraints.
-  Explain their user impact and source. Put internal architecture in an ADR or technical design, and implementation
-  steps in the Plan. Link to those documents instead of copying their machinery into the PRD.
-- Locks, database schemas, transaction phases, internal APIs, file layouts, and recovery algorithms are implementation
-  choices. They are not user stories or success measures. For example, "I can continue on my phone while my idle TUI
-  stays open, and see the reply when I return" is a product requirement; "acquire a fenced activation lease" is not.
-- Separate current capability, known implementation gaps, and desired behavior. A temporary rollout restriction, old
-  test, archived Plan, Work Record, or retrieved memory does not turn an implementation limitation into product intent.
-  Check current source and architectural guidance, then apply the user's current decision.
-- Architect and Planner preserve the PRD's scope when designing the solution. A best-effort notification does not imply
-  a persistent acknowledgement system; one user changing screens does not imply simultaneous multi-user collaboration.
-  Reuse existing Core behavior before proposing another state model or coordination layer.
-- Keep the PRD concise enough for the owner to review. Before finalizing it, check that each requirement explains a user
-  need, an observable outcome, or a sourced product constraint. Move implementation detail to the appropriate document.
+Add sections only when needed to understand the proposal. Keep proposed terminology distinct from the
+implemented glossary. Link to ADRs for architectural decisions and Plans for implementation details.
 
 ## Ideator Completion
 

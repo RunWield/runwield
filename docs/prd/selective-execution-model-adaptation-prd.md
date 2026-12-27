@@ -12,17 +12,11 @@ Lifecycle, validation requirements, or behavior for Agent/model combinations tha
 
 ## Problem Statement
 
-The same Agent Definition and generic Pi tool surface do not produce equally reliable behavior across models. RunWield's
-Router evaluation already shows that some smaller models understand the task but fail the role contract through
-excessive discovery, missing terminal tools, fake tool calls, or poor stopping discipline.
+Some models understand a task but struggle to complete it reliably. In RunWield's Router evaluation, some smaller
+models kept investigating after they had enough information or described actions they never took.
 
-Little-coder demonstrates that model-facing scaffolding can materially change small-model coding performance. Its
-mechanisms include strict Write/Edit behavior, read-before-edit enforcement, bounded recovery guidance, response-quality
-monitoring, thinking limits, malformed-tool recovery, and selective skill injection. Its benchmark supports the combined
-scaffold-model-fit thesis, but does not establish that every mechanism benefits RunWield or stronger models.
-
-RunWield needs a way to support tested Agent/model combinations selectively, measure each intervention, and avoid a
-global "small-model mode" that silently changes every Agent Session.
+RunWield should offer optional profiles for selected Agent and model combinations. Evaluators need to measure whether
+each adjustment helps the same Agent and model complete more tasks safely.
 
 ## Resolved Assumptions
 
@@ -77,8 +71,7 @@ The universal context watchdog belongs to Session Context Resilience, not this p
 ### Deferred Mechanisms
 
 Hard thinking-token caps, broad malformed-tool parsers, algorithm/knowledge injection, and general-purpose Delegated
-Agent Session dispatch are deferred until evaluation identifies a relevant failure and a credible scorecard. They should
-not enter the initial profile merely because little-coder uses them.
+Agent Session dispatch are deferred until evaluation identifies a relevant failure and a credible scorecard.
 
 ### Evaluation Before Graduation
 

@@ -18,6 +18,16 @@ So a project file overrides your personal one, and your personal one overrides t
 
 Run `/reload` after editing anything here so the current Session picks it up.
 
+## Remote access
+
+For remote Sessions, RunWield uses OpenSSH SFTP on your laptop. The remote host needs SSHFS, FUSE 3,
+and access to `/dev/fuse`. RunWield mounts your laptop’s `~/.wld` in a temporary private directory on
+the host. It also mounts `~/.agents` when present and installed package directories outside those folders.
+Edits to personal files change the originals on your laptop. The remote Project’s `.wld` stays on the host.
+
+**Connect only to a trusted host.** Your `~/.wld` can contain credentials. The remote host can request
+other files your laptop account can access, even outside the mounted directories.
+
 ## Agents
 
 An Agent definition is a Markdown file. Its YAML front matter sets its name, tools, and behavior. The body is its prompt.
@@ -27,8 +37,9 @@ The file name is the Agent's ID: `.wld/agents/reviewer.md` defines the `reviewer
 `/agent reviewer` or `wld agent reviewer`. IDs use lowercase letters, numbers, and hyphens. A file with the same name as a
 bundled Agent, such as `engineer.md`, customizes that Agent instead of creating a new one.
 
-The bundled Agents are `guide`, `ideator`, `planner`, `architect`, `engineer`, `operator`, `tester`, `router`,
-`plan-engineer`, `frontend-engineer`, and `recorder`. Run `wld agent` to see the ones you can pick by hand.
+Run `wld agent` to see which Agents you can select. The bundled choices are `guide`, `ideator`,
+`product-planner`, `planner`, `architect`, `engineer`, `operator`, `tester`, and `router`. Workflows start
+`plan-engineer`, `frontend-engineer`, `ai-reviewer`, and `recorder` automatically.
 
 ### How layers merge
 

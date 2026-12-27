@@ -61,9 +61,10 @@ constructs a database handle" is. Outcomes stay exact prose; a diagram earlier i
 
 - `<Outcome>` — observable evidence a child Plan can assert against.
 
-Connect outcomes to the relevant PRD acceptance scenarios. Identify which eventual child outcomes must update the owning
-capability requirements and references when delivered, including cross-child journeys that no single child proves. Leave
-decomposition to Slicer; do not mark target capabilities delivered while writing the Epic.
+Link relevant PRD scenarios. Identify which outcomes change a product promise or its availability. Only those
+outcomes need a PRD update with the code that delivers them. Include new capabilities discovered during planning.
+If a journey spans several child Plans, mark it current only when the whole journey works. Keep implementation
+details out of PRDs. Leave decomposition to Slicer.
 
 Also state, across the whole Epic:
 

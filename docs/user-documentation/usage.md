@@ -32,18 +32,19 @@ ACP clients that support terminal sign-in can open this same flow for you.
 
 ## Agents
 
-| Agent     | Role                                                        |
-| --------- | ----------------------------------------------------------- |
-| Router    | Sorts new requests and hands them to the right Agent.       |
-| Guide     | Answers questions about your code and RunWield.             |
-| Ideator   | Explores and sharpens ideas; can write PRDs.                |
-| Operator  | Handles Git, releases, dependencies, and other maintenance. |
-| Planner   | Writes Plans for planned changes.                           |
-| Architect | Designs large projects as Epics.                            |
-| Engineer  | Makes quick fixes.                                          |
-| Tester    | Tests behavior and UI, and hunts for bugs.                  |
+| Agent           | Role                                                              |
+| --------------- | ----------------------------------------------------------------- |
+| Router          | Sorts new requests and hands them to the right Agent.             |
+| Guide           | Answers questions about your code and RunWield.                   |
+| Ideator         | Explores and sharpens ideas; can write PRDs.                      |
+| Product Planner | Defines product behavior and hands it off for technical planning. |
+| Operator        | Handles Git, releases, dependencies, and other maintenance.       |
+| Planner         | Writes Plans for planned changes.                                 |
+| Architect       | Designs large projects as Epics.                                  |
+| Engineer        | Makes quick fixes.                                                |
+| Tester          | Tests behavior and UI, and hunts for bugs.                        |
 
-Plans are built by Engineer, or by Frontend Engineer for browser UI work; you choose during Plan review. Agents you add
+During Plan review, you can choose Plan Engineer or Frontend Engineer to carry out the Plan. Agents you add
 in `.wld/agents/` or `~/.wld/agents/` also appear in `wld agent`.
 
 Switch Agents with `/agent <name>`. To change an Agent's prompt, tools, or model, see [Customization](customization.md)
