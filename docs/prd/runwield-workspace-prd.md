@@ -890,18 +890,17 @@ secrets and credentials out of documents, Session Transcripts, repository artifa
 
 ### Retained Local Prototype Review
 
-**Requirement: Inspect and annotate sealed Plan prototypes inside Plan Review.** `PlanReviewSurface` displays a
-`Prototype` mode when a reviewed Plan has active prototypes, rendering them in `HtmlViewer` with
-`sandbox="allow-scripts"`, `resourcePolicy="self-contained"`, and `displayedContextAttributes` for `screen` and `state`.
-Reviewers can switch prototypes, revisions, screens, and states, toggle `Interact` and `Annotate` modes (keyboard and
-narrow-screen accessible), and invalidate stale frame context on navigation or revision changes. Queued prototype
-annotations carry exact Plan/prototype/revision IDs, screen/state, anchor, and original element/text into
-`sendPlannerMessage`, `buildPlanReviewFeedback`, `reviewDenyApi`, `buildPlanConversationRequest`, and
-`packages/workflow/segment-handoff.ts` without storing comments in the Plan Store or Plan share server.
+**Requirement: Try a prototype and comment on it.** When a Plan has active [local prototypes](runwield-core-prd.md#local-plan-prototypes),
+Plan Review offers **Prototype** mode. Reviewers can choose a prototype, revision, screen, and state,
+then switch between **Interact** and **Annotate**. These controls work with a keyboard and on narrow screens.
 
-**Acceptance scenario:** Switching to `Prototype` mode renders the sealed HTML inside the self-contained sandbox,
-switches screens/states cleanly, includes queued prototype feedback in planner conversation and approval handoff, and
-drops excluded notes from approval.
+**Requirement: Keep feedback tied to what the reviewer saw.** Each note identifies the exact prototype
+revision, screen, state, and selected element or text. Reviewers can send feedback to the planning Agent
+or include it with approval. Excluded notes stay private. Comments stay out of saved and shared Plans.
+
+**Acceptance scenario:** A reviewer comments on an error message, then switches to a newer revision.
+When the reviewer sends the note to the planning Agent, the Agent sees the original message and the
+revision and screen state where it appeared.
 
 ### Product Review and Technical Handoff
 

@@ -3288,19 +3288,20 @@ failures. If an export stops before RunWield learns the result, the delivery sho
   permanently rejected ones alone.
 - The owner revokes consent or clears history while a measurement is pending. RunWield never sends it.
 
-### Retained Local Prototype Storage and Tooling
+<a id="retained-local-prototype-storage-and-tooling"></a>
 
-**Requirement: Store and serve sealed local prototype revisions on saved Plans.** `@runwield/plan-store` provides
-Plan-scoped `submitPrototype`, `listPrototypes`, `readPrototype`, and `retirePrototype` operations with versioned
-metadata (`version: 1`), SHA-256 integrity checks, content + manifest deduplication, optimistic `expectedRevision`
-checks, and atomic writes under `<planDir>/prototypes/<prototypeId>/<revisionId>.html`. The `plan_prototype` tool
-exposes `submit`, `list`, `read`, and `retire` while enforcing workspace containment and cross-Plan isolation (parent
-Plans may only be read by themselves or their direct children). Prototypes are retained across Plan rename, archive,
-and restore, removed on family deletion, and excluded from Git commits, delivery copies, and Plan sharing.
+### Local Plan prototypes
 
-**Acceptance scenario:** Submitting a contained HTML file seals `rev-1`, deduplicates identical re-submissions, rejects
-stale `expectedRevision` or path escapes, retains revisions across rename/archive/restore, and omits prototype bytes and
-metadata from shared payloads and delivery copies.
+**Requirement: Keep prototype revisions with the Plan.** Agents can attach self-contained HTML prototypes
+to a saved Plan, list them, revisit earlier revisions, and retire a prototype from active review.
+Revisions stay available when the owner renames, archives, or restores the Plan. Deleting the Plan
+family removes its prototypes.
+
+**Requirement: Keep prototypes local.** Only the owning Plan and its direct children can read a
+prototype. Git commits, delivery copies, and shared Plans exclude prototypes.
+
+**Acceptance scenario:** The owner restores an archived Plan and can review both the original checkout
+screen and its revision. Someone opening a shared copy of the Plan sees neither version.
 
 ### Product Planner and Technical Handoff
 

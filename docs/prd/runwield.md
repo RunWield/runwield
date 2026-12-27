@@ -242,7 +242,7 @@ refactor, maintenance, or documentation.
 
 Detailed owners: [Core request routing](runwield-core-prd.md#request-routing),
 [Product Planner and technical handoff](runwield-core-prd.md#product-planner-and-technical-handoff),
-[Retained local prototype storage](runwield-core-prd.md#retained-local-prototype-storage-and-tooling),
+[Local Plan prototypes](runwield-core-prd.md#local-plan-prototypes),
 [Plan review](runwield-core-prd.md#plan-review), and
 [Epic decomposition and hold](runwield-core-prd.md#epic-decomposition-and-hold). Workspace owns
 [Product Review and technical handoff](runwield-workspace-prd.md#product-review-and-technical-handoff) and
