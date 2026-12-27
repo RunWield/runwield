@@ -39,7 +39,7 @@ import {
     getCurrentSystemPrompt,
     getCurrentTools,
 } from "@earendil-works/pi-ai";
-import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
+import { AgentSession, ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
@@ -2448,4 +2448,272 @@ test("managed turn reconciles steering when the external SDK omits queue notific
             await runtime.closeAllSessionsWhenIdle();
         }
     });
+});
+
+for (const clearWhileRestoring of [false, true]) {
+    test(
+        clearWhileRestoring
+            ? "SessionRuntime waits for active recall restoration before clearing the queue"
+            : "SessionRuntime waits for active recall restoration before another recall",
+        async () => {
+            const sessionHost = new SessionHost();
+            const agent = makeSteeringAgentSession();
+            const runtime = makeRuntime({ sessionHost });
+            const sessionId = await attachExternalAgentSession(runtime, sessionHost, agent);
+            await runtime.steerSession(sessionId, "keep");
+            await runtime.steerSession(sessionId, "recall first");
+            const restoring = deferredVoid();
+            const resumeRestore = deferredVoid();
+            const steer = agent.steer.bind(agent);
+            agent.steer = async (text) => {
+                restoring.resolve();
+                await resumeRestore.promise;
+                await steer(text);
+            };
+
+            const first = runtime.dequeueLastQueuedMessage(sessionId);
+            await restoring.promise;
+            const second = clearWhileRestoring
+                ? runtime.clearQueuedMessages(sessionId)
+                : runtime.dequeueLastQueuedMessage(sessionId);
+            await Promise.resolve();
+            assertEquals(agent.getSteeringMessages(), []);
+            resumeRestore.resolve();
+            assertEquals((await first).message?.text, "recall first");
+            const result = await second;
+            if ("cleared" in result) assertEquals(result.cleared, 1);
+            else {
+                assert(typeof result.message === "object");
+                assertEquals(result.message?.text, "keep");
+            }
+            assertEquals(runtime.getQueuedMessages(sessionId), []);
+            assertEquals(agent.getSteeringMessages(), []);
+        },
+    );
+}
+
+for (const restoreInFlight of [false, true]) {
+    test(
+        restoreInFlight
+            ? "SessionRuntime clear behind an active restore preserves subsequently submitted steering"
+            : "SessionRuntime clear does not dequeue steering submitted after clear was called",
+        async () => {
+            const sessionHost = new SessionHost();
+            const agent = makeSteeringAgentSession();
+            const runtime = makeRuntime({ sessionHost });
+            const sessionId = await attachExternalAgentSession(runtime, sessionHost, agent);
+            await runtime.steerSession(sessionId, "clear me");
+            const restoring = deferredVoid();
+            const restoreReleased = deferredVoid();
+            let recall: ReturnType<SessionRuntime["dequeueLastQueuedMessage"]> | undefined;
+            if (restoreInFlight) {
+                await runtime.steerSession(sessionId, "recall me");
+                const steer = agent.steer.bind(agent);
+                agent.steer = async (text) => {
+                    if (text === "clear me") {
+                        restoring.resolve();
+                        await restoreReleased.promise;
+                    }
+                    await steer(text);
+                };
+                recall = runtime.dequeueLastQueuedMessage(sessionId);
+                await restoring.promise;
+            }
+            const cleared = runtime.clearQueuedMessages(sessionId);
+            const later = runtime.steerSession(sessionId, "submitted after clear");
+            restoreReleased.resolve();
+
+            if (recall) assertEquals((await recall).message?.text, "recall me");
+            assertEquals(await cleared, { ok: true, cleared: 1 });
+            assertEquals((await later).queued, true);
+            assertEquals(agent.getSteeringMessages(), ["submitted after clear"]);
+            assertEquals(
+                runtime.getQueuedMessages(sessionId).map(({ text }) => text),
+                ["submitted after clear"],
+            );
+        },
+    );
+}
+
+test("SessionRuntime retains outstanding image steering when the stream stops during recall restoration", async () => {
+    const sessionHost = new SessionHost();
+    const agent = makeSteeringAgentSession();
+    const runtime = makeRuntime({ sessionHost });
+    const sessionId = await attachExternalAgentSession(runtime, sessionHost, agent);
+    const statuses: string[] = [];
+    runtime.subscribeSessionEvents(sessionId, (event) => {
+        if (event.type === RuntimeEventTypes.QUEUED_MESSAGE_CHANGED) {
+            statuses.push(`${event.status}:${event.message.text}:${event.message.delivery}`);
+        }
+    });
+    const images = [{ base64: btoa("outstanding"), mimeType: "image/png" }];
+    await runtime.steerSession(sessionId, "delivered");
+    const remaining = await runtime.steerSession(sessionId, "retain this", images, "workspace");
+    await runtime.steerSession(sessionId, "recall this");
+    const steer = agent.steer.bind(agent);
+    agent.steer = async (text) => {
+        await steer(text);
+        agent.consumeNextSteering();
+        agent.isStreaming = false;
+    };
+
+    assertEquals((await runtime.dequeueLastQueuedMessage(sessionId)).message?.text, "recall this");
+    const next = runtime.takeNextTurnMessage(sessionId).message;
+    assertEquals(next?.id, remaining.message?.id);
+    assertEquals(next?.delivery, "next_turn");
+    assertEquals(next?.text, "retain this");
+    assertEquals(next?.images, images);
+    assertEquals(next?.inputSurface, "workspace");
+    assertEquals(runtime.getQueuedMessages(sessionId), []);
+    assertEquals(agent.getSteeringMessages(), []);
+    assertEquals(statuses.slice(3), [
+        "dequeued:recall this:steer",
+        "consumed:delivered:steer",
+        "queued:retain this:next_turn",
+        "consumed:retain this:next_turn",
+    ]);
+});
+
+test("SessionRuntime cancellation fences a backend restoration that returns after Stop", async () => {
+    const sessionHost = new SessionHost();
+    const agent = makeSteeringAgentSession();
+    const runtime = makeRuntime({ sessionHost });
+    const sessionId = await attachExternalAgentSession(runtime, sessionHost, agent);
+    await runtime.steerSession(sessionId, "pending");
+    await runtime.steerSession(sessionId, "recall");
+    const restoring = deferredVoid();
+    const resumeRestore = deferredVoid();
+    const steer = agent.steer.bind(agent);
+    agent.steer = async (text) => {
+        restoring.resolve();
+        await resumeRestore.promise;
+        await steer(text);
+    };
+
+    const recall = runtime.dequeueLastQueuedMessage(sessionId);
+    await restoring.promise;
+    assertEquals(runtime.cancelSession(sessionId), { ok: true, aborted: true });
+    resumeRestore.resolve();
+
+    assertEquals((await recall).message?.text, "recall");
+    assertEquals(runtime.getQueuedMessages(sessionId), []);
+    assertEquals(agent.getSteeringMessages(), []);
+});
+
+for (const insideHook of [false, true]) {
+    test(
+        insideHook
+            ? "recall preserves native images queued inside a Pi input hook"
+            : "recall preserves a native image steer appended while Pi prepares the Runtime submission",
+        async () => {
+            await withRuntimeCommandFixture(
+                "runtime-interleaved-sdk-",
+                async ({ projectRoot, setModelResponseFactories }) => {
+                    const host = new SessionHost();
+                    const runtime = new SessionRuntime({
+                        sessionHost: host,
+                        sessionStore: openFileSessionStore(),
+                        ownsSessionStore: true,
+                        ownerProcessKind: "test",
+                        ownerInstanceId: crypto.randomUUID(),
+                    });
+                    const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                    const nativeText = "Keep this native steering";
+                    const runtimeText = "Recall the Runtime steering";
+                    const nativeImage = { type: "image" as const, data: RUNTIME_TEST_PNG, mimeType: "image/png" };
+                    const inputStarted = deferredVoid();
+                    const releaseInput = deferredVoid();
+                    let followup = "";
+                    setModelResponseFactories([
+                        async () => {
+                            const sdk = host.requireSession(sessionId).getRootAgentSession();
+                            assert(sdk instanceof AgentSession);
+                            const runner = sdk.extensionRunner;
+                            const hasHandlers = runner.hasHandlers.bind(runner);
+                            const emitInput = runner.emitInput.bind(runner);
+                            runner.hasHandlers = (event) => event === "input" || hasHandlers(event);
+                            runner.emitInput = async (...args) => {
+                                if (args[0] === runtimeText) {
+                                    if (insideHook) {
+                                        assertEquals(await sdk.steer(nativeText, [nativeImage]), "queued");
+                                        assertEquals(await sdk.followUp("Native follow-up", [nativeImage]), "queued");
+                                    } else {
+                                        inputStarted.resolve();
+                                        await releaseInput.promise;
+                                    }
+                                }
+                                return await emitInput(...args);
+                            };
+                            const submission = runtime.steerSession(sessionId, runtimeText);
+                            if (!insideHook) {
+                                try {
+                                    await inputStarted.promise;
+                                    assertEquals(await sdk.steer(nativeText, [nativeImage]), "queued");
+                                } finally {
+                                    releaseInput.resolve();
+                                }
+                            }
+                            assertEquals((await submission).queued, true);
+                            assertEquals(sdk.getSteeringMessages(), [nativeText, runtimeText]);
+                            const recalled = await runtime.dequeueLastQueuedMessage(sessionId);
+                            assertEquals(recalled.message?.text, runtimeText);
+                            assertEquals(sdk.getSteeringMessages(), [nativeText]);
+                            if (insideHook) assertEquals(sdk.getFollowUpMessages(), ["Native follow-up"]);
+                            const [retained] = sdk.agent.peekQueuedMessages();
+                            assert(retained?.role === "user" && Array.isArray(retained.content));
+                            assertEquals(retained.content, [{ type: "text", text: nativeText }, nativeImage]);
+                            assertEquals(runtime.getQueuedMessages(sessionId), []);
+                            return fauxAssistantMessage(fauxText("First reply."));
+                        },
+                        (context) => {
+                            followup = JSON.stringify(context.messages);
+                            return fauxAssistantMessage(fauxText("Native image steering handled."));
+                        },
+                        (context) => {
+                            followup = JSON.stringify(context.messages);
+                            return fauxAssistantMessage(fauxText("Native follow-up handled."));
+                        },
+                    ]);
+                    try {
+                        assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Start." })).ok, true);
+                        assertStringIncludes(followup, nativeText);
+                        if (insideHook) {
+                            assertStringIncludes(followup, "Native follow-up");
+                            assertEquals(followup.split(RUNTIME_TEST_PNG).length - 1, 2);
+                        }
+                        assertEquals(followup.includes(runtimeText), false);
+                    } finally {
+                        await runtime.closeAllSessionsWhenIdle();
+                    }
+                },
+            );
+        },
+    );
+}
+
+test("recall leaves an untracked backend message alone when only a full clear is available", async () => {
+    const sessionHost = new SessionHost();
+    const agent = makeSteeringAgentSession();
+    const runtime = makeRuntime({ sessionHost });
+    const sessionId = await attachExternalAgentSession(runtime, sessionHost, agent);
+    await agent.steer("native input");
+    const queued = await runtime.steerSession(sessionId, "runtime input");
+    const recalled = await runtime.dequeueLastQueuedMessage(sessionId);
+    assertEquals(recalled.ok, false);
+    assertEquals(recalled.message, null);
+    assertEquals(agent.getSteeringMessages(), ["native input", "runtime input"]);
+    assertEquals(runtime.getQueuedMessages(sessionId), [queued.message]);
+});
+
+test("recall skips silently consumed steering even when native input replaces it", async () => {
+    const sessionHost = new SessionHost();
+    const agent = makeSteeringAgentSession();
+    const runtime = makeRuntime({ sessionHost });
+    const sessionId = await attachExternalAgentSession(runtime, sessionHost, agent);
+    await runtime.steerSession(sessionId, "already delivered");
+    agent.consumeNextSteeringSilently();
+    agent.getSteeringMessages().push("native input");
+    assertEquals((await runtime.dequeueLastQueuedMessage(sessionId)).message, null);
+    assertEquals(agent.getSteeringMessages(), ["native input"]);
+    assertEquals(runtime.getQueuedMessages(sessionId), []);
 });

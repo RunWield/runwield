@@ -74,6 +74,11 @@ export interface CodingAgent {
     prompt(session: Pick<AgentSession, "prompt">, input: TurnInput, options?: PromptOptions): Promise<void>;
     /** Deliver steering to a streaming session and report whether it accepted the input. */
     steer(session: StreamingAgent | null | undefined, input: TurnInput): Promise<boolean>;
+    /** Distinguish input handled by an extension from input added to the queue. */
+    submitSteering(
+        session: StreamingAgent | null | undefined,
+        input: TurnInput,
+    ): Promise<QueuedTurnInputDisposition | false>;
     /** Estimate the total tokens in a set of messages using the Pi SDK. */
     estimateMessageTokens(messages: readonly Parameters<typeof estimateTokens>[0][]): number;
     /** Validate and coerce externally supplied tool arguments using its Pi schema. */
@@ -116,10 +121,12 @@ export const codingAgent: CodingAgent = {
     prompt(session, { text, images }, options) {
         return session.prompt(text, { ...options, ...(images?.length ? { images } : {}) });
     },
-    async steer(session, { text, images }) {
+    async steer(session, input) {
+        return Boolean(await codingAgent.submitSteering(session, input));
+    },
+    async submitSteering(session, { text, images }) {
         if (!session?.isStreaming || typeof session.steer !== "function") return false;
-        await session.steer(text, images?.length ? images : undefined);
-        return true;
+        return (await session.steer(text, images?.length ? images : undefined)) ?? "queued";
     },
     estimateMessageTokens(messages) {
         let tokens = 0;

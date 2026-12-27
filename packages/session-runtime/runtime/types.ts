@@ -1,4 +1,5 @@
 import type { BackgroundTaskReceipt } from "../background-tasks.ts";
+import type { SteeringEntry } from "./steering.ts";
 import type { RuntimeAgentSession } from "./support.ts";
 import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { McpRequestServer } from "../mcp/host.ts";
@@ -28,8 +29,7 @@ export interface RuntimeSteeringResult {
     receipt: BackgroundTaskReceipt;
     text: string;
     target: RuntimeAgentSession;
-    queueIndex: number | null;
-    queueLength: number;
+    entry?: SteeringEntry;
     unsubscribe: () => void;
 }
 
@@ -138,6 +138,7 @@ export interface RuntimeQueuedMessageState {
     queuedAt: string;
     submissionOrder?: number;
     preparing?: boolean;
+    entry?: SteeringEntry;
     sourceSession?: import("./support.ts").RuntimeAgentSession;
 }
 

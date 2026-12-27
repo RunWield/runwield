@@ -1,4 +1,6 @@
-import { agentTurnControl } from "../agent-turn-control.ts";
+import { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { HostedSession } from "../host.ts";
+import { isPending, removePiSteering, submitSteering, type SteeringEntry } from "./steering.ts";
 import { RuntimeEventTypes } from "../events.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeAgentSession, toRuntimeQueuedMessage } from "./support.ts";
@@ -36,30 +38,43 @@ export class RuntimeQueues {
     private queuedMessages = new Map<string, RuntimeQueuedMessageState[]>();
     private queueSourceSubscriptions = new Map<string, Map<RuntimeAgentSession, QueueSourceSubscription>>();
     private transitionEventUnsubscribers = new Map<string, () => void>();
-    private steeringDeliveryTails = new Map<string, Promise<void>>();
+    private queueTails = new Map<string, Promise<void>>();
     private nextSteeringSubmissionOrder = 0;
+
+    // Stop bypasses this queue. Backend writes that finish after Stop must discard their late input.
+    private async mutateQueue<T>(sessionId: string, operation: () => T | Promise<T>): Promise<T> {
+        const previous = this.queueTails.get(sessionId) ?? Promise.resolve();
+        const result = previous.then(operation);
+        const tail = result.then(
+            () => {},
+            () => {},
+        );
+        this.queueTails.set(sessionId, tail);
+        try {
+            return await result;
+        } finally {
+            if (this.queueTails.get(sessionId) === tail) this.queueTails.delete(sessionId);
+        }
+    }
 
     cleanupSession(sessionId: string) {
         this.removeAllQueueSourceSubscriptions(sessionId);
         this.transitionEventUnsubscribers.get(sessionId)?.();
         this.transitionEventUnsubscribers.delete(sessionId);
         this.queuedMessages.delete(sessionId);
-        this.steeringDeliveryTails.delete(sessionId);
+        this.queueTails.delete(sessionId);
     }
 
     getQueuedMessages(sessionId: string) {
         return (this.queuedMessages.get(sessionId) || []).map(toRuntimeQueuedMessage);
     }
 
-    getActiveSteeringTarget(hostedSession: import("../host.ts").HostedSession) {
+    getActiveSteeringTarget(hostedSession: HostedSession) {
         const candidate = hostedSession.getActiveSteeringTargetSession?.();
         return isRuntimeAgentSession(candidate) ? candidate : null;
     }
 
-    ensureQueueSourceSubscription(
-        hostedSession: import("../host.ts").HostedSession,
-        sourceSession: RuntimeAgentSession,
-    ) {
+    ensureQueueSourceSubscription(hostedSession: HostedSession, sourceSession: RuntimeAgentSession) {
         let subscriptions = this.queueSourceSubscriptions.get(hostedSession.id);
         if (!subscriptions) {
             subscriptions = new Map();
@@ -74,15 +89,27 @@ export class RuntimeQueues {
     }
 
     reconcileQueuedMessages(
-        hostedSession: import("../host.ts").HostedSession,
+        hostedSession: HostedSession,
         sourceSession: RuntimeAgentSession,
         steering: readonly string[] | undefined,
     ) {
         const sourceMessages = (this.queuedMessages.get(hostedSession.id) || []).filter(
             (message) => message.sourceSession === sourceSession,
         );
-        const consumedCount = Math.max(0, sourceMessages.length - (steering?.length || 0));
-        for (const message of sourceMessages.slice(0, consumedCount)) {
+        // A backend can consume steering without notifying us, or mix in native input.
+        // Match repeated text from the end because backends drain older entries first.
+        const remaining = [...(steering ?? [])];
+        const consumed: RuntimeQueuedMessageState[] = [];
+        for (const message of sourceMessages.reverse()) {
+            if (!message.entry || !steering) continue;
+            const index = remaining.lastIndexOf(message.entry.text);
+            if (message.entry.native ? !isPending(sourceSession, message.entry) : index < 0) {
+                consumed.push(message);
+            } else if (index >= 0) {
+                remaining.splice(index, 1);
+            }
+        }
+        for (const message of consumed.reverse()) {
             if (
                 hostedSession.isAgentTransitioning?.() &&
                 hostedSession.queueAgentTransitionSteering(
@@ -93,6 +120,7 @@ export class RuntimeQueues {
                 )
             ) {
                 delete message.sourceSession;
+                delete message.entry;
                 continue;
             }
             this.transitionQueuedMessage(hostedSession, message, "consumed");
@@ -103,7 +131,7 @@ export class RuntimeQueues {
         if (!sourceStillQueued) this.removeQueueSourceSubscription(hostedSession.id, sourceSession);
     }
 
-    reconcileQueuedMessageSources(hostedSession: import("../host.ts").HostedSession) {
+    reconcileQueuedMessageSources(hostedSession: HostedSession) {
         const subscriptions = this.queueSourceSubscriptions.get(hostedSession.id);
         if (!subscriptions) return;
         for (const { sourceSession } of [...subscriptions.values()]) {
@@ -131,7 +159,7 @@ export class RuntimeQueues {
         this.queueSourceSubscriptions.delete(sessionId);
     }
 
-    ensureTransitionEventSubscription(hostedSession: import("../host.ts").HostedSession) {
+    ensureTransitionEventSubscription(hostedSession: HostedSession) {
         if (this.transitionEventUnsubscribers.has(hostedSession.id)) return;
         const unsubscribe = hostedSession.subscribeRuntimeEvents((event) => {
             const transition = event as {
@@ -155,7 +183,7 @@ export class RuntimeQueues {
     }
 
     transitionQueuedMessage(
-        hostedSession: import("../host.ts").HostedSession,
+        hostedSession: HostedSession,
         message: RuntimeQueuedMessageState,
         status: "consumed" | "dequeued",
         reason: string = "",
@@ -225,96 +253,90 @@ export class RuntimeQueues {
         const publicMessage = this.trackQueuedMessage(hostedSession, message);
         hostedSession.beginAgentSteeringPreparation(message.id);
 
-        const previousDelivery = this.steeringDeliveryTails.get(sessionId) || Promise.resolve();
-        let releaseDelivery: () => void = () => {};
-        const deliveryDone = new Promise<void>((resolve) => {
-            releaseDelivery = resolve;
-        });
-        const deliveryTail = previousDelivery.catch(() => undefined).then(() => deliveryDone);
-        this.steeringDeliveryTails.set(sessionId, deliveryTail);
-
-        try {
-            await previousDelivery.catch(() => undefined);
-            assertTarget?.();
-            if (!(this.queuedMessages.get(sessionId) || []).includes(message)) {
-                return { ok: true, queued: false, reason: "dequeued" };
-            }
-
-            let activeTarget = this.getActiveSteeringTarget(hostedSession);
-            let rootSession = getRuntimeRootAgentSession(hostedSession);
-            let expectedTarget = activeTarget?.isStreaming ? activeTarget : rootSession;
-            if (!hostedSession.isAgentTransitioning?.() && !expectedTarget?.isStreaming) {
-                this.transitionQueuedMessage(hostedSession, message, "dequeued", "not_streaming");
-                return { ok: true, queued: false, reason: "not_streaming" };
-            }
-
-            while (true) {
-                if (hostedSession.queueAgentTransitionSteering(text, images, publicMessage, message.submissionOrder)) {
-                    delete message.preparing;
-                    hostedSession.notificationSurface = inputSurface;
-                    return { ok: true, queued: true, message: publicMessage };
-                }
-                activeTarget = this.getActiveSteeringTarget(hostedSession);
-                rootSession = getRuntimeRootAgentSession(hostedSession);
-                expectedTarget = activeTarget?.isStreaming ? activeTarget : rootSession;
-                if (!expectedTarget?.isStreaming) {
-                    this.transitionQueuedMessage(hostedSession, message, "dequeued", "not_streaming");
-                    return { ok: true, queued: false, reason: "not_streaming" };
-                }
-
-                const preparedInput = await this.images.prepareSteeringInputForAgentSession(
-                    hostedSession,
-                    text,
-                    images,
-                    expectedTarget,
-                );
+        return await this.mutateQueue(sessionId, async () => {
+            try {
                 assertTarget?.();
-                if (!preparedInput.ok) throw new Error(preparedInput.message);
                 if (!(this.queuedMessages.get(sessionId) || []).includes(message)) {
                     return { ok: true, queued: false, reason: "dequeued" };
                 }
-                if (hostedSession.isAgentTransitioning?.()) continue;
 
-                activeTarget = this.getActiveSteeringTarget(hostedSession);
-                rootSession = getRuntimeRootAgentSession(hostedSession);
-                const currentTarget = activeTarget?.isStreaming ? activeTarget : rootSession;
-                if (currentTarget !== expectedTarget) continue;
-
-                message.sourceSession = expectedTarget;
-                delete message.preparing;
-                this.ensureQueueSourceSubscription(hostedSession, expectedTarget);
-                const sourceSession = await agentTurnControl.steer(expectedTarget, preparedInput);
-                try {
-                    assertTarget?.();
-                } catch (error) {
-                    // A backend input hook can finish after the turn. Drop late input before this execution starts another turn.
-                    agentTurnControl.clearOutgoingQueue(sourceSession);
-                    throw error;
-                }
-                if (!sourceSession) {
+                let activeTarget = this.getActiveSteeringTarget(hostedSession);
+                let rootSession = getRuntimeRootAgentSession(hostedSession);
+                let expectedTarget = activeTarget?.isStreaming ? activeTarget : rootSession;
+                if (!hostedSession.isAgentTransitioning?.() && !expectedTarget?.isStreaming) {
                     this.transitionQueuedMessage(hostedSession, message, "dequeued", "not_streaming");
-                    this.removeQueueSourceSubscription(hostedSession.id, expectedTarget);
                     return { ok: true, queued: false, reason: "not_streaming" };
                 }
-                const activeSteering = sourceSession.getSteeringMessages?.();
-                if (Array.isArray(activeSteering)) {
-                    this.reconcileQueuedMessages(hostedSession, sourceSession, activeSteering);
+
+                while (true) {
+                    if (
+                        hostedSession.queueAgentTransitionSteering(text, images, publicMessage, message.submissionOrder)
+                    ) {
+                        delete message.preparing;
+                        hostedSession.notificationSurface = inputSurface;
+                        return { ok: true, queued: true, message: publicMessage };
+                    }
+                    activeTarget = this.getActiveSteeringTarget(hostedSession);
+                    rootSession = getRuntimeRootAgentSession(hostedSession);
+                    expectedTarget = activeTarget?.isStreaming ? activeTarget : rootSession;
+                    if (!expectedTarget?.isStreaming) {
+                        this.transitionQueuedMessage(hostedSession, message, "dequeued", "not_streaming");
+                        return { ok: true, queued: false, reason: "not_streaming" };
+                    }
+
+                    const preparedInput = await this.images.prepareSteeringInputForAgentSession(
+                        hostedSession,
+                        text,
+                        images,
+                        expectedTarget,
+                    );
+                    assertTarget?.();
+                    if (!preparedInput.ok) throw new Error(preparedInput.message);
+                    if (!(this.queuedMessages.get(sessionId) || []).includes(message)) {
+                        return { ok: true, queued: false, reason: "dequeued" };
+                    }
+                    if (hostedSession.isAgentTransitioning?.()) continue;
+
+                    activeTarget = this.getActiveSteeringTarget(hostedSession);
+                    rootSession = getRuntimeRootAgentSession(hostedSession);
+                    const currentTarget = activeTarget?.isStreaming ? activeTarget : rootSession;
+                    if (currentTarget !== expectedTarget) continue;
+
+                    message.sourceSession = expectedTarget;
+                    delete message.preparing;
+                    this.ensureQueueSourceSubscription(hostedSession, expectedTarget);
+                    const entry = await submitSteering(expectedTarget, preparedInput);
+                    try {
+                        assertTarget?.();
+                    } catch (error) {
+                        if (entry && entry !== "handled") await this.discardLateInput(expectedTarget, entry);
+                        throw error;
+                    }
+                    if (!this.queuedMessages.get(sessionId)?.includes(message)) {
+                        if (entry && entry !== "handled") await this.discardLateInput(expectedTarget, entry);
+                        return { ok: true, queued: false, reason: "dequeued" };
+                    }
+                    if (!entry) {
+                        this.transitionQueuedMessage(hostedSession, message, "dequeued", "not_streaming");
+                    } else if (entry === "handled") {
+                        this.transitionQueuedMessage(hostedSession, message, "consumed");
+                    } else {
+                        message.entry = entry;
+                    }
+                    this.reconcileQueuedMessages(hostedSession, expectedTarget, expectedTarget.getSteeringMessages?.());
+                    if (!entry) return { ok: true, queued: false, reason: "not_streaming" };
+                    hostedSession.notificationSurface = inputSurface;
+                    return { ok: true, queued: true, message: publicMessage };
                 }
-                hostedSession.notificationSurface = inputSurface;
-                return { ok: true, queued: true, message: publicMessage };
+            } catch (error) {
+                if ((this.queuedMessages.get(sessionId) || []).includes(message)) {
+                    this.transitionQueuedMessage(hostedSession, message, "dequeued", "delivery_failed");
+                }
+                throw error;
+            } finally {
+                hostedSession.completeAgentSteeringPreparation(message.id);
             }
-        } catch (error) {
-            if ((this.queuedMessages.get(sessionId) || []).includes(message)) {
-                this.transitionQueuedMessage(hostedSession, message, "dequeued", "delivery_failed");
-            }
-            throw error;
-        } finally {
-            hostedSession.completeAgentSteeringPreparation(message.id);
-            releaseDelivery();
-            if (this.steeringDeliveryTails.get(sessionId) === deliveryTail) {
-                this.steeringDeliveryTails.delete(sessionId);
-            }
-        }
+        });
     }
 
     queueNextTurnMessage(
@@ -351,7 +373,7 @@ export class RuntimeQueues {
         return { ok: true, message: publicMessage };
     }
 
-    trackQueuedMessage(hostedSession: import("../host.ts").HostedSession, message: RuntimeQueuedMessageState) {
+    trackQueuedMessage(hostedSession: HostedSession, message: RuntimeQueuedMessageState) {
         this.ensureTransitionEventSubscription(hostedSession);
         let queue = this.queuedMessages.get(hostedSession.id);
         if (!queue) {
@@ -368,200 +390,181 @@ export class RuntimeQueues {
         return publicMessage;
     }
 
-    /** Remove only undelivered background steering; keep user input and its images in order. */
-    async removeBackgroundSteering(
-        hostedSession: import("../host.ts").HostedSession,
-        sourceSession: RuntimeAgentSession,
-        queueIndex: number,
-    ): Promise<void> {
-        if (sourceSession.removeSteeringMessage) {
-            await sourceSession.removeSteeringMessage(queueIndex);
+    private async discardLateInput(target: RuntimeAgentSession, entry: SteeringEntry) {
+        if (target instanceof AgentSession) {
+            removePiSteering(target, entry);
             return;
         }
-        if (typeof sourceSession.clearQueue !== "function" || !sourceSession.getSteeringMessages) {
-            throw new Error("Background steering queue is not mutable");
-        }
-        const snapshot = [...sourceSession.getSteeringMessages()];
-        const queued = (this.queuedMessages.get(hostedSession.id) || []).filter(
-            (message) => message.sourceSession === sourceSession,
-        );
-        this.removeQueueSourceSubscription(hostedSession.id, sourceSession);
-        const cleared = sourceSession.clearQueue();
-        try {
-            for (const [position, entry] of (cleared?.steering ?? snapshot).entries()) {
-                if (position === queueIndex) continue;
-                const index = queued.findIndex((message) => message.text === entry);
-                const tracked = index < 0 ? null : queued.splice(index, 1)[0];
-                const restored = await restoreSteering(sourceSession, entry, tracked?.images);
-                if (!restored) {
-                    // A stopped stream cannot accept steering; retain user input for the next turn.
-                    if (tracked) this.transitionQueuedMessage(hostedSession, tracked, "dequeued", "background_cleanup");
-                    this.queueNextTurnMessage(hostedSession.id, entry, tracked?.images || [], {
-                        inputSurface: tracked?.inputSurface,
-                    });
-                }
-            }
-            for (const entry of cleared?.followUp || []) {
-                const index = queued.findIndex((message) => message.text === entry);
-                const tracked = index < 0 ? null : queued.splice(index, 1)[0];
-                if (sourceSession.isStreaming) {
-                    const prepared = await this.images.prepareSteeringInputForAgentSession(
-                        hostedSession,
-                        entry,
-                        tracked?.images || [],
-                        sourceSession,
-                    );
-                    if (!prepared.ok) throw new Error(prepared.message);
-                    if (!sourceSession.followUp) throw new TypeError("sourceSession.followUp is not a function");
-                    await sourceSession.followUp(prepared.text, prepared.images);
-                } else {
-                    if (tracked) this.transitionQueuedMessage(hostedSession, tracked, "dequeued", "background_cleanup");
-                    this.queueNextTurnMessage(hostedSession.id, entry, tracked?.images || [], {
-                        inputSurface: tracked?.inputSurface,
-                    });
-                }
-            }
-        } finally {
-            if (
-                queued.length ||
-                (this.queuedMessages.get(hostedSession.id) || []).some(
-                    (message) => message.sourceSession === sourceSession,
-                )
-            )
-                this.ensureQueueSourceSubscription(hostedSession, sourceSession);
-        }
+        const texts = target.getSteeringMessages?.();
+        if (texts?.length !== 1 || texts[0] !== entry.text) return;
+        if (target.removeSteeringMessage) await target.removeSteeringMessage(0);
+        else if (!target.getFollowUpMessages?.().length) target.clearQueue?.();
+    }
+
+    removeBackgroundSteering(session: HostedSession, target: RuntimeAgentSession, entry: SteeringEntry) {
+        return this.mutateQueue(session.id, () => this.removeSteering(session, target, entry));
     }
 
     async dequeueLastQueuedMessage(sessionId: string) {
-        const hostedSession = this.services.sessionHost.getSession(sessionId);
-        if (!hostedSession) return { ok: false, message: null, error: "not_found" };
-        const queue = this.queuedMessages.get(hostedSession.id) || [];
-        const selected = queue.at(-1) || null;
-        if (!selected) return { ok: true, message: null };
-
-        if (selected.delivery === "next_turn") {
-            const publicMessage = this.transitionQueuedMessage(hostedSession, selected, "dequeued", "user_recall");
-            return { ok: true, message: publicMessage };
-        }
-        if (selected.preparing) {
-            const publicMessage = this.transitionQueuedMessage(hostedSession, selected, "dequeued", "user_recall");
-            return { ok: true, message: publicMessage };
+        const session = this.services.sessionHost.getSession(sessionId);
+        if (!session) return { ok: false, message: null, error: "not_found" };
+        const queue = this.queuedMessages.get(sessionId);
+        const latest = queue?.at(-1);
+        if (!latest) return { ok: true, message: null };
+        if (latest.delivery === "next_turn" || latest.preparing) {
+            return { ok: true, message: this.transitionQueuedMessage(session, latest, "dequeued", "user_recall") };
         }
 
+        const candidates = new Set(queue);
         const capability = this.managedOperations.currentCapability(sessionId) || null;
-        const managedRejection = this.managedOperations.rejectManagedPublicMutation(
-            hostedSession,
+        const rejection = this.managedOperations.rejectManagedPublicMutation(
+            session,
             "dequeueLastQueuedMessage",
             capability,
         );
-        if (managedRejection) return { ...managedRejection, message: null };
+        if (rejection) return { ...rejection, message: null };
 
-        const sourceSession = selected.sourceSession;
-        if (!sourceSession) {
-            if (!hostedSession.removeAgentTransitionSteering?.(selected.id)) {
-                return { ok: false, message: null, error: "queue_not_mutable" };
-            }
-            const publicMessage = this.transitionQueuedMessage(hostedSession, selected, "dequeued", "user_recall");
-            return { ok: true, message: publicMessage };
-        }
-        const sourceMessages = queue.filter((message) => message.sourceSession === sourceSession);
-        if (sourceSession.removeSteeringMessage) {
-            this.removeQueueSourceSubscription(hostedSession.id, sourceSession);
-            try {
-                const removed = await sourceSession.removeSteeringMessage(sourceMessages.indexOf(selected));
-                const message = removed
-                    ? this.transitionQueuedMessage(hostedSession, selected, "dequeued", "user_recall")
-                    : null;
-                return { ok: true, message };
-            } catch (error) {
-                return {
-                    ok: false,
-                    message: null,
-                    error: error instanceof Error ? error.message : String(error || "Unknown runtime error"),
-                };
-            } finally {
-                this.ensureQueueSourceSubscription(hostedSession, sourceSession);
-                this.reconcileQueuedMessages(hostedSession, sourceSession, sourceSession.getSteeringMessages?.());
-            }
-        }
-        if (typeof sourceSession.clearQueue !== "function") {
-            return { ok: false, message: null, error: "queue_not_mutable" };
-        }
-        this.removeQueueSourceSubscription(hostedSession.id, sourceSession);
-        let cleared;
-        try {
-            cleared = sourceSession.clearQueue();
-        } catch (error) {
-            this.ensureQueueSourceSubscription(hostedSession, sourceSession);
-            return {
-                ok: false,
-                message: null,
-                error: error instanceof Error ? error.message : String(error || "Unknown runtime error"),
-            };
-        }
-
-        let requeueError = "";
-        try {
-            for (const message of sourceMessages) {
-                if (message.id === selected.id) continue;
-                const requeued: RuntimeAgentSession | null = await restoreSteering(
-                    sourceSession,
-                    message.text,
-                    message.images,
-                );
-                if (requeued !== sourceSession) {
-                    throw new Error("source session stopped streaming while restoring its queue");
+        return await this.mutateQueue(sessionId, async () => {
+            this.reconcileQueuedMessageSources(session);
+            const selected = this.queuedMessages.get(sessionId)?.findLast((message) => candidates.has(message));
+            if (!selected) return { ok: true, message: null };
+            const target = selected.sourceSession;
+            if (!target) {
+                if (selected.delivery !== "next_turn" && !session.removeAgentTransitionSteering?.(selected.id)) {
+                    return { ok: false, message: null, error: "queue_not_mutable" };
                 }
+                return {
+                    ok: true,
+                    message: this.transitionQueuedMessage(session, selected, "dequeued", "user_recall"),
+                };
             }
-            const followUps = cleared && typeof cleared === "object" ? cleared.followUp || [] : [];
-            for (const followUp of followUps) await sourceSession.followUp?.(followUp);
-        } catch (error) {
-            requeueError = error instanceof Error ? error.message : String(error || "Unknown runtime error");
-        }
-
-        const publicMessage = toRuntimeQueuedMessage(selected);
-        if (requeueError) {
-            for (const message of sourceMessages) {
-                this.transitionQueuedMessage(
-                    hostedSession,
-                    message,
-                    "dequeued",
-                    message.id === selected.id ? "user_recall" : "requeue_failed",
-                );
+            try {
+                if (!selected.entry || !(await this.removeSteering(session, target, selected.entry, selected))) {
+                    return { ok: false, message: null, error: "queue_not_mutable" };
+                }
+                return { ok: true, message: toRuntimeQueuedMessage(selected) };
+            } catch (error) {
+                return { ok: false, message: null, error: error instanceof Error ? error.message : String(error) };
             }
-            return { ok: true, message: publicMessage, warning: requeueError };
-        }
+        });
+    }
 
-        this.transitionQueuedMessage(hostedSession, selected, "dequeued", "user_recall");
-        const sourceStillQueued = (this.queuedMessages.get(hostedSession.id) || []).some(
-            (message) => message.sourceSession === sourceSession,
+    private async removeSteering(
+        session: HostedSession,
+        target: RuntimeAgentSession,
+        entry: SteeringEntry,
+        selected?: RuntimeQueuedMessageState,
+    ) {
+        const texts = target.getSteeringMessages?.();
+        if (!texts || !isPending(target, entry, texts)) return false;
+        const queued = (this.queuedMessages.get(session.id) ?? []).filter(
+            (message) => message.sourceSession === target,
         );
-        if (sourceStillQueued) this.ensureQueueSourceSubscription(hostedSession, sourceSession);
-        return { ok: true, message: publicMessage };
+        this.removeQueueSourceSubscription(session.id, target);
+        try {
+            if (target instanceof AgentSession) {
+                if (!removePiSteering(target, entry)) return false;
+            } else {
+                const exactOrder =
+                    selected &&
+                    texts.length === queued.length &&
+                    queued.every((item, i) => item.entry?.text === texts[i]);
+                const index = exactOrder ? queued.indexOf(selected) : texts.indexOf(entry.text);
+                if (index < 0 || (!exactOrder && index !== texts.lastIndexOf(entry.text))) return false;
+                if (!target.removeSteeringMessage) {
+                    return await this.rebuildQueue(session, target, texts, index, queued, selected);
+                }
+                if (!(await target.removeSteeringMessage(index))) return false;
+            }
+            return !selected || Boolean(this.transitionQueuedMessage(session, selected, "dequeued", "user_recall"));
+        } finally {
+            if (this.queuedMessages.get(session.id)?.some((message) => message.sourceSession === target)) {
+                this.ensureQueueSourceSubscription(session, target);
+                this.reconcileQueuedMessages(session, target, target.getSteeringMessages?.());
+            }
+        }
+    }
+
+    // Text alone cannot restore native attachments. Rebuild only when we own all retained entries.
+    private async rebuildQueue(
+        session: HostedSession,
+        target: RuntimeAgentSession,
+        texts: readonly string[],
+        index: number,
+        queued: RuntimeQueuedMessageState[],
+        selected?: RuntimeQueuedMessageState,
+    ) {
+        const keep = queued.filter((message) => message !== selected);
+        const retained = texts.filter((_, i) => i !== index);
+        if (
+            !target.clearQueue ||
+            target.getFollowUpMessages?.().length ||
+            retained.length !== keep.length ||
+            keep.some((item, i) => item.entry?.text !== retained[i])
+        )
+            return false;
+        const cleared = target.clearQueue();
+        if (selected) this.transitionQueuedMessage(session, selected, "dequeued", "user_recall");
+        let stopped = false;
+        for (const message of keep) {
+            if (!this.queuedMessages.get(session.id)?.includes(message)) return true;
+            const restored =
+                !stopped && (await restoreSteering(target, message.text, message.images).catch(() => null));
+            if (!this.queuedMessages.get(session.id)?.includes(message)) {
+                if (restored && message.entry) await this.discardLateInput(target, message.entry);
+                return true;
+            }
+            if (restored) {
+                if (message.entry && !isPending(target, message.entry))
+                    this.transitionQueuedMessage(session, message, "consumed");
+                continue;
+            }
+            // Keep this and later submissions in order with their original IDs, attachments and surfaces.
+            stopped = true;
+            delete message.sourceSession;
+            delete message.entry;
+            message.delivery = "next_turn";
+            this.events.emitSessionEvent(session.id, {
+                type: RuntimeEventTypes.QUEUED_MESSAGE_CHANGED,
+                status: "queued",
+                message: toRuntimeQueuedMessage(message),
+            });
+        }
+        for (const text of cleared?.followUp ?? []) {
+            if (!stopped && target.isStreaming && target.followUp) await target.followUp(text);
+            else this.queueNextTurnMessage(session.id, text);
+        }
+        return true;
     }
 
     async clearQueuedMessages(sessionId: string, reason: string = "cleared") {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) return { ok: false, cleared: 0, error: "not_found" };
+        const requested = new Set(this.queuedMessages.get(sessionId));
+        const clear = (session: HostedSession) =>
+            this.mutateQueue(sessionId, () => this.clearQueuedMessagesInternal(session, reason, requested));
         const managed = hostedSession.getManagedMetadata?.();
         if (managed && !hostedSession.getRootSessionManager?.()) {
-            return await this.managedOperations.runManagedStandaloneMutation(
-                sessionId,
-                "submit_user_turn",
-                (activeSession) => this.clearQueuedMessagesInternal(activeSession, reason),
-                { activateAgent: false },
-            );
+            return await this.managedOperations.runManagedStandaloneMutation(sessionId, "submit_user_turn", clear, {
+                activateAgent: false,
+            });
         }
         const managedRejection = this.managedOperations.rejectManagedPublicMutation(
             hostedSession,
             "clearQueuedMessages",
         );
         if (managedRejection) return { ...managedRejection, cleared: 0 };
-        return this.clearQueuedMessagesInternal(hostedSession, reason);
+        return clear(hostedSession);
     }
 
-    clearQueuedMessagesInternal(hostedSession: import("../host.ts").HostedSession, reason: string) {
-        const messages = [...(this.queuedMessages.get(hostedSession.id) || [])];
+    clearQueuedMessagesInternal(
+        hostedSession: HostedSession,
+        reason: string,
+        requested?: Set<RuntimeQueuedMessageState>,
+    ) {
+        const messages = (this.queuedMessages.get(hostedSession.id) ?? []).filter(
+            (message) => !requested || requested.has(message),
+        );
         const sources = new Set(messages.map((message) => message.sourceSession).filter(Boolean));
         const clearedSources = new Set();
         for (const sourceSession of sources) {
@@ -574,8 +577,13 @@ export class RuntimeQueues {
                 this.ensureQueueSourceSubscription(hostedSession, sourceSession);
             }
         }
-        const transitionEntries = hostedSession.clearAgentTransitionSteering?.() || [];
-        const transitionMessageIds = new Set(transitionEntries.map((entry) => entry.message?.id).filter(Boolean));
+        const transitionMessageIds = requested
+            ? new Set(
+                  messages
+                      .filter((message) => hostedSession.removeAgentTransitionSteering(message.id))
+                      .map((message) => message.id),
+              )
+            : new Set(hostedSession.clearAgentTransitionSteering().map((entry) => entry.message?.id));
         const clearedMessages = messages.filter(
             (message) =>
                 message.delivery === "next_turn" ||

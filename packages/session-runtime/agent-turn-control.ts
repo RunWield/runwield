@@ -7,6 +7,7 @@ export interface AgentTurnTarget extends DisposableLike, StreamingAgent {
     abort?(): void | Promise<void>;
     followUp?(text: string, images?: TurnImage[]): void | Promise<void | QueuedTurnInputDisposition>;
     getSteeringMessages?(): readonly string[];
+    getFollowUpMessages?(): readonly string[];
     clearQueue?(): ClearedAgentQueue | void;
     removeSteeringMessage?(index: number): Promise<boolean>;
 }
@@ -32,6 +33,9 @@ function unwrapTarget(target: DisposableLike | null | undefined): AgentTurnTarge
 
 /** Low-level Agent turn controls for in-process Session hosts. */
 export const agentTurnControl = {
+    /** Report whether an extension handled the input or the backend queued it. */
+    submit: codingAgent.submitSteering,
+
     /** Deliver prepared input to the supplied streaming Agent and return that same queue source. */
     async steer<T extends AgentTurnTarget>(target: T | null | undefined, input: TurnInput): Promise<T | null> {
         return (await codingAgent.steer(target, input)) ? (target ?? null) : null;
