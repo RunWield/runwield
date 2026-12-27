@@ -74,7 +74,8 @@ function toolBlockTitle(toolName: string, title: string, isPlanReview: boolean):
 
 export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
     const planReviewCalls = new Set<string>();
-    const updateToolTitle = (block: ToolExecutionBlockApi, event: RuntimeToolIdentity) => {
+    const updatePlanToolTitle = (block: ToolExecutionBlockApi, event: RuntimeToolIdentity) => {
+        if (event.toolName !== "read_plan" && event.toolName !== "write_plan") return;
         const title = toolBlockTitle(event.toolName, event.title, planReviewCalls.has(event.toolCallId));
         if (title !== block.headerText) block.setTitle(title);
     };
@@ -138,7 +139,7 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
                 case RuntimeEventTypes.TOOL_UPDATE: {
                     const block = uiAPI.getActiveToolBlock?.(value.toolCallId);
                     if (!block) break;
-                    updateToolTitle(block, value);
+                    updatePlanToolTitle(block, value);
                     const details = Array.isArray(value.details) ? null : value.details;
                     const url = value.toolName === "write_plan" && !value._meta?.replay ? details?.reviewUrl : null;
                     if (typeof url === "string" && url) {
@@ -167,7 +168,7 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
                         uiAPI.appendSystemMessage(value.output, false, "Pair checkpoint");
                     }
                     if (block) {
-                        updateToolTitle(block, value);
+                        updatePlanToolTitle(block, value);
                         block.setOutput(value.output);
                         for (const image of images) block.appendDisplayImage?.(image.base64, image.mimeType);
                         block.endExecution(value.isError, value.durationMs);

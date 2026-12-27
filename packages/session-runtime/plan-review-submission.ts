@@ -296,7 +296,13 @@ export async function submitPlanForReview({
                                 answer.plan !== undefined ||
                                 answer.sequenceDecision?.documents?.some(({ plan }) => plan !== undefined)
                             ) {
-                                await saveReviewDecision(plans, snapshot, { ...answer, approved: undefined }, writers);
+                                const saved = await saveReviewDecision(
+                                    plans,
+                                    snapshot,
+                                    { ...answer, approved: undefined },
+                                    writers,
+                                );
+                                details.planTitle = planTitle(saved.body, saved.name);
                             }
                             outcome = {
                                 outcome: "conversation",
@@ -316,6 +322,7 @@ export async function submitPlanForReview({
                             break;
                         }
                         const accepted = await saveReviewDecision(plans, snapshot, answer, writers);
+                        details.planTitle = planTitle(accepted.body, accepted.name);
                         if (approved) {
                             const isProductAccept =
                                 answer.approvalAction === "product_continue" ||
