@@ -79,7 +79,7 @@ async function worktree(project: Project, planId: string) {
             ...(await inspectWorktree(project, path)),
             planId,
             ownedBranch: branch,
-            missingPlanningBranch,
+            ...(missingPlanningBranch && { missingPlanningBranch }),
         };
     } catch {
         throw new Error("The saved worktree and its branch could not be verified.");
