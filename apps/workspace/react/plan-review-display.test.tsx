@@ -30,6 +30,48 @@ test("Plan Review starts wide with hidden front matter and can show and hide it"
     }, plan);
 });
 
+test("desktop Plan Review keeps delivery and front matter inline", async () => {
+    await withReview(
+        ({ container, button }) => {
+            const delivery = container.querySelector(".rw-plan-review-header-actions > .rw-plan-review-delivery");
+            assertStringIncludes(delivery.textContent, "feature/login");
+            assertEquals(delivery.parentElement.contains(button("Approve & Run")), true);
+            assertEquals(
+                button("Show front matter").matches(
+                    ".rw-plan-review-mode-actions > .rw-icon-button.rw-review-toolbar-trigger",
+                ),
+                true,
+            );
+            assertEquals(button("Review tools"), undefined);
+        },
+        plan,
+        { frontmatter: { delivery: { kind: "git", target: "feature/login", merge: "user" } } },
+    );
+});
+
+test("compact Workspace review keeps delivery in the Workspace approval group", async () => {
+    await withReview(
+        async ({ browser, container }) => {
+            await act(() => browser.happyDOM.setWindowSize({ width: 390, height: 844 }));
+            const actions = browser.document.querySelector(
+                "[data-workspace-header-actions] .rw-plan-review-header-actions",
+            );
+            assertStringIncludes(
+                actions.querySelector(":scope > .rw-plan-review-delivery").textContent,
+                "feature/login",
+            );
+            assertEquals(Boolean(actions.querySelector('button[aria-label="Execution options"]')), true);
+            assertEquals(Boolean(actions.querySelector(".rw-approval-split-menu")), true);
+            assertEquals(container.querySelector(".rw-plannotator-toolbar"), null);
+        },
+        plan,
+        {
+            presentation: "workspace",
+            payload: { frontmatter: { delivery: { kind: "git", target: "feature/login", merge: "user" } } },
+        },
+    );
+});
+
 test("Edit keeps front matter available while its View card is hidden", async () => {
     await withReview(async ({ container, button }) => {
         await act(() => button("Edit").click());
@@ -102,6 +144,41 @@ test("package review preserves Sequence tabs and grouped decisions after reading
                     plan: "# Child Plan\n\nChild body\n",
                     frontmatter: { classification: "PLANNED_CHANGE" },
                 },
+            ],
+        },
+    );
+});
+
+test("R2-5: compact Sequence demo opens a listed file from a child tab", async () => {
+    const nativeFetch = globalThis.fetch;
+    const overview = "# Sequence overview\n\nReview the child Plan.\n";
+    const path = "src/review.ts";
+    const contents = "export const reviewReady = true;";
+    await withReview(
+        async ({ browser, container, button }) => {
+            const fallbackFetch = globalThis.fetch;
+            globalThis.fetch = (url, options) =>
+                String(url).startsWith("data:") ? nativeFetch(url, options) : fallbackFetch(url, options);
+            await act(() => browser.happyDOM.setWindowSize({ width: 390, height: 844 }));
+            await act(() => button("1. Child Plan").click());
+            await act(() => button("Review tools").click());
+            await act(() => browser.document.querySelector('[title="Inspect files referenced by this Plan"]').click());
+            const file = [...browser.document.querySelectorAll("button")].find(
+                (entry) => entry.textContent.trim() === path,
+            );
+            await act(() => file.click());
+            const viewer = browser.document.querySelector("diffs-container");
+            assertStringIncludes(viewer?.shadowRoot?.textContent ?? container.textContent, contents);
+        },
+        overview,
+        {
+            mode: "dev",
+            planId: "feature-fixture",
+            affectedPaths: [path],
+            linkedFiles: { [path]: contents },
+            sequenceDocuments: [
+                { planId: "overview", plan: overview, frontmatter: { classification: "PROJECT" } },
+                { planId: "child", plan: "# Child Plan\n", frontmatter: { classification: "PLANNED_CHANGE" } },
             ],
         },
     );

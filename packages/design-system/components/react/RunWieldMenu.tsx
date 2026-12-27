@@ -9,9 +9,10 @@ type RunWieldMenuProps = {
     children: ReactNode | ((context: RunWieldMenuContext) => ReactNode);
     iconOnly?: boolean;
     align?: "start" | "end";
+    icon?: ReactNode;
 };
 
-export function RunWieldMenu({ label, children, iconOnly = true, align = "start" }: RunWieldMenuProps) {
+export function RunWieldMenu({ label, children, iconOnly = true, align = "start", icon }: RunWieldMenuProps) {
     const [open, setOpen] = useState(false);
     return (
         <Popover.Root open={open} onOpenChange={setOpen}>
@@ -21,9 +22,23 @@ export function RunWieldMenu({ label, children, iconOnly = true, align = "start"
                 aria-label={label}
                 title={label}
             >
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor">
-                    <path d="M4 6h16M4 12h16M4 18h16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                {icon ?? (
+                    <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        stroke="currentColor"
+                    >
+                        <path
+                            d="M4 6h16M4 12h16M4 18h16"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                        />
+                    </svg>
+                )}
                 {!iconOnly && <span className="rw-menu-trigger-label">{label}</span>}
             </Popover.Trigger>
             <Popover.Portal>
@@ -48,7 +63,9 @@ type RunWieldMenuItemProps = {
 export function RunWieldMenuItem({ label, icon, onClick, disabled = false, title }: RunWieldMenuItemProps) {
     return (
         <button type="button" className="rw-menu-item" onClick={onClick} disabled={disabled} title={title}>
-            <span className="rw-menu-item-icon" aria-hidden="true">{icon}</span>
+            <span className="rw-menu-item-icon" aria-hidden="true">
+                {icon}
+            </span>
             <span>{label}</span>
         </button>
     );

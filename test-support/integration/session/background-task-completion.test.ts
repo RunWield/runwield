@@ -1,7 +1,7 @@
 import { createRunningPlanFixture } from "./testing-plan.ts";
 import { planTriage } from "@runwield/workflow/state";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -737,7 +737,10 @@ function activeSteeringMessages(
     return session instanceof AgentSession ? session.getSteeringMessages() : [];
 }
 
-test("cancelling queued timer steering preserves user images and follow-ups", async (t) => {
+test("cancelling queued timer steering preserves user images and follow-ups", (t) => checkTimerCleanup(t, false));
+test("timer cleanup keeps ref-marked images when Pi omits queue updates", (t) => checkTimerCleanup(t, true));
+
+async function checkTimerCleanup(t: TestContext, silent: boolean) {
     await withRuntimeCommandFixture(
         "background-queued-timer-cancel-",
         async ({ projectRoot, setModelResponseFactories }) => {
@@ -755,7 +758,8 @@ test("cancelling queued timer steering preserves user images and follow-ups", as
                 await runtime.switchAgent(sessionId, { agentName: "engineer" });
                 const session = host.requireSession(sessionId);
                 let finalPrompt = "";
-                const images = [{ base64: PNG, mimeType: "image/png" }];
+                const ref = "attachment:" + crypto.randomUUID();
+                const images = [{ base64: PNG, mimeType: "image/png", ...(silent ? { ref } : {}) }];
                 setModelResponseFactories([
                     () =>
                         fauxAssistantMessage(
@@ -764,6 +768,11 @@ test("cancelling queued timer steering preserves user images and follow-ups", as
                     async () => {
                         const [timer] = session.backgroundTasks.runningTasks();
                         assert(timer?.kind === "timer");
+                        if (silent) {
+                            const root = session.getRootAgentSession();
+                            assert(root instanceof AgentSession);
+                            Reflect.set(root, "_emitQueueUpdate", () => {});
+                        }
                         t.mock.timers.tick(1000);
                         const queued = () =>
                             activeSteeringMessages(session.getRootAgentSession()).some((text) =>
@@ -788,6 +797,14 @@ test("cancelling queued timer steering preserves user images and follow-ups", as
                 assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Start a timer." })).ok, true);
                 assertStringIncludes(finalPrompt, "Check this image.");
                 assertStringIncludes(finalPrompt, "image/png");
+                if (silent) {
+                    assertStringIncludes(finalPrompt, ref);
+                    assertStringIncludes(finalPrompt, PNG);
+                    assertEquals(
+                        runtime.getQueuedMessages(sessionId).map((message) => message.text),
+                        ["Keep this follow-up."],
+                    );
+                }
                 assert(!finalPrompt.includes("Wake receipt:"));
                 const followUp = runtime.takeNextTurnMessage(sessionId);
                 assertEquals(followUp.message?.text, "Keep this follow-up.");
@@ -799,7 +816,7 @@ test("cancelling queued timer steering preserves user images and follow-ups", as
             }
         },
     );
-});
+}
 
 test("cancelling an acquired timer wake prevents model dispatch and preserves transition steering", async (t) => {
     await withRuntimeCommandFixture(
@@ -1105,6 +1122,78 @@ test("R1-3: a permanent prompt preparation error settles a finite result during 
             assertEquals(errors, ["Compaction settings unavailable"]);
         } finally {
             await runtime.closeAllSessions();
+        }
+    });
+});
+
+test("Pi input handled by an extension cannot claim later user steering during background cleanup", async () => {
+    await withRuntimeCommandFixture("background-handled-input-", async ({ projectRoot, setModelResponseFactories }) => {
+        const host = new SessionHost();
+        const runtime = new SessionRuntime({
+            sessionHost: host,
+            sessionStore: openFileSessionStore(),
+            ownsSessionStore: true,
+            ownerProcessKind: "test",
+            ownerInstanceId: crypto.randomUUID(),
+        });
+        let observeHandled = () => {};
+        const handled = new Promise<void>((resolve) => (observeHandled = resolve));
+        let sessionId = "";
+        let userRequest = "";
+        const laterText = "Keep this user steering after completion.";
+        setModelResponseFactories([
+            () => {
+                const root = host.requireSession(sessionId).getRootAgentSession();
+                assert(root instanceof AgentSession);
+                const extension = root.extensionRunner;
+                const hasHandlers = extension.hasHandlers.bind(extension);
+                const emitInput = extension.emitInput.bind(extension);
+                extension.hasHandlers = (event) => event === "input" || hasHandlers(event);
+                extension.emitInput = async (...args) => {
+                    if (args[0].startsWith("Background task ")) {
+                        observeHandled();
+                        return { action: "handled" };
+                    }
+                    return await emitInput(...args);
+                };
+                return fauxAssistantMessage(
+                    fauxToolCall("background_task", { action: "start", command: "printf 'extension-handled result'" }),
+                );
+            },
+            async () => {
+                let timeout: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    await Promise.race([
+                        handled,
+                        new Promise((_, reject) => {
+                            timeout = setTimeout(
+                                () => reject(Error("Pi did not handle the background steering")),
+                                10_000,
+                            );
+                        }),
+                    ]);
+                } finally {
+                    clearTimeout(timeout);
+                }
+                const steered = await runtime.steerSession(sessionId, laterText);
+                assertEquals(steered.queued, true);
+                assertEquals(activeSteeringMessages(host.requireSession(sessionId).getRootAgentSession()), [laterText]);
+                return fauxAssistantMessage(fauxToolCall("task_completed", { message: "- Done." }));
+            },
+            (context: TranscriptContext) => {
+                userRequest = JSON.stringify(context.messages);
+                return fauxAssistantMessage(fauxText("User steering handled."));
+            },
+        ]);
+        try {
+            const created = await runtime.createSession({ cwd: projectRoot });
+            sessionId = created.sessionId;
+            await runtime.switchAgent(sessionId, { agentName: "engineer" });
+            assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Finish." })).ok, true);
+            assertStringIncludes(userRequest, laterText);
+            assertEquals(runtime.getSessionBackgroundTaskState(sessionId)?.pending, 0);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
         }
     });
 });

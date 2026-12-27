@@ -201,6 +201,11 @@ export async function withReview(verify, reviewedPlan, options = {}) {
         const { createRoot } = await import("react-dom/client");
         const container = browser.document.createElement("div");
         browser.document.body.append(container);
+        if (options.presentation === "workspace") {
+            const actions = browser.document.createElement("div");
+            actions.setAttribute("data-workspace-header-actions", "");
+            container.before(actions);
+        }
         const payload = {
             mode: "standalone",
             token: "questions",
@@ -217,7 +222,7 @@ export async function withReview(verify, reviewedPlan, options = {}) {
         };
         const mount = async () => {
             root = createRoot(container);
-            await act(() => root.render(<PlanReviewSurface payload={payload} />));
+            await act(() => root.render(<PlanReviewSurface payload={payload} presentation={options.presentation} />));
         };
         const button = (text) =>
             [...container.querySelectorAll("button")].find(

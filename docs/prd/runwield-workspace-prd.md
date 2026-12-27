@@ -972,8 +972,10 @@ with chat when available; no-chat review starts with the right sidebar collapsed
 A later manual collapse holds until an explicit question submission reopens Plan review on Planner. Plan review selects
 chat when the sidebar opens.
 At 980px and narrower, Files in Code Review, and Contents and Annotations in Plan Review, start collapsed; each opens from the toolbar, fills the
-workbench below the header, and opening one closes the other. The compact Plan Review header keeps the title, approval,
-and the View, Edit, and Changes controls, with execution and annotation tools in menus. On a phone, the Plan fits the
+workbench below the header, and opening one closes the other. Compact Plan Review uses a hamburger icon only for
+Options. Execution options uses a sliders icon next to Run. Review tools uses a distinct icon and includes Show or Hide
+front matter in View when the Plan has front matter. In standalone review, the Git target and merge policy sit below the
+heading and approval row. The mode and tool controls fit between the sidebar toggles. On a phone, the Plan fits the
 screen with its actions reachable, and the Code Review diff stays readable below its file list.
 
 **Plan content comes first.** Plan Review uses Wide when no valid width preference is saved. Standalone review
@@ -1124,6 +1126,12 @@ attempt. Approve for Later leaves the Plan ready for a separate Run action. When
 Workspace preserves the draft and shows the current review.
 
 **Acceptance scenarios:**
+
+- **WS-PLAN-6:** Given standalone Plan Review at 980px or narrower with front matter, a previous revision, a prototype,
+  execution options, and a Git target, when the owner switches between View, Edit, Changes, and Prototype, then only
+  Options uses a hamburger icon. Execution options stays beside Run, the Git target has its own row below the heading,
+  Show or Hide front matter is in Review tools in View, and Contents and Annotations do not overlap the mode or tool
+  controls.
 
 - Given a Plan Review with no saved width choice, it opens Wide with Plan details collapsed. The owner can
   show or hide the details without changing the Plan, and Edit opens the full Markdown body.

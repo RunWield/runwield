@@ -239,6 +239,36 @@ test("test --filter preserves literal and regex selection through the real isola
     }
 });
 
+test("test filters can select compile parser tests without a usable compiler cache", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "runwield-compile-filter-"));
+    try {
+        const cache = join(root, "not-a-directory");
+        await fsWriteFile(cache, "");
+        for (const filter of ["development compile preserves", "/^remote compile accepts/"]) {
+            const result = await captureScriptProcess(process.execPath, {
+                args: [
+                    "run",
+                    "test:suite",
+                    "scripts/compile-command.test.ts",
+                    "--report-dir",
+                    root,
+                    "--filter",
+                    filter,
+                ],
+                env: { ...process.env, BUN_INSTALL_CACHE_DIR: cache },
+                stdout: "piped",
+                stderr: "piped",
+            });
+            const output = new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr);
+            assertEquals(result.code, 0, output);
+            const report = await fsReadFile(join(root, "scripts_compile-command.test.ts.xml"), "utf8");
+            assertEquals([...report.matchAll(/<skipped\b/g)].length, 3);
+        }
+    } finally {
+        await fsRm(root, { recursive: true, force: true });
+    }
+});
+
 interface WorkflowStep {
     if?: string;
     uses?: string;
