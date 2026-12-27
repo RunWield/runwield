@@ -70,15 +70,20 @@ test("WS-PLAN-6: compact Plan Review uses one hamburger, a delivery sub-row, and
                 ),
                 ["Options"],
             );
-            const glyph = (name) => button(name).querySelector('svg[aria-hidden="true"] path').getAttribute("d");
+            const glyph = (name) => {
+                const path = button(name).querySelector('svg[aria-hidden="true"] path')?.getAttribute("d")?.trim();
+                assertEquals(Boolean(path), true, `${name} must draw an icon`);
+                return path;
+            };
             assertEquals(new Set([glyph("Options"), glyph("Execution options"), glyph("Review tools")]).size, 3);
+            glyph("Prototype");
             const row = container.querySelector(".rw-plan-review-toolbar-main");
             const delivery = row.nextElementSibling;
             assertEquals(delivery.matches(".rw-plannotator-toolbar > .rw-plan-review-delivery"), true);
             assertStringIncludes(delivery.textContent, "feature/login");
+            assertEquals(row.querySelector(".rw-plan-review-delivery"), null);
             assertEquals(row.contains(button("Approve & Run")), true);
             assertEquals(row.contains(button("Execution options")), true);
-            assertEquals(Boolean(container.querySelector('button[title="Prototype"] svg[aria-hidden="true"]')), true);
 
             const article = container.querySelector("article");
             const menuItem = (label) =>

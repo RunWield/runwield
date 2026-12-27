@@ -272,7 +272,7 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                                 ...interaction,
                                 sequenceDocumentRevision: document.revision,
                                 linkedFiles:
-                                    document.planId === payload.planId && !document.revision
+                                    payload.mode === "dev" || (document.planId === payload.planId && !document.revision)
                                         ? payload.linkedFiles
                                         : undefined,
                                 prototypes:
@@ -1793,7 +1793,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         {!sidebarOpen && (
                                             <RunWieldPanelToggle
                                                 side="left"
-                                                collapsed={true}
+                                                collapsed
                                                 label="Contents"
                                                 controls={contentsSidebarId}
                                                 showLabel
@@ -1896,7 +1896,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         {!annotationsOpen && (
                                             <RunWieldPanelToggle
                                                 side="right"
-                                                collapsed={true}
+                                                collapsed
                                                 label="Annotations"
                                                 controls={annotationsSidebarId}
                                                 showLabel
@@ -2868,16 +2868,18 @@ function PlanApprovalSplitButton({
             panelClassName="rw-approval-action-menu absolute top-full right-0 mt-1 w-60 rounded-lg border border-border bg-popover py-1 shadow-xl z-[70]"
             renderTrigger={({ isOpen, toggleMenu }) => (
                 <div className="rw-approval-split-button" aria-label="Plan approval actions">
-                    <Button
-                        variant="success"
-                        size="xs"
+                    <RunWieldButton
+                        variant="primary"
                         className="rw-approval-primary"
                         onClick={submitPrimary}
                         disabled={disabled}
                         title={primaryLabel}
                         aria-label={primaryLabel}
-                        iconLeft={<CheckIcon />}
+                        data-pn-touch-target="true"
                     >
+                        <span aria-hidden="true">
+                            <CheckIcon />
+                        </span>
                         <span className="md:hidden">
                             {isLoading ? (
                                 <RunWieldThinkingDots label="Approving" showLabel={false} />
@@ -2888,19 +2890,19 @@ function PlanApprovalSplitButton({
                         <span className="hidden md:inline">
                             {isLoading ? <RunWieldThinkingDots label={loadingLabel} /> : primaryLabel}
                         </span>
-                    </Button>
-                    <Button
-                        variant="success"
-                        size="xs"
+                    </RunWieldButton>
+                    <RunWieldButton
+                        variant="primary"
                         className="rw-approval-caret"
                         onClick={toggleMenu}
                         disabled={disabled}
                         title="More approval options"
                         aria-label="More approval options"
                         aria-expanded={isOpen}
+                        data-pn-touch-target="true"
                     >
                         <ChevronDownIcon />
-                    </Button>
+                    </RunWieldButton>
                 </div>
             )}
         >
@@ -2994,8 +2996,7 @@ function AffectedFilesMenu({ paths, onOpen }) {
         <ActionMenu
             panelClassName="absolute top-full left-0 mt-1 min-w-72 max-w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-border bg-popover py-1 shadow-xl z-[70]"
             renderTrigger={({ isOpen, toggleMenu }) => (
-                <button
-                    type="button"
+                <RunWieldIconButton
                     onClick={toggleMenu}
                     className={`rw-review-toolbar-trigger ${isOpen ? "active" : ""}`}
                     aria-expanded={isOpen}
@@ -3004,7 +3005,7 @@ function AffectedFilesMenu({ paths, onOpen }) {
                     <FileIcon />
                     <span>Files</span>
                     <span className="rw-affected-files-count">{paths.length}</span>
-                </button>
+                </RunWieldIconButton>
             )}
         >
             {({ closeMenu }) => (
