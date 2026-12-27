@@ -905,20 +905,22 @@ drops excluded notes from approval.
 
 ### Product Review and Technical Handoff
 
-**Requirement: Review product drafts explicitly before technical planning.** When a Plan is in product planning
-(`product.phase: "product"`, either initial or reopened after acceptance), `PlanReviewSurface` presents **Product Review** with a **Planner** / **Architect**
-destination selector and two product-acceptance actions: **Accept and continue** (records product acceptance, keeps
-`draft` status, and dispatches one planning turn to the chosen Agent with accepted agreement text, active prototype
-revisions, feasibility findings, decisions, uncertainties, and still-queued feedback) and **Accept and save for later**
-(records product acceptance, keeps `draft` status, and starts no turn). Raw review comments stay out of the Plan and
-sharing payloads.
+**Requirement: Choose when technical planning starts.** Workspace shows **Product Review** for a
+new or reopened product draft. The owner chooses **Planner** or **Architect**, then selects one of
+two actions under [Core’s product acceptance rules](runwield-core-prd.md#product-planner-and-technical-handoff).
 
-**Acceptance scenario:** Opening a product-origin draft displays **Product Review** instead of technical execution
-approval controls; accepting with either action preserves `draft`, records the acceptance snapshot, and dispatches a
-turn only for **Accept and continue**.
+- **Accept and continue** saves the agreement and starts technical planning with the chosen Agent.
+- **Accept and save for later** saves the agreement and Agent choice without starting a conversation.
 
-**Deferred scope:** Publishing prototypes to the Plan share server, review and annotations by other people, and shared
-prototype retention remain deferred. Shared reviewers never start Agent turns or revise drafts.
+Both actions leave the Plan in draft. Product Review offers no execution approval. Shared reviewers
+cannot start Agent work or revise the draft.
+
+**Acceptance scenarios:**
+
+- The owner chooses Architect and **Accept and continue**. Architect receives the accepted agreement
+  and queued feedback. The owner can continue planning without repeating earlier decisions.
+- The owner chooses Planner and **Accept and save for later**. Planner waits until the owner resumes
+  planning. No implementation starts.
 
 ## Personal Workspace Acceptance Journey
 

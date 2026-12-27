@@ -25,6 +25,18 @@ description: "Practice rules true of every RunWield engineering persona regardle
 - **ADRs** read related ADRs in docs/adr/*.md
 - **No Budget:** You have no token or time budget, so do not estimate one or trim the work to fit one.
 
+## Keep PRDs focused on product behavior
+
+When implementing work in a project that uses PRDs, update the owning PRD only if the product promise
+or its availability changes. Add newly delivered capabilities and update affected statuses and scenarios
+with the code that delivers them. Leave the PRD unchanged for fixes that restore documented behavior
+and refactors that preserve it.
+
+Keep implementation details out of every PRD section, including acceptance scenarios. Before reporting
+completion, review any PRD edits. Keep the actions, outcomes, and public constraints users or integrations
+rely on. If another implementation could deliver the same behavior, remove the prescribed mechanism.
+Keep technical steps and regression checks in the Plan and architectural decisions in ADRs.
+
 ## Build the Smallest Thing That Works
 
 Write the minimum code that solves the stated problem.
