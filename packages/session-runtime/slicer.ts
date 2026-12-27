@@ -7,7 +7,7 @@ import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
-import { observeEpic, identifyEpic, finalizeEpic, type EpicIdentity } from "./epic-drafts.ts";
+import { observeEpic, identifyEpic, finalizeEpic, prepareEpicForSlicer, type EpicIdentity } from "./epic-drafts.ts";
 import { approvalHash } from "@runwield/plan-store";
 import { planTriage } from "@runwield/workflow/state";
 import { emitSystemStatus, type HostedSession } from "./host.ts";
@@ -318,7 +318,8 @@ export async function runSlicerAgent({
     }
     if (markHandledIfDispatched()) return { ok: true };
     try {
-        const { identity, epic, children } = await observeEpic(projectRoot, planName);
+        const observed = await observeEpic(projectRoot, planName);
+        const { identity, epic, children } = observed;
         const existingManager = sessionManager ?? hostedSession.getRootSessionManager();
         if (
             !decompositionApproval &&
@@ -340,6 +341,7 @@ export async function runSlicerAgent({
                 epic.state.status !== PlanStatuses.READY_FOR_DECOMPOSITION)
         )
             throw new Error(SAVED_APPROVAL_CHANGED);
+        await prepareEpicForSlicer(observed);
         boundary = beginSlicerContextPhase({ planName, hostedSession, sessionManager });
 
         const slicerRequest = workflowPrompts.slicerRequest({

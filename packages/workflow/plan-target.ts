@@ -13,6 +13,28 @@ type ResolvedPlanDelivery = PlanDelivery & {
     legacyDefault?: boolean;
 };
 
+export function defaultEpicBranch(name: string) {
+    const slug = name
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/\.{2,}/g, "-")
+        .replace(/\.lock$/, "-lock")
+        .replace(/^[.-]+|[.-]+$/g, "");
+    if (!slug) throw new Error(`Cannot name an Epic branch for ${name}.`);
+    return `epic/${slug}`;
+}
+
+// Older Architect Sessions saved the generated integration branch as the merge target.
+function savedEpicBranchAsTarget(plan: Plan) {
+    const target = plan.settings.targetBranch;
+    return (
+        plan.type === "epic" &&
+        typeof target === "string" &&
+        target.startsWith("epic/") &&
+        target === defaultEpicBranch(plan.name)
+    );
+}
+
 /** The Project's explicitly configured target branch. */
 export function configuredTargetBranch(projectRoot: string) {
     const configured = getExactProjectCustomSetting("targetBranch", projectRoot);
@@ -28,6 +50,12 @@ export async function resolvePlanTarget(project: Project, plan: Plan): Promise<s
     const execution = plan.state.execution;
     if (execution?.mode === "worktree") return execution.baseBranch;
     const saved = plan.settings.targetBranch;
+    if (savedEpicBranchAsTarget(plan)) {
+        const planning = await projectGit.planningCheckoutFor(project, plan.id);
+        return (
+            planning?.targetBranch ?? configuredTargetBranch(project.root) ?? readRepositoryDefaultBranch(project.root)
+        );
+    }
     if (typeof saved === "string" && saved.trim()) return saved.trim();
     if (plan.parentId) {
         const parent = await openPlanStore(project).plans.get(plan.parentId);
@@ -90,7 +118,9 @@ export async function resolveExecutionDelivery(project: Project, plan: Plan): Pr
         (approved.kind !== delivery.kind ||
             (approved.kind === "git" &&
                 delivery.kind === "git" &&
-                (approved.target !== delivery.target || approved.merge !== delivery.merge)))
+                ((approved.target !== delivery.target &&
+                    !(savedEpicBranchAsTarget(plan) && approved.target === plan.settings.targetBranch)) ||
+                    approved.merge !== delivery.merge)))
     )
         throw new Error(
             "Plan delivery changed after approval. Review the current target and merge policy before starting execution.",

@@ -137,6 +137,18 @@ async function resolveValidationExecutionContext(
         } catch {
             return blocked("missing_target_branch", `Target branch ${location.worktreeBaseBranch} is unavailable.`);
         }
+        if (location.missingPlanningBranch) {
+            try {
+                await projectGit.recoverWorktreeBranch(
+                    source.project,
+                    plan.id,
+                    location.executionCwd,
+                    location.worktreeBranch,
+                );
+            } catch (error) {
+                return blocked("worktree_recovery_blocked", error instanceof Error ? error.message : String(error));
+            }
+        }
     }
     return {
         kind: "ok",

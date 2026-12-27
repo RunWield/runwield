@@ -4,17 +4,21 @@ import {
     openPlanStore,
     PlanInUse,
     planRevision,
+    type Plan,
     type PlanWriter,
     type WritePlan,
 } from "@runwield/plan-store";
 import { assertPlanningWrite, PlanStatuses } from "@runwield/plan-lifecycle";
-import { projects } from "@runwield/projects";
+import { projectGit, projects, type Project } from "@runwield/projects";
+import { ensurePlanBranch } from "@runwield/workflow/plan-branch";
+import { resolvePlanDelivery } from "@runwield/workflow/plan-target";
 import type { PlanReviewEventPayload } from "@runwield/workflow/events";
 import type { TriageMeta } from "@runwield/workflow/state";
 import { emitSystemStatus } from "./event-publication.ts";
 import { requestHostedSessionInteraction } from "./interaction-broker.ts";
 import { RuntimeInteractionTypes } from "./interactions.ts";
 import { claimPlanningCheckout } from "./planning-checkout.ts";
+import { prepareEpicCheckout } from "./epic-drafts.ts";
 import {
     acceptedTakeover,
     buildPlanConversationRequest,
@@ -90,6 +94,23 @@ function textResult(
         details,
         ...(terminate && { terminate }),
     };
+}
+
+async function assignReviewBranch(project: Project, plan: Plan, cwd: string) {
+    // Started attempts keep the branch recorded for execution, including when reopened for planning.
+    if (plan.state.execution) return;
+    if (plan.type === "epic") {
+        const delivery = await resolvePlanDelivery(project, plan);
+        if (delivery.kind === "git") await prepareEpicCheckout(project, plan, delivery.target);
+    } else if (plan.type === "change") {
+        const { branch } = await ensurePlanBranch({
+            projectRoot: project.root,
+            planId: plan.id,
+            planName: plan.name,
+            sourceBranch: await projectGit.startingBranch(cwd),
+        });
+        await projectGit.useWorktreeBranch(project, plan.id, branch);
+    }
 }
 
 export async function submitPlanForReview({
@@ -187,7 +208,11 @@ export async function submitPlanForReview({
                         : {}),
                 });
             }
-            if (plan.state.status === PlanStatuses.DRAFT) await claimPlanningCheckout(project, cwd, plan.id);
+            if (plan.state.status === PlanStatuses.DRAFT) {
+                const claimed = await claimPlanningCheckout(project, cwd, plan.id);
+                if (claimed && intent === "submit" && agentName !== "product-planner")
+                    await assignReviewBranch(project, plan, cwd);
+            }
             const children = await sequenceChildren(plans, plan);
             if (plan.type === "sequence" && !children.length)
                 return textResult(`Write the child Plans before reviewing "${plan.name}".`);
