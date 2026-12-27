@@ -101,8 +101,7 @@ export function startRunWieldAcpServer(
     const closed = connection.detached.then(async () => {
         const keepAlive = setInterval(() => {}, 2 ** 31 - 1);
         try {
-            await connection.closed;
-            await runtime.closeAllSessionsAfterDrain();
+            await runtime.closeAllSessionsAfterDrain(connection.closed);
         } finally {
             clearInterval(keepAlive);
             sessionStore.close();

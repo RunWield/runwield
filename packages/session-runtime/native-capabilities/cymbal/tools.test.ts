@@ -64,7 +64,7 @@ function firstText(result: Awaited<ReturnType<typeof executeTool>>): string {
 test("every Cymbal invocation starts with no-federate", async () => {
     const { calls, getTool } = setup(() => ({ code: 0, stdout: "ok", stderr: "" }));
 
-    await executeTool(getTool("code_search"), { query: "Session", textSearch: true });
+    await executeTool(getTool("code_search"), { query: "Session" });
     await executeTool(getTool("code_structure"), {});
     await executeTool(getTool("code_show"), { target: "file.ts" });
 
@@ -72,7 +72,21 @@ test("every Cymbal invocation starts with no-federate", async () => {
         assertEquals(call.command, "cymbal");
         assertEquals(call.args[0], "--no-federate");
     }
-    assertEquals(calls[0]?.args, ["--no-federate", "search", "--text", "Session"]);
+    assertEquals(calls[0]?.args, ["--no-federate", "search", "Session"]);
+});
+
+test("code_search finds bare hyphenated command names in source", async () => {
+    const match = 'apps/cli/registry.ts:1: const command = "load-plan";';
+    const { getTool } = setup((_command, args) =>
+        args.includes("--text") && args.at(-1) === "load-plan"
+            ? { code: 0, stdout: match, stderr: "" }
+            : { code: 1, stdout: "", stderr: "Error: no such column: plan" },
+    );
+
+    const result = await executeTool(getTool("code_search"), { query: "load-plan" });
+
+    assertEquals(firstText(result), match);
+    assertEquals(toolFailed(result), false);
 });
 
 test("Cymbal failures strip Usage tail and return text", async () => {

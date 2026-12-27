@@ -9,12 +9,20 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 import { runValidationLoop } from "@runwield/session-runtime/host/validation";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { planTriage } from "@runwield/workflow/state";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { git } from "../../git-test-fixture.ts";
 import { beforeConflict } from "./testing/publication-conflict-fixture.ts";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
+import {
+    dependencyHook,
+    installDependency,
+    setupCommand,
+    unexpectedSetup,
+} from "./testing/publication-setup-fixture.ts";
 import { complete, hostRequest } from "./testing/validation-host-fixture.ts";
 
 test("two unresolved completions persist across processes without offering a third repair", async (t) => {
@@ -37,18 +45,20 @@ test("two unresolved completions persist across processes without offering a thi
     assert.match(await git(repair.cwd, ["ls-files", "-u"]), /implementation.ts/);
 });
 
-test("publication retries only the accepted merge commit after a push rejection", async (t) => {
+test("CORE-PUB-12: publication retries only the accepted merge commit after a push rejection", async (t) => {
     const { repair, root, processTurn, bare, source, target, store, planId } = await beforeConflict(t, true);
     assert.ok(bare);
     await writeFile(join(repair.cwd, "implementation.ts"), "export const value = 3; // committed resolution\n");
     await git(repair.cwd, ["add", "implementation.ts"]);
     await git(repair.cwd, ["commit", "--no-edit"]);
     const resolved = await git(repair.cwd, ["rev-parse", "HEAD"]);
+    setExactProjectCustomSetting("worktree_setup_command", unexpectedSetup, root);
     const hook = join(bare, "hooks", "pre-receive");
     await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
 
     const result = await processTurn(complete(repair));
     assert.equal(result.kind, "paused", JSON.stringify(result));
+    assert.match(result.reason, /pre-receive hook declined/);
     assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), target);
     assert.equal(await git(repair.cwd, ["rev-parse", "HEAD"]), resolved);
     assert.equal((await store.plans.get(planId)).state.status, "reviewed");
@@ -72,6 +82,7 @@ test("publication retries only the accepted merge commit after a push rejection"
     assert.match(recorder.prompt, new RegExp(resolved));
     assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), resolved);
     assert.equal((await store.plans.get(planId)).state.status, "verified");
+    await assert.rejects(readFile(join(repair.cwd, "setup-must-not-run")), { code: "ENOENT" });
 });
 
 test("a changed source leaves a staged publication repair available without publishing", async (t) => {
@@ -90,11 +101,23 @@ test("a changed source leaves a staged publication repair available without publ
 });
 
 test("publication carries staged conflict resolutions forward when the remote landing branch advances", async (t) => {
-    const { repair, root, cwd, processTurn, bare, landing, source, store, planId } = await beforeConflict(t, true);
+    const { repair, root, cwd, processTurn, bare, landing, source, target, store, planId } = await beforeConflict(
+        t,
+        true,
+    );
     assert.ok(bare);
     const resolved = "export const value = 3; // resolved\n";
     await writeFile(join(repair.cwd, "implementation.ts"), resolved);
     await git(repair.cwd, ["add", "implementation.ts"]);
+    await git(repair.cwd, ["commit", "--no-edit"]);
+    const firstRepair = await git(repair.cwd, ["rev-parse", "HEAD"]);
+    assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", firstRepair]), `${target} ${source}`);
+    setExactProjectCustomSetting("worktree_setup_command", installDependency, root);
+    await writeFile(
+        join(root, ".git", "hooks", "pre-merge-commit"),
+        "#!/bin/sh\nset -eu\ngrep -qx installed .wld/dependency\ngit rev-parse HEAD > .wld/hook-base\n",
+        { mode: 0o700 },
+    );
     await writeFile(join(landing, "upstream.txt"), "new upstream content\n");
     await git(landing, ["add", "upstream.txt"]);
     await git(landing, ["commit", "-m", "Advance the landing branch"]);
@@ -103,8 +126,10 @@ test("publication carries staged conflict resolutions forward when the remote la
 
     hostRequest(await processTurn(complete(repair)), "recorder");
     const commit = await git(root, ["--git-dir", bare, "rev-parse", "main"]);
-    await git(root, ["merge-base", "--is-ancestor", newerTarget, commit]);
+    assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", commit]), `${firstRepair} ${newerTarget}`);
     await git(root, ["merge-base", "--is-ancestor", source, commit]);
+    assert.equal((await readFile(join(repair.cwd, ".wld", "hook-base"), "utf8")).trim(), firstRepair);
+    assert.equal(await readFile(join(repair.cwd, ".wld", "dependency"), "utf8"), "installed\n");
     assert.equal(await git(root, ["--git-dir", bare, "show", "main:implementation.ts"]), resolved.trim());
     assert.equal(await git(root, ["--git-dir", bare, "show", "main:upstream.txt"]), "new upstream content");
     assert.equal(await readFile(join(root, "implementation.ts"), "utf8"), "unsaved primary edits\n");
@@ -156,8 +181,11 @@ test("a live Session publishes a merge committed by its independent publication 
             await git(project.root, ["commit", "-am", "Independent landing edit"]);
             const target = await git(project.root, ["rev-parse", "HEAD"]);
             const source = await git(executionCwd, ["rev-parse", "HEAD"]);
+            setExactProjectCustomSetting("worktree_setup_command", installDependency, project.root);
+            await writeFile(join(project.root, ".git", "hooks", "pre-commit"), dependencyHook, { mode: 0o700 });
             setExactProjectCustomSetting("verification_command", "true", executionCwd);
             setExactProjectCustomSetting("codereview", "none", project.root);
+            setExactProjectCustomSetting("generateManualQaChecklist", true, project.root);
             await workflowExecutionPreferences.update(project.root, "project", {
                 key: "autoGenerateWorkRecords",
                 enabled: false,
@@ -194,11 +222,67 @@ test("a live Session publishes a merge committed by its independent publication 
             });
             assert.equal(result.kind, "verified", JSON.stringify(result));
             assert.ok(repairPrompt.includes(stage));
+            assert.equal(await readFile(join(stage, ".wld", "dependency"), "utf8"), "installed\n");
+            assert.equal(
+                (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
+                await git(stage, ["rev-parse", "--absolute-git-dir"]),
+            );
             assert.equal(await git(project.root, ["show", "-s", "--format=%P", "main"]), `${target} ${source}`);
             assert.equal(await readFile(join(project.root, "feature.txt"), "utf8"), "resolved feature\n");
             assert.equal(await readFile(join(executionCwd, "feature.txt"), "utf8"), "delivered feature\n");
         } finally {
             await hosted.dispose();
+            await git(project.root, ["worktree", "remove", "--force", stage]).catch(() => {});
+            await fixture.dispose();
+        }
+    });
+});
+
+test("an ordinary reply to a saved publication repair prepares staging before the Agent can commit", async () => {
+    await withRuntimeCommandFixture("saved-publication-reply-", async ({ projectRoot, setModelResponseFactories }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot);
+        const { project, plans, planId, executionCwd } = fixture;
+        const stage = join(project.path, "staging", planId);
+        const store = openLocalFileSessionStore();
+        const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+        try {
+            const plan = await plans.get(planId);
+            await writeFile(join(project.root, "feature.txt"), "landing feature\n");
+            await git(project.root, ["commit", "-am", "Independent landing edit"]);
+            const target = await git(project.root, ["rev-parse", "HEAD"]);
+            const source = await git(executionCwd, ["rev-parse", "HEAD"]);
+            setExactProjectCustomSetting("verification_command", setupCommand(""), project.root);
+            setExactProjectCustomSetting("codereview", "none", project.root);
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" })),
+                () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                () => fauxAssistantMessage("Which version of feature.txt should I keep?"),
+            ]);
+            const { sessionId } = await runtime.createSession({ cwd: project.root });
+            const paused = await runtime.runValidation(sessionId, { planName: plan.name });
+            assert.equal(paused?.kind, "paused", JSON.stringify(paused));
+            assert.equal(await git(stage, ["rev-parse", "MERGE_HEAD"]), source);
+            await assert.rejects(readFile(join(stage, ".wld", "dependency")), { code: "ENOENT" });
+
+            await writeFile(join(stage, "feature.txt"), "resolved feature\n");
+            await git(stage, ["add", "feature.txt"]);
+            setExactProjectCustomSetting("worktree_setup_command", installDependency, project.root);
+            await writeFile(join(project.root, ".git", "hooks", "pre-commit"), dependencyHook, { mode: 0o700 });
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("bash", { command: "git commit --no-edit" })),
+                () => fauxAssistantMessage("I worked on the merge."),
+            ]);
+            const reply = await runtime.promptUserTurn(sessionId, { initialRequest: "Commit the staged resolution." });
+            assert.equal(reply.ok, true, JSON.stringify(reply));
+            assert.equal(await git(stage, ["show", "-s", "--format=%P", "HEAD"]), `${target} ${source}`);
+            assert.equal(
+                (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
+                await git(stage, ["rev-parse", "--absolute-git-dir"]),
+            );
+            assert.equal(await git(project.root, ["rev-parse", "main"]), target);
+        } finally {
+            await runtime.closeAllSessions();
+            store.close();
             await git(project.root, ["worktree", "remove", "--force", stage]).catch(() => {});
             await fixture.dispose();
         }

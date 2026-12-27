@@ -15,7 +15,9 @@ export function readHostTraffic(message: JsonMap, run: string): HostTraffic {
         const row = jsonMap(block);
         if (!row) continue;
         const name =
-            typeof row.name === "string" ? /^mcp__(?:plugin_runwield_)?runwield__([a-z_]+)$/.exec(row.name) : null;
+            typeof row.name === "string"
+                ? /^mcp__(?:plugin_(?:wld|runwield)_)?runwield__([a-z_]+)$/.exec(row.name)
+                : null;
         if (message.type === "assistant" && row.type === "tool_use" && name && typeof row.id === "string") {
             const operationId = field(row.input, "operationId");
             tools.push({

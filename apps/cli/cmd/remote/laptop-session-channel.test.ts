@@ -152,19 +152,16 @@ test("remote operations retain the same Pi manager and save only on the laptop",
                 assert.equal(response.status, 200);
                 await response.text();
             }
-            const child = await captureScriptProcess(
-                fileURLToPath(new URL("../../../../scripts/with-bun.sh", import.meta.url)),
-                {
-                    args: [
-                        fileURLToPath(new URL("./testing/laptop-session-channel-client.ts", import.meta.url)),
-                        cwd,
-                        String(service.port),
-                        service.credential,
-                        sessionId,
-                    ],
-                    signal: AbortSignal.timeout(12_000),
-                },
-            );
+            const child = await captureScriptProcess(process.execPath, {
+                args: [
+                    fileURLToPath(new URL("./testing/laptop-session-channel-client.ts", import.meta.url)),
+                    cwd,
+                    String(service.port),
+                    service.credential,
+                    sessionId,
+                ],
+                signal: AbortSignal.timeout(12_000),
+            });
             assert.equal(child.code, 0, new TextDecoder().decode(child.stderr));
             const segment = store.getCurrentSessionSegment(sessionId);
             assert.ok(segment);

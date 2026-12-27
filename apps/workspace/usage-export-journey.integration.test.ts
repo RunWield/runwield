@@ -195,6 +195,18 @@ console.log("JOURNEY_RESULT:"+JSON.stringify(await readJourneyReport(${JSON.stri
                         },
                         { published: 1, validations: 2, repairs: 1, ongoing: 1, abandoned: 1 },
                     );
+                    assertEquals(report.totals.validationWork, {
+                        ciRuns: 2,
+                        ciRepairs: 1,
+                        fullReviews: 1,
+                        shortReviews: 0,
+                        aiRepairs: 0,
+                        newIssues: 0,
+                        stillFailing: 0,
+                        reopened: 0,
+                        findings: 0,
+                        recurring: 0,
+                    });
                     assertEquals(report.totals.activeDays, 2);
                     assertEquals(
                         rows.filter((row) => row.event === "validation_attempt").map((row) => row.outcome),
@@ -233,11 +245,18 @@ console.log("JOURNEY_RESULT:"+JSON.stringify(await readJourneyReport(${JSON.stri
                             execution_finished: 10, // Includes the external guide's auxiliary execution.
                             tool_call_finished: 6,
                             validation_attempt: 2,
+                            verification_command_completed: 2,
+                            validation_repair_started: 1,
+                            validation_review_accepted: 1,
                             repair_round_finished: 1,
                             publication_confirmed: 1,
                             workflow_abandoned: 1,
                         },
                     );
+                    const review = spans.map(metadata).find(({ kind }) => kind === "validation_review_accepted");
+                    assert(review);
+                    assertEquals([review.outcome, review.round, review.reviewScope], ["approved", 1, "full"]);
+                    assertEquals([review.newIssueCount, review.stillFailingCount, review.reopenedCount], [0, 0, 0]);
                     assertEquals(
                         report.backends.map((b) => [b.key, b.totals.tokens.value]).sort(),
                         [
@@ -316,6 +335,9 @@ console.log("JOURNEY_RESULT:"+JSON.stringify(await readJourneyReport(${JSON.stri
                                 "execution_finished",
                                 "tool_call_finished",
                                 "validation_attempt",
+                                "verification_command_completed",
+                                "validation_repair_started",
+                                "validation_review_accepted",
                                 "repair_round_finished",
                                 "publication_confirmed",
                                 "workflow_abandoned",

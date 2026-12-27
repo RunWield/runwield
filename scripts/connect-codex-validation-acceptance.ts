@@ -208,7 +208,7 @@ exit 1
     );
     const stale = await call(
         "validation_decision",
-        envelope(state, { actionId: oldAction, answer: { outcome: "selected", value: "retry" } }),
+        envelope(state, { actionId: oldAction, answer: { outcome: "selected", value: "continue" } }),
     );
     check("native-stale-action", field(stale, "rejection", "code") === "action_superseded");
     state = await call(

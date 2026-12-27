@@ -339,48 +339,46 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
             continue;
         }
         if (selection === "model-presets") {
-            while (true) {
-                const { activeName: active, presets } = modelPreferences.listPresets(projectRoot);
-                const presetNames = Object.keys(presets).sort((a, b) => a.localeCompare(b));
-                if (presetNames.length === 0) {
-                    uiAPI.appendSystemMessage(
-                        "No model presets defined. Add a `modelPresets` entry to your settings " +
-                            "(see https://docs.runwield.dev/settings/#modelpresets).",
-                    );
-                }
-                const presetOptions: SettingsSelectItem[] = presetNames.map((name) => {
-                    const preset = presets[name];
-                    return {
-                        value: `${MODEL_PRESET_PREFIX}${name}`,
-                        label: name === active ? `${name} (active)` : name,
-                        description: preset ? formatModelPresetDescription(preset) : undefined,
-                    };
-                });
-                presetOptions.push(
-                    {
-                        value: "none",
-                        label: !active ? "None (base config) (active)" : "None (base config)",
-                        description: "Clear activeModelPreset and use the base agents config",
-                    },
-                    { value: "back", label: "Back" },
+            const { activeName: active, presets } = modelPreferences.listPresets(projectRoot);
+            const presetNames = Object.keys(presets).sort((a, b) => a.localeCompare(b));
+            if (presetNames.length === 0) {
+                uiAPI.appendSystemMessage(
+                    "No model presets defined. Add a `modelPresets` entry to your settings " +
+                        "(see https://docs.runwield.dev/settings/#modelpresets).",
                 );
-
-                const presetChoice = await uiAPI.promptSelect("Model Presets", presetOptions);
-                if (!presetChoice || presetChoice === "back") break;
-
-                if (presetChoice === "none") {
-                    await modelPreferences.selectPersonalPreset(projectRoot, null);
-                    uiAPI.appendSystemMessage("Active model preset cleared; base agents config is used.");
-                    await reloadActiveSessionForPresetChange(sessionRuntime, sessionId, uiAPI);
-                    uiAPI.requestRender?.();
-                } else if (presetChoice.startsWith(MODEL_PRESET_PREFIX)) {
-                    const name = presetChoice.slice(MODEL_PRESET_PREFIX.length);
-                    await modelPreferences.selectPersonalPreset(projectRoot, name);
-                    uiAPI.appendSystemMessage(`Active model preset set to ${name}.`);
-                    await reloadActiveSessionForPresetChange(sessionRuntime, sessionId, uiAPI);
-                    uiAPI.requestRender?.();
-                }
             }
+            const presetOptions: SettingsSelectItem[] = presetNames.map((name) => {
+                const preset = presets[name];
+                return {
+                    value: `${MODEL_PRESET_PREFIX}${name}`,
+                    label: name === active ? `${name} (active)` : name,
+                    description: preset ? formatModelPresetDescription(preset) : undefined,
+                };
+            });
+            presetOptions.push(
+                {
+                    value: "none",
+                    label: !active ? "None (base config) (active)" : "None (base config)",
+                    description: "Clear activeModelPreset and use the base agents config",
+                },
+                { value: "back", label: "Back" },
+            );
+
+            const presetChoice = await uiAPI.promptSelect("Model Presets", presetOptions);
+            if (!presetChoice || presetChoice === "back") continue;
+
+            if (presetChoice === "none") {
+                await modelPreferences.selectPersonalPreset(projectRoot, null);
+                uiAPI.appendSystemMessage("Active model preset cleared; base agents config is used.");
+            } else if (presetChoice.startsWith(MODEL_PRESET_PREFIX)) {
+                const name = presetChoice.slice(MODEL_PRESET_PREFIX.length);
+                await modelPreferences.selectPersonalPreset(projectRoot, name);
+                uiAPI.appendSystemMessage(`Active model preset set to ${name}.`);
+            } else {
+                continue;
+            }
+            await reloadActiveSessionForPresetChange(sessionRuntime, sessionId, uiAPI);
+            uiAPI.requestRender?.();
             continue;
         }
         if (selection !== "compaction") continue;

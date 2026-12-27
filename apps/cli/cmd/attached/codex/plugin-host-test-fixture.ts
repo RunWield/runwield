@@ -162,7 +162,7 @@ export async function inspectInstalledPluginLaunch(paths: PluginHostPaths): Prom
         do {
             const servers = await request("mcpServerStatus/list", { threadId });
             server = servers.data?.find(
-                (entry): entry is HostMcpServer => "pluginId" in entry && entry.pluginId === "runwield@runwield",
+                (entry): entry is HostMcpServer => "pluginId" in entry && entry.pluginId === "wld@runwield",
             );
             if (server?.runtimeStatus === "connected" || server?.runtimeStatus === "failed") break;
             await new Promise((resolve) => setTimeout(resolve, 25));

@@ -96,7 +96,7 @@ async function runScenario() {
                                 {} as ExtensionToolContext,
                             );
                             const status = result.details;
-                            if (!status) throw new Error("Background status failed");
+                            if (status?.kind !== "shell") throw new Error("Background shell status failed");
                             const directory = remoteBackgroundTaskLogDirectory();
                             console.log(
                                 JSON.stringify({

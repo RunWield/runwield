@@ -43,11 +43,8 @@ Never run `bun test` directly. The isolated runner and preload guard give every
 test file its own process, disposable HOME, temporary directory, and
 `MNEMOTECA_DB_PATH`. `bun run ci` runs all checks and tests.
 
-Read `.bun-version` at the Git root of **the worktree you are running in**. It is the single
-source for selecting Bun. Run `./scripts/with-bun.sh run install:locked` before checks and use
-the same launcher for tests, builds, and scripts. It selects the checkout's version even if
-another Bun is on PATH. To upgrade Bun, edit the root `.bun-version`. Refer to that file in
-agent instructions and plans so a saved version number cannot override the checkout.
+To upgrade the project’s Bun version, edit the root `.bun-version`. Refer to that file in agent
+instructions and plans instead of writing a version number.
 Installation uses separate frozen locks for the root and docs dependency graphs and disables lifecycle scripts.
 
 Two rules keep tests safe:
@@ -65,9 +62,28 @@ The five living PRDs in `docs/prd/`:
 - `runwield-core-prd.md` — shared local behavior: planning, execution,
   validation, and recovery.
 - `runwield-workspace-prd.md` — the personal browser and shared Plan review.
-- `runwield-connect-prd.md` — use from external hosts.
+- `runwield-connect-prd.md` — use from external hosts (like Claude Code, Codex and Pi).
 - `runwield-acp-protocol-prd.md` — compatibility with external ACP clients.
 
 Other PRDs are transient. After implementation, fold their lasting requirements
 into the owning living PRD and delete them. This ownership is specific to this
 repo; bundled agent guidance must work with any user's PRD structure.
+
+## Repo Structure
+
+- packages/ - all RunWield internal packages shared among the different applications e.g. plan-store
+- packaging/ - readmes and manifests for the distribution packages, homebrew, winget, etc
+- apps/ - each app has a folder here, each of these uses the shared packages and implements the specific surfaces for that app.
+- docs-site/ the site at docs.runwield.dev - user docs
+- docs/ - internal docs, plans, adrs, etc
+- evals/ - evaluations for agents
+
+### RunWield Repos
+
+All are checked out as siblings this is the main repo RunWield, the others are in the same parent folder:
+
+- ../runwield-plugins - the plugins for Claude and Codex aka RunWield Connect
+- ../runwield-skills - the skills repo to install with npx skills install runwield/skills
+- ../runwield.dev - the marketing site at https://runwield.dev
+- ../runwield-remote - the upcoming ACP bridge with Slack and Discord.
+- ../runwield-workspace - the upcoming SaaS platform for Plan, memories and artifact sharing and team access.

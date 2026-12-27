@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuite name='Cucumber' tests='2' failures='0' skipped='0' time='1.000'>
+  <!-- <testcase classname='fake' name='example' /> -->
+  <testcase classname='Customer orders' name='ORDER-1: Create an order for Jos&#xE9;' time='0.100'>
+    <system-out>Given an empty cart &amp; one item</system-out>
+  </testcase>
+  <testcase name='ORDER-2: Change the order' time='0.900' />
+</testsuite>

@@ -41,7 +41,7 @@ AI chat product. Agents are implementation partners inside the planning loop, no
 - interactive TUI
 - local web UI clients
 - Sessions across TUI, browser, and ACP-compatible external clients
-- Router, Ideator, Planner, Architect, Slicer, Engineer, Operator, Reviewer, Tester, and Recorder agents
+- Router, Ideator, Product Planner, Planner, Architect, Slicer, Engineer, Operator, Reviewer, Tester, and Recorder agents
 - local Plans, PRDs, ADRs, and Work Records as markdown artifacts
 - local execution, validation, and recovery workflows
 
@@ -211,7 +211,7 @@ each surface document owns its detailed behavior. A reference adds context, not 
 | [Connect](runwield-connect-prd.md#capability-requirements)     | External-host opt-in, host model ownership, host compatibility, privacy, setup and recovery                                    |
 | [ACP](runwield-acp-protocol-prd.md#capability-requirements)    | Client Sessions, target Workspace access, negotiated interactions, Telegram reference journey, recovery and conformance        |
 
-Core defines [what RunWield measures](runwield-core-prd.md#usage-measurement-and-export) and
+Core defines [what RunWield measures](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage) and
 [how every usage report counts and explains results](runwield-core-prd.md#usage-reports).
 [Workspace](runwield-workspace-prd.md#personal-usage-and-outcomes) owns browser access, navigation, and controls.
 
@@ -241,9 +241,14 @@ projects become independently deliverable children. Work Kind preserves whether 
 refactor, maintenance, or documentation.
 
 Detailed owners: [Core request routing](runwield-core-prd.md#request-routing),
+[Product Planner and technical handoff](runwield-core-prd.md#product-planner-and-technical-handoff),
+[Retained local prototype storage](runwield-core-prd.md#retained-local-prototype-storage-and-tooling),
 [Plan review](runwield-core-prd.md#plan-review), and
-[Epic decomposition and hold](runwield-core-prd.md#epic-decomposition-and-hold). Workspace may also offer direct actions
-into Ideator, Planner, or Architect when the user already knows the artifact they need.
+[Epic decomposition and hold](runwield-core-prd.md#epic-decomposition-and-hold). Workspace owns
+[Product Review and technical handoff](runwield-workspace-prd.md#product-review-and-technical-handoff) and
+[retained local prototype review](runwield-workspace-prd.md#retained-local-prototype-review), and may also offer direct
+actions into Ideator, Product Planner, Planner, or Architect when the user already knows the artifact they need.
+Product planning and acceptance stay separate from technical submission and execution approval.
 
 **Acceptance scenarios:**
 

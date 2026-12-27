@@ -3,8 +3,10 @@ import { isInPlaceDelivery } from "./work-record-recording.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
-import { openPlanStore, type Plan, type PlanWriter } from "@runwield/plan-store";
-import { captureReviewCandidate, diffTrees, type ReviewSnapshot } from "@runwield/projects";
+import { openPlanStore, type Plan, type PlanWriter, type ValidationMeasurement } from "@runwield/plan-store";
+import { captureReviewCandidate, diffTrees, projectGit, type ReviewSnapshot } from "@runwield/projects";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { executionGitWithSignal } from "./publication-receipt.ts";
 import {
     assertHostValidationLive,
     hostResponseDigest,
@@ -26,6 +28,7 @@ import {
     type DeliveryReportRecording,
 } from "./delivery-report.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
+import { claimedScenarios, collectScenarioEvidence } from "./scenario-evidence.ts";
 import { getCodeReviewMode, getGuidedReviewMode } from "./review-settings.ts";
 import {
     planTriage,
@@ -49,9 +52,9 @@ import { parseRecorderSections, recorderPrompt, writeDeliveryRecord } from "./va
 import { getCiFailureReason } from "./validation-mechanical.ts";
 import {
     CI_REPAIR_CYCLES,
-    MAX_PHASES_PER_CALL,
+    extraValidationOperations,
+    type ExtraValidationOperation,
     SEMANTIC_REVIEW_CYCLES,
-    semanticReviewMode,
 } from "./validation-policy.ts";
 import { buildValidationUserMessage } from "./validation-user-messages.ts";
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
@@ -109,6 +112,48 @@ async function getLocation(source: ValidationSource, ref: ValidationPlanReferenc
     return location;
 }
 
+async function restoreValidationTarget(
+    cwd: string,
+    location: Location,
+    assertCurrent: () => Promise<void>,
+    signal?: AbortSignal,
+) {
+    if (location.executionMode !== "worktree") return;
+    const { worktreeBaseBranch: branch, worktreeBaseRef: local } = location;
+    const tracking = `refs/remotes/origin/${branch}`;
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    const refs = (await git("for-each-ref", "--format=%(refname)", "--", local, tracking)).split("\n");
+    if (refs.includes(local) || !refs.includes(tracking)) return;
+
+    // Only infer origin when no upstream is configured. A cached ref alone does not prove the branch still exists.
+    const upstream = await captureForegroundProcess("git", {
+        cwd,
+        signal,
+        args: ["config", "--get", `branch.${branch}.remote`],
+    });
+    if (upstream.success) return;
+    if (upstream.code !== 1) throw new Error(`Cannot read the upstream configuration for ${branch}.`);
+    try {
+        await git("fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "--", "origin", `${local}:${tracking}`);
+        await git(
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            location.initialTargetCommit ?? location.worktreeBaseCommit,
+            tracking,
+        );
+    } catch (cause) {
+        signal?.throwIfAborted();
+        throw new Error(
+            `Review target is unavailable: ${local}. Restore the recorded target, then retry. ` +
+                `RunWield could not fetch and verify origin/${branch}.`,
+            { cause },
+        );
+    }
+    await assertCurrent();
+    await git("branch", "--track", "--", branch, tracking);
+}
+
 const publicationRepairLimit = 2;
 const exhaustedRepairs =
     "Two publication repairs left conflicts unresolved. The staging checkout is preserved for recovery.";
@@ -153,6 +198,7 @@ async function reviewerInput(
             request.requiredScope === "repair" ? repairDiff : current.diff,
             checkpoint.ledger,
             request.requiredScope,
+            checkpoint.scenarioEvidence,
         ),
     };
 }
@@ -375,6 +421,10 @@ async function runSteps(
     const { project, writer, executionId, approval } = attempt;
     const result = { planName: attempt.plan.name, projectRoot: project.root };
     const session = ports?.session;
+    const publicationContext = {
+        signal: signal ?? session?.operationStopSignal,
+        setupInteraction: session?.setupInteraction,
+    };
     const observe = (observation: Omit<WorkflowOutcomeCapture, "attemptId" | "planId" | "planName" | "session">) =>
         workflowMetrics.outcomes
             .capture(project.root, {
@@ -421,7 +471,16 @@ async function runSteps(
     let location: Location | undefined;
     const codeReview: CodeReviewConversationState = { history: [] };
     const source = () => ({ project, plan: attempt.plan });
-    const getExecution = async () => (location ??= await getLocation(source(), args));
+    const getExecution = async () => {
+        if (location) return location;
+        const saved = await getLocation(source(), args);
+        await restoreValidationTarget(project.root, saved, () => attempt.assertCurrent(), signal);
+        if (saved.executionMode === "worktree" && saved.missingPlanningBranch) {
+            await attempt.assertCurrent();
+            await projectGit.recoverWorktreeBranch(project, attempt.plan.id, saved.executionCwd, saved.worktreeBranch);
+        }
+        return (location = saved);
+    };
     const report = (
         message: string,
         stage: "ci" | "semantic_review" | "human_review" | "merge",
@@ -481,10 +540,14 @@ async function runSteps(
     function identity() {
         return { attemptId: executionId, generation: randomUUID() };
     }
-    async function awaitHost(request: ValidationHostRequest): Promise<ValidationHostRequest> {
-        if (!checkpoint().pending) await attempt.save({ pending: request });
+    async function awaitHost(
+        request: ValidationHostRequest,
+        patch?: Partial<ValidationAttemptCheckpoint>,
+    ): Promise<ValidationHostRequest> {
+        if (!checkpoint().pending) await attempt.save({ ...patch, pending: request });
         const expanded = await expandRequest(source(), args, checkpoint());
         if (!expanded) throw new ValidationHostRejected("The candidate changed. Run validation again.");
+        if (digest && response) assertResponse(expanded, response);
         return expanded;
     }
     function requestResult(request: ValidationHostRequest): WorkflowValidationResult {
@@ -504,47 +567,48 @@ async function runSteps(
     async function repair(
         reason: string,
         trigger: ValidationRepairTrigger,
-        review?: Partial<
-            Pick<ValidationAttemptCheckpoint, "rounds" | "ledger" | "humanReviewRounds" | "deliveryEvidence">
-        >,
+        patch?: Partial<ValidationAttemptCheckpoint>,
         reviewReply?: string,
+        measurements: readonly ValidationMeasurement[] = [],
     ) {
         const cwd = (await getExecution()).executionCwd;
-        if (trigger === "ci" && checkpoint().repairs >= CI_REPAIR_CYCLES) {
-            await markRepairFailed(reason);
-            return await stop(reason, "failed", review);
-        }
+        const failure = trigger === "ci" ? checkpoint().ciFailure : undefined;
+        const failureContext = failure
+            ? [`Run ID: ${failure.runId}`, checkpoint().tree && `Candidate: ${checkpoint().tree}`]
+                  .filter(Boolean)
+                  .join("\n")
+            : "";
         const prompt = buildValidationRepairPrompt({
             executionCwd: cwd,
             repairCwd: cwd,
-            repairsNeeded: reviewReply ? `${reason}\n\nEarlier Code Review reply:\n${reviewReply}` : reason,
+            repairsNeeded: [reason, failureContext, reviewReply && `Earlier Code Review reply:\n${reviewReply}`]
+                .filter(Boolean)
+                .join("\n\n"),
         });
         const generation = randomUUID();
-        await attempt.save({
-            ...review,
-            step: "repair",
-            tree: undefined,
-            pending: undefined,
-            repair: {
-                reason,
-                prompt,
-                generation,
-                trigger,
-                baselineTree: checkpoint().tree,
-                sessionId: session?.runSavedRepairTurn ? session.segmentSessionId : undefined,
+        await attempt.save(
+            {
+                ...patch,
+                step: "repair",
+                scenarioEvidence: undefined,
+                tree: undefined,
+                pending: undefined,
+                repair: {
+                    reason,
+                    prompt,
+                    generation,
+                    trigger,
+                    operationId: generation,
+                    baselineTree: patch?.tree ?? checkpoint().tree,
+                    sessionId: session?.runSavedRepairTurn ? session.segmentSessionId : undefined,
+                },
+                repairGeneration: generation,
+                repairCompletedOperationId: undefined,
+                ciFailure: undefined,
+                ...settled(),
             },
-            repairGeneration: generation,
-            repairCompletedOperationId: undefined,
-            repairs: checkpoint().repairs + (trigger === "ci" ? 1 : 0),
-            deliveryEvidence: [
-                ...(review?.deliveryEvidence ?? checkpoint().deliveryEvidence),
-                evidence(
-                    trigger === "ci" ? "ci-repair" : trigger === "review" ? "ai-repair" : "human-revision",
-                    "Started",
-                ),
-            ],
-            ...settled(),
-        });
+            measurements,
+        );
         await markRepairFailed(reason);
     }
 
@@ -648,25 +712,44 @@ async function runSteps(
         await attempt.save({ lastSettledOperationId: completionId });
     }
 
-    for (let phase = 0; phase < MAX_PHASES_PER_CALL; phase++) {
+    const ciRepairs = () => attempt.plan.validationCounts?.ciRepairs ?? 0;
+    const aiReviews = () => {
+        const counts = attempt.plan.validationCounts;
+        return counts ? counts.fullReviews + counts.shortReviews : 0;
+    };
+    const spend = (operation: ExtraValidationOperation, operations = checkpoint().extraOperations) =>
+        operations?.filter((remaining) => remaining !== operation);
+
+    async function recheckChangedCandidate() {
+        digest = undefined;
+        if (attempt.plan.state.status === PlanStatuses.REVIEWED)
+            await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
+        await attempt.save({
+            step: "ci",
+            scenarioEvidence: undefined,
+            pending: undefined,
+            repair: undefined,
+            repairGeneration: undefined,
+            tree: undefined,
+            afterHumanRepair: undefined,
+            reviewRepairTree: undefined,
+            codeReview: undefined,
+            ciFailure: undefined,
+            extraOperations: undefined,
+        });
+    }
+
+    while (true) {
         await attempt.assertCurrent();
         const saved = checkpoint();
         const current =
             saved.step === "record" || saved.publicationRepair || delivered(attempt.plan)
                 ? undefined
                 : await candidate(await getExecution());
-        if (current && saved.step !== "ci" && saved.step !== "repair" && !sameCandidate(current, saved)) {
-            if (attempt.plan.state.status === PlanStatuses.REVIEWED)
-                await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
-            await attempt.save({
-                step: "ci",
-                pending: undefined,
-                tree: undefined,
-                afterHumanRepair: undefined,
-                reviewRepairTree: undefined,
-                codeReview: undefined,
-                rounds: 0,
-            });
+        const repairInFlight = saved.repair?.dispatched || saved.pending?.kind === "repair";
+        const expected = saved.step === "repair" ? { ...saved, tree: saved.repair?.baselineTree } : saved;
+        if (current && saved.step !== "ci" && !repairInFlight && !sameCandidate(current, expected)) {
+            await recheckChangedCandidate();
             continue;
         }
 
@@ -683,6 +766,7 @@ async function runSteps(
                     !ports && saved.pending?.kind === "decision" && saved.pending.identity.key === "validation-command";
                 let checkedCandidate = current;
                 const started = performance.now();
+                const runId = randomUUID();
                 const ci = waitingForCommand
                     ? { kind: "command_missing" as const }
                     : ports
@@ -702,9 +786,9 @@ async function runSteps(
                     await observe({
                         event: "validation_attempt",
                         category: "validation",
-                        operationId: randomUUID(),
+                        operationId: runId,
                         phase: "mechanical",
-                        attempt: saved.repairs + 1,
+                        attempt: ciRepairs() + 1,
                         elapsedMs: Math.round(performance.now() - started),
                         outcome:
                             ci.kind === "completed"
@@ -748,34 +832,163 @@ async function runSteps(
                     });
                     return stop(getCiFailureReason(ci));
                 }
-                await attempt.save({
-                    deliveryEvidence: [
-                        ...saved.deliveryEvidence,
-                        evidence("ci", ci.timedOut ? "Timed out" : `Exit ${ci.exitCode}`, ci.logPath),
-                    ],
+                const failed = ci.exitCode !== 0 || ci.timedOut;
+                const reason = failed ? getCiFailureReason(ci) : undefined;
+                // Record the completed run even if candidate or scenario evidence collection fails.
+                const snapshot = await getExecution()
+                    .then(candidate)
+                    .then(async (captured) => {
+                        const unchanged = checkedCandidate !== undefined && sameCandidate(captured, checkedCandidate);
+                        const claimed =
+                            unchanged && !failed ? claimedScenarios(attempt.plan.body, attempt.plan.name) : [];
+                        const scenarioEvidence = claimed.length
+                            ? await collectScenarioEvidence({
+                                  cwd,
+                                  commit: captured.head,
+                                  claimed,
+                                  suitePassed: true,
+                                  resultsPath: workflowValidationCommand.resultsPath(cwd),
+                                  runStartedAt: ci.runStartedAt,
+                              })
+                            : undefined;
+                        return { kind: "captured" as const, unchanged, scenarioEvidence };
+                    })
+                    .catch((error: Error) => ({ kind: "failed" as const, error }));
+                const unchanged = snapshot.kind === "captured" && snapshot.unchanged;
+                await attempt.save(
+                    {
+                        step: !unchanged ? "ci" : failed ? "ci_failed" : saved.afterHumanRepair ? "human" : "review",
+                        scenarioEvidence: snapshot.kind === "captured" ? snapshot.scenarioEvidence : undefined,
+                        ciFailure: unchanged && reason ? { reason, logPath: ci.logPath, runId } : undefined,
+                        extraOperations: unchanged ? saved.extraOperations : undefined,
+                        afterHumanRepair: failed || !unchanged ? saved.afterHumanRepair : undefined,
+                        tree: checkedCandidate?.tree,
+                        head: checkedCandidate?.head,
+                        ancestor: checkedCandidate?.ancestor,
+                        pending: undefined,
+                        deliveryEvidence: [
+                            ...saved.deliveryEvidence,
+                            evidence("ci", ci.timedOut ? "Timed out" : `Exit ${ci.exitCode}`, ci.logPath),
+                        ],
+                    },
+                    ["ciRuns"],
+                );
+                await observe({
+                    event: "verification_command_completed",
+                    category: "validation",
+                    operationId: runId,
+                    outcome: ci.timedOut ? "timed_out" : failed ? "failed" : "succeeded",
                 });
-                if (ci.exitCode !== 0 || ci.timedOut) {
-                    const reason = getCiFailureReason(ci);
-                    report(reason, "ci", "ci", "failed");
-                    const failure = await repair(reason, "ci");
-                    if (failure) return failure;
-                    break;
-                }
-                if (!checkedCandidate || !sameCandidate(await candidate(await getExecution()), checkedCandidate))
-                    return stop(
+                if (snapshot.kind === "failed") throw snapshot.error;
+                if (!unchanged)
+                    return pause(
                         "The execution worktree changed while the validation command ran. Run it again on the updated work.",
                     );
-                const afterReviewRepair = saved.rounds >= SEMANTIC_REVIEW_CYCLES;
-                await attempt.save({
-                    step: saved.afterHumanRepair ? "human" : afterReviewRepair ? "semantic_limit" : "review",
-                    afterHumanRepair: undefined,
-                    tree: checkedCandidate.tree,
-                    head: checkedCandidate.head,
-                    ancestor: checkedCandidate.ancestor,
-                    pending: undefined,
-                });
-                report("The Project validation command passed.", "ci", "ci", "passed");
+                if (reason) report(reason, "ci", "ci", "failed");
+                else report("The Project validation command passed.", "ci", "ci", "passed");
                 break;
+            }
+            case "ci_failed":
+            case "semantic_limit":
+            case "validation_follow_up": {
+                const failure = saved.ciFailure;
+                if (saved.step === "ci_failed") {
+                    if (!failure) return pause("The saved CI failure is unavailable.");
+                    await markRepairFailed(failure.reason);
+                    if (ciRepairs() < CI_REPAIR_CYCLES || saved.extraOperations?.includes("ci_repair")) {
+                        await repair(failure.reason, "ci");
+                        break;
+                    }
+                }
+                const followUp = saved.step === "validation_follow_up";
+                const prompt = buildValidationUserMessage(
+                    failure
+                        ? { kind: "ci_limit", repairs: ciRepairs() }
+                        : {
+                              kind: "semantic_limit",
+                              planName: attempt.plan.name,
+                              rounds: aiReviews(),
+                              openCount: openItems(saved.ledger).length,
+                          },
+                );
+                const request = await awaitHost({
+                    kind: "decision",
+                    identity: {
+                        ...identity(),
+                        kind: "decision",
+                        key: followUp ? "validation_follow_up" : failure ? "ci_limit" : "semantic_limit",
+                    },
+                    interaction: followUp
+                        ? { type: "text", prompt: "Tell the Repair Engineer what to change.", allowEmpty: true }
+                        : {
+                              type: "select",
+                              prompt,
+                              options: [
+                                  { value: "continue", label: "Continue validation" },
+                                  { value: "engineer_follow_up", label: "Send follow-up to Engineer" },
+                                  ...(!failure ? [{ value: "code_review", label: "Open code review" }] : []),
+                                  { value: "stop", label: "Come back later" },
+                              ],
+                          },
+                });
+                if (request.kind !== "decision") throw new ValidationHostRejected();
+                if (!session && (!digest || response?.kind !== "decision")) return requestResult(request);
+                const answer = session
+                    ? await session.requestInteraction(request.interaction)
+                    : response?.kind === "decision"
+                      ? response.answer
+                      : undefined;
+                await attempt.assertCurrent();
+                if (!sameCandidate(await candidate(await getExecution()), saved))
+                    return pause(
+                        "The work changed during the validation decision. Load the Plan to check the updated work.",
+                    );
+                if (followUp) {
+                    if (answer?.outcome !== "text" || answer.canceled || !answer.value?.trim())
+                        return stop("No follow-up instructions were sent.", "paused", {
+                            step: failure ? "ci_failed" : "semantic_limit",
+                        });
+                    const reason = failure?.reason ?? renderOpenItems(saved.ledger);
+                    await repair(
+                        `${reason}\n\nEngineer follow-up:\n${answer.value.trim()}`,
+                        failure ? "ci" : "review",
+                        {
+                            extraOperations: undefined,
+                        },
+                    );
+                    break;
+                }
+                if (answer?.outcome !== "selected" || answer.canceled) return pause(prompt);
+                if (answer.value === "engineer_follow_up") {
+                    await attempt.save({ step: "validation_follow_up", pending: undefined, ...settled() });
+                    break;
+                }
+                if (answer.value === "continue") {
+                    if (failure) {
+                        await repair(failure.reason, "ci", { extraOperations: extraValidationOperations });
+                    } else {
+                        await attempt.save({
+                            step: "review",
+                            pending: undefined,
+                            extraOperations: extraValidationOperations,
+                            ...settled(),
+                        });
+                    }
+                    break;
+                }
+                if (answer.value === "code_review" && !failure) {
+                    await attempt.save({
+                        step: "human",
+                        pending: undefined,
+                        deliveryEvidence: [
+                            ...saved.deliveryEvidence,
+                            evidence("ai-skip", "Human takeover", "The user chose to continue with Code Review."),
+                        ],
+                        ...settled(),
+                    });
+                    break;
+                }
+                return pause(prompt);
             }
             case "review": {
                 const execution = await getExecution();
@@ -801,10 +1014,19 @@ async function runSteps(
                     );
                     break;
                 }
+                const extraReview = aiReviews() >= SEMANTIC_REVIEW_CYCLES;
+                if (
+                    extraReview &&
+                    !saved.extraOperations?.includes("ai_review") &&
+                    saved.pending?.kind !== "reviewer"
+                ) {
+                    await attempt.save({ step: "semantic_limit" });
+                    break;
+                }
                 const round = saved.rounds + 1;
-                const reviewMode = semanticReviewMode(round);
                 const requiredScope =
                     round > 2 && saved.reviewRepairTree && current?.tree !== saved.reviewRepairTree ? "repair" : "full";
+                const reviewMode = requiredScope === "repair" ? "verify" : "discovery";
                 const stored: ReviewerRequest = {
                     kind: "reviewer",
                     identity: {
@@ -827,7 +1049,10 @@ async function runSteps(
                     fullDiff: "",
                     repairDiff: "",
                 };
-                const request = await awaitHost(stored);
+                const request = await awaitHost(
+                    stored,
+                    extraReview ? { extraOperations: spend("ai_review") } : undefined,
+                );
                 if (request.kind !== "reviewer") throw new ValidationHostRejected();
                 if (!session && (!digest || response?.kind !== "reviewer")) return requestResult(request);
                 report(
@@ -845,138 +1070,55 @@ async function runSteps(
                 if (!sameCandidate(await candidate(execution), saved))
                     return stop("The work changed while the Reviewer was reviewing it. Run validation again.");
                 if (!outcome)
-                    return stop(
+                    return pause(
                         (response?.kind === "reviewer" && response.failure?.message) ||
                             "The Reviewer did not return a review verdict.",
                     );
-                const ledger = applyRoundFindings(saved.ledger, outcome.findings, round).ledger;
-                if (!session) {
-                    await observe({
-                        event: "review_complete",
-                        category: "validation",
-                        operationId: request.identity.generation,
-                        phase: "semantic",
-                        round,
-                        outcome: outcome.outcome,
-                        findingCount: outcome.findings.length,
-                        advisoryCount: outcome.advisories.length,
-                    });
-                }
+                const { ledger, counts } = applyRoundFindings(saved.ledger, outcome.findings, round);
+                const measurement = { id: request.identity.generation, round, scope: request.requiredScope, ...counts };
                 const deliveryEvidence = [
                     ...saved.deliveryEvidence,
                     evidence("ai", outcome.approved ? "Approved" : "Findings"),
                 ];
                 if (!outcome.approved) {
                     const reason = renderOpenItems(ledger) || outcome.feedback || "Semantic review requested changes.";
-                    const failure = await repair(reason, "review", {
-                        rounds: round,
-                        ledger,
-                        deliveryEvidence,
-                    });
-                    if (failure) return failure;
-                    break;
-                }
-                await attempt.save({
-                    ...afterSemanticReview(),
-                    pending: undefined,
-                    deliveryEvidence,
-                    ledger,
-                    rounds: round,
-                    ...settled(),
-                });
-                report("Semantic review passed.", "semantic_review", "semanticReview", "passed");
-                break;
-            }
-            case "semantic_limit": {
-                const prompt = buildValidationUserMessage({
-                    kind: "semantic_limit",
-                    planName: attempt.plan.name,
-                    rounds: saved.rounds,
-                    openCount: openItems(saved.ledger).length,
-                    testsPass: true,
-                });
-                const interaction = {
-                    type: "select" as const,
-                    prompt,
-                    options: [
-                        { value: "continue", label: "Run another AI review" },
-                        { value: "code_review", label: "Open code review" },
-                        { value: "engineer_follow_up", label: "Send follow-up to Engineer" },
-                        { value: "stop", label: "Come back later" },
-                    ],
-                };
-                report(prompt, "semantic_review", "semanticReview", "running");
-                if (!session) {
-                    const request = await awaitHost({
-                        kind: "decision",
-                        identity: {
-                            ...identity(),
-                            kind: "decision",
-                            key: "semantic_limit",
+                    await repair(
+                        reason,
+                        "review",
+                        {
+                            rounds: round,
+                            ledger,
+                            deliveryEvidence,
                         },
-                        interaction,
-                    });
-                    if (!digest || response?.kind !== "decision") return requestResult(request);
+                        undefined,
+                        [measurement],
+                    );
+                } else {
+                    await attempt.save(
+                        {
+                            ...afterSemanticReview(),
+                            pending: undefined,
+                            deliveryEvidence,
+                            ledger,
+                            rounds: round,
+                            ...settled(),
+                        },
+                        [measurement],
+                    );
+                    report("Semantic review passed.", "semantic_review", "semanticReview", "passed");
                 }
-                const answer = session
-                    ? await session.requestInteraction(interaction)
-                    : response?.kind === "decision"
-                      ? response.answer
-                      : undefined;
-                if (
-                    answer?.outcome !== "selected" ||
-                    answer.canceled ||
-                    (answer.value !== "continue" &&
-                        answer.value !== "code_review" &&
-                        answer.value !== "engineer_follow_up")
-                )
-                    return stop(prompt);
-                await attempt.assertCurrent();
-                if (!sameCandidate(await candidate(await getExecution()), saved))
-                    return stop("The work changed during the review decision. Run validation again.");
-                await attempt.save({
-                    step:
-                        answer.value === "continue"
-                            ? "review"
-                            : answer.value === "code_review"
-                              ? "human"
-                              : "semantic_follow_up",
-                    pending: undefined,
-                    ...(answer.value === "code_review" && {
-                        deliveryEvidence: [
-                            ...saved.deliveryEvidence,
-                            evidence("ai-skip", "Human takeover", "The user chose to continue with Code Review."),
-                        ],
-                    }),
-                    ...settled(),
+                await observe({
+                    event: "validation_review_accepted",
+                    category: "validation",
+                    operationId: measurement.id,
+                    round,
+                    outcome: outcome.outcome,
+                    reviewScope: measurement.scope,
+                    newIssueCount: counts.newIssues,
+                    stillFailingCount: counts.stillFailing,
+                    reopenedCount: counts.reopened,
+                    advisoryCount: outcome.advisories.length,
                 });
-                phase = 0;
-                break;
-            }
-            case "semantic_follow_up": {
-                const interaction = { type: "text" as const, prompt: "Tell the Repair Engineer what to change." };
-                if (!session) {
-                    const request = await awaitHost({
-                        kind: "decision",
-                        identity: { ...identity(), kind: "decision", key: "semantic_follow_up" },
-                        interaction,
-                    });
-                    if (!digest || response?.kind !== "decision") return requestResult(request);
-                }
-                const answer = session
-                    ? await session.requestInteraction(interaction)
-                    : response?.kind === "decision"
-                      ? response.answer
-                      : undefined;
-                if (answer?.outcome !== "text" || answer.canceled || !answer.value?.trim()) {
-                    return stop("No follow-up instructions were sent.", "paused", { step: "semantic_limit" });
-                }
-                await attempt.assertCurrent();
-                if (!sameCandidate(await candidate(await getExecution()), saved))
-                    return stop("The work changed before the requested repair. Run validation again.");
-                const reason = `${answer.value.trim()}\n\n${renderOpenItems(saved.ledger)}`;
-                const failure = await repair(reason, "review");
-                if (failure) return failure;
                 break;
             }
             case "offer":
@@ -1180,6 +1322,7 @@ async function runSteps(
                         await markRepairFailed(feedback);
                         await attempt.save({
                             step: "ci",
+                            scenarioEvidence: undefined,
                             pending: undefined,
                             humanReviewRounds,
                             lastRepairReport: outcome.taskReport.report,
@@ -1189,16 +1332,20 @@ async function runSteps(
                         await recordDecision();
                         break;
                     }
-                    await repair(feedback, "human", { humanReviewRounds }, reply.trim());
+                    await repair(
+                        feedback,
+                        "human",
+                        { humanReviewRounds, tree: updated.tree, head: updated.head, ancestor: updated.ancestor },
+                        reply.trim(),
+                    );
                     await recordDecision();
                     if (session.runSavedRepairTurn) break;
                     return stop(
                         "The Engineer has not finished the Code Review changes. Continue validation to resume repair.",
                     );
                 }
-                const failure = await repair(feedback, "human", { humanReviewRounds });
+                await repair(feedback, "human", { humanReviewRounds });
                 await recordDecision();
-                if (failure) return failure;
                 break;
             }
             case "repair": {
@@ -1216,14 +1363,6 @@ async function runSteps(
                 await markRepairFailed(repair.reason);
                 const phase =
                     repair.trigger === "review" ? "semantic" : repair.trigger === "human" ? "delivery" : "mechanical";
-                await observe({
-                    event: "repair_round",
-                    category: "recovery",
-                    operationId: repair.generation,
-                    roundId: repair.generation,
-                    phase,
-                    outcome: "ongoing",
-                });
                 const active = session?.getActiveWorkflow();
                 const repairWorkflow = active && {
                     ...active,
@@ -1235,6 +1374,56 @@ async function runSteps(
                 const reportedCompletion =
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
+                const markDispatched = async (pending?: Extract<ValidationHostRequest, { kind: "repair" }>) => {
+                    if (repairInFlight) {
+                        if (pending && !saved.pending) await attempt.save({ pending });
+                        return;
+                    }
+                    if (!sameCandidate(await candidate(execution), expected)) {
+                        await recheckChangedCandidate();
+                        throw new Error("The work changed before repair started. Run validation on the updated work.");
+                    }
+                    const { trigger, operationId } = repair;
+                    await attempt.save(
+                        {
+                            repair: { ...repair, dispatched: true },
+                            pending,
+                            extraOperations:
+                                trigger === "ci" && ciRepairs() >= CI_REPAIR_CYCLES
+                                    ? spend("ci_repair")
+                                    : saved.extraOperations,
+                            deliveryEvidence: [
+                                ...saved.deliveryEvidence,
+                                evidence(
+                                    trigger === "ci"
+                                        ? "ci-repair"
+                                        : trigger === "review"
+                                          ? "ai-repair"
+                                          : "human-revision",
+                                    "Started",
+                                ),
+                            ],
+                        },
+                        trigger === "human" ? [] : [trigger === "ci" ? "ciRepairs" : "aiRepairs"],
+                    );
+                    if (trigger !== "human") {
+                        await observe({
+                            event: "validation_repair_started",
+                            category: "recovery",
+                            operationId,
+                            phase,
+                            outcome: "ongoing",
+                        });
+                    }
+                    await observe({
+                        event: "repair_round",
+                        category: "recovery",
+                        operationId,
+                        roundId: operationId,
+                        phase,
+                        outcome: "ongoing",
+                    });
+                };
                 if (!reportedCompletion && session) {
                     const request = {
                         userRequest: repair.prompt,
@@ -1242,7 +1431,7 @@ async function runSteps(
                         repairGeneration: repair.generation,
                     };
                     if (session.runSavedRepairTurn) {
-                        completed = await session.runSavedRepairTurn(request);
+                        completed = await session.runSavedRepairTurn({ ...request, beforeDispatch: markDispatched });
                         if (!completed) {
                             const context = { cwd: request.cwd, repairGeneration: request.repairGeneration };
                             const handoff: ValidationRepairHandoff =
@@ -1257,6 +1446,7 @@ async function runSteps(
                             };
                         }
                     } else {
+                        await markDispatched();
                         completed = await session.runIndependentRepairTurn({
                             ...request,
                             kind: "validation",
@@ -1267,14 +1457,19 @@ async function runSteps(
                         return pause(completed.blockerText || "The repair did not report completion.");
                     repairReport = completed.report;
                 } else if (!reportedCompletion) {
-                    const request = await awaitHost({
-                        kind: "repair",
-                        identity: { ...identity(), repairGeneration: repair.generation },
-                        role: "reviewer-feedback-engineer",
-                        repairGeneration: repair.generation,
+                    const request: Extract<ValidationHostRequest, { kind: "repair" }> = {
+                        ...(saved.pending?.kind === "repair"
+                            ? saved.pending
+                            : {
+                                  kind: "repair",
+                                  identity: { ...identity(), repairGeneration: repair.generation },
+                                  role: "reviewer-feedback-engineer",
+                                  repairGeneration: repair.generation,
+                                  prompt: repair.prompt,
+                              }),
                         cwd: execution.executionCwd,
-                        prompt: repair.prompt,
-                    });
+                    };
+                    await markDispatched(request);
                     if (!digest || response?.kind !== "task_completed") return requestResult(request);
                     if (!response.report.trim())
                         throw new ValidationHostRejected("Provide the completed repair report.");
@@ -1304,8 +1499,8 @@ async function runSteps(
                 await observe({
                     event: "repair_round_finished",
                     category: "recovery",
-                    operationId: repair.generation,
-                    roundId: repair.generation,
+                    operationId: repair.operationId,
+                    roundId: repair.operationId,
                     phase,
                     outcome: "succeeded",
                 });
@@ -1326,7 +1521,7 @@ async function runSteps(
                     ...source(),
                     evidence: repair.evidence,
                     expectedTree: saved.tree,
-                    signal,
+                    ...publicationContext,
                 };
                 const stage = await preparePlanPublicationRepair(inputs, () => attempt.assertCurrent());
                 const reintegrationCommitted = Boolean(repair.evidence.previousRepairCommit && !stage.merging);
@@ -1354,7 +1549,14 @@ async function runSteps(
                         ...active,
                         validationRepairGeneration: repair.generation,
                     });
-                report("Repairing publication conflicts in the saved staging checkout.", "merge", "merge", "running");
+                // The saved repair segment carries the generation from the handoff.
+                if (active?.validationRepairGeneration !== repair.generation)
+                    report(
+                        "Repairing publication conflicts in the saved staging checkout.",
+                        "merge",
+                        "merge",
+                        "running",
+                    );
                 await observe({
                     event: "repair_round",
                     category: "recovery",
@@ -1484,7 +1686,7 @@ async function runSteps(
                 try {
                     const repair = saved.publicationRepair;
                     attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, {
-                        signal,
+                        ...publicationContext,
                         expectedTree: saved.tree,
                         expectedHead: saved.head,
                         repair: repair?.commit ? { evidence: repair.evidence, commit: repair.commit } : undefined,
@@ -1675,5 +1877,4 @@ async function runSteps(
 
         if (args.singleStep) return { ...result, kind: "paused", continueValidation: true };
     }
-    return pause("Validation paused at the saved step. Load the Plan to continue.");
 }

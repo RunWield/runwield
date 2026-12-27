@@ -123,51 +123,66 @@ test("runLocalCI streams large validation output without failing the process buf
     });
 });
 
-test("Mechanical Validation runs real checklist and session machinery after CI passes", async () => {
-    await withRuntimeCommandFixture("mechanical-pass-", async ({ projectRoot, setModelMessages }) => {
-        setModelMessages([
-            fauxAssistantMessage(
-                fauxToolCall("manual_qa_completed", {
-                    checklistMarkdown: "Manual verification steps for small-fix\n- [ ] Save settings and reload.",
-                }),
-            ),
-        ]);
-        const fixture = await activateMechanicalFixture(projectRoot);
-        const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 0, output: "ok" }]);
+for (const enabled of [false, true]) {
+    test(`Mechanical Validation returns to Engineer after CI with Manual QA ${enabled ? "on" : "unset"}`, async () => {
+        await withRuntimeCommandFixture(
+            "mechanical-pass-",
+            async ({ projectRoot, alternateRoot, setModelResponseFactory }) => {
+                if (enabled) setExactProjectCustomSetting("generateManualQaChecklist", true, projectRoot);
+                let modelCalls = 0;
+                setModelResponseFactory(() => {
+                    modelCalls++;
+                    return fauxAssistantMessage(
+                        fauxToolCall("manual_qa_completed", {
+                            checklistMarkdown:
+                                "Manual verification steps for small-fix\n- [ ] Save settings and reload.",
+                        }),
+                    );
+                });
+                const fixture = await activateMechanicalFixture(projectRoot);
+                const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 0, output: "ok" }]);
 
-        const result = await runMechanicalValidation(
-            {
-                hostedSession: fixture.hostedSession,
-                sessionManager: fixture.sessionManager,
-                cwd: projectRoot,
-                manualQaName: "small-fix",
-                manualQaContext: "Fix the settings save action.",
+                const result = await runMechanicalValidation(
+                    {
+                        hostedSession: fixture.hostedSession,
+                        sessionManager: fixture.sessionManager,
+                        cwd: alternateRoot,
+                        manualQaName: "small-fix",
+                        manualQaContext: "Fix the settings save action.",
+                    },
+                    ci.port,
+                );
+
+                assertEquals(result, { passed: true, attempts: 0 });
+                assertEquals(ci.calls, [alternateRoot]);
+                assertEquals(modelCalls, enabled ? 1 : 0);
+                assertEquals(fixture.hostedSession.getRootAgentName(), "engineer");
+                assertEquals(
+                    fixture.sessionManager
+                        .getBranch()
+                        .some(
+                            (entry) => entry.type === "custom" && entry.customType === "runwield.manual_qa_checklist",
+                        ),
+                    enabled,
+                );
+                assertEquals(fixture.ui.systemCalls.map((call) => call.validationProgress?.stage).filter(Boolean), [
+                    "ci",
+                    "ci",
+                    "ci",
+                    ...(enabled ? ["manual_qa"] : []),
+                    "terminal",
+                ]);
+                assertEquals(fixture.ui.messages.includes("Making the quick fix test list."), enabled);
+                assertEquals(fixture.ui.messages.includes("The quick fix checks passed."), true);
+                await fixture.hostedSession.dispose();
             },
-            ci.port,
         );
-
-        assertEquals(result, { passed: true, attempts: 0 });
-        assertEquals(ci.calls, [projectRoot]);
-        assertEquals(fixture.hostedSession.getRootAgentName(), "engineer");
-        assertEquals(
-            fixture.sessionManager
-                .getBranch()
-                .some((entry) => entry.type === "custom" && entry.customType === "runwield.manual_qa_checklist"),
-            true,
-        );
-        assertEquals(fixture.ui.systemCalls.map((call) => call.validationProgress?.stage).filter(Boolean), [
-            "ci",
-            "ci",
-            "ci",
-            "manual_qa",
-            "terminal",
-        ]);
-        await fixture.hostedSession.dispose();
     });
-});
+}
 
 test("Mechanical Validation repairs through the real Engineer turn and then passes", async () => {
     await withRuntimeCommandFixture("mechanical-repair-", async ({ projectRoot, setModelMessages }) => {
+        setExactProjectCustomSetting("generateManualQaChecklist", true, projectRoot);
         setModelMessages([
             taskCompletedMessage("- Repaired the fixture failure."),
             fauxAssistantMessage(

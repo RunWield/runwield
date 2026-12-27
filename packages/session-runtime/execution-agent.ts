@@ -2,7 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { ImageAttachment } from "./image-attachment.ts";
 import type { DisposableLike, HostedSession } from "./host.ts";
-import type { ExecutionSegmentContinuation } from "@runwield/workflow/segment-handoff";
+import type { ExecutionSegmentContinuation, PrototypeHandoffAnnotation } from "@runwield/workflow/segment-handoff";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { agentRegistry } from "@runwield/agents";
@@ -45,6 +45,7 @@ export async function runEngineerWithPlan(
     reviewImages?: ImageAttachment[],
     executionAgent: string = primaryAgentIds.ENGINEER,
     resumePreviousRequest = false,
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[],
 ): Promise<EngineerTurnResult> {
     if (!hostedSession) throw new Error("runEngineerWithPlan: hostedSession is required");
     const workflow = hostedSession.getActiveExecutionWorkflow?.();
@@ -60,6 +61,7 @@ export async function runEngineerWithPlan(
                 planName,
                 planBody,
                 reviewFeedback,
+                prototypeAnnotations,
                 collaborationStyle,
                 routerMessage,
             })}\n\nExecution owner: ${runtimeAgent}.`,
@@ -141,6 +143,7 @@ export async function runEngineerWithSegmentHandoff({
         planName: continuation.plan.planName,
         planBody: continuation.plan.markdown,
         reviewFeedback: continuation.approval?.feedback,
+        prototypeAnnotations: continuation.approval?.prototypeAnnotations,
         collaborationStyle,
     })}\n\nExecution owner: ${runtimeAgent}.`;
     let messages;

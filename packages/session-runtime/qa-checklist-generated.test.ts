@@ -90,6 +90,7 @@ test("the validation handoff generates an Epic child checklist and reuses the sa
     const started = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
     await plans.advance(writer, { type: "implement" }, planRevision(started));
     setExactProjectCustomSetting("codereview", "none", root);
+    setExactProjectCustomSetting("generateManualQaChecklist", true, root);
     await workflowValidationCommand.save(root, "true", "exact-project");
     const existing = await workRecords.write({ name: "Login", body: "Earlier delivery.", planIds: [child.id] });
 
@@ -174,4 +175,11 @@ test("the validation handoff generates an Epic child checklist and reuses the sa
     await handoff();
     assert.equal(agentTurns, 1);
     assert.equal((await plans.review(child.id)).changed, false);
+    setExactProjectCustomSetting("generateManualQaChecklist", false, root);
+    await handoff();
+    assert.equal(agentTurns, 1);
+    assert.equal(
+        (await readProjectArtifact(root, `qa/${child.id}`, "epic-artifact")).markdown,
+        `## login\n\n${checklistMarkdown}`,
+    );
 });

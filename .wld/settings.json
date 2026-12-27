@@ -1,6 +1,7 @@
 {
     "worktree_setup_command": "git submodule update --init --recursive && bun run install:locked",
     "verification_command": "bun run ci",
+    "test_results_path": ".ci-cache/tests-report",
     "guidedReview": "ask",
     "imageGeneration": {
         "model": "codex-cli/gpt-6.1-sol",

@@ -204,6 +204,7 @@ export type RuntimeUserMessageEvent = RuntimeEventBase & {
     images: RuntimeMessageImage[];
     origin?: "background_task_result";
     taskId?: string;
+    receiptId?: string;
 };
 
 /** Append text to an assistant, workflow, or review-result message. */
@@ -247,13 +248,19 @@ export type RuntimeToolEndEvent = RuntimeEventBase &
     RuntimeToolIdentity &
     ToolResult & { type: "tool_end"; isError: boolean; durationMs: number | null };
 
-/** Publish a status message with its severity and optional validation progress. */
+export interface RuntimeStatusArtifactLink {
+    artifactId: string;
+    title: string;
+}
+
+/** Publish a status message with its severity and optional link or validation progress. */
 export type RuntimeSystemStatusEvent = RuntimeEventBase & {
     type: "system_status";
     messageId: string;
     message: string;
     level: "info" | "success" | "warning" | "error";
     header?: string;
+    artifactLink?: RuntimeStatusArtifactLink;
     validationProgress?: RuntimeValidationProgress;
 };
 
@@ -283,6 +290,7 @@ export type RuntimeAgentChangedEvent = RuntimeEventBase & {
     displayName?: string;
     model?: string;
     rootHandoff?: boolean;
+    checkoutChange?: { from: string; to: string; releaseMessage?: string };
     busyLines?: readonly string[];
 };
 
@@ -843,6 +851,10 @@ function assertSessionRuntimeEvent(event: SessionRuntimeEvent): SessionRuntimeEv
                 event.type,
                 "level is invalid",
             );
+            if (value.artifactLink !== undefined) {
+                requireString("artifactLink.artifactId", value.artifactLink?.artifactId);
+                requireString("artifactLink.title", value.artifactLink?.title);
+            }
             if (value.validationProgress !== undefined) {
                 validateRuntimeValidationProgress(value.validationProgress, event.type);
             }
@@ -873,6 +885,19 @@ function assertSessionRuntimeEvent(event: SessionRuntimeEvent): SessionRuntimeEv
             if (value.displayName !== undefined) requireString("displayName", value.displayName);
             if (value.rootHandoff !== undefined) {
                 requireRuntimeEvent(typeof value.rootHandoff === "boolean", event.type, "rootHandoff must be boolean");
+            }
+            if (value.checkoutChange !== undefined) {
+                requireRuntimeEvent(
+                    value.checkoutChange &&
+                        typeof value.checkoutChange === "object" &&
+                        !Array.isArray(value.checkoutChange),
+                    event.type,
+                    "checkoutChange must be an object",
+                );
+                requireString("checkoutChange.from", value.checkoutChange.from);
+                requireString("checkoutChange.to", value.checkoutChange.to);
+                if (value.checkoutChange.releaseMessage !== undefined)
+                    requireString("checkoutChange.releaseMessage", value.checkoutChange.releaseMessage);
             }
             if (value.busyLines !== undefined) {
                 requireRuntimeEvent(

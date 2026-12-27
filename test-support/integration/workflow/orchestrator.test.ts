@@ -12,6 +12,7 @@ import {
     fauxText,
     fauxToolCall,
     getCurrentSystemPrompt,
+    getCurrentTools,
     type ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -22,7 +23,7 @@ import { git } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, type SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { dispatchPostTriage, type DispatchPostTriageArgs } from "@runwield/session-runtime/host/interactive-workflow";
 import { readLatestTriageOutcome } from "@runwield/session-runtime/host/workflow-results";
@@ -74,8 +75,13 @@ function defineLocalCIFixture(results: ValidationLocalCIResult[] = []): LocalCIF
     };
 }
 
-function taskCompleted(summary: string): ReturnType<typeof fauxAssistantMessage> {
-    return fauxAssistantMessage(fauxToolCall("task_completed", { message: summary }));
+function taskCompleted(summary: string, noRepoChanges?: boolean): ReturnType<typeof fauxAssistantMessage> {
+    return fauxAssistantMessage(
+        fauxToolCall("task_completed", {
+            message: summary,
+            ...(noRepoChanges ? { noRepoChanges: true } : {}),
+        }),
+    );
 }
 
 function publishPlanOutcome(
@@ -265,6 +271,10 @@ test("OPERATION completion stays with Operator without validation", async () => 
 test("QUICK_FIX completion runs real Mechanical Validation around the CI port", async () => {
     await withRuntimeCommandFixture("orchestrator-quick-fix-", async ({ projectRoot, setModelMessages }) => {
         await initializeGitProject(projectRoot);
+        await workflowExecutionPreferences.update(projectRoot, "project", {
+            key: "generateManualQaChecklist",
+            enabled: true,
+        });
         setModelMessages([
             taskCompleted("Updated the settings save action."),
             fauxAssistantMessage(
@@ -399,6 +409,104 @@ test("QUICK_FIX keeps its real workflow when Engineer stops before task_complete
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.planName, "quick-fix");
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.executionAgent, "engineer");
         assertEquals(ci.calls, []);
+        const statusMessages = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
+            .map((event) => event.message);
+        assertEquals(statusMessages, []);
+        await fixture.hostedSession.dispose();
+    });
+});
+
+test("OPERATION emits no blocker status when Operator ends a turn without task_completed", async () => {
+    await withRuntimeCommandFixture("orchestrator-operation-prose-exit-", async ({ projectRoot, setModelMessages }) => {
+        await initializeGitProject(projectRoot);
+        setModelMessages([fauxAssistantMessage(fauxText("Please confirm before I proceed."))]);
+        const fixture = createSessionFixture(projectRoot);
+        const ci = defineLocalCIFixture();
+
+        await dispatchPostTriage({
+            hostedSession: fixture.hostedSession,
+            triage: {
+                routingIntent: "OPERATION",
+                complexity: "LOW",
+                summary: "Update local config",
+            },
+            userRequest: "Update my model preset.",
+            images: [],
+            sessionManager: fixture.sessionManager,
+            localCI: ci.port,
+        });
+
+        assertEquals(ci.calls, []);
+        assertEquals(fixture.hostedSession.getRootAgentName(), "operator");
+        const assistantText = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.ASSISTANT_TEXT_DELTA)
+            .map((event) => event.delta)
+            .join("");
+        assertStringIncludes(assistantText, "Please confirm before I proceed.");
+        const statusMessages = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
+            .map((event) => event.message);
+        assertEquals(statusMessages, []);
+        await fixture.hostedSession.dispose();
+    });
+});
+
+test("QUICK_FIX skips Mechanical Validation when noRepoChanges is true and rearms for later edits", async () => {
+    await withRuntimeCommandFixture("orchestrator-quick-fix-no-repo-", async ({ projectRoot, setModelMessages }) => {
+        await initializeGitProject(projectRoot);
+        await setCustomSetting(
+            "verification_command",
+            process.platform === "win32"
+                ? `"${process.execPath}" ${"--eval"} "process.exit(0)"`
+                : `'${process.execPath.replaceAll("'", "'\"'\"'")}' ${"--eval"} 'process.exit(0)'`,
+            "project",
+            projectRoot,
+        );
+        setModelMessages([taskCompleted("Built gitignored HTML artifact.", true)]);
+        const fixture = createSessionFixture(projectRoot);
+        const ci = defineLocalCIFixture();
+
+        await dispatchPostTriage({
+            hostedSession: fixture.hostedSession,
+            triage: {
+                routingIntent: "QUICK_FIX",
+                complexity: "LOW",
+                summary: "Create graph artifact",
+                sessionName: "menu-graph",
+            },
+            userRequest: "Create an HTML graph under artifacts/.",
+            images: [],
+            sessionManager: fixture.sessionManager,
+            localCI: ci.port,
+        });
+
+        const rearmed = fixture.hostedSession.getActiveExecutionWorkflow();
+        assertEquals(ci.calls, []);
+        assertEquals(rearmed?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(rearmed?.executionStarted, true);
+        assertEquals(rearmed?.validationContinuation, undefined);
+        assertEquals(fixture.hostedSession.getRootAgentName(), "engineer");
+        assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
+        const statusMessages = fixture.events
+            .filter((event) => event.type === RuntimeEventTypes.SYSTEM_STATUS)
+            .map((event) => event.message);
+        assertEquals(
+            statusMessages.some((message) => message.includes("Mechanical Validation skipped")),
+            true,
+        );
+
+        const activeHandler = fixture.hostedSession.getActiveOnMessage();
+        assertExists(activeHandler);
+        setModelMessages([taskCompleted("Edited repository source.")]);
+        await activeHandler("Now edit the code.", [], fixture.sessionManager);
+        assertEquals(
+            fixture.events.filter((event) => event.type === RuntimeEventTypes.TOOL_START && event.toolName === "bash")
+                .length,
+            1,
+        );
+        assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
+        assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
         await fixture.hostedSession.dispose();
     });
 });
@@ -701,83 +809,121 @@ test("a Pair checkpoint keeps Plan Engineer active while waiting for feedback", 
     });
 });
 
-test("completed planned work runs the real validation lifecycle around external ports", async () => {
-    await withRuntimeCommandFixture("orchestrator-feature-validated-", async ({ projectRoot, setModelMessages }) => {
-        await fsMkdir(`${projectRoot}/.wld`, { recursive: true });
-        await fsWriteFile(
-            `${projectRoot}/.wld/settings.json`,
-            JSON.stringify({ codereview: "none", workRecords: { autoGenerateOnPlanCompletion: false } }),
-        );
-        await makeValidationProjectRoot(
-            "feature-validated",
-            {
-                classification: "PLANNED_CHANGE",
-                complexity: "MEDIUM",
-                summary: "Validated Feature",
-                collaborationRecommendation: "autonomous",
-                affectedPaths: ["implemented.txt"],
-                status: "ready_for_work",
-                executionAgent: "engineer",
-            },
-            "# Validated Feature",
-            projectRoot,
-        );
-        const fixture = createSessionFixture(projectRoot, (request) => {
-            if (request.type === "plan_review") {
-                return { outcome: "accepted", _meta: { approved: true, approvalAction: "run" } };
-            }
-            if (request.type === "select") return { outcome: "selected", value: "proceed" };
-            return { outcome: "canceled" };
-        });
-        setModelMessages([
-            fauxAssistantMessage(fauxText("Plan submitted for execution.")),
-            fauxAssistantMessage(
-                fauxToolCall("write", {
-                    path: "implemented.txt",
-                    content: "implemented\n",
-                }),
-            ),
-            taskCompleted("Implemented and checked the fixture feature."),
-            fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
-            fauxAssistantMessage(
-                fauxToolCall("manual_qa_completed", {
-                    checklistMarkdown: "Manual verification steps\n- [ ] Inspect implemented.txt.",
-                }),
-            ),
-        ]);
-        publishPlanOutcome(fixture.hostedSession, "approved_execute", "feature-validated");
-        const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 0, output: "fixture CI passed" }]);
+for (const enabled of [false, true]) {
+    test(`a standalone Plan delivers with Manual QA ${enabled ? "on" : "unset"}`, async () => {
+        await withRuntimeCommandFixture(
+            "orchestrator-feature-validated-",
+            async ({ projectRoot, setModelResponseFactories }) => {
+                await fsMkdir(`${projectRoot}/.wld`, { recursive: true });
+                await fsWriteFile(
+                    `${projectRoot}/.wld/settings.json`,
+                    JSON.stringify({
+                        codereview: "none",
+                        workRecords: { autoGenerateOnPlanCompletion: !enabled },
+                        ...(enabled ? { generateManualQaChecklist: true } : {}),
+                    }),
+                );
+                await makeValidationProjectRoot(
+                    "feature-validated",
+                    {
+                        classification: "PLANNED_CHANGE",
+                        complexity: "MEDIUM",
+                        summary: "Validated Feature",
+                        collaborationRecommendation: "autonomous",
+                        affectedPaths: ["implemented.txt"],
+                        status: "ready_for_work",
+                        executionAgent: "engineer",
+                    },
+                    "# Validated Feature",
+                    projectRoot,
+                );
+                const fixture = createSessionFixture(projectRoot, (request) => {
+                    if (request.type === "plan_review") {
+                        return { outcome: "accepted", _meta: { approved: true, approvalAction: "run" } };
+                    }
+                    if (request.type === "select") return { outcome: "selected", value: "proceed" };
+                    return { outcome: "canceled" };
+                });
+                let qaPrompts = 0;
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxText("Plan submitted for execution.")),
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("write", {
+                                path: "implemented.txt",
+                                content: "implemented\n",
+                            }),
+                        ),
+                    () => taskCompleted("Implemented and checked the fixture feature."),
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                    ({ messages }) => {
+                        if (getCurrentTools(messages).some(({ name }) => name === "manual_qa_completed")) {
+                            qaPrompts++;
+                            return fauxAssistantMessage(
+                                fauxToolCall("manual_qa_completed", {
+                                    checklistMarkdown: "Manual verification steps\n- [ ] Inspect implemented.txt.",
+                                }),
+                            );
+                        }
+                        return fauxAssistantMessage(
+                            fauxToolCall("work_record_completed", {
+                                title: "Validated Feature",
+                                summary: "Delivered implemented.txt after verification.",
+                            }),
+                        );
+                    },
+                ]);
+                publishPlanOutcome(fixture.hostedSession, "approved_execute", "feature-validated");
+                const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 0, output: "fixture CI passed" }]);
 
-        const result = await dispatchPostTriage({
-            hostedSession: fixture.hostedSession,
-            triage: {
-                routingIntent: "PLANNED_CHANGE",
-                classification: "PLANNED_CHANGE",
-                complexity: "MEDIUM",
-                summary: "Validated Feature",
-            },
-            userRequest: "Build and validate the feature.",
-            images: [],
-            sessionManager: fixture.sessionManager,
-            localCI: ci.port,
-        });
+                const result = await dispatchPostTriage({
+                    hostedSession: fixture.hostedSession,
+                    triage: {
+                        routingIntent: "PLANNED_CHANGE",
+                        classification: "PLANNED_CHANGE",
+                        complexity: "MEDIUM",
+                        summary: "Validated Feature",
+                    },
+                    userRequest: "Build and validate the feature.",
+                    images: [],
+                    sessionManager: fixture.sessionManager,
+                    localCI: ci.port,
+                });
 
-        assertEquals(result?.kind, "verified");
-        assertEquals(
-            (await openPlanStore(await projects.open(projectRoot)).plans.get("feature-validated")).state.status,
-            "verified",
+                assertEquals(result?.kind, "verified");
+                const { plans, workRecords } = openPlanStore(await projects.open(projectRoot));
+                const plan = await plans.get("feature-validated");
+                assertEquals(plan.state.status, "verified");
+                assertExists(await plans.deliveryReport(plan.id));
+                const records = await workRecords.list();
+                assertEquals(
+                    records.map(({ planIds }) => planIds),
+                    enabled ? [] : [[plan.id]],
+                );
+                assertEquals(qaPrompts, enabled ? 1 : 0);
+                const messages = fixture.events.flatMap((event) =>
+                    event.type === "system_status" ? [event.message] : [],
+                );
+                assertEquals(messages.includes("Generating the manual QA test list..."), enabled);
+                assertEquals(
+                    messages.some((message) => message.includes("could not make the test list")),
+                    false,
+                );
+                assertEquals(await fsReadFile(`${projectRoot}/implemented.txt`, "utf8"), "implemented\n");
+                assertEquals(ci.calls, [projectRoot]);
+                assertEquals(
+                    fixture.sessionManager
+                        .getBranch()
+                        .some(
+                            (entry) => entry.type === "custom" && entry.customType === "runwield.manual_qa_checklist",
+                        ),
+                    enabled,
+                );
+                await fixture.hostedSession.dispose();
+            },
         );
-        assertEquals(await fsReadFile(`${projectRoot}/implemented.txt`, "utf8"), "implemented\n");
-        assertEquals(ci.calls, [projectRoot]);
-        assertEquals(
-            fixture.sessionManager
-                .getBranch()
-                .some((entry) => entry.type === "custom" && entry.customType === "runwield.manual_qa_checklist"),
-            true,
-        );
-        await fixture.hostedSession.dispose();
     });
-});
+}
 
 test("Router session names are persisted and emitted before specialist dispatch", async () => {
     await withRuntimeCommandFixture("orchestrator-session-name-", async ({ projectRoot, setModelMessages }) => {

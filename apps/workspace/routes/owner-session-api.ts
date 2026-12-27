@@ -472,7 +472,7 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
     try {
         const body = await readJson(ctx.req);
         const planId = requireBoundedString(body.planId, "planId", 300);
-        if (body.action === "resume_from_hold") {
+        if (body.action === "resume_from_hold" || body.action === "resume_planning" || body.action === "review_draft") {
             return await ownerPlanContinuationApi({
                 ...ctx,
                 params: { ...ctx.params, planId },

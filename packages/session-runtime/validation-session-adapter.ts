@@ -30,6 +30,7 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { savedRepairReplyInstruction } from "@runwield/workflow/validation-repair-prompt";
+import { sessionExecutionSetupInteraction } from "./execution-setup.ts";
 import {
     type AgentTurnOutcome,
     type IsolatedAgentSessionOutcome,
@@ -241,6 +242,7 @@ async function runSavedRepairTurn(
     });
     if (resolved.kind !== "pending")
         throw new Error("message" in resolved ? resolved.message : "The repair segment cannot be resumed.");
+    await request.beforeDispatch?.();
     await runActiveAgentTurn({
         hostedSession,
         agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
@@ -271,6 +273,8 @@ export function createValidationSessionPort(
     return {
         assertLive: () => hostedSession.getManagedOperationCapability?.()?.assertLive(),
         cwd: hostedSession.cwd,
+        operationStopSignal: stopSignal,
+        setupInteraction: sessionExecutionSetupInteraction(hostedSession),
         metricsSession: hostedSession,
         getActiveWorkflow: () => hostedSession.getActiveExecutionWorkflow?.() || null,
         setActiveWorkflow: (workflow) => hostedSession.setActiveExecutionWorkflow?.(workflow),

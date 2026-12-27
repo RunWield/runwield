@@ -1,9 +1,17 @@
 import { createHash } from "node:crypto";
 import { isComplete, type PlanDelivery, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
-import { PlanReviewConflict, planRevision, type Plan, type PlanStore, type PlanWriter } from "@runwield/plan-store";
+import {
+    PlanReviewConflict,
+    planRevision,
+    type Plan,
+    type PlanStore,
+    type PlanWriter,
+    type PrototypeListItem,
+} from "@runwield/plan-store";
 import type { Project } from "@runwield/projects";
 import { planTakeoverPrompt, takeoverConfirmed } from "@runwield/workflow/plan-takeover";
 import { resolvePlanDelivery } from "@runwield/workflow/plan-target";
+import type { PrototypeHandoffAnnotation } from "@runwield/workflow/segment-handoff";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 import {
     RuntimeInteractionOutcomes,
@@ -11,6 +19,7 @@ import {
     isApprovalAcceptedValue,
     type PlanApprovalAction,
     type PlanReviewVersion,
+    type ProductReviewDestination,
     type RuntimeInteractionResponseMetadata,
     type RuntimeInteractionRequest,
     type RuntimeInteractionResult,
@@ -24,13 +33,41 @@ export { attachPlanReviewSurface } from "./plan-review-conversation.ts";
 export interface PlanConversationRequest {
     planName: string;
     feedback?: string;
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
 }
 
-export function buildPlanConversationRequest({ planName, feedback }: PlanConversationRequest): string {
+export function formatPrototypeHandoffSummary(items: readonly PrototypeHandoffAnnotation[] | undefined): string {
+    if (!items?.length) return "";
+    const lines = ["### Prototype Annotations", ""];
+    for (const item of items) {
+        const ref = `${item.prototypeRef.planId}/${item.prototypeRef.prototypeId}@${item.prototypeRef.revisionId}`;
+        const parts = [
+            `\`${ref}\``,
+            item.screen ? `screen: ${item.screen}` : "",
+            item.state ? `state: ${item.state}` : "",
+            item.anchor ? `anchor: \`${item.anchor}\`` : "",
+            item.originalText ? `text: "${item.originalText}"` : "",
+            item.comment ? `comment: ${item.comment}` : "",
+        ].filter(Boolean);
+        lines.push(`- ${parts.join(" | ")}`);
+    }
+    return lines.join("\n");
+}
+
+export function buildPlanConversationRequest({
+    planName,
+    feedback,
+    prototypeAnnotations,
+}: PlanConversationRequest): string {
+    const prototypeSummary =
+        prototypeAnnotations?.length && !feedback?.includes("## Prototype Feedback")
+            ? formatPrototypeHandoffSummary(prototypeAnnotations)
+            : "";
+    const body = [feedback || "(no message provided)", prototypeSummary].filter(Boolean).join("\n\n");
     return [
         `## Plan review conversation: ${planName}`,
         "",
-        feedback || "(no message provided)",
+        body,
         "",
         "Reply in chat to explain, clarify, or ask a question. If the answer changes the Plan, read it with read_plan, revise with write_plan, and submit with write_plan in review mode.",
     ].join("\n");
@@ -60,9 +97,11 @@ export interface PlanReviewOutcome {
     approved?: boolean;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
+    productDestination?: ProductReviewDestination;
     deviationReason?: string;
     plan?: string;
     images?: ReviewImage[];
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
     revision?: string;
     documentRevision?: string;
     remoteReview?: boolean;
@@ -96,9 +135,12 @@ export function decodePlanReview(response: PlanReviewInteractionResult): PlanRev
         approved: meta.approved ?? sequenceDecision?.approved,
         feedback: meta.feedback ?? sequenceDecision?.feedback,
         approvalAction: meta.approvalAction ?? sequenceDecision?.approvalAction,
+        productDestination: meta.productDestination ?? sequenceDecision?.productDestination,
         deviationReason: meta.deviationReason,
         plan: meta.plan,
         images: meta.images?.flatMap((image) => ("base64" in image ? [image] : [])),
+        prototypeAnnotations:
+            meta.prototypeAnnotations ?? sequenceDecision?.documents?.flatMap((doc) => doc.prototypeAnnotations ?? []),
         revision: meta.revision,
         documentRevision: meta.documentRevision ?? sequenceDecision?.documentRevision,
         remoteReview: meta.remoteReview === true,
@@ -125,7 +167,10 @@ export async function requestSessionPlanReview(
 }
 
 type Plans = PlanStore["plans"];
-type PlanSnapshot = Awaited<ReturnType<Plans["review"]>> & { delivery?: PlanDelivery };
+type PlanSnapshot = Awaited<ReturnType<Plans["review"]>> & {
+    delivery?: PlanDelivery;
+    prototypes?: PrototypeListItem[];
+};
 
 export interface PlanReviewSnapshot {
     project?: Project;
@@ -180,30 +225,42 @@ export async function capturePlanReview(plans: Plans, id: string, project?: Proj
     const children = await sequenceChildren(plans, first.plan);
     const reviewed = [first, ...(await Promise.all(children.map(({ id }) => plans.review(id))))];
     // A Sequence's children can have different targets, so only each child shows one.
-    const documents = project
-        ? await Promise.all(
-              reviewed.map(async (document) => {
-                  if (document.plan.type === "sequence") return document;
-                  const resolved = await resolvePlanDelivery(project, document.plan);
-                  const delivery: PlanDelivery =
-                      resolved.kind === "git"
-                          ? { kind: "git", target: resolved.target, merge: resolved.merge }
-                          : { kind: "in_place" };
-                  return { ...document, delivery };
-              }),
-          )
-        : reviewed;
-    // Include what the user is approving. A changed target or merge policy invalidates the old decision.
+    const documents = await Promise.all(
+        reviewed.map(async (document) => {
+            const prototypes = await plans.listPrototypes(document.plan.id);
+            if (!project || document.plan.type === "sequence") {
+                return prototypes.length ? { ...document, prototypes } : document;
+            }
+            const resolved = await resolvePlanDelivery(project, document.plan);
+            const delivery: PlanDelivery =
+                resolved.kind === "git"
+                    ? { kind: "git", target: resolved.target, merge: resolved.merge }
+                    : { kind: "in_place" };
+            return { ...document, delivery, ...(prototypes.length ? { prototypes } : {}) };
+        }),
+    );
+    // Include what the user is approving. A changed target, merge policy, or prototype revision invalidates the old decision.
     const hasGitDelivery = documents.some((document: PlanSnapshot) => document.delivery?.kind === "git");
+    const hasPrototypes = documents.some((document: PlanSnapshot) => Boolean(document.prototypes?.length));
     const documentRevision =
-        documents.length === 1 && !hasGitDelivery
+        documents.length === 1 && !hasGitDelivery && !hasPrototypes
             ? first.hash
             : createHash("sha256")
                   .update(
                       JSON.stringify(
-                          documents.map(({ plan, hash, delivery }: PlanSnapshot) =>
-                              hasGitDelivery ? [plan.id, hash, delivery] : [plan.id, hash],
-                          ),
+                          documents.map(({ plan, hash, delivery, prototypes }: PlanSnapshot) => {
+                              const base = hasGitDelivery ? [plan.id, hash, delivery] : [plan.id, hash];
+                              if (!hasPrototypes) return base;
+                              return [
+                                  ...base,
+                                  (prototypes ?? []).map((prototype) => ({
+                                      prototypeId: prototype.prototypeId,
+                                      retiredAt: prototype.retiredAt ?? null,
+                                      latestRevisionId: prototype.latestRevision.revisionId,
+                                      latestDigest: prototype.latestRevision.digest,
+                                  })),
+                              ];
+                          }),
                       ),
                   )
                   .digest("hex");
@@ -214,13 +271,21 @@ export async function capturePlanReview(plans: Plans, id: string, project?: Proj
     };
 }
 
+export function isProductReviewSession(plan: Pick<Plan, "productOrigin" | "product">, agentName: string): boolean {
+    if (!plan.productOrigin && !plan.product) return false;
+    if (agentName === "product-planner") return true;
+    if (!plan.product || plan.product.origin !== "product") return true;
+    return plan.product.phase === "product";
+}
+
 export function reviewRequest(
     snapshot: PlanReviewSnapshot,
     agentName: string,
     cwd: string,
     triageMeta?: TriageMeta,
 ): PlanReviewRequest & { triageMeta: TriageMeta } {
-    const [{ plan, hash, previousBody, delivery }] = snapshot.documents;
+    const [{ plan, hash, previousBody, delivery, prototypes }] = snapshot.documents;
+    const isProductReview = isProductReviewSession(plan, agentName);
     const presentation = (document: PlanSnapshot) => ({
         planId: document.plan.id,
         planName: document.plan.name,
@@ -231,6 +296,7 @@ export function reviewRequest(
         previousPlan: document.previousBody,
         changed: document.changed,
         frontmatter: { ...planTriage(document.plan), ...(document.delivery && { delivery: document.delivery }) },
+        ...(document.prototypes?.length ? { prototypes: document.prototypes } : {}),
     });
     return {
         cwd,
@@ -246,6 +312,28 @@ export function reviewRequest(
         planningAgentName: agentName,
         triageMeta: { ...planTriage(plan, triageMeta), ...(delivery && { delivery }) },
         classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
+        ...(prototypes?.length ? { prototypes } : {}),
+        ...(plan.productOrigin || plan.product
+            ? (() => {
+                  const acceptedRev = plan.product?.currentAcceptedRevisionId
+                      ? plan.product.acceptedRevisions.find(
+                            (rev) => rev.productRevisionId === plan.product?.currentAcceptedRevisionId,
+                        )
+                      : undefined;
+                  return {
+                      reviewKind: isProductReview ? ("product_plan" as const) : ("plan_written" as const),
+                      productReview: {
+                          isProductReview,
+                          phase: plan.product?.phase ?? "invalid",
+                          ...(plan.product?.destination && { destination: plan.product.destination }),
+                          ...(plan.product?.currentAcceptedRevisionId && {
+                              acceptedRevisionId: plan.product.currentAcceptedRevisionId,
+                          }),
+                          ...(acceptedRev?.agreementHash && { agreementHash: acceptedRev.agreementHash }),
+                      },
+                  };
+              })()
+            : {}),
         ...(plan.type === "sequence" && { sequenceDocuments: snapshot.documents.map(presentation) }),
     };
 }
@@ -332,6 +420,35 @@ export async function saveReviewDecision(
     )
         throw new ReviewChanged();
 
+    const isProductAccept =
+        answer.approved === true &&
+        (answer.approvalAction === "product_continue" || answer.approvalAction === "product_save");
+    if (isProductAccept) {
+        const destination = answer.productDestination;
+        if (destination !== "planner" && destination !== "architect") {
+            throw new Error('Choose "planner" or "architect" as the technical destination.');
+        }
+        const primaryWriter = writers.get(primary.id);
+        if (!primaryWriter || primaryWriter.id !== primary.id) throw new ReviewChanged();
+        try {
+            let current = await plans.checkWriter(primaryWriter);
+            if (answer.plan !== undefined && answer.plan !== current.body) {
+                current = await plans.write({ id: current.id, body: answer.plan }, primaryWriter);
+            }
+            const result = await plans.acceptProductRevision({
+                id: primary.id,
+                writer: primaryWriter,
+                expectedRevision: planRevision(current),
+                destination,
+                acceptedBy: "owner",
+            });
+            return result.plan;
+        } catch (error) {
+            if (error instanceof PlanReviewConflict) throw new ReviewChanged();
+            throw error;
+        }
+    }
+
     const documents = latest.documents.map(({ plan, delivery }) => {
         const writer = writers.get(plan.id);
         if (!writer || writer.id !== plan.id) throw new ReviewChanged();
@@ -358,6 +475,7 @@ export function reviewAnswerReference(snapshot: PlanReviewSnapshot, answer: Plan
             JSON.stringify({
                 approved: answer.approved,
                 approvalAction: answer.approvalAction,
+                productDestination: answer.productDestination,
                 feedback: answer.feedback,
                 plan: answer.plan,
                 sequenceDecision: answer.sequenceDecision,

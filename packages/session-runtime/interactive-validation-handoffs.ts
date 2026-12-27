@@ -16,6 +16,7 @@ import {
     completeValidationProgress,
     createValidationProgress,
     createPendingQuickFixRepair,
+    rearmQuickFixExecution,
     updateValidationProgress,
     type ActiveExecutionWorkflow,
 } from "@runwield/workflow/state";
@@ -23,11 +24,12 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createManualQaCompletedTool } from "./manual-qa-completed.ts";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { runActiveAgentTurn, switchActiveAgent } from "./active-agent.ts";
-import { requestHostedSessionInteraction } from "@runwield/session-runtime/host";
+import { emitSystemStatus, requestHostedSessionInteraction } from "@runwield/session-runtime/host";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
@@ -208,7 +210,7 @@ async function presentEpicChecklist(
 export async function runFeaturePostVerificationHandoffs(options: RunFeaturePostVerificationHandoffsOptions) {
     const { hostedSession, planName, planContent, projectRoot, pendingPublication, recordOnly, planId } = options;
     const manualQa = async () => {
-        if (recordOnly) return;
+        if (recordOnly || !workflowExecutionPreferences.read(projectRoot).generateManualQaChecklist) return;
         const project = projects.inspect(projectRoot);
         const plans = project && openPlanStore(project).plans;
         const plan = await plans?.get(planId ?? planName).catch(() => undefined);
@@ -343,6 +345,22 @@ export interface MechanicalValidationResult {
     passed: boolean;
     attempts: number;
     reason?: string;
+}
+
+/** Acknowledge a no-repo-change QUICK_FIX completion, skip Mechanical Validation, and rearm for later edits. */
+export function skipQuickFixMechanicalValidation(
+    hostedSession: import("@runwield/session-runtime/host").HostedSession,
+    workflow: ActiveExecutionWorkflow | null | undefined,
+    acknowledge: () => void,
+): void {
+    hostedSession.clearActiveExecutionWorkflow();
+    acknowledge();
+    if (workflow) {
+        hostedSession.setActiveExecutionWorkflow(rearmQuickFixExecution(workflow, Date.now()));
+    }
+    emitSystemStatus(hostedSession, "No repository files changed; Mechanical Validation skipped.", {
+        header: "RunWield",
+    });
 }
 
 /**
@@ -515,24 +533,26 @@ export async function runMechanicalValidation(
                 planName: "quick-fix",
                 details: { passed: true, attempts: repairAttempts },
             });
-            progress = updateValidationProgress(progress, {
-                outcome: "running",
-                stage: "manual_qa",
-                message: "Preparing QUICK_FIX manual QA checklist.",
-            });
-            sessionValidationFeedback.emitStatus(
-                hostedSession,
-                buildValidationUserMessage({ kind: "quick_fix_qa" }),
-                "info",
-                progress,
-            );
-            await presentManualQaChecklist({
-                hostedSession,
-                name: manualQaName,
-                classification: "QUICK_FIX",
-                context: manualQaContext,
-                cwd: validationCwd,
-            });
+            if (workflowExecutionPreferences.read(workflow?.projectRoot ?? projectRoot).generateManualQaChecklist) {
+                progress = updateValidationProgress(progress, {
+                    outcome: "running",
+                    stage: "manual_qa",
+                    message: "Preparing QUICK_FIX manual QA checklist.",
+                });
+                sessionValidationFeedback.emitStatus(
+                    hostedSession,
+                    buildValidationUserMessage({ kind: "quick_fix_qa" }),
+                    "info",
+                    progress,
+                );
+                await presentManualQaChecklist({
+                    hostedSession,
+                    name: manualQaName,
+                    classification: "QUICK_FIX",
+                    context: manualQaContext,
+                    cwd: validationCwd,
+                });
+            }
             progress = completeValidationProgress(
                 progress,
                 true,

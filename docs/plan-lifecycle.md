@@ -40,6 +40,28 @@ Only review emits `plan_review`. A replacement body requires the exact revision 
 a newer save, even when the edit only changed formatting. A Sequence review checks the membership, writers,
 and displayed versions of all documents before it applies the first change.
 
+## Product-origin Plans
+
+A Plan created by `product-planner` carries `productOrigin: true` and typed versioned product-planning metadata
+(`product.phase`: `product`, `technical`, or `submitted`). Reopening after acceptance returns `product.phase` to
+`product` and records `lastReopenedFromRevisionId`. Ordinary technical Plans need no product history. Adding a
+prototype alone does not create product origin.
+
+The editable `## Product Agreement` section is hashed together with stably ordered active `PrototypeRevisionRef`s via
+`productAgreementHash` (distinct from `planRevision` and `approvalHash`). Accepting a product revision writes a
+digest-addressed snapshot (`readProductAcceptance`) and preserves `status: "draft"`. It never authorizes execution or
+decomposition.
+
+Submitting a technical Plan (`submitTechnicalPlan`) requires the current accepted product revision, valid structure,
+and the chosen destination Agent's (`planner` or `architect`) live trusted submission turn. Same-ID `change` → `epic`
+conversion is permitted only through `submitTechnicalPlan` (Architect only, exclusive `"catalog"` lock, no parent or
+children).
+
+`evaluateProductEligibility` in `@runwield/plan-lifecycle` enforces product readiness across approval, deviation,
+multi-document review, manual advancement, preflight, execution start, resume, decomposition, Connect coordination, and
+Epic decomposition. Reopening a product agreement blocks new approvals and starts while allowing already-running work
+(or work held from `in_progress`) to survive unless product history is invalid.
+
 ## Statuses
 
 | Status                        | Meaning                                                                                               |
@@ -60,6 +82,11 @@ and displayed versions of all documents before it applies the first change.
 A dependency refers to the other Plan's ID. Both verification outcomes satisfy a dependency and count toward
 parent progress. Passing validation alone leaves dependents blocked. A new Plan with the same name cannot
 take the place of a missing dependency.
+
+An approved, active Sequence with at least one child becomes `verified` when every current child is RunWield Verified.
+The Sequence does not run validation or publish separately. If all children are complete and at least one is User
+Verified, RunWield shows **All children complete** without changing the Sequence to `verified`. A child closed without
+verification blocks both outcomes.
 
 ## Work, review, and delivery
 

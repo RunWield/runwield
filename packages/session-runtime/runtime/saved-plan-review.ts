@@ -1,3 +1,4 @@
+import { findProductAcceptanceHandoff, workflowEvents } from "@runwield/workflow/events";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { RuntimeInteractionTypes } from "../interactions.ts";
@@ -7,7 +8,7 @@ import type { HostedSession } from "../host.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { requestSessionPlanReview } from "../plan-review.ts";
 import { getDirectPlanReviewEligibility, reviewLoadedPlanDirectly } from "../direct-plan-review.ts";
-import type { DirectPlanReviewResult, DirectReviewPresentation } from "../direct-plan-review.ts";
+import type { DirectPlanReviewResult, DirectReviewPresentation, DirectReviewIntent } from "../direct-plan-review.ts";
 
 interface SavedPlanReviewResult {
     kind: "complete" | "unanswered" | "missing_plan" | "identity_mismatch" | "not_reviewable";
@@ -59,11 +60,18 @@ export async function resolveSavedPlanReview(
     }
 }
 
+export interface SavedDraftAction {
+    intent: Extract<DirectReviewIntent, "resume" | "review">;
+    expectedDraftRevision: string;
+    onPlanningReady?: () => void;
+}
+
 /** Review the current saved document under the runtime's managed operation. */
 export async function reopenSavedPlanReview(
     runtime: SessionRuntime,
     session: HostedSession,
     reference: Pick<LastPlanReviewReference, "planName" | "planId" | "planningAgentName">,
+    draftAction?: SavedDraftAction,
 ): Promise<SavedPlanReviewResult> {
     const projectRoot = runtime.getSessionProjectRoot(session.id);
     if (!projectRoot) return { kind: "missing_plan", message: "This Session's project is unavailable." };
@@ -92,14 +100,21 @@ export async function reopenSavedPlanReview(
         },
     };
     const outcome = await reviewLoadedPlanDirectly({
+        ...draftAction,
         projectRoot,
         plan: saved,
         agentName: reference.planningAgentName,
-        activatePlanningAgent: false,
+        activatePlanningAgent: draftAction?.intent === "review",
         deferExecution: true,
         uiAPI,
         session: bindPlanWorkflow(runtime, session),
     });
+    if (draftAction?.intent === "resume")
+        return {
+            kind: "complete",
+            message: `Planning Session opened for ${saved.name}.`,
+            executionToStart: outcome.executionToStart,
+        };
     return outcome.reviewUnanswered
         ? { kind: "unanswered", message: `Plan review ended without an answer. Use /plan-review to try again.` }
         : {
@@ -134,6 +149,13 @@ function bindPlanWorkflow(runtime: SessionRuntime, session: HostedSession) {
         },
         reviewPlan: (request: Parameters<typeof requestSessionPlanReview>[3]) =>
             requestSessionPlanReview(runtime, id, cwd, request),
+        readProductAcceptanceHandoff: (planId: string, acceptedRevisionId: string) =>
+            findProductAcceptanceHandoff(session, planId, acceptedRevisionId),
+        recordProductAcceptanceHandoff: (outcome: import("@runwield/workflow/events").PlanReviewEventPayload) => {
+            const queue = workflowEvents(session);
+            const event = queue.publish({ toolCallId: crypto.randomUUID(), kind: "plan_review", payload: outcome });
+            queue.settle(event);
+        },
         activateForPlan: async (title: string) => {
             if (activated) return;
             activated = true;

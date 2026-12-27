@@ -11,6 +11,15 @@ test("saved native, legacy and extension tool calls replay with useful titles an
             title: "view_file /project/README.md",
             kind: "read",
         },
+        { name: "git_status", args: {}, title: "git_status", kind: "read" },
+        { name: "git_status", args: { path: "packages/tools" }, title: "git_status packages/tools", kind: "read" },
+        { name: "git_diff", args: {}, title: "git_diff summary unstaged", kind: "read" },
+        {
+            name: "git_diff",
+            args: { mode: "patch", scope: "range", target: "HEAD~1..HEAD", paths: ["a.ts", "b.ts"] },
+            title: "git_diff patch HEAD~1..HEAD a.ts +1 files",
+            kind: "read",
+        },
         { name: "write_docs", args: { path: "docs/report.md" }, title: "write_docs docs/report.md", kind: "edit" },
         {
             name: "grep",

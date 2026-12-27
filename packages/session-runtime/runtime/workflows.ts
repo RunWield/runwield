@@ -4,6 +4,7 @@ import {
     resolveSavedPlanReview,
     startReopenedPlanExecution,
     type ReopenPlanReviewResult,
+    type SavedDraftAction,
 } from "./saved-plan-review.ts";
 import { projects } from "@runwield/projects";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
@@ -13,7 +14,7 @@ import { readSavedRepairSegment } from "../execution-workflow-recovery.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { executionRoles } from "@runwield/workflow/decisions";
-import { planningAgentFor } from "@runwield/workflow/routing";
+import { planningAgentForPlan } from "@runwield/workflow/routing";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest, buildReReviewRevisionRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
@@ -228,7 +229,6 @@ export class RuntimeWorkflows {
             await this.runValidation(session.id, {
                 planName: resumed.executionContext?.planName ?? reference.planName,
                 executionContext: resumed.executionContext,
-                trigger: "execution_completion",
             });
         }
         return "handled";
@@ -335,6 +335,43 @@ export class RuntimeWorkflows {
         return await executePlanAction(session.cwd, request);
     }
 
+    async continueSavedDraft(
+        sessionId: string,
+        runtime: import("../session-runtime.ts").SessionRuntime,
+        planId: string,
+        action: SavedDraftAction,
+    ) {
+        const session = this.services.sessionHost.requireSession(sessionId);
+        if (
+            session.isTurnActive() ||
+            this.managedOperations.hasOperation(sessionId) ||
+            session.getActiveInteractions().size
+        )
+            throw new Error("This Session is busy. Open the Session or try again when it is idle.");
+        if (this.services.ownerProcessKind === "workspace") session.localInputSurface = "workspace";
+        const plan = await savedPlans(session.cwd).get(planId);
+        const result = await this.runWorkflowOperation(
+            session,
+            "continueSavedDraft",
+            {},
+            () =>
+                reopenSavedPlanReview(
+                    runtime,
+                    session,
+                    {
+                        planId: plan.id,
+                        planName: plan.name,
+                        planningAgentName: planningAgentForPlan(plan),
+                    },
+                    action,
+                ),
+            false,
+        );
+        if (result.executionToStart) await startReopenedPlanExecution(runtime, session, result.executionToStart);
+        if (result.kind !== "complete" && result.kind !== "unanswered") throw new Error(result.message);
+        return result;
+    }
+
     /** Deliberately open a saved Plan for a new review through the usual review tool. */
     async reviewSavedPlan(sessionId: string, planId: string): Promise<RuntimeValidationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
@@ -342,7 +379,7 @@ export class RuntimeWorkflows {
         const { submitPlanForReview } = await import("../plan-review-submission.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await savedPlans(session.cwd).get(planId);
-        const agentName = planningAgentFor(plan.type);
+        const agentName = planningAgentForPlan(plan);
         const reviewed = await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "workflow_operation",
@@ -393,7 +430,11 @@ export class RuntimeWorkflows {
                 triageMeta: outcome.triageMeta || planTriage(plan),
                 intent: "review",
                 initialRequest: conversationTurn
-                    ? buildPlanConversationRequest({ planName: plan.name, feedback: outcome.feedback })
+                    ? buildPlanConversationRequest({
+                          planName: plan.name,
+                          feedback: outcome.feedback,
+                          prototypeAnnotations: outcome.prototypeAnnotations,
+                      })
                     : buildReReviewRevisionRequest(plan, outcome.feedback),
                 images: outcome.images,
             }).catch((error: Error) => {
@@ -413,6 +454,16 @@ export class RuntimeWorkflows {
                     false,
                 );
             }
+        }
+        if (outcome.outcome === "product_accepted_continue" && outcome.productHandoff) {
+            outcome = await this.runPlanningAgent(sessionId, {
+                agentName: outcome.productHandoff.destination,
+                planName: outcome.productHandoff.planName,
+                triageMeta: outcome.triageMeta || planTriage(plan),
+                intent: "resume",
+                initialRequest: outcome.productHandoff.initialRequest,
+                images: outcome.images,
+            });
         }
         if (outcome.outcome === "approved_decompose") {
             return await this.runSlicerAgent(sessionId, {
@@ -446,6 +497,7 @@ export class RuntimeWorkflows {
             approvalEvidence: evidence,
             reviewFeedback: outcome.feedback,
             reviewImages: outcome.images,
+            reviewPrototypeAnnotations: outcome.prototypeAnnotations,
         });
         if (result.error) throw new Error(result.error);
         return result;
@@ -459,7 +511,6 @@ export class RuntimeWorkflows {
                 planName: options.planName,
                 triageMeta: options.triageMeta,
                 executionContext: result.executionContext,
-                trigger: "execution_completion",
             })) || result
         );
     }
@@ -611,7 +662,16 @@ export class RuntimeWorkflows {
                         store: this.services.sessionStore,
                         manager: isRuntimeRootSessionManager(manager) ? manager : undefined,
                     });
-                    continuation = { ...continuation, approval: { feedback: continuation.approval.feedback, images } };
+                    continuation = {
+                        ...continuation,
+                        approval: {
+                            feedback: continuation.approval.feedback,
+                            images,
+                            ...(continuation.approval.prototypeAnnotations?.length
+                                ? { prototypeAnnotations: continuation.approval.prototypeAnnotations }
+                                : {}),
+                        },
+                    };
                 }
                 const execution = await executePreparedPlanSegmentHandoff({
                     continuation,
@@ -789,7 +849,7 @@ export class RuntimeWorkflows {
         const planId = workflow?.triageMeta.planId;
         if (!session || !managed || !workflow || !planId)
             throw new Error("The validation repair requires its saved Session and Plan.");
-        const resumeOptions = { ...options, trigger: "repair" as const, skipPendingSegmentResume: true };
+        const resumeOptions = { ...options, skipPendingSegmentResume: true };
         const root = workflow.projectRoot || session.cwd;
         const plans = savedPlans(root);
         if (!workflow.writer) throw new Error("The Plan writer is required to start its repair.");
@@ -866,7 +926,6 @@ export class RuntimeWorkflows {
                 planName: continuation.plan.planName,
                 triageMeta: continuation.activeWorkflow.triageMeta,
                 executionContext: continuation.activeWorkflow,
-                trigger: "repair",
                 skipPendingSegmentResume: true,
             },
         };
@@ -911,6 +970,9 @@ export class RuntimeWorkflows {
                     },
                     () => runEpicGateInSession(currentOldSession, root, epicName),
                 );
+                if (gate.kind === "passed") {
+                    return { replaced: Boolean(latestSessionId), sessionId: latestSessionId };
+                }
                 if (gate.kind === "findings") resolution = gate.repairChild;
             }
             if (

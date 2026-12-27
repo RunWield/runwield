@@ -294,6 +294,15 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     background: var(--plannotator-surface);
 }
 
+.rw-plan-review-toolbar-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-width: 0;
+    width: 100%;
+}
+
 .rw-plannotator-toolbar h1,
 .rw-plannotator-toolbar p {
     margin: 0;
@@ -494,8 +503,14 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
 .rw-approval-split-button .rw-approval-primary,
 .rw-approval-split-button .rw-approval-caret {
     min-height: 1.75rem;
+    gap: 0.375rem;
+    padding: 0 0.625rem;
+    border-color: transparent;
     background: var(--rw-success, var(--success));
     color: var(--success-foreground, var(--rw-page-bg));
+    font-size: 0.8125rem;
+    font-weight: 500;
+    white-space: nowrap;
     transition:
         background-color 150ms ease,
         box-shadow 150ms ease,
@@ -1398,26 +1413,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .rw-plan-review-controls {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-    }
-
-    .rw-plan-review-controls .rw-review-toolbar-edge:empty {
-        display: none;
-    }
-
-    .rw-plan-review-controls .rw-review-toolbar-edge-right {
-        margin-left: auto;
-    }
-
-    .rw-plan-review-mode-actions {
-        order: 1;
-        flex: 1 0 100%;
-        width: 100%;
-    }
-
     .rw-plannotator-annotation-toolstrip {
         min-width: 0;
         max-width: 100%;
@@ -1557,10 +1552,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
 .rw-remote-plannotator-plan-card > .relative,
 .rw-remote-plannotator-plan-card article[data-print-region="article"] {
     width: 100%;
-}
-
-.rw-remote-toolstrip .inline-flex:nth-of-type(2) button:not(:nth-child(2)) {
-    display: none;
 }
 
 .rw-remote-annotation-panel aside[data-annotation-panel="true"] {
@@ -1756,14 +1747,39 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     .rw-plan-review .rw-plannotator-toolbar {
         min-height: 3.25rem;
         padding: 0.25rem 0.5rem;
-        flex-direction: row;
-        align-items: center;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.25rem;
+    }
+
+    .rw-plan-review-toolbar-main {
+        flex-wrap: wrap;
+        gap: 0.25rem;
     }
 
     .rw-plan-review .rw-plan-review-heading {
         flex: 1;
         flex-wrap: nowrap;
         min-width: 0;
+    }
+
+    .rw-plan-review .rw-plan-review-toolbar-main > .rw-plan-review-heading {
+        flex-basis: 10rem;
+        overflow: hidden;
+        gap: 0.25rem;
+    }
+
+    .rw-plan-review-toolbar-main .rw-plan-review-heading img {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+
+    .rw-plan-review-toolbar-main .rw-plan-review-heading .rw-menu-trigger:focus-visible {
+        outline-offset: -2px;
+    }
+
+    .rw-plan-review .rw-plannotator-toolbar > .rw-plan-review-delivery {
+        max-width: none;
     }
 
     .rw-plan-review-heading h1 {
@@ -1801,11 +1817,18 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     }
 
     .rw-plan-review-controls .rw-plan-review-mode-actions {
-        order: 0;
         flex-wrap: nowrap;
-        width: auto;
+        min-width: 0;
+        max-width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
         justify-self: center;
         gap: 0.25rem;
+        padding: 3px;
+    }
+
+    .rw-plan-review-mode-actions > .rw-document-mode-toggle {
+        flex: none;
     }
 
     .rw-plan-review-controls .rw-icon-button > span,
@@ -1820,22 +1843,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         min-height: 2.75rem;
         height: 2.75rem;
         flex: none;
-    }
-
-    .rw-plan-review-controls .rw-document-mode-toggle button {
-        width: auto !important;
-        min-width: 2.75rem;
-        min-height: 2.75rem;
-        padding-inline: 0.5rem;
-    }
-
-    .rw-plan-review-controls .rw-document-mode-toggle button span {
-        max-width: none;
-        opacity: 1;
-    }
-
-    .rw-plan-review-controls .rw-document-mode-toggle button svg {
-        display: none;
     }
 
     .rw-plan-review .rw-plannotator-plan-layout > aside:not([data-annotation-panel]),
@@ -1882,20 +1889,16 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         padding-bottom: env(safe-area-inset-bottom);
     }
 
+    .rw-plan-review-controls .rw-review-toolbar-edge-right {
+        gap: 0.25rem;
+    }
+
     .rw-plan-review .rw-editor-save-controls > span {
         display: none;
     }
-}
 
-@media (max-width: 380px) {
-    .rw-plan-review-controls .rw-document-mode-toggle button svg {
-        display: block;
-    }
-    .rw-plan-review-controls .rw-document-mode-toggle button span {
-        display: none;
-    }
-    .rw-plan-review-controls .rw-document-mode-toggle button {
-        padding-inline: 0.25rem;
+    .rw-plan-review .rw-editor-save-controls > button {
+        padding-inline: 0.45rem;
     }
 }
 
@@ -2079,4 +2082,162 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     max-height: 50%;
     overflow: auto;
     border-top: 1px solid var(--rw-border);
+}
+
+.rw-prototype-review-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    background: var(--rw-bg);
+}
+
+.rw-prototype-review-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--rw-border);
+    background: var(--rw-surface);
+}
+
+.rw-prototype-selectors {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    min-width: 0;
+}
+
+.rw-prototype-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+.rw-prototype-field select {
+    max-width: 14rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-sm, 0.375rem);
+    background: var(--rw-bg);
+    color: var(--rw-text);
+    font-size: 0.8125rem;
+}
+
+.rw-prototype-mode-group {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-sm, 0.375rem);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.rw-prototype-mode-group button {
+    padding: 0.25rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    background: transparent;
+    color: var(--muted-foreground);
+    border: 0;
+    cursor: pointer;
+}
+
+.rw-prototype-mode-group button.active {
+    background: var(--rw-accent-soft, color-mix(in srgb, var(--rw-accent, #2563eb) 14%, transparent));
+    color: var(--rw-text);
+}
+
+.rw-prototype-viewer-stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 24rem;
+    height: 100%;
+    overflow: auto;
+    background: #ffffff;
+}
+
+.rw-prototype-viewer-stage iframe {
+    display: block;
+    width: 100%;
+    min-height: 100%;
+    border: 0;
+    background: #ffffff;
+}
+
+.rw-prototype-status {
+    padding: 1.5rem;
+    font-size: 0.875rem;
+    color: var(--muted-foreground);
+}
+
+.rw-prototype-sidebar-notes {
+    padding: 0.75rem;
+    border-top: 1px solid var(--rw-border);
+}
+
+.rw-prototype-sidebar-notes h3 {
+    margin: 0 0 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+}
+
+.rw-prototype-sidebar-notes ul {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.rw-prototype-sidebar-note {
+    padding: 0.5rem;
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-sm, 0.375rem);
+    background: var(--rw-surface);
+    font-size: 0.8125rem;
+}
+
+.rw-prototype-sidebar-note-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+    margin-bottom: 0.25rem;
+}
+
+.rw-prototype-sidebar-note p {
+    margin: 0 0 0.375rem;
+}
+
+.rw-prototype-sidebar-note-remove {
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+@media (max-width: 768px) {
+    .rw-prototype-review-toolbar {
+        padding: 0.5rem;
+    }
+
+    .rw-prototype-field select {
+        max-width: 10rem;
+    }
 }

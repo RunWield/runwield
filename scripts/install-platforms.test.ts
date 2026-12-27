@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import type { TestOs, TestArch } from "./install-test-helpers.ts";
-import { mkdir as fsMkdir, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
+import {
+    lstat as fsLstat,
+    mkdir as fsMkdir,
+    readFile as fsReadFile,
+    rm as fsRm,
+    stat as fsStat,
+    symlink as fsSymlink,
+} from "node:fs/promises";
 import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 
@@ -63,31 +70,36 @@ test("install.sh falls back to GitHub web redirect when latest release API is un
     }
 });
 
-test("install.sh preserves Mnemoteca on PATH without invoking its installer", async () => {
+test("CORE-INSTALL-2: install.sh leaves external and symlinked helpers unchanged", async () => {
     const fixture = await createFixture();
     const externalBin = join(fixture.root, "external-bin");
     await fsMkdir(externalBin);
-    await writeExecutable(join(externalBin, "mnemoteca"), "#!/usr/bin/env bash\necho external mnemoteca\n");
+    const externalHelper = "#!/usr/bin/env bash\necho external helper\n";
     try {
+        for (const name of BINARY_NAMES) {
+            if (name === "wld" || name === "cymbal") continue;
+            await writeExecutable(join(externalBin, name), externalHelper);
+        }
+        // Keep Cymbal off PATH and expose it only through a package manager-style link.
+        const cymbalTarget = join(fixture.root, "cymbal");
+        await writeExecutable(cymbalTarget, externalHelper);
+        const cymbalLink = join(fixture.installDir, "cymbal");
+        await fsSymlink(cymbalTarget, cymbalLink);
+
         const result = await runInstaller(fixture, { extraPathDir: externalBin });
         assertEquals(result.code, 0, `${result.stdout}\n${result.stderr}`);
-        assertStringIncludes(result.stdout, "Preserving existing mnemoteca");
+        for (const name of BINARY_NAMES) {
+            if (name === "wld") continue;
+            assertStringIncludes(result.stdout, `Preserving existing ${name}`);
+            const externalPath = name === "cymbal" ? cymbalTarget : join(externalBin, name);
+            assertEquals(await fsReadFile(externalPath, "utf8"), externalHelper);
+        }
+        assertEquals((await fsLstat(cymbalLink)).isSymbolicLink(), true);
         const curlLog = await readCurlLog(fixture.curlLog);
-        assertEquals(curlLog.includes("raw.githubusercontent.com/RunWield/mnemoteca/main/install.sh"), false);
-    } finally {
-        await fsRm(fixture.root, { recursive: true });
-    }
-});
-
-test("install.sh preserves Mnemoteca in the install directory without invoking its installer", async () => {
-    const fixture = await createFixture();
-    await writeExecutable(join(fixture.installDir, "mnemoteca"), "#!/usr/bin/env bash\necho install-dir mnemoteca\n");
-    try {
-        const result = await runInstaller(fixture);
-        assertEquals(result.code, 0, `${result.stdout}\n${result.stderr}`);
-        assertStringIncludes(result.stdout, "Preserving existing mnemoteca");
-        const curlLog = await readCurlLog(fixture.curlLog);
-        assertEquals(curlLog.includes("raw.githubusercontent.com/RunWield/mnemoteca/main/install.sh"), false);
+        assertEquals(curlLog.includes("raw.githubusercontent.com/RunWield/mnemoteca/"), false);
+        for (const name of RELEASE_BINARY_NAMES) {
+            if (name !== "wld") assertEquals(curlLog.includes(fixture.assets[name]), false);
+        }
     } finally {
         await fsRm(fixture.root, { recursive: true });
     }
@@ -103,7 +115,7 @@ test("install.sh ignores a pre-rename compatibility executable when Mnemoteca is
         const result = await runInstaller(fixture, { extraPathDir: externalBin });
         assertEquals(result.code, 0, `${result.stdout}\n${result.stderr}`);
         const curlLog = await readCurlLog(fixture.curlLog);
-        assertEquals(curlLog.split("raw.githubusercontent.com/RunWield/mnemoteca/main/install.sh").length - 1, 1);
+        assertEquals(curlLog.split(`raw.githubusercontent.com/RunWield/mnemoteca/${VERSIONS.mnemoteca}/install.sh`).length - 1, 1);
         const stat = await fsStat(join(fixture.installDir, "mnemoteca"));
         assertEquals(stat.isFile(), true);
     } finally {
@@ -111,34 +123,37 @@ test("install.sh ignores a pre-rename compatibility executable when Mnemoteca is
     }
 });
 
-test("install.sh preserves archive helpers on PATH and in install dir, and reruns skip archive downloads", async () => {
-    const fixture = await createFixture();
-    const externalBin = join(fixture.root, "external-bin");
-    await fsMkdir(externalBin);
-    await writeExecutable(join(externalBin, "mnemoteca"), "#!/usr/bin/env bash\necho external mnemoteca\n");
-    await writeExecutable(join(fixture.installDir, "cymbal"), "#!/usr/bin/env bash\necho existing cymbal\n");
-    await writeExecutable(join(fixture.installDir, "ketch"), "#!/usr/bin/env bash\necho existing ketch\n");
+test("CORE-INSTALL-1: install.sh replaces existing helpers with pinned versions", async () => {
+    const fixture = await createFixture({ os: "Darwin", arch: "arm64" });
     try {
-        const first = await runInstaller(fixture, { extraPathDir: externalBin });
-        assertEquals(first.code, 0, `${first.stdout}\n${first.stderr}`);
-        assertStringIncludes(first.stdout, "Preserving existing mnemoteca");
-        assertStringIncludes(first.stdout, "Preserving existing cymbal");
-        assertStringIncludes(first.stdout, "Preserving existing ketch");
-        assertStringIncludes(first.stdout, "agent-browser");
-        assertStringIncludes(first.stdout, "snip");
+        for (const name of BINARY_NAMES) {
+            if (name === "wld") continue;
+            await writeExecutable(join(fixture.installDir, name), `#!/usr/bin/env bash\necho ${name} v0.17.0\n`);
+        }
 
-        await fsWriteFile(fixture.curlLog, "");
-        const second = await runInstaller(fixture, { extraPathDir: externalBin });
-        assertEquals(second.code, 0, `${second.stdout}\n${second.stderr}`);
-        assertStringIncludes(second.stdout, "Preserving existing mnemoteca");
-        assertStringIncludes(second.stdout, "Preserving existing cymbal");
-        assertStringIncludes(second.stdout, "Preserving existing ketch");
-        assertStringIncludes(second.stdout, "Preserving existing snip");
+        const result = await runInstaller(fixture, {
+            extraPathDir: fixture.installDir,
+            extraEnv: { VERSION: "latest" },
+        });
+        assertEquals(result.code, 0, `${result.stdout}\n${result.stderr}`);
         const curlLog = await readCurlLog(fixture.curlLog);
-        assertEquals(curlLog.includes("raw.githubusercontent.com/RunWield/mnemoteca/main/install.sh"), false);
-        assertEquals(curlLog.includes("cymbal_"), false);
-        assertEquals(curlLog.includes("ketch_"), false);
-        assertEquals(curlLog.includes("snip_"), false);
+        assertEquals(curlLog.includes("/releases/latest"), false, curlLog);
+        assertStringIncludes(await fsReadFile(fixture.mnemotecaInstallerLog, "utf8"), `version=${VERSIONS.mnemoteca}`);
+        for (const name of RELEASE_BINARY_NAMES) {
+            assertStringIncludes(curlLog, fixture.assets[name]);
+        }
+        for (const name of ["mnemoteca", "cymbal", "ketch", "snip"]) {
+            assertEquals(
+                await fsReadFile(join(fixture.installDir, name), "utf8"),
+                `#!/usr/bin/env bash\necho ${name} version\n`,
+            );
+        }
+        const npmBin = join(fixture.installDir, ".agent-browser-npm", "bin", "agent-browser");
+        assertStringIncludes(
+            await fsReadFile(join(fixture.installDir, "agent-browser"), "utf8"),
+            ".agent-browser-npm/bin/agent-browser",
+        );
+        assertEquals((await fsStat(npmBin)).isFile(), true);
     } finally {
         await fsRm(fixture.root, { recursive: true });
     }

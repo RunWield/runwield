@@ -59,7 +59,7 @@ treat cancellation as approval or immediately reopen it without a new request.
 
 For an individual Plan, follow these approval actions. For `plan_ready`, immediately follow [Implementation](implementation.md) and call `start_execution`; Approve & Run
 needs no second confirmation. For `plan_saved` after Approve for Later, report that the Plan is Ready For Work and
-saved for later, then stop. Tell the user `$runwield:run implement` or `$runwield:run resume` can continue it later.
+saved for later, then stop. Tell the user `$wld:run implement` or `$wld:run resume` can continue it later.
 
 For a saved Sequence, the browser shows the overview and ordered child Plans. Browser edits and feedback apply to
 the group. If Core returns `return_to_host` after grouped feedback or cancellation, show Core's message and stop.

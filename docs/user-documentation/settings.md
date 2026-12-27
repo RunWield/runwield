@@ -101,6 +101,7 @@ used by later invocations.
 
     "compactOnResumeThresholdPercent": 50,
     "verification_command": "bun run ci",
+    "test_results_path": ".ci-cache/tests-report",
     "codereview": "ask",
     "cleanupMergedWorktrees": true,
     "workRecords": { "autoGenerateOnPlanCompletion": true },
@@ -503,6 +504,33 @@ or Project settings. The Project values take precedence. RunWield saves these ch
 generation preference with the publication attempt before preparing delivery artifacts. Later edits apply to new
 publications.
 
+## Manual QA checklist
+
+### `generateManualQaChecklist`
+
+Type: boolean. Default: `false`. Only `true` enables automatic checklist generation. A Project value overrides the
+global value, even if the Project value is `false`. If the Project key is absent, RunWield uses the global value.
+An invalid effective value leaves generation off.
+
+Start `wld` and open `/settings`. Choose **Generate Manual QA checklist**, then **All projects** or **This project**.
+For example, set **All projects** to **On**, then set **This project** to **Off (default)**. The settings files contain:
+
+```jsonc
+// ~/.wld/settings.json
+{ "generateManualQaChecklist": true }
+```
+
+```jsonc
+// <project>/.wld/settings.json
+{ "generateManualQaChecklist": false }
+```
+
+The Project with the override stays off. Other Projects without an override inherit On.
+
+When on, RunWield generates a checklist after a Quick Fix passes its checks or a Plan finishes verified delivery.
+For an Epic child, RunWield saves the checklist as an attachment. Turning generation off keeps saved checklists
+available. This setting does not change validation, Work Records, or conversational suggestions in Connect.
+
 ## Work Records
 
 ### Plan and Work Record retention
@@ -564,6 +592,7 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `compactOnResumeThresholdPercent`          | integer           | `1`-`100`, default `50`                         | global + project | `/resume` offers compaction when estimated context reaches this percentage of the selected model context window.                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `worktree_setup_command`                   | string            | unset                                           | project          | Approved setup command run in the execution worktree before its first preparation commit and Git hooks. For example, `bun run install:locked`. Use an idempotent command that leaves versioned files unchanged and writes dependencies only to ignored paths. An empty string declares that no setup is required. Without configuration, commit hooks prompt for a command or confirmation that setup is already complete; no installer is inferred. Failed or canceled setup pauses execution and preserves command output for retry. |
 | `verification_command`                     | string            | no default                                      | project          | Command used by Workflow Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                                    |
+| `test_results_path`                        | string            | unset                                           | project          | File or directory of [JUnit results](workflows.md#scenario-evidence) written by the Verification Command. Use a relative path inside the execution checkout.                                                                                                                                                                                                                                                                                                                                                                           |
 | `codereview`                               | string            | `none`, `ask`, `always`; default `ask`          | global + project | Optional Plannotator human code review gate after local validation and semantic review pass, before merge-back. Invalid values fall back to `none`.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `guidedReview`                             | string            | `none`, `ask`, `auto`, `always`; default `auto` | global + project | Guided Review Explainer generation policy inside human code review. Invalid values fall back to `none`; manual generation remains available when supported.                                                                                                                                                                                                                                                                                                                                                                            |
 | `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | Stored preference for keeping merged worktrees. Confirmed publication completes its recorded checkout cleanup and preserves leftover files.                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -571,7 +600,8 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `workRecords.autoGenerateOnPlanCompletion` | boolean           | default `true`                                  | global + project | Writes a Work Record when a Plan finishes. Only `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `mascot`                                   | boolean           | default `true`                                  | global + project | Hides the agent mascot in TUI and Workspace when false.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `notifications`                            | object            | enabled by default                              | global + project | Attention notifications. TUI uses terminal BEL/OSC for agent stops, Plan review, `user_interview`, and `/compact`. Workspace uses browser alerts for live `agentStopped` events. Focused surfaces stay quiet by default.                                                                                                                                                                                                                                                                                                               |
-| `workflowMetrics`                          | boolean or object | default disabled                                | global + project | Opt-in local JSONL workflow metrics under `~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl`. Linked worktrees write to the primary project file. Accepts `true` or `{ "enabled": true }`.                                                                                                                                                                                                                                                                                                                       |
+| `terminalStatus`                           | boolean           | default `true`                                  | global + project | Report Agent activity to the terminal. See [terminalStatus](#terminalstatus).                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `workflowMetrics`                          | boolean or object | default disabled                                | global + project | Opt-in local JSONL workflow metrics under `~/.wld/workflow-metrics/<project-id>/metrics.jsonl`. Linked worktrees write to the primary project file. Accepts `true` or `{ "enabled": true }`.                                                                                                                                                                                                                                                                                                                                           |
 | `planServerUrl`                            | string            | unset                                           | global + project | Default Plan Server for `wld plans share`. See [`planServerUrl`](#planserverurl).                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `enableExternalSkills`                     | boolean           | default `true`                                  | global           | When true, RunWield includes project `.agents/skills` and home `~/.agents/skills`. When false, it omits both folders. External skills cannot conflict with bundled names or aliases.                                                                                                                                                                                                                                                                                                                                                   |
 | `enableExternalGlobalAgentsMd`             | boolean           | default `true`                                  | global           | When true, global prompt loading includes `~/.agents/AGENTS.md` after `~/.wld/RUNWIELD.md` and `~/.wld/AGENTS.md`.                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -604,12 +634,11 @@ Core next records activity.
 RunWield appends one JSON object per line to:
 
 ```text
-~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl
+~/.wld/workflow-metrics/<project-id>/metrics.jsonl
 ```
 
-`<project-basename>-<sha256-root>` uses a sanitized basename of at most 40 characters and the full SHA-256 of the
-primary checkout's real path. Linked execution worktrees write to the primary Project's file. Different roots have
-separate histories, reports, clear actions, and export grants.
+Linked execution worktrees write to the same file as the primary checkout. The Project ID keeps the journal in the
+same location if the checkout moves.
 
 Core adopts a legacy journal at first use. An unshared journal keeps its bytes and grant offsets. If a legacy directory
 contains rows from different Projects, Core copies only attributable rows into separate histories and marks a gap. These
@@ -617,6 +646,27 @@ copied rows appear in reports but are not exported under an existing grant.
 
 There is no automatic retention period. Use Clear history on the Usage page to remove selected Project measurements.
 Clear preserves Sessions, Plans, settings, and delivery fences; it cannot recall an export request already dispatched.
+
+#### Merge older journals
+
+From the RunWield source checkout, use the metrics import script to preview a merge into an existing Project journal.
+Pass directory names from `~/.wld/workflow-metrics` as `--source`. Verify that each old Project ID belongs to the same
+Project. For a folder-based journal, pass the exact historical checkout path as `--legacy-root`. Repeat the flag if the
+Project used more than one path.
+
+```bash
+bun scripts/import-workflow-metrics.ts --project "$project_id" \
+  --source "$retired_project_id" --source="$old_folder_bucket" \
+  --legacy-root "$old_checkout_path"
+```
+
+Add `--apply` to write the merge. The script preserves existing journal bytes, leaves source files in place, and
+reports duplicates, conflicts, and rows it did not import. It does not merge recording or recovery controls, other
+Projects' measurements, or history from before the destination's last clear. Do not delete a source journal if it
+contains history you still need.
+
+If the destination has an export approval, remove the Project from that approval first. Approve it again after the
+import to export only new measurements. If a journal changes during the scan, pause RunWield activity and retry.
 
 #### What is recorded
 
@@ -817,9 +867,8 @@ preference changes. The same menu exposes the existing global-only Default proje
 `never`); changing it does not invent an additional execution permission gate.
 
 This setting governs the gate that runs _after_ semantic approval. It does not suppress the code review offered when
-automatic semantic rounds run out: if you choose to open code review there, it opens even under `none`, because nothing
-else has approved the change and the alternative is stranding the work. Approving from that path merges back without
-semantic approval, and RunWield records that distinction.
+the automatic AI review allowance runs out after CI passes. If you choose **Open code review** there, it opens even
+under `none`. Approval can proceed to publication without AI review approval. The Delivery Report records the takeover.
 
 From either path, code review chat lets you ask questions or request edits. The Reviewer-Feedback Engineer receives
 your conversation, annotations, and images in a fresh session. For Git projects, RunWield compares the reviewed patch
@@ -981,6 +1030,15 @@ To disable only routine agent-stop notifications while keeping prompts/review/co
     },
 }
 ```
+
+### terminalStatus
+
+`terminalStatus` is a boolean. The default is `true`. Rex can show a spinner on a background tab while the Agent works,
+a marker when the Agent needs approval or an answer, and a result marker when the turn finishes. Terminals that do not
+support these reports ignore them.
+
+Set `"terminalStatus": false` in `~/.wld/settings.json` to turn off activity reports. A Project can override the value
+in `.wld/settings.json`. Run `/reload` to apply the change in an open Session.
 
 ## Pi-Backed Keys
 

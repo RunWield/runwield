@@ -74,16 +74,6 @@ export interface EpicContinuation {
     resolution?: EpicContinuationResolution;
 }
 
-/** The caller's reason for starting or resuming a validation attempt. */
-export type ValidationTrigger =
-    | "execution_completion"
-    | "task_completion"
-    | "load_plan"
-    | "session_resume"
-    | "repair"
-    | "orchestrator"
-    | "epic_child";
-
 /** The result of a Workflow validation run, including any work the host can continue. */
 export type WorkflowValidationResult = {
     kind: "verified" | "paused" | "failed" | "validation_repair_handoff" | "host_request";
@@ -291,6 +281,7 @@ export interface SavedRepairTurnRequest {
     userRequest: string;
     cwd: string;
     repairGeneration: string;
+    beforeDispatch?(): Promise<void>;
 }
 
 /** Which reviewer prompt runs: a Plan's discovery or verification round, or the Epic integration gate. */
@@ -441,6 +432,7 @@ export type ValidationInteractionRequest<
     _meta?: Metadata;
     type: ValidationInteractionType;
     options?: ValidationInteractionOption[];
+    allowEmpty?: boolean;
 };
 
 /** Review attachments may carry image bytes or a reference to the saved image. */
@@ -485,7 +477,14 @@ export type PostVerificationHandoffParams = {
 
 /** Local CI result shape the engine consumes. */
 export type ValidationLocalCIResult =
-    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean; logPath?: string }
+    | {
+          kind: "completed";
+          exitCode: number;
+          output: string;
+          timedOut?: boolean;
+          logPath?: string;
+          runStartedAt?: number;
+      }
     | { kind: "canceled"; output: string }
     | { kind: "operational_failure"; failure: ValidationOperationalFailure; output: string };
 
@@ -539,6 +538,8 @@ export type ValidationSessionPort<
     assertLive(): void;
     /** The session's working directory. */
     readonly cwd: string;
+    readonly operationStopSignal?: AbortSignal;
+    readonly setupInteraction?: ExecutionSetupInteraction;
     readonly metricsSession?: WorkflowOutcomeSession | null;
     /** The active attempt’s working validation state. */
     getActiveWorkflow(): ValidationWorkflowState | null;

@@ -9,7 +9,7 @@ export interface InteractiveSessionOptions {
     initialAgentName?: string;
     sessionStartMode?: "new" | "continue";
     resumeSessionId?: string;
-    startupIntent?: "onboard";
+    startupIntent?: "onboard" | "init";
 }
 
 export interface InteractiveSessionPort {

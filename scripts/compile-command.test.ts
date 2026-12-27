@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCompileCommand } from "./compile-command.ts";
+import { REMOTE_COMPILE_TEST_NAME } from "./compile-command-test-name.ts";
 import { verifyBuildArtifact } from "./build-metadata.ts";
 import { captureScriptProcess } from "./script-process.ts";
 
@@ -44,7 +45,7 @@ test("remote compile accepts a bundle output and rejects a single explicit targe
     throws(() => parseCompileCommand(["--remote", "--target", "bun-linux-x64"]), /cannot be combined/);
 });
 
-test("remote compile produces adjacent Linux runtimes matching the embedded launcher identity", async () => {
+test(REMOTE_COMPILE_TEST_NAME, async () => {
     const root = await mkdtemp(join(tmpdir(), "wld-remote-compile-"));
     const launcher = join(root, process.platform === "win32" ? "wld.exe" : "wld");
     try {

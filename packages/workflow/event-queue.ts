@@ -39,6 +39,8 @@ export interface PlanReviewEventPayload {
     outcome:
         | "approved_execute"
         | "approved_decompose"
+        | "product_accepted_continue"
+        | "product_accepted_saved"
         | "saved"
         | "conversation"
         | "feedback"
@@ -48,10 +50,21 @@ export interface PlanReviewEventPayload {
     planName?: string;
     approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
+    productDestination?: import("@runwield/plan-lifecycle").ProductTechnicalDestination;
+    productAcceptanceId?: string;
+    productHandoff?: {
+        planId: string;
+        planName: string;
+        acceptedRevisionId: string;
+        agreementHash: string;
+        destination: import("@runwield/plan-lifecycle").ProductTechnicalDestination;
+        initialRequest: string;
+    };
     executionBlocker?: string;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
     images?: { base64: string; mimeType: string }[];
+    prototypeAnnotations?: import("./segment-handoff.ts").PrototypeHandoffAnnotation[];
 }
 
 /** Identifies the agent that finished its task and carries its completion message. */
@@ -59,6 +72,7 @@ export interface TaskCompletedEventPayload {
     outcome: "task_completed";
     agentName: string;
     message: string;
+    noRepoChanges?: boolean;
     browserPreflightOutcome?: "pass" | "fail" | "not_applicable";
 }
 
@@ -123,7 +137,7 @@ export interface WorkflowEventHost {
 /** Access the volatile completion mirror alongside accepted reports from the transcript. */
 export interface WorkflowTaskCompletionHost extends WorkflowEventHost {
     /** Keep a completion available to the active host until it is consumed. */
-    recordPendingTaskCompletion(agentName: string, report: string, timestampMs: number): void;
+    recordPendingTaskCompletion(agentName: string, report: string, timestampMs: number, noRepoChanges?: boolean): void;
     /** Remove and return the pending completion for its owning agent session. */
     consumePendingTaskCompletion(owningSession: OwningSession): PendingCompletionReport | null;
 }
@@ -131,6 +145,7 @@ export interface WorkflowTaskCompletionHost extends WorkflowEventHost {
 interface PendingCompletionReport {
     agentName: string;
     report: string;
+    noRepoChanges?: boolean;
     timestampMs: number;
 }
 
@@ -394,6 +409,28 @@ export function isAcceptedRootTaskCompletionRecord(record: Partial<WorkflowEvent
 /** @internal Reads root receipts for the completion outbox, including settled calls. */
 export function rootTaskCompletionReceipts(host: WorkflowEventHost) {
     return readDurableWorkflowEvents(host).filter(isTaskCompletion);
+}
+
+/** @internal Finds the latest saved product acceptance handoff event for a Plan revision, including settled events. */
+export function findProductAcceptanceHandoff(
+    host: WorkflowEventHost,
+    planId: string,
+    productAcceptanceId: string,
+): PlanReviewEventPayload | undefined {
+    const events = readDurableWorkflowEvents(host);
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+        const event = events[i];
+        if (event.kind !== "plan_review") continue;
+        const payload = event.payload as PlanReviewEventPayload;
+        if (
+            (payload.outcome === "product_accepted_saved" || payload.outcome === "product_accepted_continue") &&
+            payload.productAcceptanceId === productAcceptanceId &&
+            (!payload.triageMeta?.planId || payload.triageMeta.planId === planId)
+        ) {
+            return payload;
+        }
+    }
+    return undefined;
 }
 
 /** @internal Finds an accepted report without claiming or writing it. */

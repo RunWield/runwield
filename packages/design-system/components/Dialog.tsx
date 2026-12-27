@@ -101,7 +101,6 @@ export function Dialog({
     children,
 }: DialogProps) {
     const generatedId = useId();
-    // @ts-expect-error Zag's machine generic is incompatible with the Preact hook's broad schema type.
     const service = useMachine(dialog.machine, {
         id: id || generatedId,
         open,

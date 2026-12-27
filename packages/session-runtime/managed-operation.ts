@@ -1,3 +1,4 @@
+import type { BackgroundTaskReceipt } from "./background-tasks.ts";
 import type { AgentSession, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type {
     LastPlanReviewReference,
@@ -28,7 +29,7 @@ export type ManagedOperationDescriptor = {
     name: ManagedOperationName;
     options?: {
         initialRequest?: string;
-        generatedTaskId?: string;
+        generatedTask?: BackgroundTaskReceipt;
         initialImages?: ImageAttachment[];
         initialTutorialContext?: TutorialContext;
         turnId?: string;

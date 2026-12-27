@@ -24,8 +24,13 @@ import { join } from "node:path";
 import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
-for (const proof of ["missing", "mismatch", "exact"] as const) {
-    test(`remote resume of a named QUICK_FIX checks the saved completion with ${proof} attempt proof`, async () => {
+for (const [proof, enabled] of [
+    ["missing", true],
+    ["mismatch", true],
+    ["exact", true],
+    ["exact", false],
+] as const) {
+    test(`remote QUICK_FIX resume with ${proof} attempt proof and Manual QA ${enabled ? "on" : "unset"}`, async () => {
         await withRemoteWorkflowFixture(async (f) => {
             const planName = "quick-fix";
             await writeFixturePlan(
@@ -91,6 +96,7 @@ for (const proof of ["missing", "mismatch", "exact"] as const) {
             }
             await f.control.close(operation);
 
+            if (enabled) await setCustomSetting("generateManualQaChecklist", true, "project", f.remoteProject);
             const resumed = await f.start();
             await resumed.read();
             await resumed.send({ kind: "load", sessionId: savedId });
@@ -114,8 +120,15 @@ for (const proof of ["missing", "mismatch", "exact"] as const) {
             await resumed.send({ kind: "turn", text: "resume", agentName: "engineer" });
             const result = await resumed.read();
             assertEquals(result.ok, true, JSON.stringify(result));
-            assertEquals(f.modelRequests.length - modelCalls, proof === "exact" ? 1 : 0);
-            assertEquals(qaPrompts, proof === "exact" ? [true] : []);
+            const expectQa = proof === "exact" && enabled;
+            assertEquals(f.modelRequests.length - modelCalls, expectQa ? 1 : 0);
+            assertEquals(qaPrompts, expectQa ? [true] : []);
+            assertEquals(
+                result.workflowSystemStatuses?.some(({ message }) =>
+                    message.includes("Making the quick fix test list"),
+                ) ?? false,
+                expectQa,
+            );
             assertEquals(
                 result.workflowSystemStatuses?.some(({ message }) =>
                     message.includes("cannot be matched to its original execution"),
@@ -124,6 +137,7 @@ for (const proof of ["missing", "mismatch", "exact"] as const) {
             );
             const transcript = (await f.control.list(savedId))[0].contents!;
             assert(transcript.includes(completionId));
+            assertEquals(transcript.includes("runwield.manual_qa_checklist"), expectQa);
             assertEquals(
                 transcript.includes(`"state":"consumed","completionId":"${completionId}"`),
                 proof === "exact",

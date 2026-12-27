@@ -55,13 +55,14 @@ and ACP. Adapters render the checkpoint report through the ordinary event stream
 and accept follow-up messages through their normal prompt path. They do not
 advertise or collect a Pair checkpoint form. The shared runtime restores the
 durable checkpoint and execution context before root Agent activation.
-Background Task completion is generated Session input, not a user follow-up: it
-does not resolve the checkpoint or answer an interaction.
+Background Task results and timer wakes are generated Session input. They do not resolve the checkpoint or answer
+an interaction.
 
 The Hosted Session owns a bounded, process-local Background Task registry
-independently of a disposable root Agent turn. SessionRuntime schedules
-completed results through root-targeted steering or managed generated turns;
-adapters show those turns in the existing conversation. The shared runtime
+independently of a disposable root Agent turn. SessionRuntime delivers shell and delegate results and timer wakes
+through root-targeted steering or managed generated turns. The task ID controls the task. Each wake has a separate
+receipt for delivery and attribution; a recurring timer retains at most one unconsumed wake. Adapters show generated
+turns in the existing conversation. Replay shows delivered input without starting work. The shared runtime
 rejects the first eligible `task_completed` call while Background Tasks run and
 reports their IDs and kinds. It explains that the next eligible call cancels
 remaining tasks and accepts completion. Every accepted completion suppresses
@@ -70,7 +71,8 @@ still permits result delivery. Cancellation is not successful test evidence, and
 later work may start new tasks. ACP may emit updates after an earlier prompt
 response, without extending that response or fabricating a client request.
 Workspace can keep its Session owner while tasks remain after a browser tab
-closes. Neither adapter takes over task control from another process.
+closes. Neither adapter takes over task control from another process. [ADR-021](021-detachable-acp-operations.md)
+defines the recurring timer cutoff at `wld acp` input closure.
 
 Each Hosted Session carries an absolute project root. Shared catalogs, layered
 settings, Plans, workflow metrics, memory commands, validation, and Worktree

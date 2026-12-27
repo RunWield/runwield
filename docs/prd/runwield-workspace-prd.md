@@ -404,7 +404,7 @@ Work appears as ready or finished only when RunWield can confirm that status.
 ### Personal usage and outcomes
 
 **Scope and maturity:** Current. Workspace shows [Core’s usage report](runwield-core-prd.md#usage-reports)
-and lets the owner manage [recording and exports](runwield-core-prd.md#usage-measurement-and-export).
+and lets the owner manage [recording and exports](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage).
 
 **Requirement: Open Usage from the sidebar.** Only the owner can open **Report** (`/usage`) and
 **Settings** (`/usage/settings`). Direct links and browser Back open the selected view. The report shows
@@ -699,6 +699,8 @@ without loading every older message first.
 
 ### Browser Plan review and workflow
 
+**Scenario ID prefix:** `WS-PLAN`.
+
 **Scope and maturity:** Current. [Core Plan review](runwield-core-prd.md#plan-review) defines approval choices.
 [Plan lifecycle](runwield-core-prd.md#plan-lifecycle) and [Code Review](runwield-core-prd.md#code-review-gate)
 define what happens after a decision.
@@ -773,6 +775,10 @@ back to answer them or confirm approval under [Core’s Plan Question rules](run
 
 **Acceptance scenarios:**
 
+- **WS-PLAN-6:** In compact standalone review, the user can switch between View, Edit, Changes, and
+  Prototype without overlapping controls. Only Options uses a hamburger icon. Execution options
+  uses a sliders icon beside Run. The Git target and merge policy appear below the approval controls.
+  In View, Review tools can show or hide front matter when present.
 - A reviewer groups files by Git status, sees committed, staged, unstaged, and untracked changes, and
   selects a file to open its diff.
 - A reviewer follows a definition outside the diff and returns to the same place in the guide.
@@ -796,6 +802,11 @@ Plan’s current stage. They can answer questions, review work, and resume pause
 Available actions follow [Core’s Plan lifecycle](runwield-core-prd.md#plan-lifecycle) and
 [recovery rules](runwield-core-prd.md#execution-validation-and-recovery).
 
+**Requirement: Work with a draft from Plan home.** Users can resume planning or open a saved draft for
+review even without a working Session. For an Epic or Sequence with children, users can also open a
+child Plan. Pending questions and live reviews take priority. Plan home links to the working Session
+when available and never offers itself as the next action.
+
 **Requirement: Show what was delivered.** After delivery, users can reopen the Session to see which checks
 and reviews ran, what they verified themselves, and whether RunWield created a
 [Work Record](runwield-core-prd.md#work-records). For published work, the Session identifies both the code
@@ -805,6 +816,18 @@ TUI count only recorded runs and repairs and identify missing evidence.
 
 **Acceptance scenarios:**
 
+- **WS-PLAN-1:** An idle draft with no Session offers draft actions. A finished Plan without a
+  Session offers none. A Session can still link to Plan home.
+- **WS-PLAN-2:** **Resume planning** opens the associated conversation with Architect for an Epic
+  or Planner for a Sequence or Planned Change. The Agent asks before editing. Retrying opens no
+  duplicate Session or turn.
+- **WS-PLAN-3:** **Review Plan** opens the saved Epic parent, ordered Sequence, or individual Plan
+  without starting an Agent turn or approving work. An earlier revision cannot approve changed work.
+- **WS-PLAN-4:** **Open a child Plan** lists children in saved order. Canceling keeps the parent open.
+  Selecting a child opens its Plan home in the same Project without changing the workflow.
+- **WS-PLAN-5:** If the Plan changes, another Session conflicts, the user declines takeover, or the
+  worktree is missing or still resetting, Workspace preserves the Plan and explains how to continue.
+  An accepted action opens the relevant Session or review.
 - A user opens Plan home on their phone, sees that work is waiting for an answer, and responds to the question.
   When they return to their desktop, Plan home and the Session show the updated progress.
 - Publication succeeds but Work Record creation fails. The Session shows the confirmed delivery and lets
@@ -864,6 +887,38 @@ secrets and credentials out of documents, Session Transcripts, repository artifa
 - The owner revokes a paired phone’s access. The phone loses access to Workspace until the owner pairs it again.
 - A reviewer opens a Shared Plan link in an unpaired browser. The link grants access only to the shared review.
   The owner’s Workspace stays private.
+
+### Retained Local Prototype Review
+
+**Requirement: Inspect and annotate sealed Plan prototypes inside Plan Review.** `PlanReviewSurface` displays a
+`Prototype` mode when a reviewed Plan has active prototypes, rendering them in `HtmlViewer` with
+`sandbox="allow-scripts"`, `resourcePolicy="self-contained"`, and `displayedContextAttributes` for `screen` and `state`.
+Reviewers can switch prototypes, revisions, screens, and states, toggle `Interact` and `Annotate` modes (keyboard and
+narrow-screen accessible), and invalidate stale frame context on navigation or revision changes. Queued prototype
+annotations carry exact Plan/prototype/revision IDs, screen/state, anchor, and original element/text into
+`sendPlannerMessage`, `buildPlanReviewFeedback`, `reviewDenyApi`, `buildPlanConversationRequest`, and
+`packages/workflow/segment-handoff.ts` without storing comments in the Plan Store or Plan share server.
+
+**Acceptance scenario:** Switching to `Prototype` mode renders the sealed HTML inside the self-contained sandbox,
+switches screens/states cleanly, includes queued prototype feedback in planner conversation and approval handoff, and
+drops excluded notes from approval.
+
+### Product Review and Technical Handoff
+
+**Requirement: Review product drafts explicitly before technical planning.** When a Plan is in product planning
+(`product.phase: "product"`, either initial or reopened after acceptance), `PlanReviewSurface` presents **Product Review** with a **Planner** / **Architect**
+destination selector and two product-acceptance actions: **Accept and continue** (records product acceptance, keeps
+`draft` status, and dispatches one planning turn to the chosen Agent with accepted agreement text, active prototype
+revisions, feasibility findings, decisions, uncertainties, and still-queued feedback) and **Accept and save for later**
+(records product acceptance, keeps `draft` status, and starts no turn). Raw review comments stay out of the Plan and
+sharing payloads.
+
+**Acceptance scenario:** Opening a product-origin draft displays **Product Review** instead of technical execution
+approval controls; accepting with either action preserves `draft`, records the acceptance snapshot, and dispatches a
+turn only for **Accept and continue**.
+
+**Deferred scope:** Publishing prototypes to the Plan share server, review and annotations by other people, and shared
+prototype retention remain deferred. Shared reviewers never start Agent turns or revise drafts.
 
 ## Personal Workspace Acceptance Journey
 

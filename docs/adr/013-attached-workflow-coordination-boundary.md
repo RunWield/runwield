@@ -176,7 +176,7 @@ preserve existing Native and Managed behavior and is a hard prerequisite for Att
   stops it when the host transport closes. Transport close also cancels
   running Core checks and waits up to 10 seconds for in-flight operations before process exit. Interrupted checks keep
   their resumable checkpoint and record no CI failure; a fresh process runs them again. `status` rehosts a pending round
-  after process loss or returns its saved outcome; `/runwield:plan-review` can find the project's most recent open
+  after process loss or returns its saved outcome; `/wld:plan-review` can find the project's most recent open
   workflow in a fresh host conversation. No host transcript enters the payload or record. Core's local
   `waitForDecision()` promise remains a waiter, not Attached review authority.
 - The adapter needs a versioned compatibility matrix and black-box coverage for supported Claude Code versions, subagent

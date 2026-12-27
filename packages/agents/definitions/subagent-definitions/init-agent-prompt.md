@@ -9,6 +9,8 @@ tools:
     - grep
     - find
     - ls
+    - git_status
+    - git_diff
     - bash
     - memory
     - user_interview

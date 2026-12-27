@@ -304,7 +304,6 @@ async function runCommands() {
                         planName: "remote-delivery",
                         planContent: plan.body,
                         triageMeta: planTriage(plan),
-                        trigger: "session_resume",
                         git: projectGit,
                         // Cancel at the external CI boundary, after real local checkpoint recovery.
                         localCI: {

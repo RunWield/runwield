@@ -129,7 +129,7 @@ for (const scenario of [
                 assertEquals(report.scenario, scenario);
                 if (scenario === "logs") {
                     assert(report.directory);
-                    assert(report.status);
+                    assert(report.status?.kind === "shell");
                     assertEquals(report.mode, 0o700);
                     assertEquals(report.sessionMode, 0o700);
                     assert(relative(join(f.remoteHome, ".wld"), report.directory).startsWith(".."));

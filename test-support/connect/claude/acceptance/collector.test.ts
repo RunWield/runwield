@@ -51,7 +51,7 @@ async function withWorld(run: (root: string) => Promise<void>): Promise<void> {
                         {
                             type: "tool_use",
                             id: "tool-1",
-                            name: "mcp__plugin_runwield_runwield__activate",
+                            name: "mcp__plugin_wld_runwield__activate",
                             input: { operationId: "op-1" },
                         },
                         {
@@ -83,7 +83,7 @@ async function withWorld(run: (root: string) => Promise<void>): Promise<void> {
                             {
                                 type: "tool_use",
                                 id: "stale-tool",
-                                name: "mcp__plugin_runwield_runwield__activate",
+                                name: "mcp__plugin_wld_runwield__activate",
                                 input: { operationId: "stale-operation" },
                             },
                         ],

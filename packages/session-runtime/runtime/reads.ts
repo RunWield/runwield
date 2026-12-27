@@ -1,6 +1,7 @@
+import { uncatalogedTranscriptDirectory } from "./cataloged-checkout.ts";
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { liveSession } from "../live/host.ts";
-import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
+import { SessionCheckoutUnavailable } from "../persistence/session-checkout.ts";
 import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
 import {
     findPlanAssociatedSessions,
@@ -64,16 +65,20 @@ interface UnavailableResumeCheckout {
     model: null;
     ok: false;
     error: "session_checkout_unavailable";
+    message: string;
 }
 
-const unavailableResumeCheckout: UnavailableResumeCheckout = Object.freeze({
-    cwd: null,
-    estimatedTokens: 0,
-    messageCount: 0,
-    model: null,
-    ok: false,
-    error: "session_checkout_unavailable",
-});
+function unavailableResumeCheckout(message: string): UnavailableResumeCheckout {
+    return {
+        cwd: null,
+        estimatedTokens: 0,
+        messageCount: 0,
+        model: null,
+        ok: false,
+        error: "session_checkout_unavailable",
+        message,
+    };
+}
 
 type ManagedProjection = Awaited<ReturnType<typeof projectAggregateTranscript>>;
 type ManagedProjectionSuccess = Extract<ManagedProjection, { ok: true }>;
@@ -137,7 +142,7 @@ export class RuntimeReads {
     >();
     getSessionBackgroundTaskState(sessionId: string) {
         const tasks = this.services.sessionHost.getSession(sessionId)?.backgroundTasks;
-        return tasks ? { active: tasks.activeCount, pending: tasks.pendingCompletions().length } : null;
+        return tasks ? { active: tasks.activeCount, pending: tasks.pendingDeliveries().length } : null;
     }
     listSessions() {
         return this.services.sessionHost
@@ -191,7 +196,8 @@ export class RuntimeReads {
             (managedDormant ? managed?.workflowContext : null) ||
             deriveWorkflowContextFromExecutionWorkflow(activeExecutionWorkflow) ||
             null;
-        const activeInteractions = [...session.getActiveInteractions().values()];
+        const interactions = session.getActiveInteractions();
+        const activeInteractions = [...interactions.values()];
         const liveQuestion = activeInteractions.some(
             (record) =>
                 record.request && record.request.type !== "plan_review" && record.request.type !== "code_review",
@@ -303,15 +309,19 @@ export class RuntimeReads {
                 activeAgentInfo?.agentName ||
                 managed?.activeAgent ||
                 null,
-            activeAgentInfo: pendingAgentName
-                ? { displayName: pendingAgentName, model: "", provider: "", agentName: pendingAgentName }
-                : activeAgentInfo,
+            activeAgentInfo:
+                pendingAgentName && pendingAgentName !== activeAgentInfo?.agentName
+                    ? { displayName: pendingAgentName, model: "", provider: "", agentName: pendingAgentName }
+                    : activeAgentInfo,
             activeModel: {
                 model: pendingManagedIntent.model || activeModel.model,
                 provider: pendingManagedIntent.provider || activeModel.provider,
             },
             thinkingLevel: pendingManagedIntent.thinkingLevel || managedThinkingLevel || session.getThinkingLevel(),
             busy: session.isTurnActive() || this.events.isBusy(session.id),
+            pendingInteractions: Array.from(interactions).flatMap(([id, { request }]) =>
+                request ? [{ id, type: request.type, prompt: request.prompt }] : [],
+            ),
             livePlanReview,
             ...(livePlanReview && liveReview?.request?.reviewUrl
                 ? { livePlanReviewUrl: liveReview.request.reviewUrl }
@@ -651,13 +661,16 @@ export class RuntimeReads {
                 (!options.sessionPath || candidate.sessionPath === options.sessionPath),
         );
         if (!locator) throw new Error("The Session transcript is unavailable");
-        const cwd = admittedTranscriptCheckout(options.cwd, locator.sessionPath, locator.headerCwd);
-        if (cwd === null) return unavailableResumeCheckout;
         const entries = await readTranscriptEntries(locator.sessionPath);
-        return {
-            ...inspectProjectedTranscript(entries),
-            cwd: cwd ?? options.cwd,
-        };
+        try {
+            return {
+                ...inspectProjectedTranscript(entries),
+                cwd: (await uncatalogedTranscriptDirectory(locator, entries)) ?? options.cwd,
+            };
+        } catch (error) {
+            if (!(error instanceof SessionCheckoutUnavailable)) throw error;
+            return unavailableResumeCheckout(error.message);
+        }
     }
 
     async inspectResumableSession(options: { cwd: string; sessionId: string; sessionPath?: string }) {
@@ -694,10 +707,10 @@ export class RuntimeReads {
                 const cwd = manifest
                     ? await catalogedResumeDirectory(this.services.sessionStore, manifest, options.cwd)
                     : options.cwd;
-                if (cwd === null) return unavailableResumeCheckout;
                 const entries = await readTranscriptEntries(classified.session.transcriptPath);
                 return { ...inspectProjectedTranscript(entries), cwd };
             } catch (error) {
+                if (error instanceof SessionCheckoutUnavailable) return unavailableResumeCheckout(error.message);
                 return {
                     estimatedTokens: 0,
                     messageCount: 0,

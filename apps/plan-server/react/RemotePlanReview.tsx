@@ -302,8 +302,7 @@ export function RemotePlanReview({ spaceId }) {
                                 onInputMethodChange={setInputMethod}
                                 mode={annotationMode}
                                 onModeChange={changeMode}
-                                compact
-                                showHelpLink={false}
+                                availableModes={["comment"]}
                             />
                             <p className="help-text">Select Plan text to create an encrypted Plannotator comment.</p>
                         </div>

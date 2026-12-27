@@ -3,11 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext } from "node:test";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../../../git-test-fixture.ts";
 import { coverage, hostFixture, hostRequest } from "./validation-host-fixture.ts";
 
 /** Prepare an isolated validation host fixture with a conflicting upstream commit on main. */
-export async function beforeConflict(t: TestContext, remote = false) {
+export async function beforeConflict(t: TestContext, remote = false, stagingSetup?: string) {
     const fixture = await hostFixture({ command: "true", codeReview: "none", autoMerge: true });
     const { root, cwd, processTurn } = fixture;
     t.after(async () => {
@@ -37,6 +38,7 @@ export async function beforeConflict(t: TestContext, remote = false) {
     const target = await git(landing, ["rev-parse", "HEAD"]);
     if (remote) await git(landing, ["push", "origin", "main"]);
 
+    if (stagingSetup !== undefined) setExactProjectCustomSetting("worktree_setup_command", stagingSetup, root);
     const reviewer = hostRequest(await processTurn(), "reviewer");
     assert.match(reviewer.fullDiff, /value = 1/);
     const repair = hostRequest(

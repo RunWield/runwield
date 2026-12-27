@@ -7,7 +7,6 @@ export type {
     ValidationCheckpoint,
     ValidationCheckpointPhase,
     ValidationCheckpointState,
-    ValidationReviewState,
 } from "./validation-checkpoint.ts";
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
@@ -283,7 +282,7 @@ export {
     renderResolvedItems,
     unaccountedOpenItems,
 } from "./review-ledger.ts";
-export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
+export { makeValidationCheckpoint } from "./validation-checkpoint.ts";
 
 export function planSettingsFromTriage(input: TriageMeta): Plan["settings"] {
     const settings: Plan["settings"] = {};
@@ -332,7 +331,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         publication: plan.state.publication,
         validationCheckpoint: checkpoint,
         validationPhase: checkpoint?.nextPhase,
-        validationCiAttempts: checkpoint?.repairs,
+        validationCiAttempts: plan.validationCounts?.ciRepairs,
         validationSemanticRounds: checkpoint?.rounds,
         order: typeof order === "number" ? order : undefined,
         tickets:

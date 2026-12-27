@@ -968,7 +968,7 @@ test("buildAgentSession defers invalid optional vision fallback until image use"
     });
 });
 
-test("buildAgentSession auto-wires Work Record tools with role access modes", async () => {
+test("ENG-TOOLS-2: buildAgentSession auto-wires Work Record tools with role access modes", async () => {
     await withProcessGlobalTestLock(async () => {
         const originalHome = process.env["HOME"];
         const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-work-record-tool-wiring-"));
@@ -1004,9 +1004,49 @@ test("buildAgentSession auto-wires Work Record tools with role access modes", as
             const guideBuilt = await build(primaryAgentIds.GUIDE);
             const plannerBuilt = await build(primaryAgentIds.PLANNER);
             const customBuilt = await build("custom-agent");
-            for (const built of [guideBuilt, plannerBuilt, customBuilt]) {
+            const engineerBuilt = await build(primaryAgentIds.ENGINEER);
+            const planEngineerBuilt = await build(primaryAgentIds.PLAN_ENGINEER);
+            const frontendEngineerBuilt = await build(primaryAgentIds.FRONTEND_ENGINEER);
+            for (const built of [
+                guideBuilt,
+                plannerBuilt,
+                customBuilt,
+                engineerBuilt,
+                planEngineerBuilt,
+                frontendEngineerBuilt,
+            ]) {
                 assert(built.finalCustomTools.find((tool) => tool.name === "work_record_search"));
                 assert(built.finalCustomTools.find((tool) => tool.name === "work_record_read"));
+            }
+
+            const webTools = ["web_search", "web_fetch", "web_code_search", "web_docs_search"];
+            for (const [label, built] of [
+                ["engineer", engineerBuilt],
+                ["plan-engineer", planEngineerBuilt],
+                ["frontend-engineer", frontendEngineerBuilt],
+            ] as const) {
+                const search = built.finalCustomTools.find((tool) => tool.name === "work_record_search")!;
+                const read = built.finalCustomTools.find((tool) => tool.name === "work_record_read")!;
+                assertEquals(
+                    (
+                        (await search.execute("1", { query: "" }, undefined, undefined, {} as ToolExecutionContext))
+                            .details as WorkRecordAccessDetails
+                    ).accessMode,
+                    "current",
+                    `${label} work_record_search must use accessMode current`,
+                );
+                assertEquals(
+                    (
+                        (await read.execute("1", { recordId: "" }, undefined, undefined, {} as ToolExecutionContext))
+                            .details as WorkRecordAccessDetails
+                    ).accessMode,
+                    "current",
+                    `${label} work_record_read must use accessMode current`,
+                );
+                const activeTools = built.session.getActiveToolNames();
+                for (const webTool of webTools) {
+                    assert(activeTools.includes(webTool), `${label} must register ${webTool}`);
+                }
             }
 
             const guideSearch = guideBuilt.finalCustomTools.find((tool) => tool.name === "work_record_search")!;

@@ -43,6 +43,13 @@ test("delivery report survives replay as an inline Session card with safe artifa
         workRecordFailed: false,
         semanticRequired: true,
     });
+    report.scenarios = [
+        {
+            id: "PLAN-1",
+            result: "test passed",
+            matches: [{ name: "PLAN-1: checks <sample>", className: "", status: "passed" }],
+        },
+    ];
     report.artifacts[0].artifactId = "id/with?characters";
     const events = [
         {
@@ -58,6 +65,9 @@ test("delivery report survives replay as an inline Session card with safe artifa
     assertStringIncludes(html, 'aria-label="Delivery evidence"');
     assertStringIncludes(html, "/projects/p/sessions/s/artifacts/id%2Fwith%3Fcharacters");
     assertStringIncludes(html, ">Work Record</a>");
+    assertStringIncludes(html, "<caption>Scenario evidence</caption>");
+    assertStringIncludes(html, '<th scope="row"><code>PLAN-1</code></th><td>test passed</td>');
+    assertStringIncludes(html, "PLAN-1: checks &lt;sample&gt; (passed)");
     assertStringIncludes(html, "Not recorded");
     assertEquals(html.includes("in browser"), false);
     assertEquals(html.includes('aria-label="Delivery artifacts"'), false);

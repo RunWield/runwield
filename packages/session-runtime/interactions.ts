@@ -5,6 +5,8 @@ import type { ReviewSnapshot, ReviewTrees } from "@runwield/projects";
  */
 
 import type { TriageMeta } from "@runwield/workflow/state";
+import type { PrototypeListItem } from "@runwield/plan-store";
+import type { PrototypeHandoffAnnotation } from "@runwield/workflow/segment-handoff";
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
@@ -112,7 +114,17 @@ type RuntimeInteractionGuidedReview = Omit<GuidedReviewPolicy, "manualAvailable"
         stats: Partial<GuidedReviewPolicy["stats"]>;
     };
 
-export type PlanApprovalAction = "run" | "save" | "decompose";
+export type PlanApprovalAction = "run" | "save" | "decompose" | "product_continue" | "product_save";
+
+export type ProductReviewDestination = "planner" | "architect";
+
+export interface ProductReviewMetadata {
+    isProductReview: boolean;
+    phase: string;
+    destination?: ProductReviewDestination;
+    acceptedRevisionId?: string;
+    agreementHash?: string;
+}
 
 export interface PlanReviewVersion {
     planId: string;
@@ -130,6 +142,7 @@ export interface SequenceReviewPresentation {
     frontmatter: TriageMeta;
     previousPlan?: string;
     changed?: boolean;
+    prototypes?: PrototypeListItem[];
 }
 
 export interface SequenceDocumentDecision {
@@ -138,6 +151,7 @@ export interface SequenceDocumentDecision {
     plan?: string;
     annotations?: readonly CodeReviewAnnotation[];
     globalAttachments?: readonly RuntimeInteractionImageReference[];
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
 }
 
 export interface SequenceReviewDecision {
@@ -147,6 +161,7 @@ export interface SequenceReviewDecision {
     conversationTurn?: boolean;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
+    productDestination?: ProductReviewDestination;
     documentRevision?: string;
     documents?: readonly SequenceDocumentDecision[];
 }
@@ -178,6 +193,10 @@ export interface RuntimeInteractionRequestMetadata {
     displayedVersion?: PlanReviewVersion;
     refreshPlanReview?(): Promise<import("./plan-review.ts").PlanReviewRequest>;
     reviewConversation?: ReviewConversation;
+    prototypes?: PrototypeListItem[];
+    prototypeReadUrl?: string;
+    reviewKind?: "product_plan" | "plan_written";
+    productReview?: ProductReviewMetadata;
     agentLabel?: string;
     planTitle?: string;
     planContent?: string;
@@ -228,6 +247,7 @@ export interface RuntimeInteractionResponseMetadata {
     cancellationReason?: string;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
+    productDestination?: ProductReviewDestination;
     plan?: string;
     deviationReason?: string;
     planAttrs?: TriageMeta;
@@ -237,6 +257,7 @@ export interface RuntimeInteractionResponseMetadata {
     url?: string;
     images?: readonly (RuntimeInteractionReviewImage | RuntimeInteractionImageReference)[];
     annotations?: readonly CodeReviewAnnotation[];
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
     sequenceDecision?: SequenceReviewDecision;
     committedPlanReview?: ReviewAnswerReference;
     recoveryRequired?: RuntimeInteractionReviewRecovery;

@@ -12,6 +12,19 @@ import { isComplete, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecy
 import { projectGit, projects } from "@runwield/projects";
 import { gitContains, verifyPublication } from "./publication-receipt.ts";
 import { publicationUpstream } from "./publication-target.ts";
+import {
+    formatScenarioTable,
+    scenarioSummary,
+    type DeliveryReport,
+    type DeliveryReportRow,
+} from "./delivery-report.ts";
+import {
+    claimedScenarios,
+    collectScenarioEvidence,
+    type ScenarioClaim,
+    type ScenarioEvidence,
+} from "./scenario-evidence.ts";
+import { workflowValidationCommand } from "./validation-command.ts";
 import { planTriage, type ReviewLedger, type TriageMeta } from "./state.ts";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
@@ -68,8 +81,9 @@ export interface EpicReconcileResult {
 /** What one integration gate run decided. */
 export type EpicIntegrationGateResult =
     | { kind: "not_ready"; reason: string }
-    | { kind: "passed"; commit: string }
-    | { kind: "findings"; commit: string; reportPath: string; repairChild: EpicContinuationResolution }
+    | ({ commit: string; epic: Pick<Plan, "id" | "name"> } & (
+          { kind: "passed" } | { kind: "findings"; reportPath: string; repairChild: EpicContinuationResolution }
+      ))
     | { kind: "paused"; reason: string };
 
 /** Existing validation host operations used by the composed Epic gate. */
@@ -127,6 +141,7 @@ interface EpicDeliveryState {
         name: string;
         id: string;
         status: string;
+        claims: ScenarioClaim[];
         settled: boolean;
         independentTarget?: string;
         delivery?: { from: string; to: string };
@@ -162,7 +177,15 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
             status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
             (isComplete(status) &&
                 (!delivery || !!independentTarget || (await gitContains(project.root, delivery.to, head))));
-        children.push({ name: child.name, id: child.id, status, settled, delivery, independentTarget });
+        children.push({
+            name: child.name,
+            id: child.id,
+            status,
+            claims: claimedScenarios(child.body, child.name),
+            settled,
+            delivery,
+            independentTarget,
+        });
     }
     const gateReady =
         new Set<PlanStatus>([PlanStatuses.IN_PROGRESS, PlanStatuses.IMPLEMENTED]).has(epic.state.status) &&
@@ -274,14 +297,13 @@ async function filesByChild(primaryRoot: string, state: EpicDeliveryState): Prom
 }
 
 function buildIntegrationReviewRequest(
-    epicPlanName: string,
-    epicMarkdown: string,
     state: EpicDeliveryState,
     checksSummary: string,
     childFiles: string,
+    scenarios: ScenarioEvidence,
 ): string {
     return [
-        `You are reviewing the assembled Epic ${epicPlanName} on its branch ${state.branch} at ${state.head}.`,
+        `You are reviewing the assembled Epic ${state.epic.name} on its branch ${state.branch} at ${state.head}.`,
         "",
         "### Project Checks",
         "",
@@ -291,13 +313,14 @@ function buildIntegrationReviewRequest(
         "",
         childFiles || childListing(state),
         "",
+        ...(scenarios.rows.length ? ["## Scenario evidence", "", formatScenarioTable(scenarios.rows), ""] : []),
         "### Epic",
         "",
         "The Objective and Verification Plan are the requirements. The `### Integration Notes` section, when present, lists",
         "places to look that the reviewers of individual children left for you.",
         "The `### Child Plan Deviations` section, when present, lists user-confirmed replacements from child execution.",
         "",
-        epicMarkdown,
+        state.epic.body,
     ].join("\n");
 }
 
@@ -532,6 +555,29 @@ interface EpicReview {
     checkedCommit: string;
 }
 
+function codeReviewReportRow(review?: Awaited<ReturnType<typeof runGateCodeReview>>): DeliveryReportRow {
+    const label = "Code Review";
+    switch (review?.kind) {
+        case "approved":
+            return { label, outcome: "Approved", detail: "Approved by the user.", tone: "success" };
+        case "changes_requested":
+            return { label, outcome: "Changes requested", detail: review.finding.detail, tone: "warning" };
+        case "paused":
+            return { label, outcome: "Paused", detail: review.reason, tone: "neutral" };
+        case "skipped":
+            return { label, outcome: "Skipped", detail: "Skipped by the user.", tone: "neutral" };
+        case "not_required":
+            return {
+                label,
+                outcome: "Not required",
+                detail: "The Project does not require Code Review.",
+                tone: "neutral",
+            };
+        default:
+            return { label, outcome: "Not run", detail: "The gate did not reach Code Review.", tone: "neutral" };
+    }
+}
+
 export async function runEpicIntegrationGate(
     options: RunEpicIntegrationGateOptions,
 ): Promise<EpicIntegrationGateResult> {
@@ -560,13 +606,51 @@ export async function runEpicIntegrationGate(
             if (checks.result.kind === "canceled") return { kind: "paused", reason: "Project checks canceled." };
             if (checks.result.kind === "operational_failure")
                 return { kind: "paused", reason: checks.result.failure.message };
+            const scenarios = await collectScenarioEvidence({
+                cwd: path,
+                commit: head,
+                claimed: [...claimedScenarios(epic.body, "Epic"), ...state.children.flatMap((child) => child.claims)],
+                suitePassed: !checks.finding,
+                resultsPath: workflowValidationCommand.resultsPath(path),
+                runStartedAt: checks.result.runStartedAt,
+            });
             const prompt = buildIntegrationReviewRequest(
-                epicPlanName,
-                epic.body,
                 state,
                 checks.finding?.detail ?? "Project checks passed.",
                 await filesByChild(project.root, state),
+                scenarios,
             );
+            const saveReport = (
+                review: Omit<DeliveryReportRow, "label">,
+                human?: Awaited<ReturnType<typeof runGateCodeReview>>,
+            ) => {
+                const report: DeliveryReport = {
+                    version: 1,
+                    planId: epic.id,
+                    planName: epic.name,
+                    heading: "Integration Gate Report",
+                    checkedCommit: head,
+                    rows: [
+                        {
+                            label: "Project checks",
+                            outcome: checks.finding ? "Failed" : "Passed",
+                            detail: checks.finding
+                                ? `${checks.finding.title}. ${checks.finding.detail}`
+                                : "Verification Command passed.",
+                            tone: checks.finding ? "warning" : "success",
+                        },
+                        { label: `Integration review (round ${round})`, ...review },
+                        codeReviewReportRow(human),
+                        scenarioSummary(scenarios),
+                    ],
+                    scenarios: scenarios.rows,
+                    artifacts: [],
+                    settings:
+                        human && "mode" in human ? `codereview = ${human.mode}` : "No Code Review decision recorded.",
+                    workRecordFailed: false,
+                };
+                return plans.saveDeliveryReport(writer, JSON.stringify(report), planRevision(current));
+            };
             const review = await runIntegrationReview(
                 host,
                 path,
@@ -576,23 +660,33 @@ export async function runEpicIntegrationGate(
                 saved ? "integration_verify" : "integration",
                 saved ? await runGit(project.root, ["diff", "--no-ext-diff", saved.checkedCommit, head]) : undefined,
             );
-            if (review.kind === "paused") return review;
-            const updated = applyRoundFindings(ledger, review.outcome.findings, round).ledger;
-            const findings = [...(checks.finding ? [checks.finding] : []), ...reviewFindings(updated, review.outcome)];
-            if (!findings.length) {
-                const human = await runGateCodeReview(
-                    host,
-                    project.root,
-                    epic.name,
-                    epic.body,
-                    planTriage(epic),
-                    diffText,
-                    path,
-                    branch,
-                );
-                if (human.kind === "paused") return human;
-                if (human.kind === "changes_requested") findings.push(human.finding);
+            if (review.kind === "paused") {
+                await saveReport({ outcome: "Paused", detail: review.reason, tone: "neutral" });
+                return review;
             }
+            const updated = applyRoundFindings(ledger, review.outcome.findings, round).ledger;
+            const integrationFindings = reviewFindings(updated, review.outcome);
+            const findings = [...(checks.finding ? [checks.finding] : []), ...integrationFindings];
+            const human = !findings.length
+                ? await runGateCodeReview(
+                      host,
+                      project.root,
+                      epic.name,
+                      epic.body,
+                      planTriage(epic),
+                      diffText,
+                      path,
+                      branch,
+                  )
+                : undefined;
+            current = await saveReport(
+                integrationFindings.length
+                    ? { outcome: "Findings", detail: renderFindings(integrationFindings), tone: "warning" }
+                    : { outcome: "Passed", detail: "No open integration findings.", tone: "success" },
+                human,
+            );
+            if (human?.kind === "paused") return human;
+            if (human?.kind === "changes_requested") findings.push(human.finding);
             const latest = await reconcileEpicDelivery(project.root, epic.id);
             if (
                 !latest.gateReady ||
@@ -617,6 +711,7 @@ export async function runEpicIntegrationGate(
                 return {
                     kind: "findings",
                     commit: head,
+                    epic: { id: epic.id, name: epic.name },
                     reportPath: "plans/" + repair.id,
                     repairChild: {
                         kind: "plan",
@@ -634,7 +729,7 @@ export async function runEpicIntegrationGate(
                 planRevision(current),
             );
             await plans.advance(writer, { type: "review_epic", commit: head }, planRevision(current));
-            return { kind: "passed", commit: head };
+            return { kind: "passed", commit: head, epic: { id: epic.id, name: epic.name } };
         });
     } catch (error) {
         return { kind: "paused", reason: error instanceof Error ? error.message : String(error) };

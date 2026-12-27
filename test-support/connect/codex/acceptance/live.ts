@@ -53,7 +53,7 @@ export async function runLiveAcceptance(options: AcceptanceOptions): Promise<Acc
         const skill = join(world.root, "marketplace/plugins/codex/skills/run/SKILL.md");
         await readFile(skill, "utf8");
         const invoke = (task: string) =>
-            `Use $runwield:run. Its exact packaged skill file is ${skill}. Read and follow that file. Work only in the disposable fixture ${world.fixture} and RunWield's returned execution checkout. ${task}`;
+            `Use $wld:run. Its exact packaged skill file is ${skill}. Read and follow that file. Work only in the disposable fixture ${world.fixture} and RunWield's returned execution checkout. ${task}`;
         checkpoint = "ordinary request";
         let host = await world.liveHost(
             "ordinary",

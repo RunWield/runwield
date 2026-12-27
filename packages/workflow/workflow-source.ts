@@ -22,6 +22,7 @@ interface WorktreeLocation {
     baselineTree: string;
     worktreeId: string;
     worktreeBranch: string;
+    missingPlanningBranch?: string;
     worktreeBaseBranch: string;
     worktreeBaseRef: string;
     initialTargetCommit?: string;
@@ -68,6 +69,7 @@ export async function executionLocation(project: Project, plan: Plan): Promise<W
         baselineTree: facts.baselineTree,
         worktreeId: worktree.id,
         worktreeBranch: worktree.branch,
+        ...(worktree.missingPlanningBranch && { missingPlanningBranch: worktree.missingPlanningBranch }),
         worktreeBaseBranch: facts.baseBranch,
         worktreeBaseRef: `refs/heads/${facts.baseBranch}`,
         initialTargetCommit: facts.targetCommit,

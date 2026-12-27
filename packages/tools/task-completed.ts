@@ -27,7 +27,8 @@ const DESCRIPTION =
     "Declare that you have finished the execution task you were assigned. " +
     "For PLANNED_CHANGE and PROJECT workflows, this signals the orchestrator to begin saved-plan validation. " +
     "For OPERATION work, the Operator must self-verify before calling this tool and no RunWield validation loop runs afterward. " +
-    "For QUICK_FIX work, the Engineer must verify before calling this tool; RunWield then runs no-plan Mechanical Validation. " +
+    "For QUICK_FIX work, the Engineer must verify before calling this tool; RunWield then runs no-plan Mechanical Validation " +
+    "unless `noRepoChanges: true` is passed because no tracked or non-ignored repository files changed. " +
     "For frontend UI/UX work, include the dev server URL, headed browser checks performed, and visible evidence. " +
     "Call when your assigned work is done, and include a concise " +
     "report in the required `message` parameter, following its description for content and format. " +
@@ -40,9 +41,12 @@ const DESCRIPTION =
     "say exactly what stopped you and what would unblock it, and stop. Calling this tool while blocked starts " +
     "validation over work that never happened, or reports the Plan as done when it is not. " +
     "If you need to ask the user a clarifying question before finishing, DO NOT call this tool — " +
-    "just output the question in text.";
+    "just output the question in text. In QUICK_FIX work, ending a turn in plain text without calling this tool " +
+    "is also normal when the user needs to inspect an artifact, verify behavior in their own environment, or " +
+    "answer an open question before wrapping up.";
 
-export type TaskCompletedReportKind = "summary" | "implementation" | "frontend-implementation";
+export type TaskCompletedReportKind =
+    "summary" | "implementation" | "quick-fix-implementation" | "frontend-implementation";
 
 const definition = {
     name: "task_completed",
@@ -50,6 +54,20 @@ const definition = {
     label: "Task Completed",
     description: DESCRIPTION,
 } as const;
+
+function createQuickFixParameters(message: TString) {
+    return Type.Object({
+        message,
+        noRepoChanges: Type.Optional(
+            Type.Boolean({
+                description:
+                    "Set to true only when this task did not create, edit, or delete any tracked or non-ignored files in this repository " +
+                    "(for example: only gitignored paths such as artifacts/ or prototypes/, external files such as ~/.wld/, or read-only investigation). " +
+                    "Any edit to tracked source, tests, docs, or config must leave this false or omitted.",
+            }),
+        ),
+    });
+}
 
 function createFrontendParameters(message: TString) {
     return Type.Object({
@@ -65,7 +83,10 @@ function createFrontendParameters(message: TString) {
 }
 
 type TaskCompletedDefinition = typeof definition & {
-    parameters: TObject<{ message: TString }> | ReturnType<typeof createFrontendParameters>;
+    parameters:
+        | TObject<{ message: TString }>
+        | ReturnType<typeof createQuickFixParameters>
+        | ReturnType<typeof createFrontendParameters>;
 };
 
 /** Build the parameter schema for the report the host expects from the current Agent. */
@@ -73,7 +94,7 @@ export function createTaskCompletedDefinition(reportKind: TaskCompletedReportKin
     const messageDescription =
         reportKind === "frontend-implementation"
             ? FRONTEND_ENGINEER_MESSAGE_DESCRIPTION
-            : reportKind === "implementation"
+            : reportKind === "implementation" || reportKind === "quick-fix-implementation"
               ? ENGINEER_MESSAGE_DESCRIPTION
               : DEFAULT_MESSAGE_DESCRIPTION;
     const message = Type.String({
@@ -83,6 +104,10 @@ export function createTaskCompletedDefinition(reportKind: TaskCompletedReportKin
     return {
         ...definition,
         parameters:
-            reportKind === "frontend-implementation" ? createFrontendParameters(message) : Type.Object({ message }),
+            reportKind === "frontend-implementation"
+                ? createFrontendParameters(message)
+                : reportKind === "quick-fix-implementation"
+                  ? createQuickFixParameters(message)
+                  : Type.Object({ message }),
     };
 }

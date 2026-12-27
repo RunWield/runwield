@@ -165,6 +165,11 @@ test("bundled shell Agents offer background work without extending workflow-only
         const definition = await agentRegistry.get(name);
         assert(definition.tools.includes("bash"), `${name} must retain shell authority`);
         assert(definition.tools.includes("background_task"), `${name} cannot run background shell work`);
+        assert(definition.systemPrompt.includes("end the turn normally"), `${name} lacks watcher turn guidance`);
+        assert(
+            definition.systemPrompt.includes("delivered result without polling"),
+            `${name} lacks watcher result guidance`,
+        );
     }
     for (const name of [AGENTS.PLAN_ENGINEER, AGENTS.FRONTEND_ENGINEER, AGENTS.RECORDER]) {
         const definition = await agentRegistry.get(name);
@@ -174,6 +179,13 @@ test("bundled shell Agents offer background work without extending workflow-only
         const definition = await agentRegistry.isolated.load(name);
         assertEquals(definition.tools.includes("background_task"), false, `${name} must not gain shell authority`);
     }
+});
+
+test("Engineer watcher guidance keeps the merge authorization boundary", async () => {
+    const { systemPrompt } = await agentRegistry.get(AGENTS.ENGINEER);
+    assert(systemPrompt.includes("gh pr checks <number> --watch --interval 15"));
+    assert(systemPrompt.includes("already authorized a merge"));
+    assert(systemPrompt.includes("recheck the latest PR head, checks for that head, and merge eligibility"));
 });
 
 test("Frontend Engineer autonomous base tools include task completion without pair checkpoint", async () => {
@@ -203,54 +215,74 @@ test("Init, Reviewer, and Slicer can delegate", async () => {
     }
 });
 
-test("all user-facing bundled Agents receive set_session_name", async () => {
-    const agentNames = [
-        AGENTS.OPERATOR,
-        AGENTS.GUIDE,
-        AGENTS.IDEATOR,
-        AGENTS.PLANNER,
-        AGENTS.ARCHITECT,
-        AGENTS.ENGINEER,
-        AGENTS.FRONTEND_ENGINEER,
-        AGENTS.ROUTER,
-        AGENTS.RECORDER,
-    ];
+test("only bundled Agents available through /agent receive set_session_name", async () => {
+    const selectable = new Set((await agentRegistry.list()).map((agent) => agent.name));
+    const agentNames = [...(await agentRegistry.listNames()), AGENTS.REVIEWER_FEEDBACK_ENGINEER];
 
     for (const agentName of agentNames) {
         const def = await agentRegistry.get(agentName);
-        assert(def.tools.includes("set_session_name"), `${agentName} should include set_session_name`);
+        assertEquals(def.tools.includes("set_session_name"), selectable.has(agentName), agentName);
     }
 });
 
 test("isolated Subagent definitions do not receive set_session_name", async () => {
-    const subagents = [
-        SUBAGENTS.REVIEWER,
-        SUBAGENTS.DELEGATED,
-        SUBAGENTS.INIT,
-        SUBAGENTS.SLICER,
-        SUBAGENTS.MANUAL_QA,
-        SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER,
-    ];
-
-    for (const subagent of subagents) {
+    for (const subagent of Object.values(SUBAGENTS)) {
         const def = await agentRegistry.isolated.load(subagent);
         assertEquals(def.tools.includes("set_session_name"), false, `${subagent} must not include set_session_name`);
     }
 });
 
-test("bundled Work Record tools are protected for planning roles and excluded from Engineer", async () => {
+test("a workflow-only project Agent cannot request set_session_name in its definition", async () => {
+    const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-session-name-policy-"));
+    const agentDirectory = join(projectRoot, ".wld", "agents");
+    try {
+        await fsMkdir(agentDirectory, { recursive: true });
+        await fsWriteFile(
+            join(agentDirectory, "workflow-helper.md"),
+            "---\nworkflowOnly: true\ntools: [read, set_session_name]\n---\nWorkflow helper.",
+        );
+        const def = await agentRegistry.get("workflow-helper", projectRoot);
+        assertEquals(def.tools, ["read"]);
+    } finally {
+        await fsRm(projectRoot, { recursive: true });
+    }
+});
+
+test("ENG-TOOLS-1: bundled Work Record and web tools are granted and protected for engineering and planning roles", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-planner-override-"));
     const localAgentsDir = join(projectRoot, ".wld", "agents");
     const plannerOverridePath = join(localAgentsDir, "planner.md");
+    const engineerOverridePath = join(localAgentsDir, "engineer.md");
     await fsMkdir(localAgentsDir, { recursive: true });
     await fsWriteFile(
         plannerOverridePath,
         ["---", "name: Planner", "tools:", "  - read", "---", "Local planner override."].join("\n"),
     );
+    await fsWriteFile(
+        engineerOverridePath,
+        ["---", "name: Engineer", "tools:", "  - read", "---", "Local engineer override."].join("\n"),
+    );
+    const requiredEngineeringTools = [
+        "work_record_search",
+        "work_record_read",
+        "web_search",
+        "web_fetch",
+        "web_code_search",
+        "web_docs_search",
+    ];
     try {
         const planner = await agentRegistry.get(AGENTS.PLANNER, projectRoot);
         assert(planner.tools.includes("work_record_search"));
         assert(planner.tools.includes("work_record_read"));
+
+        const overriddenEngineer = await agentRegistry.get(AGENTS.ENGINEER, projectRoot);
+        for (const toolName of requiredEngineeringTools) {
+            assert(
+                overriddenEngineer.tools.includes(toolName),
+                `engineer override must preserve protected tool ${toolName}`,
+            );
+        }
+
         const guide = await agentRegistry.get(AGENTS.GUIDE);
         const recorder = await agentRegistry.get(AGENTS.RECORDER);
         const ideator = await agentRegistry.get(AGENTS.IDEATOR);
@@ -259,11 +291,40 @@ test("bundled Work Record tools are protected for planning roles and excluded fr
             assert(def.tools.includes("work_record_search"));
             assert(def.tools.includes("work_record_read"));
         }
-        const engineer = await agentRegistry.get(AGENTS.ENGINEER);
-        assertEquals(engineer.tools.includes("work_record_search"), false);
-        assertEquals(engineer.tools.includes("work_record_read"), false);
+
+        const engineeringDefs = [
+            await agentRegistry.get(AGENTS.ENGINEER),
+            await agentRegistry.get(AGENTS.PLAN_ENGINEER),
+            await agentRegistry.get(AGENTS.FRONTEND_ENGINEER),
+            await agentRegistry.isolated.load(SUBAGENTS.REVIEWER_FEEDBACK_ENGINEER),
+        ];
+        for (const def of engineeringDefs) {
+            for (const toolName of requiredEngineeringTools) {
+                assert(def.tools.includes(toolName), `${def.displayName} must include ${toolName}`);
+            }
+        }
     } finally {
         await fsRm(projectRoot, { recursive: true });
+    }
+});
+
+test("ENG-TOOLS-4: review personas exclude Work Record tools", async () => {
+    const reviewerDefs = [
+        await agentRegistry.isolated.load(SUBAGENTS.REVIEWER),
+        await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER),
+        await agentRegistry.get(AGENTS.AI_REVIEWER),
+    ];
+    for (const def of reviewerDefs) {
+        assertEquals(
+            def.tools.includes("work_record_search"),
+            false,
+            `${def.displayName} must not include work_record_search`,
+        );
+        assertEquals(
+            def.tools.includes("work_record_read"),
+            false,
+            `${def.displayName} must not include work_record_read`,
+        );
     }
 });
 
@@ -317,6 +378,8 @@ test("Agent toolSets expand into the layer's tool list and validate set names", 
         await fsWriteFile(join(directory, "reader.md"), "---\nname: Reader\ntoolSets: [read]\n---\n");
         const reader = await agentRegistry.get("reader", cwd);
         for (const toolName of [
+            "git_status",
+            "git_diff",
             "memory",
             "user_interview",
             "work_record_search",
@@ -409,8 +472,18 @@ test("AI Reviewer is workflow-only with read tools and read-only git commands", 
     );
     for (const tool of definition.tools) {
         assertEquals(
-            ["codemode", "read", "grep", "find", "ls", "bash", "web_fetch", "set_session_name"].includes(tool) ||
-                tool.startsWith("code_"),
+            [
+                "codemode",
+                "read",
+                "grep",
+                "find",
+                "ls",
+                "git_status",
+                "git_diff",
+                "bash",
+                "web_fetch",
+                "set_session_name",
+            ].includes(tool) || tool.startsWith("code_"),
             true,
             tool,
         );
@@ -431,4 +504,26 @@ test("AI Reviewer is workflow-only with read tools and read-only git commands", 
         "git remote -v",
         "git worktree list",
     ]);
+});
+
+test("CORE-GIT-6: layered Agent Definition overrides can remove git_status and git_diff while router excludes them", async () => {
+    const router = await agentRegistry.get(AGENTS.ROUTER);
+    assertEquals(router.tools.includes("git_status"), false);
+    assertEquals(router.tools.includes("git_diff"), false);
+
+    const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-git-tools-override-"));
+    const overrideDir = join(projectRoot, ".wld", "agents");
+    try {
+        await fsMkdir(overrideDir, { recursive: true });
+        await fsWriteFile(
+            join(overrideDir, `${AGENTS.GUIDE}.md`),
+            ["---", "name: Guide", "tools:", "  - read", "---", "", "Local Guide.", ""].join("\n"),
+        );
+        const guide = await agentRegistry.get(AGENTS.GUIDE, projectRoot);
+        assertEquals(guide.tools.includes("read"), true);
+        assertEquals(guide.tools.includes("git_status"), false);
+        assertEquals(guide.tools.includes("git_diff"), false);
+    } finally {
+        await fsRm(projectRoot, { recursive: true });
+    }
 });

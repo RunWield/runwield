@@ -35,6 +35,7 @@ import { retainTestEvidence } from "./retain-test-evidence.ts";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { listCiFiles } from "./ci-files.ts";
+import { REMOTE_COMPILE_TEST_NAME } from "./compile-command-test-name.ts";
 import { runBoundedTest } from "./run-with-snip.ts";
 import {
     mergeTestTimings,
@@ -241,7 +242,7 @@ function isExcluded(file: string, excludedPaths: string[]) {
 }
 
 /**
- * Read the pinned Bun reporter's summary and require recorded test cases.
+ * Read the Bun reporter's summary and require recorded test cases.
  * Assertions may be zero for node:assert tests, so they are not a completion signal.
  */
 function readBunTestReport(xml: string) {
@@ -260,6 +261,30 @@ function readBunTestReport(xml: string) {
         throw new Error("JUnit report contains no tests or inconsistent test counts.");
     }
     return { tests, skipped, failures: count("failures") };
+}
+
+async function prepareCrossCompileCache(sandboxRoot: string): Promise<string> {
+    const { getCwd, getHomeDir } = await import("@runwield/resources/home");
+    const cache = resolve(
+        getCwd(),
+        process.env.BUN_INSTALL_CACHE_DIR || join(getHomeDir(), ".bun", "install", "cache"),
+    );
+    const entry = join(sandboxRoot, "warm-bun-cache.ts");
+    await fsWriteFile(entry, "export {};\n");
+    // Let Bun populate its versioned runtime cache before the isolated compile test starts.
+    for (const target of ["bun-linux-x64", "bun-linux-arm64"]) {
+        const result = await runBoundedTest(
+            ["build", "--compile", `--target=${target}`, "--outfile", join(sandboxRoot, "warm-bun-cache"), entry],
+            {
+                cwd: REPO_ROOT,
+                env: { BUN_INSTALL_CACHE_DIR: cache },
+                failureLabel: `prepare ${target} compiler runtime`,
+                timeoutMs: TEST_FILE_TIMEOUT_MS,
+            },
+        );
+        if (result.code !== 0) throw new Error(`Cannot prepare ${target} compiler runtime:\n${result.stderr}`);
+    }
+    return cache;
 }
 
 async function runIsolatedSuite(
@@ -307,6 +332,21 @@ async function runIsolatedSuite(
     const discoveredFiles = [...discovered].filter((file) => !isExcluded(file, excludedPaths)).sort();
     const previousTimings = options.timingsFile ? await readTestTimings(options.timingsFile) : {};
     const files = orderTestsByTiming(selectTestShard(discoveredFiles, options.shard), REPO_ROOT, previousTimings);
+    const crossCompileTest = join(REPO_ROOT, "scripts", "compile-command.test.ts");
+    const filterPattern =
+        options.filter === undefined
+            ? undefined
+            : options.filter.startsWith("/") && options.filter.endsWith("/")
+              ? options.filter.slice(1, -1)
+              : options.filter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const filterArgs = filterPattern === undefined ? [] : ["--test-name-pattern", filterPattern];
+    const prewarmStarted = performance.now();
+    const crossCompileCache =
+        files.includes(crossCompileTest) &&
+        (filterPattern === undefined || new RegExp(filterPattern).test(REMOTE_COMPILE_TEST_NAME))
+            ? await prepareCrossCompileCache(sandboxRoot)
+            : undefined;
+    const prewarmMs = crossCompileCache ? performance.now() - prewarmStarted : 0;
 
     // Most integration work waits on Git and other subprocesses. Keep enough
     // independent files in flight to use the machine, with an explicit override
@@ -333,6 +373,7 @@ async function runIsolatedSuite(
             const fileStartedAt = Date.now();
 
             const env = await createSandboxEnv(sandboxRoot, `${slot}-${slotRuns}`);
+            if (file === crossCompileTest && crossCompileCache) env.BUN_INSTALL_CACHE_DIR = crossCompileCache;
             for (const key of ["WLD_TEST_SSHFS", "WLD_TEST_SSHFS_STALL"]) {
                 if (process.env[key] === "1") env[key] = "1";
             }
@@ -353,15 +394,6 @@ async function runIsolatedSuite(
             // invocations can never satisfy this execution's evidence check.
             const freshReportPath = join(env.WLD_TEST_SANDBOX_HOME, "junit.xml");
             const reportArgs = ["--reporter=junit", `--reporter-outfile=${freshReportPath}`];
-            const filterArgs =
-                options.filter === undefined
-                    ? []
-                    : [
-                          "--test-name-pattern",
-                          options.filter.startsWith("/") && options.filter.endsWith("/")
-                              ? options.filter.slice(1, -1)
-                              : options.filter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-                      ];
             const testArgs = [
                 "test",
                 "--no-env-file",
@@ -429,7 +461,7 @@ async function runIsolatedSuite(
             JSON.stringify(
                 {
                     elapsedMs: performance.now() - suiteStart,
-                    prewarmMs: 0,
+                    prewarmMs,
                     concurrency,
                     shard: options.shard || null,
                     completed,
@@ -477,12 +509,21 @@ export async function main(args = process.argv.slice(2)) {
     );
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
-    const suite = "tests";
-    const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const nested = Boolean(process.env["WLD_TEST_SANDBOX_HOME"]);
+    const reportsRoot = nested ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const focused = runnerArgs.length > 0 || filter !== undefined;
     const suffix = shard ? `-${shard.replace("/", "-of-")}` : "";
-    const reportDir = requestedReportDir || join(reportsRoot, `${suite}${suffix}-report`);
-    const timingsFile = requestedTimingsFile || join(reportsRoot, `${suite}${suffix}-timings.json`);
+    let reportDir = requestedReportDir ?? join(reportsRoot, `tests${suffix}-report`);
     try {
+        if (focused && !nested && !requestedReportDir) {
+            const focusedRoot = join(reportsRoot, "focused-tests");
+            await fsMkdir(focusedRoot, { recursive: true });
+            reportDir = await fsMkdtemp(join(focusedRoot, "run-"));
+            console.log(`Reports: ${reportDir}`);
+        }
+        const timingsFile =
+            requestedTimingsFile ??
+            (focused ? join(reportDir, "timings.json") : join(reportsRoot, `tests${suffix}-timings.json`));
         if (runnerArgs[0] === "--isolated") {
             const roots = runnerArgs.slice(1);
             if (roots.length === 0) throw new Error("--isolated requires at least one test file or directory.");

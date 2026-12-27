@@ -1,16 +1,18 @@
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
+import { capturePlanReview } from "@runwield/session-runtime/plan-review";
+import { Window } from "happy-dom";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { fauxAssistantMessage, fauxText, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { createOwnerWorkspaceApp } from "./server.ts";
-import { rm as fsRm, writeFile } from "node:fs/promises";
+import { mkdir, rm as fsRm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import type { ReviewDecisionBody } from "../../test-support/browser-review/scripted-review-browser.ts";
 import type { OwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import type { WorkspacePlanReviewStarted } from "./server/session-continuation.ts";
 import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
-import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 
 import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -20,10 +22,12 @@ import { WorkspaceSessionContinuationService } from "./server/session-continuati
 import { ownerProjectPlanProgressApi } from "./routes/owner-api.ts";
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
+import { findMarkdown, importPlanSources } from "../cli/cmd/plans/import.ts";
 import { waitForOperationSettlement } from "./testing/operation-settlement.ts";
 
 interface FixturePlanProgress extends OwnerPlanProgress {
     expectedRevision: string;
+    draftSessionId?: string;
 }
 
 type WorkspaceReviewRequest =
@@ -327,5 +331,529 @@ test("Workspace opens saved Plan review without a Session, deduplicates concurre
             store.close();
             await fsRm(root, { recursive: true });
         }
+    });
+});
+
+interface DraftActionResponse {
+    operationId: string;
+    sessionUrl?: string;
+    reviewUrl?: string;
+    error?: string;
+}
+
+function withDraftWorkspace(run: (fixture: DraftWorkspace) => Promise<void>) {
+    return withRuntimeCommandFixture(
+        "workspace-draft-actions-",
+        async ({ projectRoot, alternateRoot, setModelResponseFactory, setModelResponseFactories }) => {
+            const store = openOwnerCoordinationStore();
+            const { projectId } = store.projects.register({ root: projectRoot });
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const origin = "http://127.0.0.1:8787";
+            const app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: origin, store });
+            const service = app.sessionContinuation;
+            const request = store.createPairingRequest();
+            store.approvePairingRequest(request.code);
+            const device = store.claimPairingRequest(request.proof);
+            const cookie = `rw_owner_device=${encodeURIComponent(device.credential)}; rw_owner_csrf=${encodeURIComponent(device.csrf)}`;
+            const get = (path: string) => app.handler()(new Request(new URL(path, origin), { headers: { cookie } }));
+            const post = (path: string, payload: DraftResponseBody) =>
+                app.handler()(
+                    new Request(new URL(path, origin), {
+                        method: "POST",
+                        headers: { cookie, "x-runwield-csrf": device.csrf, "content-type": "application/json", origin },
+                        body: JSON.stringify(payload),
+                    }),
+                );
+            const prefix = `/api/owner/projects/${projectId}`;
+            const progress = async (plan: Plan): Promise<FixturePlanProgress> =>
+                (await get(`${prefix}/plans/${plan.id}/progress`)).json();
+            const act = (
+                plan: Plan,
+                action: "resume_planning" | "review_draft",
+                requestId = crypto.randomUUID().toString(),
+                runwieldSessionId?: string,
+            ) =>
+                post(`${prefix}/plans/${plan.id}/workflow`, {
+                    action,
+                    requestId,
+                    expectedRevision: planRevision(plan),
+                    runwieldSessionId,
+                });
+            const importEpic = async () => {
+                const folder = join(projectRoot, "import");
+                const body =
+                    "---\nplanId: old-epic-id\nclassification: PROJECT\nstatus: ready_for_work\n---\n# Imported Epic\n";
+                await mkdir(join(folder, "imported"), { recursive: true });
+                await writeFile(join(folder, "imported.md"), body);
+                for (let index = 6; index >= 1; index--)
+                    await writeFile(join(folder, "imported", `child-${index}.md`), `# Child ${index}`);
+                await importPlanSources(project, await findMarkdown(folder, false, false), "folder");
+                return await plans.get("imported");
+            };
+            const answer = (operationId: string, interactionId: string, response: DraftResponseBody["response"]) =>
+                post(`${prefix}/session-operations/${operationId}/interactions/${interactionId}/answer`, {
+                    requestId: crypto.randomUUID(),
+                    response,
+                });
+            try {
+                await run({
+                    plans,
+                    service,
+                    store,
+                    project,
+                    projectId,
+                    alternateRoot,
+                    progress,
+                    act,
+                    answer,
+                    get,
+                    importEpic,
+                    setModelResponseFactory,
+                    setModelResponseFactories,
+                });
+            } finally {
+                await service.close();
+                store.close();
+            }
+        },
+    );
+}
+
+interface DraftResponseBody {
+    requestId: string;
+    action?: "resume_planning" | "review_draft";
+    expectedRevision?: string;
+    runwieldSessionId?: string;
+    response?: (ReviewDecisionBody & { documentRevision: string }) | { outcome: "selected"; value: string };
+}
+
+interface DraftWorkspace {
+    plans: ReturnType<typeof openPlanStore>["plans"];
+    service: WorkspaceSessionContinuationService;
+    store: ReturnType<typeof openOwnerCoordinationStore>;
+    project: Awaited<ReturnType<typeof projects.open>>;
+    projectId: string;
+    alternateRoot: string;
+    progress: (plan: Plan) => Promise<FixturePlanProgress>;
+    act: (
+        plan: Plan,
+        action: "resume_planning" | "review_draft",
+        requestId?: string,
+        sessionId?: string,
+    ) => Promise<Response>;
+    answer: (operationId: string, interactionId: string, response: DraftResponseBody["response"]) => Promise<Response>;
+    get: (path: string) => Promise<Response>;
+    importEpic: () => Promise<Plan>;
+    setModelResponseFactory: RuntimeCommandFixture["setModelResponseFactory"];
+    setModelResponseFactories: RuntimeCommandFixture["setModelResponseFactories"];
+}
+
+async function islandProps(response: Response, component: string) {
+    const html = await response.text();
+    assertEquals(response.status, 200, html);
+    const window = new Window();
+    try {
+        const template = window.document.createElement("template");
+        template.innerHTML = html;
+        const serialized = template.content
+            .querySelector(`astro-island[component-url*="/${component}."]`)
+            ?.getAttribute("props");
+        assertExists(serialized, `Expected the returned page to show ${component}`);
+        return JSON.parse(serialized);
+    } finally {
+        await window.happyDOM.close();
+    }
+}
+
+async function openedDraft(response: Response): Promise<DraftActionResponse> {
+    const opened = await response.json();
+    assertEquals(response.status, 202, JSON.stringify(opened));
+    return opened;
+}
+
+test("WS-PLAN-2: Resume planning opens the saved draft with the correct Agent", async () => {
+    await withDraftWorkspace(
+        async ({ plans, service, store, projectId, act, progress, get, importEpic, setModelResponseFactories }) => {
+            const epic = await importEpic();
+            const sequence = await plans.write({ name: "sequence-draft", body: "# Sequence draft", type: "sequence" });
+            const change = await plans.write({ name: "change-draft", body: "# Change draft" });
+            const attempts = [epic, sequence, change, change];
+            const requests: string[] = [];
+            setModelResponseFactories(
+                attempts.map(() => ({ messages }) => {
+                    requests.push(JSON.stringify(messages));
+                    return fauxAssistantMessage(fauxText("What would you like to change?"));
+                }),
+            );
+            const readChildren = async () =>
+                Promise.all(
+                    (await plans.list()).filter(({ parentId }) => parentId === epic.id).map(({ id }) => plans.get(id)),
+                );
+            const children = await readChildren();
+            assertEquals(children.length, 6);
+            let priorChangeSession: string | undefined;
+            for (const [index, plan] of attempts.entries()) {
+                const current = await progress(plan);
+                assertEquals(current.plan.status, "draft");
+                assertEquals(current.draftActions, true);
+                assertEquals(current.canRun, false);
+                const requestId = `resume-draft-${index}`;
+                const [opened, retried] = await Promise.all(
+                    [
+                        act(plan, "resume_planning", requestId, priorChangeSession),
+                        act(plan, "resume_planning", requestId, priorChangeSession),
+                    ].map(async (response) => openedDraft(await response)),
+                );
+                assertEquals(retried, opened);
+                const operation = await waitForOperationSettlement(service, opened.operationId);
+                assertEquals(operation.status, "completed", JSON.stringify(operation));
+                const sessionId = operation.runwieldSessionId;
+                assertExists(sessionId);
+                assertStringIncludes(opened.sessionUrl!, sessionId);
+                assertStringIncludes(opened.sessionUrl!, `?operation=${opened.operationId}`);
+                const sessionPage = await islandProps(await get(opened.sessionUrl!), "SessionSurface");
+                assertEquals(sessionPage.runwieldSessionId[1], sessionId);
+                assertEquals(store.listSessionPlanAssociations(sessionId, projectId).at(-1)?.planId, plan.id);
+                const sessions = await service.runtime.listPlanAssociatedSessions(
+                    service.store.projects.requireActiveRoot(projectId),
+                    plan.id,
+                );
+                assertEquals(sessions.length, 1);
+                const timeline = await service.timeline(sessionId, { projectId });
+                assertEquals(
+                    timeline.ok && timeline.snapshot.activeAgent,
+                    plan.type === "epic" ? "architect" : "planner",
+                );
+                assertStringIncludes(requests[index], JSON.stringify(plan.body).slice(1, -1));
+                assertStringIncludes(requests[index], "ask what the user wants to change before editing");
+                assertEquals(await plans.get(plan.id), plan);
+                if (index === 2) {
+                    const restarted = new WorkspaceSessionContinuationService({ store });
+                    try {
+                        assertEquals(
+                            await restarted.startSavedDraftAction({
+                                projectId,
+                                planId: plan.id,
+                                action: "resume_planning",
+                                expectedRevision: planRevision(plan),
+                                requestId,
+                                deviceId: store.listDevices()[0]?.deviceId,
+                            }),
+                            opened,
+                        );
+                    } finally {
+                        await restarted.close();
+                    }
+                }
+                if (index === 2) priorChangeSession = sessionId;
+            }
+            assertEquals(requests.length, attempts.length);
+            assertEquals(await readChildren(), children);
+        },
+    );
+});
+
+test("WS-PLAN-3: Review Plan opens the saved draft without a model turn or approval", async () => {
+    await withDraftWorkspace(
+        async ({ plans, service, project, projectId, act, answer, get, importEpic, setModelResponseFactory }) => {
+            const epic = await importEpic();
+            const sequence = await plans.write({ name: "sequence-draft", body: "# Sequence draft", type: "sequence" });
+            const change = await plans.write({ name: "change-draft", body: "# Change draft" });
+            const first = await plans.write({
+                name: "z-first",
+                body: "# First",
+                parentId: sequence.id,
+                settings: { order: 1 },
+            });
+            const second = await plans.write({
+                name: "a-second",
+                body: "# Second",
+                parentId: sequence.id,
+                settings: { order: 2 },
+            });
+            let turns = 0;
+            setModelResponseFactory(() => {
+                turns++;
+                throw new Error("Opening a draft review must not run a model.");
+            });
+            for (const plan of [epic, sequence, change]) {
+                const opened = await openedDraft(await act(plan, "review_draft"));
+                assertExists(opened.reviewUrl);
+                const props = await islandProps(await get(opened.reviewUrl), "PlanReviewSurface");
+                const review = props.payload[1];
+                const current = await capturePlanReview(plans, plan.id, project);
+                assertEquals(review.reviewContext[1].live[1], true);
+                assertEquals(review.projectId[1], projectId);
+                assertEquals(review.planId[1], plan.id);
+                assertEquals(review.plan[1], plan.body);
+                assertEquals(review.documentRevision[1], current.version.documentRevision);
+                assertEquals(review.agentLabel[1], plan.type === "epic" ? "Architect" : "Planner");
+                assertEquals(
+                    review.sequenceDocuments?.[1]?.map(([, document]) => [document.planId[1], document.plan[1]]),
+                    plan.type === "sequence"
+                        ? [
+                              [plan.id, plan.body],
+                              [first.id, first.body],
+                              [second.id, second.body],
+                          ]
+                        : undefined,
+                );
+                assertEquals(await plans.get(plan.id), plan);
+                if (plan.type === "change") {
+                    const interactionId = review.interactionId[1];
+                    const rejected = await answer(opened.operationId, interactionId, {
+                        approved: true,
+                        approvalAction: "save",
+                        documentRevision: "stale",
+                    });
+                    assertEquals(rejected.status, 409, await rejected.text());
+                    assertEquals(await plans.get(plan.id), plan);
+                    const approved = await answer(opened.operationId, interactionId, {
+                        approved: true,
+                        approvalAction: "save",
+                        documentRevision: review.documentRevision[1],
+                    });
+                    assertEquals(approved.status, 202, await approved.text());
+                    await waitForOperationSettlement(service, opened.operationId);
+                    const saved = await plans.get(plan.id);
+                    assertEquals(saved.state.approvedHash, approvalHash(plan.body));
+                    assertEquals(saved.state.status, "approved");
+                    assertEquals(saved.state.executionId, undefined);
+                }
+            }
+            assertEquals(turns, 0);
+        },
+    );
+});
+
+test("WS-PLAN-5: stale or conflicting draft actions cannot start work", async () => {
+    await withDraftWorkspace(
+        async ({
+            plans,
+            service,
+            store,
+            project,
+            projectId,
+            alternateRoot,
+            act,
+            answer,
+            get,
+            setModelResponseFactory,
+        }) => {
+            const stale = await plans.write({ name: "stale", body: "# Stale" });
+            await plans.approve(stale.id, approvalHash(stale.body));
+            const beforeEdit = await plans.write({ name: "draft", body: "# Draft" });
+            const draft = await plans.write({
+                id: beforeEdit.id,
+                body: "# Updated draft",
+                expectedHash: planBodyHash(beforeEdit.body),
+            });
+            const otherProject = store.projects.register({ root: alternateRoot });
+            const otherSession = await service.runtime.createSession({ cwd: alternateRoot });
+            const foreign = service.runtime.getSessionSnapshot(otherSession.sessionId)?.managed?.runwieldSessionId;
+            assertExists(foreign);
+            assertEquals(store.getSessionById(foreign)?.projectId, otherProject.projectId);
+            await service.runtime.closeSessionWhenIdle(otherSession.sessionId);
+            const busy = await service.runtime.createSession({ cwd: project.root });
+            const unrelated = service.runtime.getSessionSnapshot(busy.sessionId)?.managed?.runwieldSessionId;
+            assertExists(unrelated);
+            await service.runtime.recordPlanAssociation(busy.sessionId, {
+                planId: stale.id,
+                planName: stale.name,
+                purpose: "planning",
+            });
+            await service.runtime.closeSessionWhenIdle(busy.sessionId);
+            let turns = 0;
+            setModelResponseFactory(() => {
+                turns++;
+                throw new Error("A refused action must not run a model.");
+            });
+            assertEquals((await act(stale, "resume_planning")).status, 409);
+            assertEquals((await act(beforeEdit, "resume_planning")).status, 409);
+            assertEquals((await act(draft, "review_draft", "wrong-project", foreign)).status, 409);
+            assertEquals((await act(draft, "review_draft", "wrong-session", unrelated)).status, 409);
+            assertEquals((await store.listProjectSessions(projectId)).sessions.length, 1);
+            const writer = await plans.lock(draft.id, "other planning Session");
+            try {
+                const opened = await openedDraft(await act(draft, "review_draft", "takeover"));
+                assertStringIncludes(opened.sessionUrl!, "#interaction-");
+                assertEquals(opened.reviewUrl, undefined);
+                const sessionPage = await islandProps(await get(opened.sessionUrl!), "SessionSurface");
+                assertEquals(sessionPage.initialOperationId[1], opened.operationId);
+
+                const prompt = service.getOperation(opened.operationId).liveInteraction;
+                assertExists(prompt);
+                assertStringIncludes(prompt.request.prompt!, "other planning Session");
+                assertEquals((await act(draft, "resume_planning", "takeover")).status, 409);
+                const declined = await answer(opened.operationId, prompt.interactionId, {
+                    outcome: "selected",
+                    value: "cancel",
+                });
+                assertEquals(declined.status, 202, await declined.text());
+                await waitForOperationSettlement(service, opened.operationId);
+                assertEquals(await plans.checkWriter(writer), draft);
+            } finally {
+                await plans.unlock(writer);
+            }
+            const missing = await plans.write({ name: "missing-worktree", body: "# Missing worktree" });
+            const missingWriter = await plans.lock(missing.id, "worktree fixture");
+            let retainedDraft: Plan;
+            try {
+                const commit = "a".repeat(40);
+                await plans.approve(missing.id, approvalHash(missing.body), missingWriter);
+                await plans.advance(missingWriter, { type: "set_status", status: "ready_for_work" });
+                await plans.start(missingWriter, undefined, {
+                    mode: "worktree",
+                    baseBranch: "main",
+                    baseCommit: commit,
+                    baselineTree: commit,
+                });
+                await plans.advance(missingWriter, { type: "implement", commit });
+                retainedDraft = await plans.advance(missingWriter, { type: "return_to_planning" });
+            } finally {
+                await plans.unlock(missingWriter);
+            }
+            const unavailable = await act(retainedDraft, "resume_planning");
+            assertEquals(unavailable.status, 409);
+            assertStringIncludes(await unavailable.text(), "saved worktree");
+            assertEquals((await service.runtime.listPlanAssociatedSessions(project.root, missing.id)).length, 0);
+            assertEquals(await plans.get(missing.id), retainedDraft);
+            assertEquals(turns, 0);
+            assertEquals(await plans.get(draft.id), draft);
+        },
+    );
+});
+
+test("WS-PLAN-2: an archived association does not prevent opening a working Session", async () => {
+    await withDraftWorkspace(async ({ plans, service, store, project, projectId, progress, act }) => {
+        const plan = await plans.write({ name: "archived-session-draft", body: "# Draft" });
+        const archived = await associatedDraftSession(service, project.root, plan);
+        store.archiveSession(archived, projectId);
+        const current = await progress(plan);
+        assertEquals(current.draftActions, true);
+        assertEquals(current.draftSessionId, undefined);
+        assertEquals(current.sessionHref, "");
+        const opened = await openedDraft(await act(plan, "review_draft", "open-review", current.draftSessionId));
+        const working = service.getOperation(opened.operationId).runwieldSessionId;
+        assertExists(working);
+        assertEquals(working === archived, false);
+        assertExists(opened.reviewUrl);
+    });
+});
+
+test("WS-PLAN-2: R2-7: Resume planning reuses a safe Session despite newer execution history", async () => {
+    await withDraftWorkspace(
+        async ({ plans, service, store, project, projectId, progress, act, get, setModelResponseFactory }) => {
+            const plan = await plans.write({ name: "planning-with-execution-history", body: "# Draft" });
+            const planning = await associatedDraftSession(service, project.root, plan);
+            const execution = await associatedDraftSession(service, project.root, plan, "execution");
+            const current = await progress(plan);
+            assertEquals(current.draftActions, true);
+            assertStringIncludes(current.sessionHref, `/sessions/${execution}`);
+
+            const selected: FixturePlanProgress = await (
+                await get(`/api/owner/projects/${projectId}/plans/${plan.id}/progress?session=${planning}`)
+            ).json();
+            assertEquals(selected.draftSessionId, planning);
+
+            setModelResponseFactory(() => fauxAssistantMessage(fauxText("What would you like to change?")));
+            const opened = await openedDraft(await act(plan, "resume_planning", "resume", current.draftSessionId));
+            const operation = await waitForOperationSettlement(service, opened.operationId);
+            assertEquals(operation.status, "completed", JSON.stringify(operation));
+            assertEquals(operation.runwieldSessionId, planning);
+            assertEquals((await store.listProjectSessions(projectId)).sessions.length, 2);
+        },
+    );
+});
+
+async function associatedDraftSession(
+    service: WorkspaceSessionContinuationService,
+    root: string,
+    plan: Plan,
+    purpose: "review" | "execution" = "review",
+) {
+    const created = await service.runtime.createSession({ cwd: root });
+    const sessionId = service.runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId;
+    assertExists(sessionId);
+    await service.runtime.recordPlanAssociation(created.sessionId, {
+        planId: plan.id,
+        planName: plan.name,
+        purpose,
+    });
+    await service.runtime.closeSessionWhenIdle(created.sessionId);
+    return sessionId;
+}
+
+test("WS-PLAN-5: a saved review takes priority over a draft action targeting another Session", async () => {
+    await withDraftWorkspace(async ({ plans, service, store, project, projectId, progress, act }) => {
+        const plan = await plans.write({ name: "live-review-draft", body: "# Draft" });
+        const idle = await associatedDraftSession(service, project.root, plan);
+        const reviewing = await associatedDraftSession(service, project.root, plan);
+        const segment = store.getCurrentSessionSegment(reviewing);
+        assertExists(segment);
+        store.recordLastPlanReview(segment, { planId: plan.id, planName: plan.name, planningAgentName: "planner" });
+        const reopened = await service.startPlanReview({
+            projectId,
+            runwieldSessionId: reviewing,
+            requestId: "reopen",
+        });
+        assertExists(reopened.operationId);
+        const live = await service.waitForPlanReview(reopened.operationId);
+        assertEquals((await progress(plan)).reviewHref, live.reviewUrl);
+        const refusal = await act(plan, "review_draft", "competing", idle);
+        assertEquals(refusal.status, 409);
+        assertStringIncludes(await refusal.text(), "work in progress");
+        assertEquals(await plans.get(plan.id), plan);
+    });
+});
+
+test("WS-PLAN-5: a degraded associated Session does not fall through to Session creation", async () => {
+    await withDraftWorkspace(async ({ plans, service, store, project, projectId, progress, act }) => {
+        const plan = await plans.write({ name: "degraded-session-draft", body: "# Draft" });
+        const sessionId = await associatedDraftSession(service, project.root, plan, "execution");
+        const session = store.getSessionById(sessionId);
+        assertExists(session);
+        await writeFile(session.transcriptPath, "not a transcript\n");
+        const current = await progress(plan);
+        assertEquals(current.draftActions, false);
+        assertEquals(current.session?.projectionState, "degraded");
+        for (const selected of [sessionId, undefined]) {
+            const refused = await act(plan, "review_draft", crypto.randomUUID(), selected);
+            assertEquals(refused.status, 409);
+            assertStringIncludes(await refused.text(), "could not be read");
+        }
+        assertEquals((await store.listProjectSessions(projectId)).sessions.length, 1);
+        assertEquals(await plans.get(plan.id), plan);
+    });
+});
+
+test("WS-PLAN-4: Plan home supplies links to its saved children in the same Project", async () => {
+    await withDraftWorkspace(async ({ plans, projectId, get }) => {
+        const sequence = await plans.write({ name: "picker-parent", body: "# Parent", type: "sequence" });
+        const first = await plans.write({
+            name: "z-child",
+            body: "# First child",
+            parentId: sequence.id,
+            settings: { order: 1 },
+        });
+        const second = await plans.write({
+            name: "a-child",
+            body: "# Second child",
+            parentId: sequence.id,
+            settings: { order: 2 },
+        });
+        const base = `/projects/${encodeURIComponent(projectId)}/plans`;
+        const parent = await islandProps(await get(`${base}/${sequence.id}`), "PlanHomeSurface");
+        const links = parent.payload[1].children[1].map(([, child]) => [child.id[1], child.href[1]]);
+        assertEquals(links, [
+            [first.id, `${base}/${first.id}`],
+            [second.id, `${base}/${second.id}`],
+        ]);
+        const child = await islandProps(await get(links[1][1]), "PlanHomeSurface");
+        assertEquals(child.payload[1].planId[1], second.id);
+        assertEquals(child.payload[1].title[1], "Second child");
+        assertEquals(await plans.get(sequence.id), sequence);
+        assertEquals(await plans.get(second.id), second);
     });
 });

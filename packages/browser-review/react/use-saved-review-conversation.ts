@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { SequenceReviewPresentation } from "@runwield/session-runtime/interactions";
 import type { PlanReviewFrontmatter } from "./plan-review-policy.ts";
+import type { PrototypeListItem } from "./plan-review-prototypes.ts";
 
 interface SavedReviewPayload {
     agentLabel?: string;
@@ -34,6 +35,7 @@ export interface SavedReviewSnapshot {
     previousPlan?: string;
     changed?: boolean;
     sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
+    prototypes?: PrototypeListItem[];
     rawPatch: string;
     reviewStatus?: SavedReviewStatus;
 }

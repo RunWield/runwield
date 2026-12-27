@@ -63,14 +63,19 @@ test("the Integration Reviewer is its own subagent sharing review practice with 
 
 test("bare-prompt subagents receive canonical tool ceilings without the shared system prompt", async () => {
     const delegated = await agentRegistry.isolated.load(SUBAGENTS.DELEGATED);
+    const delegatedRead = await agentRegistry.isolated.load(SUBAGENTS.DELEGATED_READ);
     const manualQa = await agentRegistry.isolated.load(SUBAGENTS.MANUAL_QA);
     const reviewer = await agentRegistry.isolated.load(SUBAGENTS.REVIEWER);
+    const integrationReviewer = await agentRegistry.isolated.load(SUBAGENTS.INTEGRATION_REVIEWER);
 
-    assertEquals(delegated.tools, [
+    const expectedReadTools = [
+        "codemode",
         "read",
         "grep",
         "find",
         "ls",
+        "git_status",
+        "git_diff",
         "bash",
         "code_search",
         "code_show",
@@ -83,17 +88,26 @@ test("bare-prompt subagents receive canonical tool ceilings without the shared s
         "code_structure",
         "code_impls",
         "code_importers",
+        "work_record_search",
+        "work_record_read",
         "web_search",
         "web_fetch",
         "web_code_search",
         "web_docs_search",
-        "edit",
-        "write",
-        "multi_file_edit",
-        "create_image",
-    ]);
+    ];
+    assertEquals(delegatedRead.tools, expectedReadTools);
+    assertEquals(delegated.tools, [...expectedReadTools, "edit", "write", "multi_file_edit", "create_image"]);
     assertEquals(manualQa.tools, ["qa_checklist_generated"]);
     assertEquals(reviewer.tools, ["read", "grep", "find", "ls", "review_diff", "review_complete", "delegate_agent"]);
+    assertEquals(integrationReviewer.tools, [
+        "read",
+        "grep",
+        "find",
+        "ls",
+        "review_diff",
+        "review_complete",
+        "delegate_agent",
+    ]);
     assertEquals(delegated.systemPrompt.includes("## Available tools"), false);
     assertEquals(manualQa.systemPrompt.includes("{{SKILLS}}"), false);
     assertEquals(reviewer.systemPrompt.includes("{{AVAILABLE_TOOLS}}"), false);
@@ -165,7 +179,7 @@ test("explicit general role reproduces the unspecialized delegated prompt", asyn
 
 test("every registered delegated role resolves and declares an authority ceiling", () => {
     const roleIds = agentRegistry.delegation.listRoles();
-    assertEquals([...roleIds], ["general", "verification-adversary"]);
+    assertEquals([...roleIds], ["general", "verification-adversary", "product-feasibility-reviewer"]);
     assertEquals(agentRegistry.delegation.resolve("write", "general"), {
         role: { id: "general", authorityCeiling: "write" },
         effectiveAuthority: "write",
@@ -173,6 +187,11 @@ test("every registered delegated role resolves and declares an authority ceiling
     });
     assertEquals(agentRegistry.delegation.resolve("write", "verification-adversary"), {
         role: { id: "verification-adversary", authorityCeiling: "read" },
+        effectiveAuthority: "read",
+        definitionId: SUBAGENTS.DELEGATED_READ,
+    });
+    assertEquals(agentRegistry.delegation.resolve("write", "product-feasibility-reviewer"), {
+        role: { id: "product-feasibility-reviewer", authorityCeiling: "read" },
         effectiveAuthority: "read",
         definitionId: SUBAGENTS.DELEGATED_READ,
     });
@@ -205,6 +224,7 @@ test("an unregistered delegated role fails the load and names the valid roles", 
 
     assertStringIncludes(error.message, "Unknown delegated role: researcher");
     assertStringIncludes(error.message, "verification-adversary");
+    assertStringIncludes(error.message, "product-feasibility-reviewer");
 });
 
 test("Slicer dependencies use descriptive names and retain exact legacy references", async () => {

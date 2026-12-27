@@ -1,6 +1,7 @@
 /** Session-bound reports accepted by Workflow. */
 export {
     compareWorkflowAttempts,
+    findProductAcceptanceHandoff,
     legacyWorkflowAttemptKey,
     WORKFLOW_TOOL_EVENT_CUSTOM_TYPE,
     workflowAttemptKey,

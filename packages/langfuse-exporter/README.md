@@ -132,7 +132,7 @@ uses `input_cache_creation`, not the Plan's provisional `input_cache_write`; it 
 From the repository, run the isolated test runner:
 
 ```sh
-./scripts/with-bun.sh scripts/run-tests.ts packages/langfuse-exporter
+bun scripts/run-tests.ts packages/langfuse-exporter
 ```
 
 Package tests capture local HTTP requests through `deliver` and `confirm`. A subprocess loads only the copied

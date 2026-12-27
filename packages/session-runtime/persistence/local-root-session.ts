@@ -349,11 +349,19 @@ export async function classifyRootSessionLocator(
         return { kind: "uncataloged", reason: "session_catalog_empty" };
     }
     const requestedCwd = resolve(options.cwd);
+    const identity = existingProject(options.cwd);
     const exactCurrentProjects: FileSessionProject[] = [];
     const canonicalCurrentProjects: FileSessionProject[] = [];
     const exactHistoricalProjects: FileSessionProject[] = [];
     const canonicalHistoricalProjects: FileSessionProject[] = [];
-    for (const project of sessionProjects) {
+    // A verified identity takes precedence over path matches, including a parent Project.
+    for (const project of identity ? [] : sessionProjects) {
+        if (
+            ![project.currentRoot, project.registeredRoot].some(
+                (root) => requestedCwd === resolve(root) || isSameOrInsidePath(realCwd, root),
+            )
+        )
+            continue;
         const roots = store.listProjectRootEvidence(project.projectId);
         const exactCurrent = roots.some(
             (root) =>
@@ -376,7 +384,6 @@ export async function classifyRootSessionLocator(
         if (exactHistorical) exactHistoricalProjects.push(project);
         else if (canonicalHistorical) canonicalHistoricalProjects.push(project);
     }
-    const identity = existingProject(options.cwd);
     const candidates = exactCurrentProjects.length > 0 ? exactCurrentProjects : canonicalCurrentProjects;
     const currentProjects = identity
         ? sessionProjects.filter((project) => project.projectId === identity.id)

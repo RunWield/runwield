@@ -3,7 +3,7 @@ import { projects } from "@runwield/projects";
 import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { switchActiveAgent } from "./active-agent.ts";
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
-import { selectPlanningCheckout } from "./planning-checkout.ts";
+import { withPlanningTurnCheckout } from "./planning-checkout.ts";
 import { withReviewWriter } from "./plan-review.ts";
 import { recoverSequencePlanningOutcome } from "@runwield/session-runtime/host/plan-submission";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -68,14 +68,15 @@ export async function runPlanningAgent({
         const turnId = hostedSession.getActiveTurnId?.() || undefined;
         signal?.throwIfAborted();
         // A review response that runs Planner is a planning turn.
-        const planningCwd = (await selectPlanningCheckout(hostedSession, planId || undefined)) ?? cwd;
-        signal?.throwIfAborted();
-        await switchActiveAgent(hostedSession, {
-            agentName,
-            images,
-            sessionManager,
-            triageMeta,
-            ...(planningCwd ? { cwd: planningCwd } : {}),
+        await withPlanningTurnCheckout(hostedSession, planId || undefined, async (selectedCwd) => {
+            signal?.throwIfAborted();
+            await switchActiveAgent(hostedSession, {
+                agentName,
+                images,
+                sessionManager,
+                triageMeta,
+                cwd: selectedCwd ?? cwd,
+            });
         });
         signal?.throwIfAborted();
         const { event: terminalEvent } = await runRootTurnUntilRootWorkflowEvent({
@@ -96,7 +97,22 @@ export async function runPlanningAgent({
                   });
         if (event?.kind !== "plan_review") return { outcome: "no_call" as const };
         workflowEvents(hostedSession).settle(event);
-        return event.payload as PlanOutcomeResult;
+        const payload = event.payload as PlanOutcomeResult;
+        if (payload.outcome === "product_accepted_continue" && payload.productHandoff) {
+            return await runPlanningAgent({
+                agentName: payload.productHandoff.destination,
+                initialRequest: payload.productHandoff.initialRequest,
+                planName: payload.productHandoff.planName,
+                triageMeta: payload.triageMeta ?? triageMeta,
+                hostedSession,
+                sessionManager,
+                images: payload.images,
+                intent: "resume",
+                cwd,
+                signal,
+            });
+        }
+        return payload;
     };
     const managed = hostedSession.getManagedMetadata();
     if (!planId || !managed || hostedSession.independentOperation) return runTurn();

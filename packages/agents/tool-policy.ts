@@ -2,8 +2,8 @@ import type { DelegationMode } from "@runwield/tools";
 import type { FrontMatterValue } from "@runwield/parsing/front-matter";
 
 /**
- * Tools present for every user-facing Agent and protected from runtime narrowing.
- * Isolated Subagent definitions do not receive this list.
+ * Tools granted by /agent eligibility, rather than by front matter.
+ * Runtime narrowing cannot remove a granted universal tool.
  */
 const UNIVERSAL_AGENT_TOOL_NAMES: readonly string[] = Object.freeze(["set_session_name"]);
 
@@ -34,6 +34,7 @@ const PROTECTED_TOOL_NAMES: readonly string[] = Object.freeze([
     "triage_report",
     "read_plan",
     "write_plan",
+    "plan_prototype",
     "artifact_written",
     "review_complete",
     "qa_checklist_generated",
@@ -61,6 +62,8 @@ const AGENT_TOOL_SETS: Readonly<Record<string, readonly string[]>> = Object.free
         "grep",
         "find",
         "ls",
+        "git_status",
+        "git_diff",
         "code_search",
         "code_show",
         "code_outline",
@@ -166,7 +169,7 @@ interface ResolvedDelegationTools {
  */
 export function resolveRoleTools(merged: string[], bundled: string[]): ResolvedDelegationTools {
     const protectedTools = bundled.filter((toolName) => PROTECTED_TOOL_NAMES.includes(toolName));
-    const tools = [...merged, ...protectedTools];
+    const tools = [...merged, ...protectedTools].filter((toolName) => !UNIVERSAL_AGENT_TOOL_NAMES.includes(toolName));
     const modes: DelegationMode[] = [];
 
     const resolved: string[] = [];

@@ -61,10 +61,13 @@ process.stdout.write("x".repeat(8192) + "\\nbackground log tail");
         );
         assertEquals(status.details?.task_id, id);
         assertEquals(status.details?.state, "running");
-        for (let index = 0; index < 100 && session.backgroundTasks.status(id).byte_count === 0; index++) {
+        let running = session.backgroundTasks.status(id);
+        for (let index = 0; index < 100 && running.kind === "shell" && running.byte_count === 0; index++) {
             await new Promise((resolve) => setTimeout(resolve, 10));
+            running = session.backgroundTasks.status(id);
         }
-        assertEquals(session.backgroundTasks.status(id).byte_count, 6);
+        assert(running.kind === "shell");
+        assertEquals(running.byte_count, 6);
         assertEquals(
             await fsStat(marker).then(
                 () => true,
@@ -82,7 +85,7 @@ process.stdout.write("x".repeat(8192) + "\\nbackground log tail");
             () => {},
             {} as never,
         );
-        assert(result.details);
+        assert(result.details?.kind === "shell");
         assertEquals(result.details.output, undefined);
         assertEquals(result.details.state, "completed");
         assertEquals(
@@ -190,10 +193,9 @@ test("restricted background starts share the foreground command policy without b
         const started = await call("start", cwdCommand);
         const id = started.details?.task_id ?? "";
         await session.backgroundTasks.wait(id);
-        assertStringIncludes(
-            ((await call("status", undefined, id)).details?.output ?? "").replaceAll("\\", "/"),
-            cwd.replaceAll("\\", "/"),
-        );
+        const completed = (await call("status", undefined, id)).details;
+        assert(completed?.kind === "shell");
+        assertStringIncludes((completed.output ?? "").replaceAll("\\", "/"), cwd.replaceAll("\\", "/"));
         const deniedAll = createBackgroundTaskTool({
             hostedSession: session,
             cwd,

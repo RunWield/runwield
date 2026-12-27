@@ -30,3 +30,24 @@ for (const side of ["left", "right"] as const) {
         assertEquals(icons[0], icons[1]);
     });
 }
+
+test("WS-PLAN-6: RunWieldPanelToggle supports custom className, visible label, and accessible labels", () => {
+    const html = renderToStaticMarkup(
+        createElement(RunWieldPanelToggle, {
+            side: "left",
+            collapsed: true,
+            label: "Contents",
+            showLabel: true,
+            className: "review-toggle",
+            ariaLabel: "Open contents sidebar",
+            title: "Plan contents",
+            onClick: () => {},
+        }),
+    );
+    assertStringIncludes(html, 'class="rw-icon-button rw-panel-toggle review-toggle"');
+    assertStringIncludes(html, "<span>Contents</span>");
+    assertStringIncludes(html, 'aria-label="Open contents sidebar"');
+    assertStringIncludes(html, 'title="Plan contents"');
+    assertStringIncludes(html, 'aria-expanded="false"');
+    assertEquals(html.includes("aria-controls="), false);
+});

@@ -3,6 +3,7 @@ import { executionRoles } from "./execution-roles.ts";
 import { AGENTS } from "@runwield/agents/role-ids";
 
 import type { TriageOutcomeInput } from "@runwield/tools";
+import type { PrototypeHandoffAnnotation } from "./segment-handoff.ts";
 import type { ActiveExecutionWorkflow, TriageMeta } from "./state.ts";
 
 /** Routing facts supplied by Router or read from a saved Plan, including historical reports. */
@@ -70,6 +71,7 @@ export interface EngineerRequest {
     /** Saved Markdown or a previously projected approved body. */
     planBody: string;
     reviewFeedback?: string;
+    prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
     collaborationStyle?: ActiveExecutionWorkflow["collaborationStyle"];
     routerMessage?: string;
 }
@@ -96,18 +98,20 @@ function triageReport(triage: TriageReportContext, options: TriageReportOptions 
     return lines.join("\n");
 }
 
-/** User request and routing facts for the selected specialist. */
+/** Input and routing facts for the selected specialist. */
 export interface PostTriageRequest {
     userRequest: string;
     triage: TriageReportContext;
+    origin?: "background_task_result";
 }
 
 /**
- * Carry the user's request and routing facts after Router dispatch.
+ * Carry the input and routing facts after Router dispatch.
  * Agent identity belongs to the selected Agent's system prompt.
  */
-function postTriageRequest({ userRequest, triage }: PostTriageRequest): string {
-    return ["## User Request", userRequest, "", triageReport(triage)].join("\n");
+function postTriageRequest({ userRequest, triage, origin }: PostTriageRequest): string {
+    const heading = origin === "background_task_result" ? "## Background Task Input" : "## User Request";
+    return [heading, userRequest, "", triageReport(triage)].join("\n");
 }
 
 /** Carry the current Epic and existing child Plans into an interactive Slicer turn. */
@@ -292,11 +296,30 @@ export function buildPairPausedMessage(
         : `${owner} paused Pair Execution because the checkpoint interaction was canceled. No approval or Task Completion was recorded; say "continue" to resume.`;
 }
 
+function formatPrototypeAnnotationsForEngineer(items: readonly PrototypeHandoffAnnotation[] | undefined): string {
+    if (!items?.length) return "";
+    const lines = ["### Prototype Annotations", ""];
+    for (const item of items) {
+        const ref = `${item.prototypeRef.planId}/${item.prototypeRef.prototypeId}@${item.prototypeRef.revisionId}`;
+        const parts = [
+            `\`${ref}\``,
+            item.screen ? `screen: ${item.screen}` : "",
+            item.state ? `state: ${item.state}` : "",
+            item.anchor ? `anchor: \`${item.anchor}\`` : "",
+            item.originalText ? `text: "${item.originalText}"` : "",
+            item.comment ? `comment: ${item.comment}` : "",
+        ].filter(Boolean);
+        lines.push(`- ${parts.join(" | ")}`);
+    }
+    return lines.join("\n");
+}
+
 /** Compose the approved Plan request with the Router handoff, collaboration style, and approval annotations. */
 function engineerRequest({
     planName,
     planBody,
     reviewFeedback,
+    prototypeAnnotations,
     collaborationStyle,
     routerMessage,
 }: EngineerRequest): string {
@@ -318,13 +341,18 @@ function engineerRequest({
 
     lines.push("## Approved Plan Body", "", engineerPlanBody(planBody));
 
-    if (reviewFeedback) {
+    const prototypeSummary =
+        prototypeAnnotations?.length && !reviewFeedback?.includes("## Prototype Feedback")
+            ? formatPrototypeAnnotationsForEngineer(prototypeAnnotations)
+            : "";
+    const combinedFeedback = [reviewFeedback, prototypeSummary].filter(Boolean).join("\n\n");
+    if (combinedFeedback) {
         lines.push(
             "",
             "## Annotations Submitted With Approval",
             "These notes are implementation context carried forward from Plan Review; the Plan remains approved.",
             "",
-            reviewFeedback,
+            combinedFeedback,
         );
     }
     return lines.join("\n");

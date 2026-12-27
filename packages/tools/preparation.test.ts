@@ -24,6 +24,32 @@ test("background task preparation accepts one action's fields and preserves the 
     });
 });
 
+test("timer preparation requires whole representable seconds and accepts only timer fields", () => {
+    const { prepare } = toolRegistry.get("background_task");
+    deepStrictEqual(prepare({ action: "timer", seconds: 2_147_483 }), {
+        action: "timer",
+        seconds: 2_147_483,
+        repeat: false,
+    });
+    deepStrictEqual(prepare({ action: "timer", seconds: 1, repeat: true }), {
+        action: "timer",
+        seconds: 1,
+        repeat: true,
+    });
+    for (const seconds of [undefined, 0, -1, 0.5, NaN, Infinity, 2_147_484]) {
+        throws(() => prepare({ action: "timer", seconds }), /requires a positive whole number/);
+    }
+    for (const extra of [{ command: "echo unused" }, { timeout: 1 }, { task_id: "task" }]) {
+        throws(
+            () => prepare({ action: "timer", seconds: 1, ...extra }),
+            /does not accept command, timeout, or task_id/,
+        );
+    }
+    throws(() => prepare({ action: "start", command: "echo ok", repeat: false }), /does not accept seconds or repeat/);
+    throws(() => prepare({ action: "status", task_id: "task", seconds: 1 }), /does not accept seconds or repeat/);
+    throws(() => prepare({ action: "cancel", task_id: "task", repeat: true }), /does not accept seconds or repeat/);
+});
+
 test("Init preparation keeps omitted settings distinct from an explicit empty setup command", () => {
     const init = toolRegistry.get("init_save_verification_command");
     deepStrictEqual(init.prepare({ setupCommand: "  " }), { ok: true, setupCommand: "" });

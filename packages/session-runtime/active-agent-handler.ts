@@ -31,10 +31,10 @@ import {
 } from "@runwield/workflow/decisions";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
-import { runMechanicalValidation } from "./interactive-validation.ts";
+import { runMechanicalValidation, skipQuickFixMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import { switchActiveAgent } from "./active-agent.ts";
-import { isPlanningAgent, selectPlanningCheckout } from "./planning-checkout.ts";
+import { isPlanningAgent, withPlanningTurnCheckout } from "./planning-checkout.ts";
 import { agentRegistry } from "@runwield/agents";
 import {
     emitHostedSessionRuntimeEvent,
@@ -315,7 +315,6 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         ...(resumeReviewer
                             ? { reviewerInput: { text: resumeCommand ? "" : userRequest, images } }
                             : {}),
-                        trigger: "session_resume",
                     });
                     requestAgentStoppedAttention();
                     return { kind: "complete", validationResult };
@@ -328,24 +327,24 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             const projectId = hostedSession.getManagedMetadata()?.projectId;
             const selectedDraft =
                 planningPlanId && projectId && hostedSession.getPlanningWriter(projectId, planningPlanId);
-            const planningCwd = isPlanningAgent(agentName)
-                ? await selectPlanningCheckout(hostedSession, selectedDraft ? planningPlanId : undefined)
-                : undefined;
-            const rootCwd = hostedSession.rootAgentState.readSelection()?.cwd ?? hostedSession.cwd;
-            if (planningCwd && planningCwd !== rootCwd)
-                await switchActiveAgent(hostedSession, {
-                    agentName,
-                    cwd: planningCwd,
-                    ...(customTools ? { customTools } : {}),
-                });
+            if (isPlanningAgent(agentName)) {
+                await withPlanningTurnCheckout(
+                    hostedSession,
+                    selectedDraft ? planningPlanId : undefined,
+                    async (cwd) => {
+                        const rootCwd = hostedSession.rootAgentState.readSelection()?.cwd ?? hostedSession.cwd;
+                        if (cwd && cwd !== rootCwd)
+                            await switchActiveAgent(hostedSession, { agentName, cwd, customTools });
+                    },
+                );
+            }
             const rootTurnResult = await runRootTurnUntilRootWorkflowEvent({
                 hostedSession,
                 agentName,
                 userRequest,
                 images,
                 customTools,
-                rootAgentSession:
-                    planningCwd && planningCwd !== rootCwd ? hostedSession.getRootAgentSession() : rootAgentSession,
+                rootAgentSession: hostedSession.getRootAgentSession() ?? rootAgentSession,
                 signal,
             });
             rootWorkflowEvent = rootTurnResult.event;
@@ -765,6 +764,11 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
 
             if (workflow && quickFix) {
+                if (acceptedCompletion.noRepoChanges === true && workflow.validationContinuation !== true) {
+                    skipQuickFixMechanicalValidation(hostedSession, workflow, acknowledgeCompletion);
+                    requestAgentStoppedAttention();
+                    return { kind: "complete" };
+                }
                 hostedSession.clearActiveExecutionWorkflow();
                 await runMechanicalValidation(
                     {

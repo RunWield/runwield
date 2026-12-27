@@ -57,7 +57,7 @@ export function createReviewCompletedTool({
                 if (result.reason === "approved_with_open_findings") {
                     await workflowMetrics.outcomes.capture(hostedSession.cwd, {
                         category: "validation",
-                        event: "review_complete",
+                        event: "review_call_rejected",
                         operationId: crypto.randomUUID(),
                         outcome: "rejected",
                         session: hostedSession,
@@ -71,23 +71,17 @@ export function createReviewCompletedTool({
                 };
             }
             const { details, message } = result;
-            const { approved, outcome, findings, advisories } = details;
-
-            sessionValidationFeedback.presentReviewResult(hostedSession, agentName, message, approved, toolCallId);
-            const event = workflowEvents(hostedSession).publish({
+            sessionValidationFeedback.presentReviewResult(
+                hostedSession,
+                agentName,
+                message,
+                details.approved,
+                toolCallId,
+            );
+            workflowEvents(hostedSession).publish({
                 toolCallId,
                 kind: "review_complete",
                 payload: details,
-            });
-            await workflowMetrics.outcomes.capture(hostedSession.cwd, {
-                category: "validation",
-                event: "review_complete",
-                operationId: workflowMetrics.outcomes.eventId("review", `${hostedSession.id}:${event.eventId}`),
-                outcome,
-                findingCount: findings.length,
-                advisoryCount: advisories.length,
-                session: hostedSession,
-                planName: event.workflow?.planName,
             });
             return {
                 content: [{ type: "text", text: message }],

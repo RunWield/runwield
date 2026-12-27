@@ -24,7 +24,7 @@ type RejectedFixtureExecute = (toolCallId: string, params: ReviewCompleteParams)
 const REVIEW_PROJECT_ROOT = makeToolProjectFixture("runwield-review-complete-");
 
 for (const approved of [true, false]) {
-    test(`review_complete emits one semantic result when approved=${approved}`, async () => {
+    test(`review_complete emits one result without recording a validation round when approved=${approved}`, async () => {
         await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
             const events: RuntimeAssistantTextDeltaEvent[] = [];
             const hostedSession = new HostedSession({ id: `review-${approved}`, cwd: projectRoot });
@@ -38,15 +38,13 @@ for (const approved of [true, false]) {
 
             assertEquals(result.terminate, true);
             assertEquals(result.details.approved, approved);
+            assertEquals(result.details.outcome, approved ? "approved" : "feedback");
             assertEquals(events.length, 1);
             assertEquals(events[0].type, RuntimeEventTypes.ASSISTANT_TEXT_DELTA);
             assertEquals(events[0].agentName, "reviewer");
             assertEquals(events[0].messageKind, "review_result");
             assertEquals(events[0].approved, approved);
-            const metrics = await readMetrics();
-            assertEquals(metrics.length, 1);
-            assertEquals(metrics[0].event, "review_complete");
-            assertEquals(metrics[0].outcome, approved ? "approved" : "feedback");
+            assertEquals(await readMetrics(), [], "Only Validation can record an accepted review round");
         });
     });
 }
@@ -104,25 +102,4 @@ test("review_complete refuses to approve while a finding is unresolved", async (
     assertEquals(result.terminate, false, "an inconsistent result must not end the review");
     assertEquals(result.details.outcome, "rejected");
     assertEquals(result.details.reason, "approved_with_open_findings");
-});
-
-test("review observations keep reused tool-call identities distinct across Sessions", async () => {
-    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        for (const id of ["first-review-session", "second-review-session"]) {
-            const hostedSession = new HostedSession({ id, cwd: projectRoot });
-            try {
-                const tool = createReviewCompletedTool({ hostedSession, agentName: "reviewer" });
-                await Reflect.apply(tool.execute, tool, ["same-call", { approved: true }]);
-            } finally {
-                await hostedSession.dispose();
-            }
-        }
-        const rows = await readMetrics();
-        assertEquals(rows.length, 2);
-        assertEquals(new Set(rows.map((row) => row.eventId)).size, 2);
-        assertEquals(
-            rows.map((row) => row.outcome),
-            ["approved", "approved"],
-        );
-    });
 });

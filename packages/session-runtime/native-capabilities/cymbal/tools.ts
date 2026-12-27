@@ -181,10 +181,12 @@ export function createCymbalTools(host: CymbalToolHost): ToolDefinition[] {
         defineTool({
             ...toolRegistry.get("code_search").definition,
             async execute(_id, params, signal) {
-                const args = ["search"];
-                if (params.textSearch) args.push("--text");
-                args.push(params.query);
-                return await runTool(args, params, signal);
+                const { query } = params;
+                // Cymbal treats hyphens as query syntax in symbol search.
+                if (/^\w+(?:-\w+)+$/.test(query)) {
+                    return await runTool(["search", "--text", "--", query], params, signal);
+                }
+                return await runTool(["search", query], params, signal);
             },
         }),
         defineTool({

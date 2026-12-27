@@ -1,4 +1,7 @@
-import { assertEquals } from "../test-support/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
+import { spawnNativeProcess } from "@runwield/resources/process";
+import { existsSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { test } from "node:test";
@@ -44,6 +47,75 @@ test("CI collects all failures by default and supports explicit fail-fast", asyn
                 JSON.parse(await fsReadFile(join(root, "args.json"), "utf8")),
                 flags.includes("--fail-fast") ? ["--fail-fast"] : [],
             );
+        }
+    } finally {
+        await fsRm(root, { recursive: true });
+    }
+});
+
+test("CI in the same checkout waits until the previous suite finishes reading the build", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "ci-overlap-"));
+    const signal = AbortSignal.timeout(15_000);
+    const executable = `'${process.execPath.replaceAll("'", "'\\''")}'`;
+    const startCi = (run: string) =>
+        spawnNativeProcess(process.execPath, {
+            args: bunRunArgs(fromFileUrl(new URL("./run-ci.ts", import.meta.url))),
+            cwd: root,
+            env: { FIXTURE_CI_RUN: run },
+            stdin: "null",
+            stdout: "piped",
+            stderr: "inherit",
+            signal,
+        });
+    try {
+        await fsWriteFile(
+            join(root, "package.json"),
+            JSON.stringify({
+                scripts: {
+                    ...Object.fromEntries(STATIC_CHECK_TASKS.map((name) => [name, `${executable} -e 'void 0'`])),
+                    "workspace:build": `${executable} run fixture.ts build`,
+                    "test:all:suite": `${executable} run fixture.ts test`,
+                },
+            }),
+        );
+        await fsWriteFile(
+            join(root, "fixture.ts"),
+            `
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+const run = process.env.FIXTURE_CI_RUN;
+if (process.argv[2] === "build") {
+    await writeFile("renderer", run);
+} else {
+    if (run === "first") {
+        await writeFile("testing", "");
+        const deadline = Date.now() + 12000;
+        while (!existsSync("release")) {
+            if (Date.now() >= deadline) throw new Error("Fixture did not release the first suite");
+            await Bun.sleep(10);
+        }
+    }
+    if (await readFile("renderer", "utf8") !== run) throw new Error("Another CI run replaced the build");
+}
+`,
+        );
+        const first = startCi("first");
+        try {
+            while (!existsSync(join(root, "testing"))) await wait(10, undefined, { signal });
+            const second = startCi("second");
+            const output = second.stdout.getReader();
+            try {
+                const { value } = await output.read();
+                assertStringIncludes(new TextDecoder().decode(value), "Waiting for another CI run");
+            } finally {
+                output.releaseLock();
+                await fsWriteFile(join(root, "release"), "");
+                assertEquals((await second.status).code, 0);
+            }
+            assertEquals(await fsReadFile(join(root, "renderer"), "utf8"), "second");
+        } finally {
+            await fsWriteFile(join(root, "release"), "");
+            assertEquals((await first.status).code, 0);
         }
     } finally {
         await fsRm(root, { recursive: true });

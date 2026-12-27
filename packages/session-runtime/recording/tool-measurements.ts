@@ -104,13 +104,21 @@ export function classifyToolSubUsage<Args>(toolName: string, args?: Args): strin
     if (toolName === "memory_store" || toolName === "memory_store_global") return "write";
     if (toolName === "memory_delete") return "delete";
     if (toolName === "read") return "read";
+    if (toolName === "git_status" || toolName === "git_diff") return "git";
     if (toolName === "grep") return "search";
     if (toolName === "find" || toolName === "ls") return "list";
     if (toolName === "edit" || toolName === "edit_docs") return "edit";
     if (toolName === "multi_file_edit") return "multi_edit";
     if (toolName === "write" || toolName === "write_docs") return "write";
     if (toolName === "triage_report") return "triage";
-    if (toolName === "plan_written" || toolName === "read_plan" || toolName === "write_plan") return toolName;
+    if (
+        toolName === "product_plan" ||
+        toolName === "plan_written" ||
+        toolName === "read_plan" ||
+        toolName === "write_plan" ||
+        toolName === "plan_prototype"
+    )
+        return toolName;
     if (toolName === "task_completed") return "task_completed";
     if (toolName === "user_interview") return "user_interview";
     if (/browser|agent-browser|screenshot|navigate|click|type/i.test(toolName)) {

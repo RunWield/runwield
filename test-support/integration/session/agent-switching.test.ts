@@ -1,8 +1,15 @@
-import { mkdtemp as fsMkdtemp, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    rename as fsRename,
+    rmdir as fsRmdir,
+    mkdtemp as fsMkdtemp,
+    readFile as fsReadFile,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
+import { ok as assert, rejects, strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../assertions.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
@@ -17,6 +24,7 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { runActiveAgentTurn, switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
+import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -742,6 +750,62 @@ test("switchActiveAgent releases QUICK_FIX workflow with no-plan notice", async 
     });
 });
 
+for (const owner of ["draft", "execution"] as const) {
+    test(`a failed ${owner} unlock keeps the previous Agent and checkout`, async () => {
+        await withRuntimeCommandFixture("agent-switch-unlock-error-", async ({ projectRoot, alternateRoot }) => {
+            const { hostedSession, sessionManager } = makeSession(projectRoot);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const plan = await plans.write({
+                name: "release",
+                body: "Keep this work.",
+            });
+            const writer = await plans.lock(plan.id, "First Session");
+            const agentName = owner === "draft" ? "planner" : "engineer";
+            const workflow = {
+                project,
+                writer,
+                planName: plan.name,
+                triageMeta: { planId: plan.id },
+                executionAgent: "engineer" as const,
+            };
+            await switchActiveAgent(hostedSession, { agentName, sessionManager });
+            if (owner === "draft")
+                await hostedSession.keepDraftOpen(project, {
+                    projectId: project.id,
+                    writer,
+                    retain() {},
+                });
+            else hostedSession.setActiveExecutionWorkflow(workflow);
+            const previousRoot = hostedSession.getRootAgentSession();
+            const previousHandler = hostedSession.getActiveOnMessage();
+            const writerFile = join(project.path, ".plan-store", "writers", `${plan.id}.json`);
+            const savedWriter = await fsReadFile(writerFile);
+            await fsWriteFile(writerFile, "invalid JSON");
+            try {
+                await rejects(
+                    switchActiveAgent(hostedSession, {
+                        agentName: "guide",
+                        cwd: alternateRoot,
+                        sessionManager,
+                        releaseActiveWorkflow: true,
+                    }),
+                    SyntaxError,
+                );
+                assertEquals(hostedSession.getRootAgentName(), agentName);
+                assertEquals(hostedSession.cwd, projectRoot);
+                assertStrictEquals(hostedSession.getRootAgentSession(), previousRoot);
+                assertStrictEquals(hostedSession.getActiveOnMessage(), previousHandler);
+                if (owner === "draft") assertEquals(hostedSession.getPlanningWriter(project.id, plan.id), writer);
+                else assertEquals(hostedSession.getActiveExecutionWorkflow(), workflow);
+            } finally {
+                await fsWriteFile(writerFile, savedWriter);
+                await hostedSession.dispose();
+            }
+        });
+    });
+}
+
 test("switchActiveAgent failed user-authorized switch preserves workflow", async () => {
     await withRuntimeCommandFixture("agent-switch-release-failure-", async ({ projectRoot }) => {
         const { hostedSession, sessionManager } = makeSession(projectRoot);
@@ -772,3 +836,72 @@ test("switchActiveAgent failed user-authorized switch preserves workflow", async
         await hostedSession.dispose();
     });
 });
+
+for (const owner of ["quick-fix", "plan", "draft"] as const) {
+    const name =
+        owner === "draft"
+            ? "R3-15: a failed switch away from Planner keeps its draft writer"
+            : `a failed ${owner} release record keeps the previous Agent and workflow`;
+    test(name, async () => {
+        await withRuntimeCommandFixture("agent-switch-release-record-", async ({ projectRoot, alternateRoot }) => {
+            const sessionManager = await createRootSessionManager("new", projectRoot);
+            const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot, sessionManager });
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const plan =
+                owner === "quick-fix" ? undefined : await plans.write({ name: "delivery", body: "Keep this Plan." });
+            const writer = plan && (await plans.lock(plan.id, "First Session"));
+            const agentName = owner === "draft" ? "planner" : "engineer";
+            await switchActiveAgent(hostedSession, { agentName, sessionManager });
+            sessionManager.appendMessage({
+                role: "user",
+                content: "Continue the existing work.",
+                timestamp: Date.now(),
+            });
+            const workflow: ActiveExecutionWorkflow = {
+                project,
+                writer,
+                planName: plan?.name ?? "quick-fix",
+                triageMeta: plan ? { planId: plan.id } : { classification: "QUICK_FIX" },
+                executionAgent: "engineer",
+            };
+            if (owner === "draft" && writer)
+                await hostedSession.keepDraftOpen(project, { projectId: project.id, writer, retain() {} });
+            else hostedSession.setActiveExecutionWorkflow(workflow);
+            const path = sessionManager.getSessionFile();
+            assert(path);
+            const savedPath = `${path}.saved`;
+            const before = await fsReadFile(path, "utf8");
+            const previousRoot = hostedSession.getRootAgentSession();
+            const previousHandler = hostedSession.getActiveOnMessage();
+            await fsRename(path, savedPath);
+            await fsMkdir(path);
+            try {
+                await rejects(
+                    switchActiveAgent(hostedSession, {
+                        agentName: owner === "draft" ? "engineer" : "guide",
+                        cwd: alternateRoot,
+                        sessionManager,
+                        releaseActiveWorkflow: true,
+                    }),
+                    (error: Error) => {
+                        return "code" in error && (error.code === "EISDIR" || error.code === "EPERM");
+                    },
+                );
+                assertEquals(hostedSession.getRootAgentName(), agentName);
+                assertEquals(hostedSession.cwd, projectRoot);
+                assertStrictEquals(hostedSession.getRootAgentSession(), previousRoot);
+                assertStrictEquals(hostedSession.getActiveOnMessage(), previousHandler);
+                if (owner === "draft" && plan)
+                    assertStrictEquals(hostedSession.getPlanningWriter(project.id, plan.id), writer);
+                assertStrictEquals(hostedSession.getActiveExecutionWorkflow(), owner === "draft" ? null : workflow);
+                assertEquals(await fsReadFile(savedPath, "utf8"), before);
+                if (writer) await plans.checkWriter(writer);
+            } finally {
+                await fsRmdir(path);
+                await fsRename(savedPath, path);
+                await hostedSession.dispose();
+            }
+        });
+    });
+}

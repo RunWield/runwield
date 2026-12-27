@@ -100,7 +100,7 @@ test("CI startup supplies the selected command after Claude ends a turn to ask t
         const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
         const host = world.startHost("validate", "ci-started");
         try {
-            host.send("/runwield:validate");
+            host.send("/wld:validate");
             await world.waitForCiStart(host, 0, 2000);
             equal(
                 (await readFile(join(root, "markers/ci-runs"), "utf8")).trim(),
@@ -126,22 +126,24 @@ test("CI startup supplies the selected command after Claude ends a turn to ask t
     });
 });
 
-for (const [name, source, error] of [
+// Only the silent host needs to reach its deadline. Leave time for the other processes to report their outcome.
+for (const [name, source, error, timeoutMs] of [
     [
         "failed host turn",
         "console.log(JSON.stringify({type:'result',subtype:'error',is_error:true}));setInterval(()=>{},1000);",
         /did not succeed/,
+        3000,
     ],
-    ["silent host", "setInterval(()=>{},1000);", /deadline/],
-    ["closed host", "process.exit(0);", /exited/],
+    ["silent host", "setInterval(()=>{},1000);", /deadline/, 500],
+    ["closed host", "process.exit(0);", /exited/, 3000],
 ] as const)
     test(`CI startup fails promptly for a ${name}`, async () => {
         await withExternalClaude(source, async (root, claude) => {
             const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
             const host = world.startHost("validate", "ci-started");
             try {
-                host.send("/runwield:validate");
-                await rejects(world.waitForCiStart(host, 0, 500), error);
+                host.send("/wld:validate");
+                await rejects(world.waitForCiStart(host, 0, timeoutMs), error);
                 equal(await readFile(join(root, "markers/ci-runs"), "utf8"), "");
             } finally {
                 await host.stop("cleanup", "SIGKILL");
@@ -156,7 +158,7 @@ test("CI startup limits completed-turn retries rather than sending unbounded mod
         const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
         const host = world.startHost("validate", "ci-started");
         try {
-            host.send("/runwield:validate");
+            host.send("/wld:validate");
             await rejects(world.waitForCiStart(host, 0, 3000), /after the user command answer/);
             equal((await readFile(join(root, "host-inputs.jsonl"), "utf8")).trim().split("\n").length, 6);
         } finally {

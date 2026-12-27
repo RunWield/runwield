@@ -7,6 +7,7 @@ import {
     recordRootAgentSelection,
 } from "@runwield/session-runtime/transcript";
 import { emitHostedSessionRuntimeEvent, emitSystemStatus } from "./event-publication.ts";
+import { isPlanningAgent } from "./planning-checkout.ts";
 import type { RootAgentRebuildOptions } from "./root-agent.ts";
 import type { AgentHandler, HostedSession } from "./hosted-session.ts";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
@@ -456,6 +457,10 @@ export async function buildAgentSession({
         const { createReadPlanTool } = await import("./native-tools/read-plan.ts");
         finalCustomTools.push(createReadPlanTool(sessionCwd));
     }
+    if (tools.includes("plan_prototype") && !finalCustomTools.some((tool) => tool.name === "plan_prototype")) {
+        const { createPlanPrototypeTool } = await import("./native-tools/plan-prototype.ts");
+        finalCustomTools.push(createPlanPrototypeTool(sessionCwd, targetHostedSession ?? undefined));
+    }
     if (
         tools.includes("init_save_verification_command") &&
         !finalCustomTools.some((tool) => tool.name === "init_save_verification_command")
@@ -528,6 +533,14 @@ export async function buildAgentSession({
     if (tools.includes("work_record_read") && !finalCustomTools.find((t) => t.name === "work_record_read")) {
         const { createWorkRecordReadTool } = await import("./native-tools/work-record-read.ts");
         finalCustomTools.push(createWorkRecordReadTool({ cwd: sessionCwd, accessMode: workRecordAccessMode }));
+    }
+    if (tools.includes("git_status") && !finalCustomTools.find((t) => t.name === "git_status")) {
+        const { createGitStatusTool } = await import("./native-tools/git-status.ts");
+        finalCustomTools.push(createGitStatusTool({ cwd: sessionCwd }));
+    }
+    if (tools.includes("git_diff") && !finalCustomTools.find((t) => t.name === "git_diff")) {
+        const { createGitDiffTool } = await import("./native-tools/git-diff.ts");
+        finalCustomTools.push(createGitDiffTool({ cwd: sessionCwd }));
     }
 
     if (
@@ -885,6 +898,10 @@ export async function composeClaudeCliBridgedTools({
         const { createReadPlanTool } = await import("./native-tools/read-plan.ts");
         finalCustomTools.push(createReadPlanTool(cwd));
     }
+    if (declared.has("plan_prototype") && !hasTool("plan_prototype")) {
+        const { createPlanPrototypeTool } = await import("./native-tools/plan-prototype.ts");
+        finalCustomTools.push(createPlanPrototypeTool(cwd, hostedSession ?? undefined));
+    }
     if (declared.has("init_save_verification_command") && !hasTool("init_save_verification_command")) {
         const { createSaveProjectCommandsTool } = await import("./native-tools/init-verification-command.ts");
         finalCustomTools.push(createSaveProjectCommandsTool(cwd, { planning: true }));
@@ -926,6 +943,14 @@ export async function composeClaudeCliBridgedTools({
     if (declared.has("work_record_read") && !hasTool("work_record_read")) {
         const { createWorkRecordReadTool } = await import("./native-tools/work-record-read.ts");
         finalCustomTools.push(createWorkRecordReadTool({ cwd, accessMode: workRecordAccessMode }));
+    }
+    if (declared.has("git_status") && !hasTool("git_status")) {
+        const { createGitStatusTool } = await import("./native-tools/git-status.ts");
+        finalCustomTools.push(createGitStatusTool({ cwd }));
+    }
+    if (declared.has("git_diff") && !hasTool("git_diff")) {
+        const { createGitDiffTool } = await import("./native-tools/git-diff.ts");
+        finalCustomTools.push(createGitDiffTool({ cwd }));
     }
     if (declared.has("multi_file_edit") && !hasTool("multi_file_edit")) {
         const { createMultiFileEditTool } = await import("./native-tools/multi-file-edit.ts");
@@ -1104,14 +1129,7 @@ function consumePendingAgentSwitchLog(hostedSession: HostedSession): MarkRootAge
     return state;
 }
 
-/**
- * Eagerly build and install the root AgentSession for the given agent.
- * If a root already exists, it is detached from RunWield UI state only after
- * the replacement is ready. Do not dispose the old root here: agent switches,
- * model switches, and reloads must not kill root sessions. Explicit fresh
- * sessions (for example /new) own any intentional disposal/reset behavior.
- */
-export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions): Promise<SessionRoot> {
+async function installRoot(opts: EnsureRootAgentSessionOptions, releaseActiveWorkflow: boolean) {
     const hostedSession = requireHostedSession(opts.hostedSession, "ensureRootAgentSession");
     const rootProjectStateContext = opts.projectStateContext ?? hostedSession.getProjectStateContext();
     const built = await buildExecutionSession({
@@ -1121,6 +1139,10 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         sessionManager: (opts.sessionManager || hostedSession.getRootSessionManager() || undefined) as
             SessionManager | undefined,
         projectStateContext: rootProjectStateContext,
+        ...(releaseActiveWorkflow && {
+            updateHostedThinkingLevel: false,
+            persistModelChange: false,
+        }),
     });
     const {
         session,
@@ -1136,8 +1158,10 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
     const rootSession: RegisteredRoot =
         executionSession && executionSession.kind !== "pi" ? executionSession : (session as AgentSession);
 
+    let releaseMessage: string | undefined;
     try {
         hostedSession.assertActive();
+        if (releaseActiveWorkflow) releaseMessage = await releaseWorkflowForAgentSwitch(hostedSession, opts.agentName);
     } catch (error) {
         try {
             if (executionSession) await disposeExecutionSession(executionSession);
@@ -1162,6 +1186,12 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
                   hostedSession,
               });
 
+    if (
+        releaseActiveWorkflow &&
+        executionSession?.kind === "pi" &&
+        (built.resolvedThinkingLevel || resolvedModel?.reasoning)
+    )
+        hostedSession.setThinkingLevel(executionSession.session.thinkingLevel);
     const finalModelForUi = resolvedModel ? `${resolvedModel.provider}/${resolvedModel.id}` : undefined;
     hostedSession.resetAgentInfoStack(
         agentDef.displayName,
@@ -1215,7 +1245,28 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         agentDef.displayName,
         resolvedModel && { provider: resolvedModel.provider, model: resolvedModel.id },
     );
-    return rootSession;
+    return { rootSession, releaseMessage };
+}
+
+/** Build the replacement before detaching the old root. Explicit Session closure owns disposal. */
+export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions): Promise<SessionRoot> {
+    return (await installRoot(opts, false)).rootSession;
+}
+
+export async function installRootForAgentSwitch(opts: EnsureRootAgentSessionOptions) {
+    return await installRoot(opts, true);
+}
+
+export async function releaseWorkflowForAgentSwitch(hostedSession: HostedSession, agentName: string) {
+    const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
+    // Record the switch even without an execution. If the transcript write fails, keep the draft writer.
+    await hostedSession.leaveActiveExecutionWorkflow("agent_switch");
+    if (!isPlanningAgent(agentName)) await hostedSession.leaveDraft();
+    if (!workflow) return;
+    const planName = typeof workflow.planName === "string" && workflow.planName ? workflow.planName : "quick-fix";
+    return planName === "quick-fix"
+        ? `RunWield released the QUICK_FIX workflow. There is no resumable Plan, and working-tree edits remain in place.`
+        : `RunWield released the workflow for ${planName}. Plan and worktree recovery evidence remain available through /load-plan.`;
 }
 
 function publishTransitionSteeringCancellation(
@@ -1300,12 +1351,14 @@ export async function runRootTurn({
     }
     const sessionManager = isExecutionSession(session) ? session.session.sessionManager : session.sessionManager;
     const backend = isExecutionSession(session) ? session.kind : "pi";
+    const generatedTask = targetHostedSession.generatedTaskTurn;
     let transitionSteering;
     if (backend === "pi") {
         transitionSteering = targetHostedSession.listAgentTransitionSteering();
     } else {
         await targetHostedSession.waitForAgentSteeringPreparations();
         signal?.throwIfAborted();
+        targetHostedSession.assertGeneratedTaskDispatchAvailable();
         transitionSteering = targetHostedSession.consumeAgentTransitionSteering();
     }
     const transitionPrompt = buildAgentTransitionPrompt(userRequest, images || [], transitionSteering);
@@ -1316,40 +1369,35 @@ export async function runRootTurn({
     try {
         dispatch = prepareRequestDispatch(sessionManager, {
             userRequest: effectiveUserRequest,
-            dispatchKind: targetHostedSession.generatedTaskTurnId ? "background_task_result" : dispatchKind,
+            dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
             resumePreviousRequest,
-            ...(!targetHostedSession.generatedTaskTurnId && taskId ? { taskId } : {}),
-            ...(targetHostedSession.generatedTaskTurnId ? { taskId: targetHostedSession.generatedTaskTurnId } : {}),
+            taskId: generatedTask?.task_id ?? taskId,
+            receiptId: generatedTask?.receiptId,
             backend,
         });
-        const userInitiated = targetHostedSession.metricsHumanInputPending && !targetHostedSession.generatedTaskTurnId;
+        const userInitiated = targetHostedSession.metricsHumanInputPending && !generatedTask;
         targetHostedSession.metricsHumanInputPending = false;
         const finalRequest = dispatch.userRequest;
         let messages;
         if (isExecutionSession(session) && session.kind === "claude-cli") {
+            targetHostedSession.claimGeneratedTaskDispatch();
             publishTransitionSteeringConsumption(targetHostedSession, transitionSteering);
             transitionSteeringConsumed = true;
             const transitionId = targetHostedSession.getAgentTransitionId?.();
             if (transitionId) targetHostedSession.completeAgentTransition(transitionId);
-            if (
-                targetHostedSession.generatedTaskTurnId &&
-                !targetHostedSession.backgroundTasks.canDeliver(targetHostedSession.generatedTaskTurnId)
-            ) {
-                throw new Error("background_result_cancelled");
-            }
             messages = await session.session.runTurn({
                 userRequest: finalRequest,
                 images: effectiveImages,
                 signal,
                 requestId: dispatch.requestId,
                 attemptId: dispatch.attemptId,
-                dispatchKind: targetHostedSession.generatedTaskTurnId ? "background_task_result" : dispatchKind,
+                dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
                 executionKind: "root",
                 userInitiated,
                 mode: "foreground",
                 sourceSurface:
                     targetHostedSession.localInputSurface || targetHostedSession.notificationSurface || "cli",
-                taskId: targetHostedSession.generatedTaskTurnId || undefined,
+                taskId: generatedTask?.task_id,
             });
         } else {
             if (!meta.nativeEvents) throw new Error("runRootTurn: native Pi Session is missing its event subscription");
@@ -1367,13 +1415,13 @@ export async function runRootTurn({
                 provider: meta.resolvedModel?.provider || piSession.model?.provider,
                 model: meta.resolvedModel?.id || piSession.model?.id,
                 backend: "pi",
-                dispatchKind: targetHostedSession.generatedTaskTurnId ? "background_task_result" : dispatchKind,
+                dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
                 executionKind: "root",
                 userInitiated,
                 mode: "foreground",
                 sourceSurface:
                     targetHostedSession.localInputSurface || targetHostedSession.notificationSurface || "cli",
-                taskId: targetHostedSession.generatedTaskTurnId || undefined,
+                taskId: generatedTask?.task_id,
             });
             const recording = await sessionExecutionRecording.pi.begin(
                 piSession,

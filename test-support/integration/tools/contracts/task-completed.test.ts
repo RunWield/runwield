@@ -26,6 +26,7 @@ interface ObservedCompletionEvent extends Partial<Omit<RuntimeAssistantTextDelta
 }
 interface CompletionTestParameters extends PairCheckpointParameters {
     message?: string;
+    noRepoChanges?: boolean;
     browserPreflightOutcome?: BrowserPreflightOutcome;
 }
 interface CompletionTestDetails {
@@ -35,6 +36,7 @@ interface CompletionTestDetails {
     checkpointNumber?: number;
     decision?: PairCheckpointResolutionDecision | "pending";
     message?: string;
+    noRepoChanges?: boolean;
     browserPreflightOutcome?: BrowserPreflightOutcome;
 }
 interface CompletionTestResult {
@@ -107,6 +109,7 @@ test("task_completed warns once for running work and cancels it before publishin
         session.setEventSink({ emit: (event: ObservedCompletionEvent) => events.push(event) });
         try {
             const task = session.backgroundTasks.startShell({ command: "sleep 8", cwd: projectRoot });
+            const timer = session.backgroundTasks.startTimer(60, true);
             const first = await (
                 createTaskCompletedTool({ hostedSession: session, agentName: "engineer" })
                     .execute as CompletionTestExecute
@@ -115,7 +118,10 @@ test("task_completed warns once for running work and cancels it before publishin
             assertEquals(first.terminate, false);
             assertStringIncludes(first.content[0].text, task.task_id);
             assertStringIncludes(first.content[0].text, "shell");
+            assertStringIncludes(first.content[0].text, timer.task_id);
+            assertStringIncludes(first.content[0].text, "timer");
             assertEquals(session.backgroundTasks.status(task.task_id).state, "running");
+            assertEquals(session.backgroundTasks.status(timer.task_id).state, "running");
             assertEquals(session.consumePendingTaskCompletion(null), null);
             assertEquals(events, []);
             assertEquals((await readMetrics()).length, 0);
@@ -125,7 +131,8 @@ test("task_completed warns once for running work and cancels it before publishin
             )("retry", { message: "- Done." });
             assertEquals(second.details.outcome, "task_completed");
             assertEquals(session.backgroundTasks.activeCount, 0);
-            assertEquals(session.backgroundTasks.pendingCompletions(), []);
+            assertEquals(session.backgroundTasks.status(timer.task_id).state, "cancelled");
+            assertEquals(session.backgroundTasks.pendingDeliveries(), []);
             assertEquals(session.backgroundTasks.status(task.task_id).state, "cancelled");
             let startError = "";
             try {
@@ -211,7 +218,7 @@ test("a finished task after the first warning does not require another warning",
             createTaskCompletedTool({ hostedSession: session, agentName: "engineer" }).execute as CompletionTestExecute
         )("second", { message: "- Verified result." });
         assertEquals(second.details.outcome, "task_completed");
-        assertEquals(session.backgroundTasks.pendingCompletions(), []);
+        assertEquals(session.backgroundTasks.pendingDeliveries(), []);
     } finally {
         await session.dispose();
     }
@@ -255,7 +262,7 @@ test("completion does not suppress another Session's background result", async (
         assertEquals(finished.details.outcome, "task_completed");
         await second.backgroundTasks.wait(other.task_id);
         assertEquals(
-            second.backgroundTasks.pendingCompletions().map((task) => task.task_id),
+            second.backgroundTasks.pendingDeliveries().map((task) => task.task_id),
             [other.task_id],
         );
     } finally {
@@ -269,20 +276,21 @@ test("task_completed suppresses a finished undelivered result and allows new wor
     try {
         const task = session.backgroundTasks.startShell({ command: "printf 'finished'", cwd: TASK_PROJECT_ROOT });
         await session.backgroundTasks.wait(task.task_id);
-        assertEquals(session.backgroundTasks.pendingCompletions().length, 1);
+        const pending = session.backgroundTasks.pendingDeliveries();
+        assertEquals(pending.length, 1);
         const accepted = await (
             createTaskCompletedTool({ hostedSession: session, agentName: "engineer" }).execute as CompletionTestExecute
         )("accept", { message: "- Done." });
         assertEquals(accepted.details.outcome, "task_completed");
-        assertEquals(session.backgroundTasks.pendingCompletions(), []);
+        assertEquals(session.backgroundTasks.pendingDeliveries(), []);
         session.backgroundTasks.resumeDelivery();
         const next = session.backgroundTasks.startShell({ command: "printf 'new'", cwd: TASK_PROJECT_ROOT });
         await session.backgroundTasks.wait(next.task_id);
         assertEquals(
-            session.backgroundTasks.pendingCompletions().map((item) => item.task_id),
+            session.backgroundTasks.pendingDeliveries().map((item) => item.task_id),
             [next.task_id],
         );
-        assertEquals(session.backgroundTasks.canDeliver(task.task_id), false);
+        assertEquals(session.backgroundTasks.isPending(pending[0]), false);
     } finally {
         await session.dispose();
     }
@@ -759,4 +767,137 @@ test("Frontend completion requires a report and a recognized preflight outcome a
             /Validation failed/,
         );
     }
+});
+
+test("QUICK_FIX Engineer records noRepoChanges only when true and omits it otherwise", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        const hostedSession = new HostedSession({ id: "task-completed-no-repo-changes", cwd: projectRoot });
+        hostedSession.setActiveExecutionWorkflow({
+            planName: "quick-fix",
+            triageMeta: { classification: "QUICK_FIX" },
+            executionAgent: "engineer",
+        });
+        const tool = createTaskCompletedTool({ hostedSession, agentName: "engineer", now: () => 500 });
+        assertEquals("noRepoChanges" in tool.parameters.properties, true);
+        validateToolArguments(tool, {
+            type: "toolCall",
+            id: "valid-omitted",
+            name: tool.name,
+            arguments: { message: "- Done." },
+        });
+        validateToolArguments(tool, {
+            type: "toolCall",
+            id: "valid-true",
+            name: tool.name,
+            arguments: { message: "- Done.", noRepoChanges: true },
+        });
+        assertThrows(
+            () =>
+                validateToolArguments(tool, {
+                    type: "toolCall",
+                    id: "invalid-type",
+                    name: tool.name,
+                    arguments: { message: "- Done.", noRepoChanges: "yes" },
+                }),
+            /Validation failed/,
+        );
+
+        const skipped = await (tool.execute as CompletionTestExecute)("no-repo", {
+            message: "- Built gitignored HTML artifact.",
+            noRepoChanges: true,
+        });
+        assertEquals(skipped.details, {
+            outcome: "task_completed",
+            message: "- Built gitignored HTML artifact.",
+            noRepoChanges: true,
+        });
+        assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+            agentName: "engineer",
+            report: "- Built gitignored HTML artifact.",
+            noRepoChanges: true,
+            timestampMs: 500,
+            owningSession: null,
+        });
+
+        const normal = await (tool.execute as CompletionTestExecute)("repo-edit", {
+            message: "- Edited source file.",
+            noRepoChanges: false,
+        });
+        assertEquals(normal.details, {
+            outcome: "task_completed",
+            message: "- Edited source file.",
+        });
+        assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+            agentName: "engineer",
+            report: "- Edited source file.",
+            timestampMs: 500,
+            owningSession: null,
+        });
+
+        const explicitUndefined = await (tool.execute as CompletionTestExecute)("undefined-flag", {
+            message: "- Undefined flag.",
+            noRepoChanges: undefined,
+        });
+        assertEquals(explicitUndefined.details, {
+            outcome: "task_completed",
+            message: "- Undefined flag.",
+        });
+        assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+            agentName: "engineer",
+            report: "- Undefined flag.",
+            timestampMs: 500,
+            owningSession: null,
+        });
+
+        const metrics = await readMetrics();
+        assertEquals(metrics[0].details, { hasMessage: true, noRepoChanges: true });
+        assertEquals(metrics[1].details, { hasMessage: true });
+        assertEquals(metrics[2].details, { hasMessage: true });
+    });
+});
+
+test("QUICK_FIX Engineer ignores noRepoChanges during a pending validation continuation", async () => {
+    const hostedSession = new HostedSession({ id: "task-completed-quick-fix-continuation", cwd: TASK_PROJECT_ROOT });
+    hostedSession.setActiveExecutionWorkflow({
+        planName: "quick-fix",
+        triageMeta: { classification: "QUICK_FIX" },
+        executionAgent: "engineer",
+        validationContinuation: true,
+    });
+    const tool = createTaskCompletedTool({ hostedSession, agentName: "engineer", now: () => 600 });
+
+    const result = await (tool.execute as CompletionTestExecute)("repair-call", {
+        message: "- Attempted repair.",
+        noRepoChanges: true,
+    });
+    assertEquals(result.details, { outcome: "task_completed", message: "- Attempted repair." });
+    assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+        agentName: "engineer",
+        report: "- Attempted repair.",
+        timestampMs: 600,
+        owningSession: null,
+    });
+});
+
+test("Plan Engineer does not expose or honor noRepoChanges", async () => {
+    const hostedSession = new HostedSession({ id: "task-completed-plan-no-repo", cwd: TASK_PROJECT_ROOT });
+    hostedSession.setActiveExecutionWorkflow({
+        planName: "planned-change",
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "planned-change-id" },
+        executionAgent: "engineer",
+    });
+    const tool = createTaskCompletedTool({ hostedSession, agentName: "Plan Engineer", now: () => 700 });
+    assertEquals("noRepoChanges" in tool.parameters.properties, false);
+
+    const result = await (tool.execute as CompletionTestExecute)("plan-call", {
+        message: "- Implemented the Plan.",
+        noRepoChanges: true,
+    });
+    assertEquals(result.details, { outcome: "task_completed", message: "- Implemented the Plan." });
+    assertEquals(hostedSession.consumePendingTaskCompletion(null), {
+        agentName: "plan-engineer",
+        report: "- Implemented the Plan.",
+        timestampMs: 700,
+        owningSession: null,
+    });
 });

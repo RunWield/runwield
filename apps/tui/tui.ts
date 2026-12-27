@@ -26,7 +26,8 @@ export class RunWieldTui extends TuiAltScreen {
     onArtifactLink?: (link: TuiArtifactLink) => void;
     constructor(terminal: Terminal, browser: BrowserPort = SYSTEM_BROWSER_PORT) {
         super(terminal, undefined, undefined, {
-            copySelection: platform === "darwin" ? copyToClipboard : undefined,
+            // Rex routes OSC 52 to its client, which can be on a different machine.
+            copySelection: platform === "darwin" && process.env.TERM_PROGRAM !== "rex" ? copyToClipboard : undefined,
             openUrl: (url) => {
                 if (url.startsWith("runwield-artifact:")) {
                     try {
@@ -91,6 +92,8 @@ export function initTUIWithPair(pair: TuiPair): TUI {
 export function getTUI(): TuiPair {
     return tuiManager.getTUI();
 }
+
+export const getTuiProgramStatus = tuiManager.getProgramStatus;
 
 /** Stop the TUI and clean up terminal state. */
 export function stopTUI(): void {

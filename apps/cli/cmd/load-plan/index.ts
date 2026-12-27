@@ -8,7 +8,7 @@ import { getCwd } from "@runwield/resources/home";
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { planningAgentFor } from "@runwield/workflow/routing";
+import { planningAgentForPlan } from "@runwield/workflow/routing";
 import { planTriage } from "@runwield/workflow/state";
 import process from "node:process";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
@@ -99,7 +99,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                         intent,
                         projectRoot: project.root,
                         plan,
-                        agentName: planningAgentFor(plan.type),
+                        agentName: planningAgentForPlan(plan),
                         uiAPI: ui,
                         session: {
                             managedRunwieldSessionId:
@@ -185,7 +185,11 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                 await activateForPlan(id, planTitle(plan.body, plan.name));
                 const result = await runtime.runEpicIntegrationGate(id, { epicPlanName: plan.id });
                 if (result.kind === "passed")
-                    ui.appendSystemMessage(`Integration review passed for ${plan.name}.`, false, "RunWield");
+                    ui.appendSystemMessage(
+                        `Open the Integration Gate Report with wld plans report ${plan.name}.`,
+                        false,
+                        "RunWield",
+                    );
                 if (result.kind === "findings" && result.repairChild.kind === "plan")
                     ui.appendSystemMessage(
                         `Integration review found issues. Open ${result.repairChild.childPlanName} to address them.`,

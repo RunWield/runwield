@@ -1,6 +1,5 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
 import { ArtifactReadSurface } from "./ArtifactReadSurface.tsx";
-import { RunWieldPanelIcon } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { PlanQuestionBlocks } from "./PlanQuestionBlocks.tsx";
 import { parsePlanQuestions, settlePlanQuestions } from "./plan-questions.ts";
 import { useReviewAnnotations } from "./use-review-annotations.ts";
@@ -9,16 +8,28 @@ import { updateReviewInteractionUrl } from "../browser/review-navigation.ts";
 import { RunWieldMenu, RunWieldMenuItem } from "@runwield/design-system/components/react/RunWieldMenu";
 import { RunWieldIconButton } from "@runwield/design-system/components/react/RunWieldIconButton";
 import { animateSidebarUpdate } from "@runwield/design-system/components/react/sidebar-motion";
-import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
-import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
+import {
+    RunWieldButton,
+    RunWieldPanelToggle,
+    RunWieldTabs,
+    RunWieldThinkingDots,
+} from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { RunWieldSegmentedControl } from "@runwield/design-system/components/react/RunWieldSegmentedControl";
-import { RunWieldTabs } from "@runwield/design-system/components/react/RunWieldPrimitives";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ThemeProvider } from "@plannotator/ui/components/ThemeProvider.tsx";
 import { Tooltip, TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
 import { Viewer } from "@plannotator/ui/components/Viewer.tsx";
+import { HtmlViewer } from "@plannotator/ui/components/html-viewer/HtmlViewer.tsx";
 import { MarkdownEditor } from "@plannotator/ui/components/MarkdownEditor.tsx";
+import {
+    matchesPrototypeHandoffAnnotation,
+    preparePrototypeHtml,
+    resolveCapturedPrototypeContext,
+    toPrototypeHandoffAnnotations,
+    type PrototypeAnnotationItem,
+    type PrototypeListItem,
+} from "./plan-review-prototypes.ts";
 import { AnnotationPanel } from "@plannotator/ui/components/AnnotationPanel.tsx";
 import { RunWieldAnnotationToolstrip } from "./RunWieldAnnotationToolstrip.tsx";
 import { ArtifactConversationSidebar } from "./ArtifactConversationSidebar.tsx";
@@ -233,6 +244,7 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                     revisedPlan: document.plan,
                     previousPlan: document.previousPlan,
                     changed: document.changed,
+                    ...(Array.isArray(document.prototypes) ? { prototypes: document.prototypes } : {}),
                 });
             }
         },
@@ -260,9 +272,12 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                                 ...interaction,
                                 sequenceDocumentRevision: document.revision,
                                 linkedFiles:
-                                    document.planId === payload.planId && !document.revision
+                                    payload.mode === "dev" || (document.planId === payload.planId && !document.revision)
                                         ? payload.linkedFiles
                                         : undefined,
+                                prototypes:
+                                    document.prototypes ??
+                                    (document.planId === payload.planId ? payload.prototypes : undefined),
                                 classification: document.frontmatter.classification,
                                 sequenceDocuments: undefined,
                             }}
@@ -338,6 +353,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (compactLayout && annotationsOpen) setSidebarOpen(false);
     }, [compactLayout, annotationsOpen]);
     const reviewRef = useRef(null);
+    const contentsSidebarId = useId();
+    const annotationsSidebarId = useId();
+    useLayoutEffect(() => {
+        // The imported sidebar does not accept an ID prop.
+        if (!sidebarOpen) return;
+        const aside = reviewRef.current?.querySelector(
+            ".rw-plannotator-plan-layout > aside:not([data-annotation-panel])",
+        );
+        if (aside) aside.id = contentsSidebarId;
+    }, [sidebarOpen, contentsSidebarId]);
     useEffect(() => {
         if (!compactLayout || (!sidebarOpen && !annotationsOpen)) return;
         const triggerLabel = sidebarOpen ? "Open contents sidebar" : "Open annotations sidebar";
@@ -403,10 +428,139 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         () => buildRunWieldDirectEditPanel(reviewBasePlan, directlyEditedPlan ?? reviewBasePlan),
         [directlyEditedPlan, reviewBasePlan],
     );
+    const [prototypeAnnotations, setPrototypeAnnotations] = useState<PrototypeAnnotationItem[]>([]);
+    const [selectedPrototypeAnnotationId, setSelectedPrototypeAnnotationId] = useState<string | null>(null);
+    const [prototypes, setPrototypes] = useState<PrototypeListItem[]>(() =>
+        Array.isArray(initialPayload.prototypes) ? initialPayload.prototypes : [],
+    );
+    const [prototypeCaptureError, setPrototypeCaptureError] = useState("");
+    const [activePrototypeId, setActivePrototypeId] = useState<string>(() => prototypes[0]?.prototypeId || "");
+    const activePrototype = useMemo(
+        () => prototypes.find((item) => item.prototypeId === activePrototypeId) || prototypes[0] || null,
+        [prototypes, activePrototypeId],
+    );
+    const [activeRevisionId, setActiveRevisionId] = useState<string>(
+        () => prototypes[0]?.latestRevision?.revisionId || "",
+    );
+    const activeRevision = useMemo(() => {
+        if (!activePrototype) return null;
+        return (
+            activePrototype.revisions.find((rev) => rev.revisionId === activeRevisionId) ||
+            activePrototype.latestRevision ||
+            activePrototype.revisions[activePrototype.revisions.length - 1] ||
+            null
+        );
+    }, [activePrototype, activeRevisionId]);
+    const [activeScreenId, setActiveScreenId] = useState<string>(() => activeRevision?.screens?.[0]?.id || "");
+    const [activeStateId, setActiveStateId] = useState<string>(() => activeRevision?.states?.[0]?.id || "");
+    const [prototypeInteractionMode, setPrototypeInteractionMode] = useState<"interact" | "annotate">("interact");
+    const [prototypeNavEpoch, setPrototypeNavEpoch] = useState(0);
+    const [prototypeHtmlCache, setPrototypeHtmlCache] = useState<Record<string, string>>(
+        () => initialPayload.prototypeHtmlByRef || {},
+    );
+    const [prototypeLoading, setPrototypeLoading] = useState(false);
+    const [prototypeLoadError, setPrototypeLoadError] = useState("");
+    const activePrototypeCacheKey =
+        activePrototype && activeRevision
+            ? `${initialPayload.planId}:${activePrototype.prototypeId}@${activeRevision.revisionId}`
+            : "";
+
+    useEffect(() => {
+        if (!activePrototype) {
+            if (activePrototypeId) setActivePrototypeId("");
+            return;
+        }
+        if (activePrototype.prototypeId !== activePrototypeId) {
+            setActivePrototypeId(activePrototype.prototypeId);
+        }
+    }, [activePrototype, activePrototypeId]);
+
+    useEffect(() => {
+        if (!activeRevision) {
+            if (activeRevisionId) setActiveRevisionId("");
+            setActiveScreenId("");
+            setActiveStateId("");
+            return;
+        }
+        if (activeRevision.revisionId !== activeRevisionId) {
+            setActiveRevisionId(activeRevision.revisionId);
+        }
+        setActiveScreenId((current) =>
+            activeRevision.screens.some((s) => s.id === current) ? current : activeRevision.screens[0]?.id || "",
+        );
+        setActiveStateId((current) =>
+            activeRevision.states.some((s) => s.id === current) ? current : activeRevision.states[0]?.id || "",
+        );
+        setSelectedPrototypeAnnotationId(null);
+    }, [activeRevision, activeRevisionId]);
+
+    useEffect(() => {
+        if (editorMode !== "prototype" || !activePrototype || !activeRevision || !activePrototypeCacheKey) return;
+        if (prototypeHtmlCache[activePrototypeCacheKey] !== undefined) {
+            setPrototypeLoadError("");
+            setPrototypeLoading(false);
+            return;
+        }
+        const readBase = initialPayload.prototypeReadUrl;
+        if (!readBase) {
+            setPrototypeLoadError("Prototype content is unavailable for this review.");
+            return;
+        }
+        let cancelled = false;
+        setPrototypeLoading(true);
+        setPrototypeLoadError("");
+        const requestUrl = readBase.includes("/api/plan-prototype")
+            ? `${readBase}?planId=${encodeURIComponent(initialPayload.planId)}&prototypeId=${encodeURIComponent(
+                  activePrototype.prototypeId,
+              )}&revisionId=${encodeURIComponent(activeRevision.revisionId)}`
+            : readBase.endsWith("/plans")
+              ? `${readBase}/${encodeURIComponent(initialPayload.planId)}/prototypes/${encodeURIComponent(
+                    activePrototype.prototypeId,
+                )}/${encodeURIComponent(activeRevision.revisionId)}`
+              : `${readBase.replace(
+                    /\/plans\/[^/]+\/prototypes$/,
+                    `/plans/${encodeURIComponent(initialPayload.planId)}/prototypes`,
+                )}/${encodeURIComponent(activePrototype.prototypeId)}/${encodeURIComponent(activeRevision.revisionId)}`;
+        const headers =
+            readBase.includes("/api/plan-prototype") && initialPayload.token
+                ? { "x-runwield-workspace-token": initialPayload.token }
+                : undefined;
+        fetch(requestUrl, headers ? { headers } : undefined)
+            .then(async (response) => {
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || typeof payload.html !== "string") {
+                    throw new Error(payload.error || "Could not load prototype HTML.");
+                }
+                if (!cancelled) {
+                    setPrototypeHtmlCache((prev) => ({ ...prev, [activePrototypeCacheKey]: payload.html }));
+                }
+            })
+            .catch((err) => {
+                if (!cancelled) {
+                    setPrototypeLoadError(err instanceof Error ? err.message : "Could not load prototype HTML.");
+                }
+            })
+            .finally(() => {
+                if (!cancelled) setPrototypeLoading(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        editorMode,
+        activePrototype,
+        activeRevision,
+        activePrototypeCacheKey,
+        prototypeHtmlCache,
+        initialPayload.prototypeReadUrl,
+        initialPayload.planId,
+    ]);
+
     const hasReviewFeedback =
         questionAnswers.length > 0 ||
         annotations.length > 0 ||
         codeAnnotations.length > 0 ||
+        prototypeAnnotations.length > 0 ||
         globalAttachments.length > 0 ||
         directlyEditedPlan !== null;
     const hasGroupFeedback = hasReviewFeedback || Boolean(reviewGroup?.hasFeedback);
@@ -454,15 +608,32 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const delivery = reviewGroup ? readPlanReviewDelivery(initialPayload) : activeDelivery;
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const { classification, executionAgent, collaborationRecommendation } = executionPolicy;
-    const showExecutionPolicyControls = !reviewGroup && executionPolicy.canSelectExecutionPolicy;
+    const isProductReview = Boolean(initialPayload.productReview?.isProductReview);
+    const lifecycleStatus =
+        initialPayload.reviewContext?.planStatus ||
+        initialPayload.expectedStatus ||
+        (typeof parsed.frontmatter?.status === "string" ? parsed.frontmatter.status : "");
+    const productAcceptanceStatus = formatProductAcceptanceStatus(initialPayload.productReview, lifecycleStatus);
+    const [productDestination, setProductDestination] = useState<"planner" | "architect">(
+        initialPayload.productReview?.destination === "architect" ? "architect" : "planner",
+    );
+    const showExecutionPolicyControls = !reviewGroup && !isProductReview && executionPolicy.canSelectExecutionPolicy;
     const attachedSequence = Boolean(reviewGroup && initialPayload.agentTurnOwner === "host");
-    const primaryApprovalAction = reviewGroup
-        ? PLAN_APPROVAL_ACTIONS.RUN
-        : primaryPlanApprovalActionForClassification(classification);
+    const primaryApprovalAction = isProductReview
+        ? PLAN_APPROVAL_ACTIONS.PRODUCT_CONTINUE
+        : reviewGroup
+          ? PLAN_APPROVAL_ACTIONS.RUN
+          : primaryPlanApprovalActionForClassification(classification);
     const waitingForRevision = Boolean(initialPayload.reviewRevisionUrl && submitted === "feedback");
     const outcomeCopy = attachedSequence
         ? attachedSequenceOutcomeCopy(submitted, agentLabel)
-        : reviewOutcomeCopy(submitted, classification, initialPayload.sessionLabel, Boolean(reviewGroup));
+        : reviewOutcomeCopy(
+              submitted,
+              classification,
+              initialPayload.sessionLabel,
+              Boolean(reviewGroup),
+              productDestination,
+          );
     const { fields: reviewRevisionFields, update: updateReviewRevision } = useReviewRevision(
         initialPayload,
         waitingForRevision,
@@ -512,6 +683,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     frontmatter: snapshot.frontmatter,
                     previousPlan: snapshot.previousPlan,
                     changed: snapshot.changed,
+                    ...(Array.isArray(snapshot.prototypes) ? { prototypes: snapshot.prototypes } : {}),
                 });
             }
         },
@@ -538,6 +710,11 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 type: "codeAnnotations",
                 label: "file annotations",
                 count: codeAnnotations.length,
+            },
+            {
+                type: "prototypeAnnotations",
+                label: "prototype notes",
+                count: prototypeAnnotations.length,
             },
             {
                 type: "globalAttachments",
@@ -567,6 +744,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     }, [
         annotations,
         codeAnnotations,
+        prototypeAnnotations,
         globalAttachments,
         directlyEditedPlan,
         questionAnswers,
@@ -675,11 +853,14 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         setSubmitting("approve");
         reviewGroup?.setBusy(true);
         try {
+            const isProductAction =
+                approvalAction === PLAN_APPROVAL_ACTIONS.PRODUCT_CONTINUE ||
+                approvalAction === PLAN_APPROVAL_ACTIONS.PRODUCT_SAVE;
             const result = await submit("decision", {
                 approved: true,
                 questionAnswers,
                 approvalAction,
-                ...buildApprovalPolicyPayload(),
+                ...(isProductAction ? { productDestination } : buildApprovalPolicyPayload()),
                 ...buildReviewPayload(),
                 ...buildPlanSavePayload(settlePlanQuestions(currentPlan(), questionAnswers)),
             });
@@ -895,6 +1076,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     frontmatter: conversation.frontmatter,
                     previousPlan: conversation.previousPlan,
                     changed: conversation.changed,
+                    ...(Array.isArray(conversation.prototypes) ? { prototypes: conversation.prototypes } : {}),
                     interactionId: `conversation-${conversation.revision}`,
                     documentRevision: conversation.documentRevision,
                     reply:
@@ -956,6 +1138,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     revisedPlan,
                     previousPlan: interaction.request.planReview.previousPlan,
                     changed: interaction.request.planReview.changed,
+                    ...(Array.isArray(interaction.request.planReview.prototypes)
+                        ? { prototypes: interaction.request.planReview.prototypes }
+                        : {}),
                     interactionId: interaction.interactionId,
                     documentRevision: review?.documentRevision,
                     frontmatter: review.frontmatter,
@@ -981,6 +1166,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (options.documentRevision) setActiveDocumentRevision(options.documentRevision);
         if ("frontmatter" in options) setActiveDelivery(readPlanReviewDelivery(options));
         if (options.reviewRevision !== undefined) updateReviewRevision(options.reviewRevision);
+        if (Array.isArray(options.prototypes)) {
+            const prevLatestByProto = new Map(
+                prototypes.map((item) => [item.prototypeId, item.latestRevision?.revisionId]),
+            );
+            setPrototypes(options.prototypes);
+            const updatedActive = options.prototypes.find((item) => item.prototypeId === activePrototypeId);
+            if (updatedActive && activeRevisionId === prevLatestByProto.get(activePrototypeId)) {
+                setActiveRevisionId(updatedActive.latestRevision?.revisionId || "");
+            }
+        }
         if (initialPayload.interactionAnswerBaseUrl) {
             setActiveInteractionAnswerUrl(
                 `${initialPayload.interactionAnswerBaseUrl}/${encodeURIComponent(options.interactionId)}/answer`,
@@ -1103,6 +1298,12 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         setIsPlanDiffActive(true);
     }
 
+    function showPrototypeView() {
+        if (editorMode === "edit" && editorDirty) saveEditor();
+        setIsPlanDiffActive(false);
+        setEditorMode("prototype");
+    }
+
     function openSidebarTab(tab) {
         animateSidebarUpdate(() => {
             setSidebarTab(tab);
@@ -1136,6 +1337,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             annotations,
             codeAnnotations,
             globalAttachments,
+            ...(prototypeAnnotations.length > 0 && {
+                prototypeAnnotations: toPrototypeHandoffAnnotations(prototypeAnnotations),
+            }),
         };
     }
 
@@ -1144,6 +1348,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             blocks: parsed.blocks,
             annotations,
             codeAnnotations,
+            prototypeAnnotations,
             globalAttachments,
             basePlan: reviewBasePlan,
             reviewedPlan,
@@ -1155,14 +1360,22 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         const includes = (type) => !answersOnly && (!queued || !excluded.includes(type));
         const answers = answersOnly || !queued || !excluded.includes("answers") ? unsentAnswers : [];
         const reviewedPlan = includes("directEdit") ? currentPlan() : reviewBasePlan;
+        const includedPrototypeAnnotations =
+            !answersOnly && !excluded.includes("prototypeAnnotations") ? prototypeAnnotations : [];
         const notes = {
             annotations: includes("annotations") ? annotations : [],
             codeAnnotations: includes("codeAnnotations") ? codeAnnotations : [],
             globalAttachments: includes("globalAttachments") ? globalAttachments : [],
+            ...(includedPrototypeAnnotations.length > 0 && {
+                prototypeAnnotations: toPrototypeHandoffAnnotations(includedPrototypeAnnotations),
+            }),
         };
         const feedback = buildPlanReviewFeedback({
             blocks: parsed.blocks,
-            ...notes,
+            annotations: notes.annotations,
+            codeAnnotations: notes.codeAnnotations,
+            globalAttachments: notes.globalAttachments,
+            prototypeAnnotations: includedPrototypeAnnotations,
             basePlan: reviewBasePlan,
             reviewedPlan,
             questionAnswers: answers,
@@ -1181,6 +1394,13 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         setCodeAnnotations((items) =>
             items.filter((item) => !sent.codeAnnotations.some((note) => note.id === item.id)),
         );
+        if (Array.isArray(sent.prototypeAnnotations) && sent.prototypeAnnotations.length > 0) {
+            setPrototypeAnnotations((items) =>
+                items.filter(
+                    (item) => !sent.prototypeAnnotations.some((note) => matchesPrototypeHandoffAnnotation(item, note)),
+                ),
+            );
+        }
         setGlobalAttachments((items) =>
             items.filter((item) => !sent.globalAttachments.some((image) => image.path === item.path)),
         );
@@ -1282,8 +1502,22 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             Decline changes
         </RunWieldButton>
     );
-    const reviewTools = (
+    const frontmatterToggleLabel = frontmatterVisible ? "Hide front matter" : "Show front matter";
+    const hasFrontmatterToggle = editorMode === "view" && !isPlanDiffActive && Boolean(parsed.frontmatter);
+    const hasReviewTools =
+        editorMode !== "edit" && (affectedPaths.length > 0 || isPlanDiffActive || editorMode === "view");
+    const renderReviewTools = (closeMenu?: () => void) => (
         <>
+            {hasFrontmatterToggle && compactLayout && (
+                <RunWieldMenuItem
+                    onClick={() => {
+                        closeMenu?.();
+                        setFrontmatterVisible((visible) => !visible);
+                    }}
+                    icon={<ToggleIcon name="frontmatter" />}
+                    label={frontmatterToggleLabel}
+                />
+            )}
             {affectedPaths.length > 0 && <AffectedFilesMenu paths={affectedPaths} onOpen={codeFilePopout.open} />}
             {isPlanDiffActive ? (
                 <span className="rw-plan-diff-context" role="status">
@@ -1295,9 +1529,6 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     onInputMethodChange={setInputMethod}
                     mode={annotationMode}
                     onModeChange={setAnnotationMode}
-                    taterMode={false}
-                    compact
-                    showHelpLink={false}
                 />
             ) : null}
         </>
@@ -1347,6 +1578,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         reviewGroup?.busy
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
+                                    isProductReview={isProductReview}
+                                    productDestination={productDestination}
+                                    onProductDestinationChange={setProductDestination}
                                     delivery={delivery}
                                     epic={classification === "PROJECT" && !reviewGroup}
                                     sequenceCount={reviewGroup?.count}
@@ -1358,44 +1592,66 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                         )
                     ) : (
                         <header className="rw-plannotator-toolbar">
-                            <div className="rw-plan-review-heading">
-                                <PlanReviewOptionsMenu
-                                    iconOnly
-                                    onOpenExport={() => setExportOpen(true)}
-                                    onOpenSettings={() => setSettingsOpen(true)}
-                                    onPrint={printReview}
+                            <div className="rw-plan-review-toolbar-main">
+                                <div className="rw-plan-review-heading">
+                                    <PlanReviewOptionsMenu
+                                        iconOnly
+                                        onOpenExport={() => setExportOpen(true)}
+                                        onOpenSettings={() => setSettingsOpen(true)}
+                                        onPrint={printReview}
+                                    />
+                                    <img src="/brand/logo.svg" alt="" aria-hidden="true" />
+                                    <h1>{isProductReview ? "Product Review" : "Plan Review"}</h1>
+                                    {initialPayload.mode === "dev" && (
+                                        <p className="rw-plan-review-dev-notice" role="status">
+                                            DEV MODE — Feedback and approval won’t go anywhere.
+                                        </p>
+                                    )}
+                                </div>
+                                {declineChangesButton}
+                                <PlanReviewHeaderActions
+                                    compactLayout={compactLayout}
+                                    hideDelivery={compactLayout}
+                                    showExecutionPolicyControls={showExecutionPolicyControls}
+                                    executionAgent={executionAgent}
+                                    collaborationRecommendation={collaborationRecommendation}
+                                    setExecutionPolicy={setExecutionPolicy}
+                                    disabled={
+                                        reviewRecoveryPending ||
+                                        submitting !== null ||
+                                        plannerWorking ||
+                                        waitingForRevision ||
+                                        reviewGroup?.busy
+                                    }
+                                    primaryApprovalAction={primaryApprovalAction}
+                                    isProductReview={isProductReview}
+                                    productDestination={productDestination}
+                                    onProductDestinationChange={setProductDestination}
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
+                                    sequenceCount={reviewGroup?.count}
+                                    runFirstChildOnly={attachedSequence}
+                                    onApprove={submitApprove}
+                                    isLoading={submitting === "approve"}
                                 />
-                                <img src="/brand/logo.svg" alt="" aria-hidden="true" />
-                                <h1>Plan Review</h1>
-                                {initialPayload.mode === "dev" && (
-                                    <p className="rw-plan-review-dev-notice" role="status">
-                                        DEV MODE — Feedback and approval won’t go anywhere.
-                                    </p>
-                                )}
                             </div>
-                            {declineChangesButton}
-                            <PlanReviewHeaderActions
-                                compactLayout={compactLayout}
-                                showExecutionPolicyControls={showExecutionPolicyControls}
-                                executionAgent={executionAgent}
-                                collaborationRecommendation={collaborationRecommendation}
-                                setExecutionPolicy={setExecutionPolicy}
-                                disabled={
-                                    reviewRecoveryPending ||
-                                    submitting !== null ||
-                                    plannerWorking ||
-                                    waitingForRevision ||
-                                    reviewGroup?.busy
-                                }
-                                primaryApprovalAction={primaryApprovalAction}
-                                delivery={delivery}
-                                epic={classification === "PROJECT" && !reviewGroup}
-                                sequenceCount={reviewGroup?.count}
-                                runFirstChildOnly={attachedSequence}
-                                onApprove={submitApprove}
-                                isLoading={submitting === "approve"}
-                            />
+                            {compactLayout && delivery && !isProductReview && (
+                                <PlanDeliveryNote
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
+                                />
+                            )}
                         </header>
+                    )}
+                    {productAcceptanceStatus && (
+                        <section
+                            className={`rw-plan-review-notice state-${productAcceptanceStatus.state}`}
+                            role="status"
+                            aria-label="Product acceptance status"
+                        >
+                            <strong>{productAcceptanceStatus.title}</strong>
+                            {productAcceptanceStatus.message ? <p>{productAcceptanceStatus.message}</p> : null}
+                        </section>
                     )}
                     {reviewNotice && (
                         <section
@@ -1520,29 +1776,31 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 />
                             )}
                             {sidebarOpen && (
-                                <RunWieldIconButton
+                                <RunWieldPanelToggle
+                                    side="left"
+                                    collapsed={false}
+                                    label="Contents"
+                                    controls={contentsSidebarId}
                                     className="rw-plan-review-sidebar-collapse"
-                                    type="button"
-                                    onClick={() => animateSidebarUpdate(() => setSidebarOpen(false))}
+                                    ariaLabel="Collapse contents sidebar"
                                     title="Collapse contents sidebar"
-                                    aria-label="Collapse contents sidebar"
-                                >
-                                    <RunWieldPanelIcon side="left" />
-                                </RunWieldIconButton>
+                                    onClick={() => animateSidebarUpdate(() => setSidebarOpen(false))}
+                                />
                             )}
                             <main className="rw-plannotator-main-pane">
                                 <div className="rw-review-toolbar rw-plan-review-controls">
                                     <div className="rw-review-toolbar-edge rw-review-toolbar-edge-left rw-plan-review-sidebar-restore rw-plan-review-sidebar-restore-left">
                                         {!sidebarOpen && (
-                                            <RunWieldIconButton
-                                                type="button"
-                                                aria-label="Open contents sidebar"
+                                            <RunWieldPanelToggle
+                                                side="left"
+                                                collapsed
+                                                label="Contents"
+                                                controls={contentsSidebarId}
+                                                showLabel
+                                                ariaLabel="Open contents sidebar"
                                                 title="Contents"
                                                 onClick={() => openSidebarTab("toc")}
-                                            >
-                                                <RunWieldPanelIcon side="left" />
-                                                <span>Contents</span>
-                                            </RunWieldIconButton>
+                                            />
                                         )}
                                     </div>
                                     <div className="rw-review-toolbar-center rw-plan-review-mode-actions">
@@ -1580,50 +1838,69 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                     <span>Changes</span>
                                                 </button>
                                             )}
+                                            {prototypes.length > 0 && (
+                                                <button
+                                                    className={
+                                                        editorMode === "prototype" && !isPlanDiffActive ? "active" : ""
+                                                    }
+                                                    type="button"
+                                                    onClick={showPrototypeView}
+                                                    title="Prototype"
+                                                >
+                                                    <ToggleIcon name="prototype" />
+                                                    <span>Prototype</span>
+                                                </button>
+                                            )}
                                         </RunWieldSegmentedControl>
-                                        {editorMode === "view" && !isPlanDiffActive && parsed.frontmatter && (
-                                            <button
-                                                type="button"
+                                        {hasFrontmatterToggle && !compactLayout && (
+                                            <RunWieldIconButton
                                                 className={`rw-review-toolbar-trigger ${frontmatterVisible ? "active" : ""}`}
-                                                aria-label={
-                                                    frontmatterVisible ? "Hide front matter" : "Show front matter"
-                                                }
-                                                title={frontmatterVisible ? "Hide front matter" : "Show front matter"}
+                                                aria-label={frontmatterToggleLabel}
+                                                title={frontmatterToggleLabel}
                                                 aria-expanded={frontmatterVisible}
                                                 onClick={() => setFrontmatterVisible((visible) => !visible)}
                                             >
                                                 <ToggleIcon name="frontmatter" />
-                                                <span>
-                                                    {frontmatterVisible ? "Hide front matter" : "Show front matter"}
-                                                </span>
-                                            </button>
+                                                <span>{frontmatterToggleLabel}</span>
+                                            </RunWieldIconButton>
                                         )}
                                         {compactLayout
-                                            ? editorMode !== "edit" && (
-                                                  <RunWieldMenu label="Review tools" align="end">
-                                                      <div className="rw-compact-review-tools">{reviewTools}</div>
+                                            ? hasReviewTools && (
+                                                  <RunWieldMenu
+                                                      label="Review tools"
+                                                      align="end"
+                                                      icon={<ToggleIcon name="reviewTools" />}
+                                                  >
+                                                      {({ closeMenu }) => (
+                                                          <div className="rw-compact-review-tools">
+                                                              {renderReviewTools(closeMenu)}
+                                                          </div>
+                                                      )}
                                                   </RunWieldMenu>
                                               )
-                                            : reviewTools}
+                                            : renderReviewTools()}
                                     </div>
                                     <div className="rw-review-toolbar-edge rw-review-toolbar-edge-right rw-plan-review-sidebar-restore rw-plan-review-sidebar-restore-right">
                                         {editorMode === "edit" && !isPlanDiffActive && (
                                             <div className="rw-editor-save-controls">
                                                 <span role="status">{editorDirty ? "Unsaved changes" : "Saved"}</span>
-                                                <button
+                                                <RunWieldButton
                                                     className="rw-toolbar-button"
-                                                    type="button"
                                                     disabled={!editorDirty}
                                                     onClick={saveEditor}
                                                 >
                                                     Save
-                                                </button>
+                                                </RunWieldButton>
                                             </div>
                                         )}
                                         {!annotationsOpen && (
-                                            <RunWieldIconButton
-                                                type="button"
-                                                aria-label="Open annotations sidebar"
+                                            <RunWieldPanelToggle
+                                                side="right"
+                                                collapsed
+                                                label="Annotations"
+                                                controls={annotationsSidebarId}
+                                                showLabel
+                                                ariaLabel="Open annotations sidebar"
                                                 title="Annotations"
                                                 onClick={() =>
                                                     animateSidebarUpdate(() => {
@@ -1631,10 +1908,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                         if (compactLayout) setSidebarOpen(false);
                                                     })
                                                 }
-                                            >
-                                                <RunWieldPanelIcon side="right" />
-                                                <span>Annotations</span>
-                                            </RunWieldIconButton>
+                                            />
                                         )}
                                     </div>
                                 </div>
@@ -1736,6 +2010,232 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                 />
                                             </div>
                                         </OverlayScrollArea>
+                                    ) : editorMode === "prototype" && activePrototype && activeRevision ? (
+                                        <div className="rw-prototype-review-pane">
+                                            <div
+                                                className="rw-prototype-review-toolbar"
+                                                role="region"
+                                                aria-label="Prototype controls"
+                                            >
+                                                <div className="rw-prototype-selectors">
+                                                    <label className="rw-prototype-field">
+                                                        <span>Prototype</span>
+                                                        <select
+                                                            aria-label="Prototype"
+                                                            value={activePrototype.prototypeId}
+                                                            onChange={(event) => {
+                                                                const nextProto = prototypes.find(
+                                                                    (p) => p.prototypeId === event.target.value,
+                                                                );
+                                                                setActivePrototypeId(event.target.value);
+                                                                setActiveRevisionId(
+                                                                    nextProto?.latestRevision?.revisionId || "",
+                                                                );
+                                                                setPrototypeCaptureError("");
+                                                                setPrototypeNavEpoch((n) => n + 1);
+                                                            }}
+                                                        >
+                                                            {prototypes.map((item) => (
+                                                                <option key={item.prototypeId} value={item.prototypeId}>
+                                                                    {item.title}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </label>
+                                                    <label className="rw-prototype-field">
+                                                        <span>Revision</span>
+                                                        <select
+                                                            aria-label="Revision"
+                                                            value={activeRevision.revisionId}
+                                                            onChange={(event) => {
+                                                                setActiveRevisionId(event.target.value);
+                                                                setPrototypeCaptureError("");
+                                                                setPrototypeNavEpoch((n) => n + 1);
+                                                            }}
+                                                        >
+                                                            {activePrototype.revisions.map((rev) => (
+                                                                <option key={rev.revisionId} value={rev.revisionId}>
+                                                                    {rev.revisionId}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </label>
+                                                    {activeRevision.screens.length > 0 && (
+                                                        <label className="rw-prototype-field">
+                                                            <span>Screen</span>
+                                                            <select
+                                                                aria-label="Screen"
+                                                                value={activeScreenId}
+                                                                onChange={(event) => {
+                                                                    setActiveScreenId(event.target.value);
+                                                                    setPrototypeCaptureError("");
+                                                                    setPrototypeNavEpoch((n) => n + 1);
+                                                                }}
+                                                            >
+                                                                {activeRevision.screens.map((screen) => (
+                                                                    <option key={screen.id} value={screen.id}>
+                                                                        {screen.label}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        </label>
+                                                    )}
+                                                    {activeRevision.states.length > 0 && (
+                                                        <label className="rw-prototype-field">
+                                                            <span>State</span>
+                                                            <select
+                                                                aria-label="State"
+                                                                value={activeStateId}
+                                                                onChange={(event) => {
+                                                                    setActiveStateId(event.target.value);
+                                                                    setPrototypeCaptureError("");
+                                                                    setPrototypeNavEpoch((n) => n + 1);
+                                                                }}
+                                                            >
+                                                                {activeRevision.states.map((state) => (
+                                                                    <option key={state.id} value={state.id}>
+                                                                        {state.label}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        </label>
+                                                    )}
+                                                </div>
+                                                <div
+                                                    className="rw-prototype-mode-group"
+                                                    role="group"
+                                                    aria-label="Prototype interaction mode"
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        className={
+                                                            prototypeInteractionMode === "interact" ? "active" : ""
+                                                        }
+                                                        aria-pressed={prototypeInteractionMode === "interact"}
+                                                        onClick={() => setPrototypeInteractionMode("interact")}
+                                                    >
+                                                        Interact
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={
+                                                            prototypeInteractionMode === "annotate" ? "active" : ""
+                                                        }
+                                                        aria-pressed={prototypeInteractionMode === "annotate"}
+                                                        onClick={() => setPrototypeInteractionMode("annotate")}
+                                                    >
+                                                        Annotate
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <div className="rw-prototype-viewer-stage">
+                                                {prototypeCaptureError && (
+                                                    <div className="rw-prototype-status" role="alert">
+                                                        <span>{prototypeCaptureError}</span>{" "}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setPrototypeCaptureError("");
+                                                                setPrototypeNavEpoch((n) => n + 1);
+                                                            }}
+                                                        >
+                                                            Retry
+                                                        </button>
+                                                    </div>
+                                                )}
+                                                {prototypeLoadError ? (
+                                                    <div className="rw-prototype-status" role="alert">
+                                                        {prototypeLoadError}
+                                                    </div>
+                                                ) : prototypeLoading ||
+                                                  prototypeHtmlCache[activePrototypeCacheKey] === undefined ? (
+                                                    <div className="rw-prototype-status" role="status">
+                                                        Loading prototype…
+                                                    </div>
+                                                ) : (
+                                                    <HtmlViewer
+                                                        key={`${activePrototypeCacheKey}:${activeScreenId}:${activeStateId}:${prototypeNavEpoch}`}
+                                                        rawHtml={preparePrototypeHtml(
+                                                            prototypeHtmlCache[activePrototypeCacheKey],
+                                                            {
+                                                                screen: activeRevision.screens.find(
+                                                                    (s) => s.id === activeScreenId,
+                                                                ),
+                                                                state: activeRevision.states.find(
+                                                                    (s) => s.id === activeStateId,
+                                                                ),
+                                                                initHook: activeRevision.initHook,
+                                                            },
+                                                        )}
+                                                        sandbox="allow-scripts"
+                                                        resourcePolicy="self-contained"
+                                                        displayedContextAttributes={[
+                                                            { key: "screen", attribute: "data-screen" },
+                                                            { key: "state", attribute: "data-state" },
+                                                        ]}
+                                                        annotations={prototypeAnnotations
+                                                            .filter(
+                                                                (item) =>
+                                                                    item.prototypeRef.planId ===
+                                                                        initialPayload.planId &&
+                                                                    item.prototypeRef.prototypeId ===
+                                                                        activePrototype.prototypeId &&
+                                                                    item.prototypeRef.revisionId ===
+                                                                        activeRevision.revisionId,
+                                                            )
+                                                            .map((item) => item.annotation)}
+                                                        onAddAnnotation={(annotation) => {
+                                                            const resolved = resolveCapturedPrototypeContext(
+                                                                annotation,
+                                                                activeRevision,
+                                                            );
+                                                            if (!resolved.ok) {
+                                                                setPrototypeCaptureError(resolved.error);
+                                                                return;
+                                                            }
+                                                            setPrototypeCaptureError("");
+                                                            setPrototypeAnnotations((items) => [
+                                                                ...items,
+                                                                {
+                                                                    prototypeRef: {
+                                                                        planId: initialPayload.planId,
+                                                                        prototypeId: activePrototype.prototypeId,
+                                                                        revisionId: activeRevision.revisionId,
+                                                                    },
+                                                                    prototypeTitle: activePrototype.title,
+                                                                    ...(resolved.screen
+                                                                        ? { screen: resolved.screen }
+                                                                        : {}),
+                                                                    ...(resolved.state
+                                                                        ? { state: resolved.state }
+                                                                        : {}),
+                                                                    annotation,
+                                                                },
+                                                            ]);
+                                                            setSelectedPrototypeAnnotationId(annotation.id);
+                                                        }}
+                                                        onSelectAnnotation={setSelectedPrototypeAnnotationId}
+                                                        selectedAnnotationId={selectedPrototypeAnnotationId}
+                                                        mode={annotationMode}
+                                                        inputMethod={inputMethod}
+                                                        annotateModeActive={prototypeInteractionMode === "annotate"}
+                                                        onAnnotateModeExit={() =>
+                                                            setPrototypeInteractionMode("interact")
+                                                        }
+                                                        onAnnotateModeToggle={() =>
+                                                            setPrototypeInteractionMode((mode) =>
+                                                                mode === "interact" ? "annotate" : "interact",
+                                                            )
+                                                        }
+                                                        pageNavigation
+                                                        onOpenLink={() => {
+                                                            setPrototypeNavEpoch((n) => n + 1);
+                                                            setSelectedPrototypeAnnotationId(null);
+                                                        }}
+                                                    />
+                                                )}
+                                            </div>
+                                        </div>
                                     ) : (
                                         <div className="rw-markdown-editor-pane">
                                             <MarkdownEditor
@@ -1752,6 +2252,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                             </main>
                             {annotationsOpen && (
                                 <aside
+                                    id={annotationsSidebarId}
                                     className="rw-plan-review-annotation-sidebar"
                                     data-annotation-panel="true"
                                     data-plan-sidebar="right"
@@ -1774,9 +2275,14 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                 >
                                                     <ToggleIcon name="annotations" />
                                                     <span>Annotations</span>
-                                                    {annotations.length + codeAnnotations.length > 0 && (
+                                                    {annotations.length +
+                                                        codeAnnotations.length +
+                                                        prototypeAnnotations.length >
+                                                        0 && (
                                                         <span className="rw-review-annotation-count">
-                                                            {annotations.length + codeAnnotations.length}
+                                                            {annotations.length +
+                                                                codeAnnotations.length +
+                                                                prototypeAnnotations.length}
                                                         </span>
                                                     )}
                                                 </button>
@@ -1803,15 +2309,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                 )}
                                             </div>
                                         )}
-                                        <RunWieldIconButton
+                                        <RunWieldPanelToggle
+                                            side="right"
+                                            collapsed={false}
+                                            label="Annotations"
+                                            controls={annotationsSidebarId}
                                             className="rw-plan-review-annotation-close"
-                                            type="button"
-                                            onClick={() => animateSidebarUpdate(() => setAnnotationsOpen(false))}
+                                            ariaLabel="Collapse annotations sidebar"
                                             title="Collapse annotations sidebar"
-                                            aria-label="Collapse annotations sidebar"
-                                        >
-                                            <RunWieldPanelIcon side="right" />
-                                        </RunWieldIconButton>
+                                            onClick={() => animateSidebarUpdate(() => setAnnotationsOpen(false))}
+                                        />
                                     </div>
                                     {!conversationEnabled || rightSidebarView === "annotations" ? (
                                         <>
@@ -1883,6 +2390,49 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                 sharingEnabled={false}
                                                 directEdits={directEditPanel}
                                             />
+                                            {prototypeAnnotations.length > 0 && (
+                                                <div className="rw-prototype-sidebar-notes">
+                                                    <h3>Prototype notes</h3>
+                                                    <ul>
+                                                        {prototypeAnnotations.map((item) => (
+                                                            <li
+                                                                key={item.annotation.id}
+                                                                className="rw-prototype-sidebar-note"
+                                                            >
+                                                                <div className="rw-prototype-sidebar-note-meta">
+                                                                    <strong>
+                                                                        {item.prototypeTitle} (
+                                                                        {item.prototypeRef.revisionId})
+                                                                    </strong>
+                                                                    {(item.screen || item.state) && (
+                                                                        <span>
+                                                                            {[item.screen?.label, item.state?.label]
+                                                                                .filter(Boolean)
+                                                                                .join(" · ")}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <p>{item.annotation.text || "(no comment)"}</p>
+                                                                <button
+                                                                    type="button"
+                                                                    className="rw-prototype-sidebar-note-remove"
+                                                                    onClick={() =>
+                                                                        setPrototypeAnnotations((items) =>
+                                                                            items.filter(
+                                                                                (entry) =>
+                                                                                    entry.annotation.id !==
+                                                                                    item.annotation.id,
+                                                                            ),
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    Remove
+                                                                </button>
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                </div>
+                                            )}
                                         </>
                                     ) : (
                                         <ArtifactConversationSidebar
@@ -2142,14 +2692,49 @@ function PlanApprovalWarning({ agentLabel, onCancel, onAsk, onApprove }) {
     );
 }
 
+function formatProductAcceptanceStatus(productReview, lifecycleStatus) {
+    if (!productReview) return null;
+    const phaseLabel =
+        productReview.phase === "product"
+            ? productReview.acceptedRevisionId
+                ? "Product reopened"
+                : "Product draft"
+            : productReview.phase === "technical"
+              ? "Product accepted"
+              : productReview.phase === "submitted"
+                ? "Technical plan submitted"
+                : "Invalid product history";
+    const details = [
+        productReview.acceptedRevisionId ? `Accepted revision: ${productReview.acceptedRevisionId}` : "",
+        productReview.destination
+            ? `Destination: ${productReview.destination === "architect" ? "Architect" : "Planner"}`
+            : "",
+        lifecycleStatus ? `Lifecycle: ${lifecycleStatus}` : "",
+    ].filter(Boolean);
+    return {
+        state:
+            productReview.phase === "invalid"
+                ? "recovery"
+                : productReview.phase === "product" && productReview.acceptedRevisionId
+                  ? "stale"
+                  : "info",
+        title: phaseLabel,
+        message: details.join(" · "),
+    };
+}
+
 function PlanReviewHeaderActions({
     compactLayout,
+    hideDelivery = false,
     showExecutionPolicyControls,
     executionAgent,
     collaborationRecommendation,
     setExecutionPolicy,
     disabled,
     primaryApprovalAction,
+    isProductReview,
+    productDestination,
+    onProductDestinationChange,
     delivery,
     epic,
     onApprove,
@@ -2193,19 +2778,38 @@ function PlanReviewHeaderActions({
                         : `Sequence and ${sequenceCount} Plans`}
                 </span>
             )}
+            {isProductReview && (
+                <section className="rw-plan-review-execution-policy" aria-label="Technical planning destination">
+                    <SegmentedPolicyControl
+                        label="Destination"
+                        tooltip="Choose Planner for a bounded Planned Change or Architect for system design and Epic planning."
+                        value={productDestination}
+                        onChange={(value) =>
+                            onProductDestinationChange?.(value === "architect" ? "architect" : "planner")
+                        }
+                        disabled={disabled}
+                        options={[
+                            { value: "planner", label: "Planner", icon: "engineer" },
+                            { value: "architect", label: "Architect", icon: "pair" },
+                        ]}
+                    />
+                </section>
+            )}
             {showExecutionPolicyControls &&
                 (compactLayout ? (
-                    <RunWieldMenu label="Execution options" align="end">
+                    <RunWieldMenu label="Execution options" align="end" icon={<ExecutionOptionsIcon />}>
                         <div className="rw-compact-review-tools">{executionControls}</div>
                     </RunWieldMenu>
                 ) : (
                     executionControls
                 ))}
-            {delivery && <PlanDeliveryNote delivery={delivery} epic={epic} />}
+            {!hideDelivery && delivery && !isProductReview && <PlanDeliveryNote delivery={delivery} epic={epic} />}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
                 runFirstChildOnly={runFirstChildOnly}
                 primaryAction={primaryApprovalAction}
+                isProductReview={isProductReview}
+                productDestination={productDestination}
                 onApprove={onApprove}
                 disabled={disabled}
                 isLoading={isLoading}
@@ -2228,6 +2832,8 @@ function PlanDeliveryNote({ delivery, epic }) {
 
 function PlanApprovalSplitButton({
     primaryAction,
+    isProductReview,
+    productDestination,
     onApprove,
     disabled,
     isLoading,
@@ -2236,9 +2842,16 @@ function PlanApprovalSplitButton({
 }) {
     const isProject = primaryAction === PLAN_APPROVAL_ACTIONS.DECOMPOSE;
     const executeSequence = sequence && !runFirstChildOnly;
-    const primaryLabel = executeSequence ? "Approve & Execute" : isProject ? "Approve & Slice" : "Approve & Run";
-    const primaryMobileLabel = executeSequence ? "Execute" : isProject ? "Slice" : "Run";
-    const loadingLabel = isProject ? "Approving…" : "Approving…";
+    const destinationLabel = productDestination === "architect" ? "Architect" : "Planner";
+    const primaryLabel = isProductReview
+        ? "Accept and continue"
+        : executeSequence
+          ? "Approve & Execute"
+          : isProject
+            ? "Approve & Slice"
+            : "Approve & Run";
+    const primaryMobileLabel = isProductReview ? "Accept" : executeSequence ? "Execute" : isProject ? "Slice" : "Run";
+    const loadingLabel = isProductReview ? "Accepting…" : isProject ? "Approving…" : "Approving…";
 
     function submitPrimary() {
         onApprove(primaryAction);
@@ -2246,7 +2859,7 @@ function PlanApprovalSplitButton({
 
     function submitForLater(closeMenu) {
         closeMenu();
-        onApprove(PLAN_APPROVAL_ACTIONS.SAVE);
+        onApprove(isProductReview ? PLAN_APPROVAL_ACTIONS.PRODUCT_SAVE : PLAN_APPROVAL_ACTIONS.SAVE);
     }
 
     return (
@@ -2255,16 +2868,18 @@ function PlanApprovalSplitButton({
             panelClassName="rw-approval-action-menu absolute top-full right-0 mt-1 w-60 rounded-lg border border-border bg-popover py-1 shadow-xl z-[70]"
             renderTrigger={({ isOpen, toggleMenu }) => (
                 <div className="rw-approval-split-button" aria-label="Plan approval actions">
-                    <Button
-                        variant="success"
-                        size="xs"
+                    <RunWieldButton
+                        variant="primary"
                         className="rw-approval-primary"
                         onClick={submitPrimary}
                         disabled={disabled}
                         title={primaryLabel}
                         aria-label={primaryLabel}
-                        iconLeft={<CheckIcon />}
+                        data-pn-touch-target="true"
                     >
+                        <span aria-hidden="true">
+                            <CheckIcon />
+                        </span>
                         <span className="md:hidden">
                             {isLoading ? (
                                 <RunWieldThinkingDots label="Approving" showLabel={false} />
@@ -2275,19 +2890,19 @@ function PlanApprovalSplitButton({
                         <span className="hidden md:inline">
                             {isLoading ? <RunWieldThinkingDots label={loadingLabel} /> : primaryLabel}
                         </span>
-                    </Button>
-                    <Button
-                        variant="success"
-                        size="xs"
+                    </RunWieldButton>
+                    <RunWieldButton
+                        variant="primary"
                         className="rw-approval-caret"
                         onClick={toggleMenu}
                         disabled={disabled}
                         title="More approval options"
                         aria-label="More approval options"
                         aria-expanded={isOpen}
+                        data-pn-touch-target="true"
                     >
                         <ChevronDownIcon />
-                    </Button>
+                    </RunWieldButton>
                 </div>
             )}
         >
@@ -2295,13 +2910,15 @@ function PlanApprovalSplitButton({
                 <ActionMenuItem
                     onClick={() => submitForLater(closeMenu)}
                     icon={<ClockIcon />}
-                    label="Approve for Later"
+                    label={isProductReview ? "Accept and save for later" : "Approve for Later"}
                     subtitle={
-                        sequence
-                            ? "Approve and save the Sequence and all child Plans for later execution."
-                            : isProject
-                              ? "Approve and save this Epic for later Slicer decomposition."
-                              : "Approve and save this Plan for later execution."
+                        isProductReview
+                            ? `Record product agreement for ${destinationLabel} and keep this Plan as a draft.`
+                            : sequence
+                              ? "Approve and save the Sequence and all child Plans for later execution."
+                              : isProject
+                                ? "Approve and save this Epic for later Slicer decomposition."
+                                : "Approve and save this Plan for later execution."
                     }
                 />
             )}
@@ -2379,8 +2996,7 @@ function AffectedFilesMenu({ paths, onOpen }) {
         <ActionMenu
             panelClassName="absolute top-full left-0 mt-1 min-w-72 max-w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-border bg-popover py-1 shadow-xl z-[70]"
             renderTrigger={({ isOpen, toggleMenu }) => (
-                <button
-                    type="button"
+                <RunWieldIconButton
                     onClick={toggleMenu}
                     className={`rw-review-toolbar-trigger ${isOpen ? "active" : ""}`}
                     aria-expanded={isOpen}
@@ -2389,7 +3005,7 @@ function AffectedFilesMenu({ paths, onOpen }) {
                     <FileIcon />
                     <span>Files</span>
                     <span className="rw-affected-files-count">{paths.length}</span>
-                </button>
+                </RunWieldIconButton>
             )}
         >
             {({ closeMenu }) => (
@@ -2464,6 +3080,8 @@ function ToggleIcon({ name }) {
         view: "M2.25 12s3.75-6 9.75-6 9.75 6 9.75 6-3.75 6-9.75 6-9.75-6-9.75-6z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
         edit: "M16.862 4.487 19.5 7.125 8.25 18.375 5 19l.625-3.25L16.862 4.487z",
         changes: "M7 7h10M7 12h6M7 17h10",
+        prototype: "M4 5h16v14H4z M4 9h16 M10 9v10",
+        reviewTools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.8-2.8z",
         annotations: "M7 8h10M7 12h6m-8 8 3.5-4H19a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2z",
         engineer: "M14.7 6.3a4 4 0 0 0-5 5L4 17l3 3 5.7-5.7a4 4 0 0 0 5-5l-2.4 2.4-3-3 2.4-2.4z",
         frontend: "M4 5h16v10H4z M8 19h8 M12 15v4",
@@ -2481,6 +3099,24 @@ function ToggleIcon({ name }) {
             strokeWidth={2}
         >
             <path strokeLinecap="round" strokeLinejoin="round" d={paths[name]} />
+        </svg>
+    );
+}
+
+function ExecutionOptionsIcon() {
+    return (
+        <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+        >
+            <path d="M4 6h9M17 6h3M13 4v4M4 12h3M11 12h9M7 10v4M4 18h11M19 18h1M15 16v4" />
         </svg>
     );
 }
@@ -2583,7 +3219,7 @@ function attachedSequenceOutcomeCopy(submitted, agentLabel) {
     };
 }
 
-function reviewOutcomeCopy(submitted, classification, sessionLabel, sequence = false) {
+function reviewOutcomeCopy(submitted, classification, sessionLabel, sequence = false, productDestination = "planner") {
     const target = sessionLabel || "the Session";
     if (submitted === "changes-declined") {
         return {
@@ -2630,6 +3266,20 @@ function reviewOutcomeCopy(submitted, classification, sessionLabel, sequence = f
         return {
             title: "Approved & Slice",
             subtitle: `RunWield will return to ${target} and start Slicer handoff.`,
+        };
+    }
+    if (submitted === "approved-product_continue") {
+        const destinationLabel = productDestination === "architect" ? "Architect" : "Planner";
+        return {
+            title: "Product accepted",
+            subtitle: `Saved as draft and handing off to ${destinationLabel} for technical planning.`,
+        };
+    }
+    if (submitted === "approved-product_save") {
+        const destinationLabel = productDestination === "architect" ? "Architect" : "Planner";
+        return {
+            title: "Product accepted for later",
+            subtitle: `Saved as draft for ${destinationLabel}. No technical planning turn started.`,
         };
     }
     if (submitted === "approved-run") {

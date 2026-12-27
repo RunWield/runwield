@@ -186,7 +186,7 @@ test("Workspace Code Review reload reads the execution patch and only that revis
                     await assertRejects(
                         () => service.getLiveCodeReview(reference),
                         Error,
-                        "The review target has diverged from the upstream commit used to start execution.",
+                        "The review target and checkout have no common ancestor.",
                     );
                 } finally {
                     await fsRm(unrelatedRoot, { recursive: true });

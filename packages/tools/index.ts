@@ -63,3 +63,23 @@ export type {
     StoreMemoryRequest,
 } from "./memory.ts";
 export type { WebTextResult } from "./web-text.ts";
+export type {
+    GitDiffFileStatus,
+    GitDiffFileSummary,
+    GitDiffMode,
+    GitDiffNameStatusEntry,
+    GitDiffPatchPage,
+    GitDiffPatchPageOptions,
+    GitDiffRangeTarget,
+    GitDiffRequest,
+    GitDiffScope,
+    GitDiffSummaryPayload,
+    GitDiffSummaryTotals,
+    GitOperationKind,
+    GitStatusEntry,
+    GitStatusPayload,
+    GitStatusRequest,
+    NormalizedGitDiffRequest,
+    NormalizedGitStatusRequest,
+    PartitionedDiffPaths,
+} from "./git-inspection.ts";

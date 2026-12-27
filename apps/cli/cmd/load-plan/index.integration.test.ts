@@ -24,6 +24,8 @@ import stripAnsi from "strip-ansi";
 import { createSilentUiApi, type UiAPI } from "../../../tui/api.ts";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { runLoadPlanCommand } from "./index.ts";
 
 async function withProject(run: (project: Project) => Promise<void>) {
@@ -920,3 +922,68 @@ for (const action of ["plan", "execute", "validate", "cancel"] as const) {
         });
     });
 }
+
+test("CORE-VAL-4: loading exhausted validation asks before running CI", async () => {
+    await withRuntimeCommandFixture("load-exhausted-child-", async (fixture) => {
+        const { projectRoot, alternateRoot } = fixture;
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "# Feature" });
+        const child = await plans.write({ name: "child", parentId: epic.id, body: "# Implement feature" });
+        const writer = await plans.lock(child.id, "first validation host");
+        const approved = await plans.approve(child.id, approvalHash(child.body), writer);
+        await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+        await plans.advance(writer, { type: "implement" });
+        const invocations = join(alternateRoot, "checks");
+        await workflowValidationCommand.save(projectRoot, `echo check >> '${invocations}'; exit 1`, "exact-project");
+        const args = { projectRoot, planName: child.name, writer, runtime: { kind: "host" as const } };
+        let result = await runValidationAttempt(args);
+        for (let i = 0; i < 3; ++i) {
+            const repair = result.hostRequest;
+            if (repair?.kind !== "repair") throw new Error("Expected an automatic repair.");
+            result = await runValidationAttempt({
+                ...args,
+                hostResume: { kind: "task_completed", identity: repair.identity, report: "Tried a repair." },
+            });
+        }
+        await plans.unlock(writer);
+        const checks = await readFile(invocations, "utf8");
+        expect(checks).toBe("check\n".repeat(4));
+        const runtime = createInteractiveSessionRuntime();
+        try {
+            for (let reload = 0; reload < 2; ++reload) {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                const uiAPI = createSilentUiApi();
+                const errors: string[] = [];
+                const interactions: string[] = [];
+                uiAPI.appendSystemMessage = (message, isError) => {
+                    if (isError) errors.push(message);
+                };
+                uiAPI.promptSelect = (_prompt, options) =>
+                    Promise.resolve(options.find(({ value }) => value === "validate")?.value ?? null);
+                runtime.setInteractionAdapter(sessionId, {
+                    requestInteraction(request) {
+                        interactions.push(request.type);
+                        expect(request.options?.map(({ label }) => label)).toEqual([
+                            "Continue validation",
+                            "Send follow-up to Engineer",
+                            "Come back later",
+                        ]);
+                        return { outcome: "canceled" };
+                    },
+                });
+                runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type === "system_status" && event.validationProgress?.checks?.ci === "running")
+                        interactions.push("running CI");
+                });
+                await runLoadPlanCommand([child.id], { uiAPI, sessionId, sessionRuntime: runtime });
+                expect(errors).toEqual([]);
+                expect(await readFile(invocations, "utf8")).toBe(checks);
+                expect(interactions).toEqual(["select"]);
+                await runtime.closeSession(sessionId);
+            }
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});

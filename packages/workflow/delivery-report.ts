@@ -1,8 +1,9 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
-import type { Plan, WorkRecord } from "@runwield/plan-store";
+import type { Plan, ReviewIssueCounts, ValidationCounts, WorkRecord } from "@runwield/plan-store";
 import { isArtifactKind, type ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { GuidedReviewMode } from "./guided-review.ts";
 import type { getCodeReviewMode } from "./review-settings.ts";
+import type { ScenarioEvidence, ScenarioEvidenceRow } from "./scenario-evidence.ts";
 import type { TriageMeta } from "./state.ts";
 import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 
@@ -42,9 +43,12 @@ export interface DeliveryReport {
     deliveredCommit?: string;
     targetBranch?: string;
     rows: DeliveryReportRow[];
+    scenarios?: ScenarioEvidenceRow[];
     artifacts: DeliveryReportArtifact[];
     settings: string;
     workRecordFailed: boolean;
+    validationCounts?: ValidationCounts;
+    validationEvidence?: DeliveryEvidenceEntry[];
 }
 interface DeliveryReportAttributes {
     planId?: string;
@@ -77,7 +81,9 @@ export interface DeliveryReportInput {
     codeReview: string;
     workRecordFailed: boolean;
     semanticRequired: boolean;
+    validationCounts?: ValidationCounts;
     evidence?: DeliveryEvidenceSummary;
+    scenarioEvidence?: ScenarioEvidence;
 }
 export type DeliveryReportRecording =
     | { status: "generated" | "linked"; recordId: string }
@@ -135,6 +141,8 @@ export function deliveryReportInput(
         guidedReview,
         workRecordFailed: outcome?.status === "failed",
         semanticRequired: true,
+        validationCounts: plan.validationCounts,
+        scenarioEvidence: checkpoint.scenarioEvidence,
         evidence: {
             entries: checkpoint.deliveryEvidence,
             artifacts: [{ title: "Delivery Report", kind: "report", path: `delivery/${plan.id}` }],
@@ -161,6 +169,24 @@ export function parseDeliveryReport(json: string): DeliveryReport {
                 typeof row.detail !== "string" ||
                 !["success", "warning", "neutral"].includes(row.tone),
         ) ||
+        (report.scenarios !== undefined &&
+            (!Array.isArray(report.scenarios) ||
+                report.scenarios.some(
+                    (row) =>
+                        typeof row?.id !== "string" ||
+                        typeof row.result !== "string" ||
+                        (row.sources !== undefined &&
+                            (!Array.isArray(row.sources) ||
+                                row.sources.some((source) => typeof source !== "string"))) ||
+                        !Array.isArray(row.matches) ||
+                        row.matches.some(
+                            (match) =>
+                                typeof match !== "string" &&
+                                (typeof match?.name !== "string" ||
+                                    typeof match.className !== "string" ||
+                                    !["passed", "failed", "skipped"].includes(match.status)),
+                        ),
+                ))) ||
         !Array.isArray(report.artifacts) ||
         report.artifacts.some(
             (artifact) =>
@@ -174,7 +200,70 @@ export function parseDeliveryReport(json: string): DeliveryReport {
     return report;
 }
 
-/** Called only after publication gates succeed. Retry-budget counters are not historical totals. */
+function singleLine(value: string): string {
+    return value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+}
+
+export function formatScenarioMatch(match: ScenarioEvidenceRow["matches"][number]): string {
+    if (typeof match === "string") return singleLine(match);
+    const name = match.className ? `${match.className}: ${match.name}` : match.name;
+    return `${singleLine(name)} (${match.status})`;
+}
+
+export function formatScenarioTable(rows: ScenarioEvidenceRow[], formatCell = singleLine): string {
+    const cell = (value: string) => formatCell(value).replaceAll("|", "\\|");
+    return [
+        "Scenario ID | Result | Matching tests or files | Sources",
+        "--- | --- | --- | ---",
+        ...rows.map(({ id, result, matches, sources }) =>
+            [id, result, matches.map(formatScenarioMatch).join(", ") || "—", sources?.join(", ") || "—"]
+                .map(cell)
+                .join(" | "),
+        ),
+    ].join("\n");
+}
+
+export function scenarioSummary({
+    rows,
+    resultsSource,
+    duplicateDeclarations,
+    diagnostics,
+}: ScenarioEvidence): DeliveryReportRow {
+    if (!rows.length) {
+        return {
+            label: "Scenarios",
+            outcome: "None claimed",
+            detail: "No scenario IDs were claimed.",
+            tone: "neutral",
+        };
+    }
+    const counts = new Map<ScenarioEvidenceRow["result"], number>();
+    for (const { result } of rows) counts.set(result, (counts.get(result) ?? 0) + 1);
+    const sourceDetail = {
+        junit: "Fresh JUnit results.",
+        stale: "Stale JUnit results ignored.",
+        none: "No fresh JUnit results.",
+    }[resultsSource];
+    const hasWarning = counts.has("test failed") || duplicateDeclarations.length || diagnostics?.length;
+    return {
+        label: "Scenarios",
+        outcome: `${rows.length} claimed: ${[...counts].map(([result, count]) => `${count} ${result}`).join(", ")}`,
+        detail: [
+            sourceDetail,
+            ...duplicateDeclarations.map(({ id, paths }) => `Duplicate declaration of ${id}: ${paths.join(", ")}.`),
+            ...(diagnostics ?? []),
+        ]
+            .map(singleLine)
+            .join(" "),
+        tone: hasWarning ? "warning" : counts.get("test passed") === rows.length ? "success" : "neutral",
+    };
+}
+
+function formatIssueCounts(counts: ReviewIssueCounts): string {
+    return `${counts.findings} findings (${counts.newIssues} new, ${counts.stillFailing} still failing, ${counts.reopened} reopened), ${counts.recurring} recurring`;
+}
+
+/** Called only after publication gates succeed. Report totals come from Plan metadata. */
 export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport {
     const { attrs, publication } = input;
     const confirmed = Boolean(publication?.verifiedAt && publication.publishedCommit);
@@ -215,17 +304,10 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         },
     };
     const missingRecordPath = (workRecordOutcome === "generated" || workRecordOutcome === "linked") && !workRecordPath;
-    const counts = (
-        kind: DeliveryEvidenceKind,
-        repair: DeliveryEvidenceKind,
-        nouns = "runs / repair cycles started",
-    ) => {
-        const entries = input.evidence?.entries || [];
-        const runs = entries.filter((entry) => entry.kind === kind).length;
-        const repairs = entries.filter((entry) => entry.kind === repair).length;
-        return runs || repairs ? `${runs} / ${repairs} recorded ${nouns}.` : "Run and repair totals unavailable.";
-    };
     const entries = input.evidence?.entries || [];
+    const counts = input.validationCounts;
+    const codeReviewRounds = entries.filter(({ kind }) => kind === "human").length;
+    const codeReviewRevisions = entries.filter(({ kind }) => kind === "human-revision").length;
     const ciRuns = entries.filter((entry) => entry.kind === "ci");
     const ci = ciRuns.at(-1);
     const ciLogs = ciRuns.filter(({ detail }) => detail).map(({ outcome, detail }) => `${outcome}: ${detail}`);
@@ -236,7 +318,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
             label: "Mechanical tests / CI",
             outcome: ciPassed ? "Passed" : "Evidence unavailable",
             tone: ciPassed ? "success" : "neutral",
-            detail: `${counts("ci", "ci-repair")} ${
+            detail: `${counts ? `${counts.ciRuns} / ${counts.ciRepairs} recorded runs / repair cycles started.` : "Run and repair totals unavailable."} ${
                 input.evidence?.artifacts.some((a) => a.title === "Test results")
                     ? "Test results attached."
                     : ciLogs.length
@@ -244,6 +326,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
                       : "Detailed test results unavailable."
             }`,
         },
+        ...(input.scenarioEvidence?.rows.length ? [scenarioSummary(input.scenarioEvidence)] : []),
         {
             label: "AI Code Review",
             outcome: !input.semanticRequired
@@ -256,27 +339,44 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
                     ? "Passed"
                     : "Evidence unavailable",
             tone: input.semanticRequired && semantic?.outcome === "Approved" ? "success" : "neutral",
-            detail:
-                input.semanticRequired && semantic?.kind === "ai-skip"
-                    ? semantic.detail
-                    : input.semanticRequired
-                      ? `${counts("ai", "ai-repair")} ${
-                            input.evidence?.artifacts.some((a) => a.title === "Reviewer findings")
-                                ? "Reviewer findings attached."
-                                : "Reviewer findings unavailable."
-                        }`
-                      : "This workflow does not require semantic review. Run and repair totals unavailable.",
+            detail: [
+                counts &&
+                    `${counts.fullReviews} full, ${counts.shortReviews} short; ${counts.aiRepairs} AI repairs started.`,
+                counts && `${formatIssueCounts(counts)}.`,
+                semantic?.kind === "ai-skip" && semantic.detail,
+                input.evidence?.artifacts.some((artifact) => artifact.title === "Reviewer findings") &&
+                    "Reviewer findings attached.",
+                !input.semanticRequired && "This workflow does not require AI review.",
+                !counts && "Run and repair totals unavailable.",
+            ]
+                .filter(Boolean)
+                .join(" "),
         },
+        ...(counts?.reviewRounds.length
+            ? [
+                  {
+                      label: "AI review rounds",
+                      outcome: "Recorded",
+                      tone: "neutral" as const,
+                      detail: counts.reviewRounds
+                          .map(
+                              (round, index) =>
+                                  `#${index + 1} ${round.scope === "full" ? "full" : "short"}: ${formatIssueCounts(round)}`,
+                          )
+                          .join("; "),
+                  },
+              ]
+            : []),
         {
             label: "Code Review",
             outcome: humanApproved ? "Approved" : skipped ? "Skipped" : "Not recorded",
             tone: humanApproved ? "success" : "warning",
             detail: humanApproved
-                ? `Decision recorded ${attrs.humanReviewedAt}. ${counts(
-                      "human",
-                      "human-revision",
-                      "rounds / revisions started",
-                  )}`
+                ? `Decision recorded ${attrs.humanReviewedAt}. ${
+                      codeReviewRounds || codeReviewRevisions
+                          ? `${codeReviewRounds} / ${codeReviewRevisions} recorded rounds / revisions started.`
+                          : "Rounds and revisions unavailable."
+                  }`
                 : mode === "none"
                   ? "Reason: codereview = Never (stored: none). Rounds and revisions unavailable."
                   : skipped
@@ -317,6 +417,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         deliveredCommit: confirmed ? publication?.publishedCommit : undefined,
         targetBranch: landingBranch,
         rows,
+        ...(input.scenarioEvidence?.rows.length ? { scenarios: input.scenarioEvidence.rows } : {}),
         artifacts: [
             ...(input.evidence?.artifacts || []),
             ...(input.planPath ? [{ title: "Plan", kind: "plan" as const, path: input.planPath }] : []),
@@ -328,6 +429,8 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
             mode === "none" ? "Never (stored: none)" : mode
         }; guidedReview = ${input.guidedReview} (effective). Policy does not mean verification was performed.`,
         workRecordFailed: input.workRecordFailed,
+        validationCounts: counts,
+        validationEvidence: input.evidence?.entries,
     };
 }
 export function deliveryRowArtifacts(report: DeliveryReport, label: string): DeliveryReportArtifact[] {
@@ -344,30 +447,16 @@ export function deliveryRowArtifacts(report: DeliveryReport, label: string): Del
     return report.artifacts.filter((artifact) => titles[label]?.includes(artifact.title));
 }
 
-/** Render the same report rows for the CLI, Session reader, and terminal. */
-export function formatDeliveryReportText(
-    report: DeliveryReport,
-    link?: (artifact: DeliveryReportArtifact, label?: string) => string,
-): string {
-    const plan = report.artifacts.find((artifact) => artifact.kind === "plan");
-    const confirmation = report.artifacts.find((artifact) => artifact.title === "Merge confirmation");
-    const commit = (hash?: string) => (hash && confirmation && link ? link(confirmation, hash) : hash || "Unavailable");
+/** Render the report as plain text for the CLI and artifact reader. */
+export function formatDeliveryReportText(report: DeliveryReport): string {
     return [
         report.heading,
-        `Plan: ${report.planName}${plan && link ? ` · ${link(plan)}` : ""}`,
-        `Checked candidate: ${commit(report.checkedCommit)}`,
-        `Delivered commit: ${commit(report.deliveredCommit)}`,
+        `Plan: ${report.planName}`,
+        `Checked candidate: ${report.checkedCommit || "Unavailable"}`,
+        `Delivered commit: ${report.deliveredCommit || "Unavailable"}`,
         `Landing branch: ${report.targetBranch || "Not applicable / unavailable"}`,
-        ...report.rows.map(
-            (row) =>
-                `${row.label}: ${row.outcome}\n  ${row.detail}${
-                    link
-                        ? deliveryRowArtifacts(report, row.label)
-                              .map((artifact) => ` · ${link(artifact)}`)
-                              .join("")
-                        : ""
-                }`,
-        ),
+        ...report.rows.map((row) => `${row.label}: ${row.outcome}\n  ${row.detail}`),
+        ...(report.scenarios?.length ? [formatScenarioTable(report.scenarios)] : []),
         `Settings: ${report.settings}`,
     ].join("\n");
 }

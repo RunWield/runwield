@@ -206,7 +206,7 @@ export function completeEvidence(): AcceptanceEvidence {
         if (phase === "installed")
             result.plugins.push(
                 { phase, args: ["plugin", "marketplace", "add", "local-marketplace"], exitCode: 0 },
-                { phase, args: ["plugin", "install", "runwield@runwield", "--scope", "local"], exitCode: 0 },
+                { phase, args: ["plugin", "install", "wld@runwield", "--scope", "local"], exitCode: 0 },
             );
         if (phase === "activated") operation("activate");
         if (phase === "triaged") {
@@ -295,7 +295,7 @@ export function completeEvidence(): AcceptanceEvidence {
                 args: [
                     "plugin",
                     phase === "disabled" ? "disable" : phase === "uninstalled" ? "uninstall" : "install",
-                    "runwield@runwield",
+                    "wld@runwield",
                 ],
                 exitCode: 0,
             });

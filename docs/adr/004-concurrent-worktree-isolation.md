@@ -43,9 +43,11 @@ A worktree does not own or contain an authoritative copy of the Plan. Document r
 Plan Store, even when a checkout is missing or on another branch. Plan writers protect document changes. Registry
 writes use file locks and atomic replacement. A retry can finish a checkout binding without rewriting the document.
 
-The Plan ID, checkout ID, and execution attempt ID have different meanings. A worktree made for planning keeps its
-own ID and `wld/<checkout-id>` branch when it becomes Plan-owned. Older registrations can still identify the branch as
-`wld/<plan-id>`. Execution and recovery verify the registered path, repository, and actual branch before using it.
+The Plan ID, checkout ID, and execution attempt ID have different meanings. A planning worktree keeps its ID and path.
+It starts on `wld/<checkout-id>`. When an Agent submits the Plan for review, RunWield assigns `plan/<plan-name>` to a
+change or `epic/<epic-name>` to an Epic, unless the user named a different Epic branch. Older registrations can still
+identify the branch as `wld/<plan-id>`. Execution and recovery verify the registered path, repository, and actual branch
+before using it.
 
 ### Refresh only before first execution
 
@@ -59,8 +61,9 @@ A started attempt reopens with its original directory, branch and baseline, incl
 Only an explicit reset or abandonment can retire unfinished execution. Reset verifies the registered checkout and
 baseline before changing files. RunWield does not change its process working directory to route work.
 
-Epic decomposition uses the Architect's checkout for integration. Each child has a separate checkout at its own
-target: the Epic integration branch, the Sequence's common target, or an explicit override. Planner reads the child's
+Epic decomposition uses the Architect's checkout and its review branch for integration. If an older Epic has not
+had its branch assigned, RunWield assigns the branch before decomposition. Each child has a separate checkout based
+on its own target: the Epic integration branch, the Sequence's common target, or an explicit override. Planner reads the child's
 files before its first planning turn; first execution refreshes that checkout again. Sibling documents, their
 progress, and the parent checkout are independent of child cleanup.
 

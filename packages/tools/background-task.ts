@@ -4,11 +4,23 @@ import type { backgroundTaskDefinition } from "./definitions/background-task.ts"
 type BackgroundTaskParameters = Static<typeof backgroundTaskDefinition.parameters>;
 
 export type PreparedBackgroundTask =
-    { action: "start"; command: string; timeoutMs?: number } | { action: "cancel" | "status"; taskId: string };
+    | { action: "start"; command: string; timeoutMs?: number }
+    | { action: "timer"; seconds: number; repeat: boolean }
+    | { action: "cancel" | "status"; taskId: string };
 
-/** Validate the fields for the selected action and convert a start timeout to milliseconds. */
 export function prepareBackgroundTask(params: BackgroundTaskParameters): PreparedBackgroundTask {
-    const { action, task_id, command, timeout } = params;
+    const { action, task_id, command, timeout, seconds, repeat } = params;
+    if (action === "timer") {
+        if (command !== undefined || timeout !== undefined || task_id !== undefined) {
+            throw new Error("Timer does not accept command, timeout, or task_id.");
+        }
+        if (seconds === undefined || !Number.isInteger(seconds) || seconds <= 0 || seconds * 1000 > 2_147_483_647) {
+            throw new Error("Timer requires a positive whole number of seconds, at most 2147483.");
+        }
+        if (repeat !== undefined && typeof repeat !== "boolean") throw new Error("Repeat must be a boolean.");
+        return { action, seconds, repeat: repeat ?? false };
+    }
+    if (seconds !== undefined || repeat !== undefined) throw new Error(`${action} does not accept seconds or repeat.`);
     if (action === "start") {
         if (!command?.trim() || task_id !== undefined) {
             throw new Error("Start requires command and no task_id.");

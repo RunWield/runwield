@@ -6,6 +6,7 @@ import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwie
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
 import { executionGit } from "./execution-git.ts";
+import { workflowExecutionSetup, type ExecutionSetupInteraction } from "./execution-setup.ts";
 import {
     executionGitWithSignal,
     fetchLandingRef,
@@ -57,6 +58,7 @@ export class PublicationReintegrationRequired extends Error {
 export interface StagedPublicationInput extends PublicationTarget {
     sourceCommit: string;
     repair?: PublicationRepairReceipt;
+    setupInteraction?: ExecutionSetupInteraction;
     assertCurrent(): Promise<void>;
 }
 
@@ -427,6 +429,63 @@ async function mergeSource(stage: string) {
     }
 }
 
+async function mergeNeedsCommit(cwd: string, target: string, source: string, signal?: AbortSignal) {
+    // Staging is detached and merges an exact commit, so no branch merge options or tag policy apply.
+    const decoder = new TextDecoder();
+    const config = await captureForegroundProcess("git", {
+        cwd,
+        signal,
+        args: ["config", "-z", "--type=bool-or-str", "--get-all", "merge.ff"],
+    });
+    if (config.success ? config.stdout.length === 0 : config.code !== 1)
+        throw new Error(decoder.decode(config.stderr).trim() || "Git could not read merge.ff.");
+    // Git ignores invalid values and keeps the last valid setting.
+    const ff = decoder
+        .decode(config.stdout)
+        .split("\0")
+        .findLast((value) => value === "true" || value === "false" || value === "only");
+    if (ff === "only") return false;
+    const base = await captureForegroundProcess("git", { cwd, signal, args: ["merge-base", target, source] });
+    if (base.code === 1) return false; // Git refuses a merge with no common ancestor.
+    const ancestor = decoder.decode(base.stdout).trim();
+    if (!base.success || !ancestor)
+        throw new Error(decoder.decode(base.stderr).trim() || "Git did not return a merge base.");
+    return ancestor !== source && (ancestor !== target || ff === "false");
+}
+
+async function prepareStagingCommit(input: StagedPublicationInput, cwd: string, head: string, mergeHead?: string) {
+    const { project, planId, signal, setupInteraction } = input;
+    await workflowExecutionSetup.prepare(cwd, {
+        projectRoot: project.root,
+        interaction: setupInteraction,
+        publication: {
+            signal,
+            async assertCurrent() {
+                signal?.throwIfAborted();
+                await input.assertCurrent();
+                if (
+                    !(await stagingExists(project, planId)) ||
+                    (await executionGit(cwd, "rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD" ||
+                    (await executionGit(cwd, "rev-parse", "HEAD")) !== head ||
+                    (await mergeSource(cwd)) !== mergeHead
+                )
+                    throw new Error(
+                        `The publication checkout or merge parents changed. Its files are preserved at ${cwd}.`,
+                    );
+                if (
+                    mergeHead === undefined &&
+                    (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all"))
+                )
+                    throw new Error(
+                        `The publication checkout has unfinished changes. Its files are preserved at ${cwd}.`,
+                    );
+            },
+        },
+    });
+    signal?.throwIfAborted();
+    await input.assertCurrent();
+}
+
 /** Verify the local staging checkout and merge parents without contacting the landing remote. */
 export async function readPublicationRepairCheckout(
     project: Project,
@@ -443,7 +502,7 @@ export async function readPublicationRepairCheckout(
     const merging = await mergeSource(cwd);
     const parents = repairParents(repair);
     if (merging === parents[1] && head === parents[0]) return { cwd, merging: true, head };
-    if (!merging && (await executionGit(cwd, "show", "-s", "--format=%P", head)) === parents.join(" "))
+    if (merging === undefined && (await executionGit(cwd, "show", "-s", "--format=%P", head)) === parents.join(" "))
         return { cwd, merging: false, head };
     throw new Error(`The publication repair checkout changed. Its files are preserved at ${cwd}.`);
 }
@@ -463,10 +522,12 @@ export async function preparePublicationRepair(input: StagedPublicationInput, re
         (await stagingExists(project, planId)) &&
         (await executionGit(cwd, "rev-parse", "--abbrev-ref", "HEAD")) === "HEAD" &&
         (await executionGit(cwd, "rev-parse", "HEAD")) === repair.previousRepairCommit &&
-        !(await mergeSource(cwd)) &&
+        (await mergeSource(cwd)) === undefined &&
         !(await executionGit(cwd, "status", "--porcelain", "--untracked-files=all")) &&
         (await captureWorktreeTree(cwd)) === (await executionGit(cwd, "rev-parse", "HEAD^{tree}"))
     ) {
+        if (!(await gitContains(cwd, repair.targetHead, repair.previousRepairCommit)))
+            await prepareStagingCommit(input, cwd, repair.previousRepairCommit);
         await input.assertCurrent();
         try {
             await executionGitWithSignal(cwd, signal, "merge", "--no-ff", "--no-edit", "--", repair.targetHead);
@@ -479,7 +540,9 @@ export async function preparePublicationRepair(input: StagedPublicationInput, re
                 throw error;
         }
     }
-    return await readPublicationRepairCheckout(project, planId, repair);
+    const stage = await readPublicationRepairCheckout(project, planId, repair);
+    if (stage.merging) await prepareStagingCommit(input, stage.cwd, stage.head, repairParents(repair)[1]);
+    return stage;
 }
 
 /** Seal staged resolutions, or accept an existing clean merge commit with the recorded parents. */
@@ -499,6 +562,15 @@ export async function sealPublicationRepair(input: StagedPublicationInput, repai
             if ((await executionGit(stage.cwd, "rev-parse", "HEAD^{tree}")) !== tree) throw incomplete;
             return stage.head;
         }
+        await prepareStagingCommit(input, stage.cwd, stage.head, repairParents(repair)[1]);
+        if (
+            (await executionGit(stage.cwd, "ls-files", "-u")) ||
+            (await executionGit(stage.cwd, "write-tree")) !== tree ||
+            (await captureWorktreeTree(stage.cwd)) !== tree
+        )
+            throw new Error(
+                `The staged resolution changed before committing. Its files are preserved at ${stage.cwd}.`,
+            );
         await input.assertCurrent();
         await executionGitWithSignal(stage.cwd, signal, "commit", "--no-edit");
         const sealed = await readPublicationRepairCheckout(project, planId, repair);
@@ -567,13 +639,15 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
                     throw new Error(
                         `The landing branch history was rewritten. The publication repair is preserved at ${stage}.`,
                     );
-                // Checkpoint the new merge parents before changing the staging checkout.
-                throw new PublicationReintegrationRequired({
-                    ...repair.evidence,
-                    targetHead,
-                    createRemote,
-                    previousRepairCommit: repair.commit,
-                });
+                if (!(await gitContains(stage, targetHead, repair.commit))) {
+                    // Checkpoint the new merge parents before changing the staging checkout.
+                    throw new PublicationReintegrationRequired({
+                        ...repair.evidence,
+                        targetHead,
+                        createRemote,
+                        previousRepairCommit: repair.commit,
+                    });
+                }
             }
         }
         const exists = await stagingExists(project, planId);
@@ -601,6 +675,9 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
         }
         let commit = await executionGit(stage, "rev-parse", "HEAD");
         if (commit === targetHead) {
+            if (await mergeNeedsCommit(stage, targetHead, sourceCommit, signal))
+                await prepareStagingCommit(input, stage, targetHead);
+            await input.assertCurrent();
             try {
                 await executionGitWithSignal(stage, signal, "merge", "--no-edit", "--", sourceCommit);
             } catch (error) {

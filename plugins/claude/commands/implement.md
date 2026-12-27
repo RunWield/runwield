@@ -19,7 +19,7 @@ Core owns host and version compatibility.
    Only after showing this summary, call ordinary `status` with that `workflowId` to continue. Do not fetch role
    instructions, start checks, or dispatch a worker before the summary. Status is compact by default.
 2. For `plan_saved` with `workflow.sequence`, tell the user to reopen the parent Plan ID with
-   `/runwield:plan-review` and choose Approve & Run. For `plan_ready`, immediately call `start_execution`.
+   `/wld:plan-review` and choose Approve & Run. For `plan_ready`, immediately call `start_execution`.
    For an individual `plan_saved` Plan, this user command also starts execution:
    call `start_execution`. For either action, use a new operation ID, the current workflow ID and revision,
    and `payload: {}`. For `consent`, ask the disclosure question in plain text and resubmit `start_execution` with
@@ -38,8 +38,8 @@ Core owns host and version compatibility.
    through the reported recovery path; never bypass guards.
 5. For `implemented`, report Core's saved Git checkpoint for worktree execution, not the worker's earlier uncommitted
    state. Mention the disclosed `.gitignore` exception. Implementation is recorded, not Verified. Immediately follow
-   `/runwield:validate` to run Core validation with fresh Claude review and repair workers. Publication remains pending.
-   For planning or review actions, follow `/runwield:plan-review`. If no workflow exists, report that fact; do not
+   `/wld:validate` to run Core validation with fresh Claude review and repair workers. Publication remains pending.
+   For planning or review actions, follow `/wld:plan-review`. If no workflow exists, report that fact; do not
    activate a new request.
 
 Stay in Claude Code and the browser. Use no RunWield CLI or TUI commands. Use host tools normally; no permission hooks

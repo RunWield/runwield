@@ -440,3 +440,52 @@ for (const type of ["change", "sequence"] as const) {
         );
     });
 }
+
+test("Direct Plan review approval forwards structured prototypeAnnotations to execution", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "direct-review-proto-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const { plans } = openPlanStore(await projects.open(cwd));
+    const plan = await plans.write({ name: "review-proto", body: "Review body" });
+    const expectedAnnotations = [
+        {
+            prototypeRef: {
+                planId: plan.id,
+                prototypeId: "checkout",
+                revisionId: "rev-1",
+            },
+            prototypeTitle: "Checkout",
+            screen: "cart",
+            state: "default",
+            anchor: "button.pay",
+            originalText: "Pay now",
+            comment: "Rename to Continue",
+        },
+    ];
+    let executedOptions: Record<string, unknown> | undefined;
+    await reviewLoadedPlanDirectly({
+        projectRoot: cwd,
+        plan,
+        agentName: "planner",
+        uiAPI: {
+            appendSystemMessage() {},
+            promptSelect: () => Promise.reject(new Error("Unexpected question")),
+        },
+        session: {
+            switchAgent: async () => {},
+            reviewPlan: () =>
+                Promise.resolve({
+                    approved: true,
+                    canceled: false,
+                    approvalAction: "run",
+                    prototypeAnnotations: expectedAnnotations,
+                }),
+            executePlan: (options) => {
+                executedOptions = options as unknown as Record<string, unknown>;
+                return Promise.resolve({ executionComplete: true });
+            },
+            runPlanningAgent: () => Promise.reject(new Error("Unexpected planning turn")),
+            runSlicerAgent: () => Promise.reject(new Error("Unexpected Slicer turn")),
+        },
+    });
+    deepEqual(executedOptions?.reviewPrototypeAnnotations, expectedAnnotations);
+});

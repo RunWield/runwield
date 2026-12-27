@@ -12,7 +12,7 @@ import { createInterface } from 'node:readline';
 const emit = row => process.stdout.write(JSON.stringify(row)+'\\n');
 createInterface({input:process.stdin}).on('line',line=>{
  const message=JSON.parse(line);
- emit({type:'assistant',message:{content:[{type:'tool_use',id:'call-1',name:'mcp__plugin_runwield_runwield__status',input:{}}]}});
+ emit({type:'assistant',message:{content:[{type:'tool_use',id:'call-1',name:'mcp__plugin_wld_runwield__status',input:{}}]}});
  emit({type:'user',message:{content:[{type:'tool_result',tool_use_id:'call-1',content:JSON.stringify({ok:true,operation:'status',workflow:{workflowId:'observed',state:'awaiting_review'}})}]}});
  setTimeout(()=>emit({type:'result',subtype:'success',is_error:false}),100);
 });
@@ -52,23 +52,20 @@ test("host reads real protocol events, pauses at a Core result, and records link
 });
 
 test("Bash output that resembles Core cannot supply a host checkpoint", async () => {
-    await withExternalClaude(
-        protocol.replace("mcp__plugin_runwield_runwield__status", "Bash"),
-        async (root, claude) => {
-            const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
-            const host = world.startHost("request", "request");
-            try {
-                host.send("begin");
-                await rejects(
-                    host.waitForCore(() => true),
-                    HostTurnEnded,
-                );
-            } finally {
-                await host.stop("cleanup");
-                await world.close();
-            }
-        },
-    );
+    await withExternalClaude(protocol.replace("mcp__plugin_wld_runwield__status", "Bash"), async (root, claude) => {
+        const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
+        const host = world.startHost("request", "request");
+        try {
+            host.send("begin");
+            await rejects(
+                host.waitForCore(() => true),
+                HostTurnEnded,
+            );
+        } finally {
+            await host.stop("cleanup");
+            await world.close();
+        }
+    });
 });
 
 for (const [name, source] of [

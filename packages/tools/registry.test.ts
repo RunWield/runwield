@@ -35,10 +35,13 @@ test("the public registry owns the complete inventory and the bundled extension 
             "create_image",
             "delegate_agent",
             "edit_docs",
+            "git_diff",
+            "git_status",
             "init_save_verification_command",
             "manual_qa_completed",
             "multi_file_edit",
             "pair_checkpoint",
+            "plan_prototype",
             "read_plan",
             "write_plan",
             "qa_checklist_generated",
@@ -96,6 +99,13 @@ test("registered context-dependent tools build definitions from the caller's aut
     const complete = toolRegistry.get("task_completed");
     equal("browserPreflightOutcome" in complete.define("summary").parameters.properties, false);
     equal("browserPreflightOutcome" in complete.define("frontend-implementation").parameters.properties, true);
+    const quickFixParams = complete.define("quick-fix-implementation").parameters;
+    equal("noRepoChanges" in quickFixParams.properties, true);
+    equal("noRepoChanges" in quickFixParams.properties && quickFixParams.properties.noRepoChanges.type, "boolean");
+    deepStrictEqual(quickFixParams.required, ["message"]);
+    equal("noRepoChanges" in complete.define("implementation").parameters.properties, false);
+    equal("noRepoChanges" in complete.define("frontend-implementation").parameters.properties, false);
+    equal("noRepoChanges" in complete.define("summary").parameters.properties, false);
 });
 
 test("code_batch validates requests and builds bounded results in read order", () => {

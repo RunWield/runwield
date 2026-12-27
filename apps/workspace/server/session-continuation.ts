@@ -29,6 +29,7 @@ import type { BrowserNotificationPolicy } from "@runwield/session-runtime/notifi
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { ThinkingLevel } from "@runwield/session-runtime/host";
+import type { PrototypeHandoffAnnotation } from "@runwield/workflow/segment-handoff";
 interface CodeReviewDisplay {
     revision: string;
     trees: ReviewTrees;
@@ -47,7 +48,7 @@ interface CodeReviewRefreshContext {
     guideAgent?: ReviewAgentState;
     planContent?: string;
 }
-import { openPlanStore } from "@runwield/plan-store";
+import { openPlanStore, planRevision } from "@runwield/plan-store";
 import {
     captureWorktreeReview,
     readReviewWorktreeStatus,
@@ -64,6 +65,7 @@ import {
 import type { DisplayedReviewSource } from "@runwield/browser-review/routes/api/review-file-handlers";
 import { capturePlanReview } from "@runwield/session-runtime/plan-review";
 import { loadReviewFeedbackImages } from "@runwield/browser-review/routes/api/review-image-handlers";
+import { executionLocation } from "@runwield/workflow/plan-actions";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 
 import fs, { stat as fsStat } from "node:fs/promises";
@@ -99,7 +101,9 @@ import {
     summarizeResumableTranscript,
 } from "@runwield/session-runtime/transcript";
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
-import { openRegisteredWorkspaceProject } from "./plan-adapter.ts";
+import { draftPlanActionBlocker, openRegisteredWorkspaceProject, readWorkspacePlan } from "./plan-adapter.ts";
+
+import { draftSessionProjectionBlocker, findAssociatedPlanSessions, sessionProjection } from "./owner-plan-progress.ts";
 
 /** A rejected image submission has not been accepted as an operation. */
 export class ImageSubmissionValidationError extends Error {
@@ -189,6 +193,7 @@ function safePlanReviewReference(request: RuntimeInteractionRequest) {
         planId,
         planName,
         sequenceDocuments: meta.sequenceDocuments?.map(({ body: _body, ...document }) => document),
+        prototypes: meta.prototypes,
         agentLabel: typeof meta.agentLabel === "string" && meta.agentLabel.trim() ? meta.agentLabel.trim() : "Planner",
         classification,
         expectedRevision: meta.expectedRevision,
@@ -198,6 +203,28 @@ function safePlanReviewReference(request: RuntimeInteractionRequest) {
         planPath: meta.planPath,
         previousPlan: meta.previousPlan,
         changed: meta.changed === true,
+        ...(meta.reviewKind === "product_plan" || meta.reviewKind === "plan_written"
+            ? { reviewKind: meta.reviewKind }
+            : {}),
+        ...(meta.productReview &&
+        typeof meta.productReview.isProductReview === "boolean" &&
+        typeof meta.productReview.phase === "string"
+            ? {
+                  productReview: {
+                      isProductReview: meta.productReview.isProductReview,
+                      phase: meta.productReview.phase,
+                      ...(meta.productReview.destination === "planner" || meta.productReview.destination === "architect"
+                          ? { destination: meta.productReview.destination }
+                          : {}),
+                      ...(typeof meta.productReview.acceptedRevisionId === "string" && {
+                          acceptedRevisionId: meta.productReview.acceptedRevisionId,
+                      }),
+                      ...(typeof meta.productReview.agreementHash === "string" && {
+                          agreementHash: meta.productReview.agreementHash,
+                      }),
+                  },
+              }
+            : {}),
     };
 }
 
@@ -275,6 +302,28 @@ interface ReviewDecisionInput extends RuntimeInteractionResponseMetadata {
     documents?: SequenceDocumentDecision[];
 }
 
+function readPrototypeAnnotations(
+    value: readonly PrototypeHandoffAnnotation[] | undefined,
+): PrototypeHandoffAnnotation[] {
+    if (!Array.isArray(value)) return [];
+    const result: PrototypeHandoffAnnotation[] = [];
+    for (const item of value) {
+        if (!item || typeof item !== "object" || !item.prototypeRef || typeof item.prototypeRef !== "object") continue;
+        const { planId, prototypeId, revisionId } = item.prototypeRef;
+        if (typeof planId !== "string" || typeof prototypeId !== "string" || typeof revisionId !== "string") continue;
+        result.push({
+            prototypeRef: { planId, prototypeId, revisionId },
+            ...(typeof item.prototypeTitle === "string" && { prototypeTitle: item.prototypeTitle }),
+            ...(typeof item.screen === "string" && { screen: item.screen }),
+            ...(typeof item.state === "string" && { state: item.state }),
+            ...(typeof item.anchor === "string" && { anchor: item.anchor }),
+            ...(typeof item.originalText === "string" && { originalText: item.originalText }),
+            ...(typeof item.comment === "string" && { comment: item.comment }),
+        });
+    }
+    return result;
+}
+
 async function workspacePlanReviewAnswer(
     response: RuntimeInteractionResponse,
     review: NonNullable<ReturnType<typeof safePlanReviewReference>>,
@@ -286,17 +335,36 @@ async function workspacePlanReviewAnswer(
     }
     if (response.outcome === "canceled" || decision.canceled === true || decision.exit === true)
         return { outcome: "canceled" };
-    const { approved, approvalAction, feedback, plan, deviationReason } = decision;
+    const { approved, approvalAction, productDestination, feedback, plan, deviationReason } = decision;
+    const isProductReview = Boolean(review.productReview?.isProductReview);
+    const isProductAction = approvalAction === "product_continue" || approvalAction === "product_save";
+    if (approved === true && isProductReview && !isProductAction) {
+        throw new Error('Product review requires "product_continue" or "product_save".');
+    }
+    if (approved === true && !isProductReview && isProductAction) {
+        throw new Error("Product acceptance actions apply only to product review.");
+    }
+    if (
+        approved === true &&
+        isProductAction &&
+        productDestination !== "planner" &&
+        productDestination !== "architect"
+    ) {
+        throw new Error('Choose "planner" or "architect" as the technical destination.');
+    }
+    const prototypeAnnotations = readPrototypeAnnotations(decision.prototypeAnnotations);
     let documents: SequenceDocumentDecision[] | undefined;
     if (review.sequenceDocuments && Array.isArray(decision.documents)) {
         const planIds = new Set(review.sequenceDocuments.map(({ planId }) => planId));
         documents = decision.documents.map((document) => {
             if (!document || !planIds.delete(document.planId))
                 throw new Error("Plan review must identify each document by its own Plan ID.");
+            const docPrototypeAnnotations = readPrototypeAnnotations(document.prototypeAnnotations);
             return {
                 planId: document.planId,
                 plan: typeof document.plan === "string" ? document.plan : undefined,
                 feedback: typeof document.feedback === "string" ? document.feedback : undefined,
+                ...(docPrototypeAnnotations.length > 0 && { prototypeAnnotations: docPrototypeAnnotations }),
             };
         });
     }
@@ -311,14 +379,20 @@ async function workspacePlanReviewAnswer(
         _meta: {
             approved,
             approvalAction:
-                approvalAction === "run" || approvalAction === "save" || approvalAction === "decompose"
+                approvalAction === "run" ||
+                approvalAction === "save" ||
+                approvalAction === "decompose" ||
+                approvalAction === "product_continue" ||
+                approvalAction === "product_save"
                     ? approvalAction
                     : undefined,
+            ...(productDestination === "planner" || productDestination === "architect" ? { productDestination } : {}),
             feedback: typeof feedback === "string" ? feedback : undefined,
             plan: typeof plan === "string" ? plan : undefined,
             deviationReason: typeof deviationReason === "string" ? deviationReason : undefined,
             conversationTurn: decision.conversationTurn === true,
             documentRevision: review.documentRevision,
+            ...(prototypeAnnotations.length > 0 && { prototypeAnnotations }),
             ...(documents && { sequenceDecision: { approved: approved === true, documents } }),
             ...(images.length && { images }),
         },
@@ -444,6 +518,7 @@ export interface WorkspaceOperationRecord {
     runwieldSessionId?: string | null;
     runtimeSessionId?: string;
     planId?: string;
+    planningReady?: boolean;
     target?: LiveSessionTarget;
     pendingConfiguration?: PendingSessionConfiguration;
     liveInteraction?: WorkspaceLiveInteraction;
@@ -588,6 +663,56 @@ interface StartPlanWorkflowHandoffOptions extends LegacyGenerationRequest {
     reviewImages?: ImageAttachment[];
 }
 
+interface StartSavedDraftActionOptions {
+    requestId: string;
+    deviceId?: string | null;
+    projectId: string;
+    planId: string;
+    runwieldSessionId?: string;
+    action: "resume_planning" | "review_draft";
+    expectedRevision: string;
+}
+
+type DraftDestination = { operationId: string; sessionUrl?: string; reviewUrl?: string };
+
+export function findActivePlanOperation(
+    service: Pick<WorkspaceSessionContinuationService, "store" | "operations" | "runtime">,
+    projectId: string,
+    planId: string,
+) {
+    let running: {
+        operationId: string;
+        runwieldSessionId?: string | null;
+        interaction?: WorkspaceLiveInteraction;
+    } | null = null;
+    for (const [operationId, operation] of service.operations) {
+        if (operation.projectId !== projectId || operation.status !== "running") continue;
+        const request = operation.liveInteraction?.request;
+        const info =
+            (operation.runtimeSessionId && service.runtime.getSessionSnapshot(operation.runtimeSessionId)) ||
+            operation.sessionInfo;
+        // Historical associations do not own a live interaction.
+        const currentPlanId =
+            request?.planReview?.planId ||
+            request?.codeReview?.planId ||
+            operation.planId ||
+            info?.activeExecutionWorkflow?.triageMeta?.planId ||
+            info?.workflowContext?.planId ||
+            info?.planAssociations?.at(-1)?.planId ||
+            (operation.runwieldSessionId &&
+                service.store.listSessionPlanAssociations(operation.runwieldSessionId, projectId).at(-1)?.planId);
+        if (currentPlanId !== planId) continue;
+        const active = {
+            operationId,
+            runwieldSessionId: operation.runwieldSessionId,
+            interaction: operation.liveInteraction,
+        };
+        if (active.interaction?.interactionId) return active;
+        running = active;
+    }
+    return running;
+}
+
 export class WorkspaceSessionContinuationService {
     declare store: OwnerCoordinationStore;
     declare ownerInstanceId: string;
@@ -600,6 +725,7 @@ export class WorkspaceSessionContinuationService {
     declare createRequests: Map<string, { requestHash: string; operationId: string }>;
     declare pendingCreateRequests: Map<string, PendingCreateRequest>;
     declare codeReviewRefreshContexts: Map<string, CodeReviewRefreshContext>;
+    private readonly startingDraftPlans = new Set<string>();
     private readonly interactionAnswers = new Set<string>();
     declare retainedSessions: Map<string, { sessionId: string; unsubscribe: () => void }>;
     declare closingRetainedSessions: Map<
@@ -820,7 +946,7 @@ export class WorkspaceSessionContinuationService {
                 return;
             }
             if (event.type === "user_message" && event.origin === "background_task_result") {
-                currentOperationId = `background:${executionId}:${event.taskId}`;
+                currentOperationId = `background:${executionId}:${event.receiptId ?? event.taskId}`;
                 this.setOperation(currentOperationId, {
                     status: "running",
                     projectId: this.operations.get(operationId)?.projectId || "",
@@ -2245,6 +2371,191 @@ export class WorkspaceSessionContinuationService {
         }
     }
 
+    async startSavedDraftAction(options: StartSavedDraftActionOptions): Promise<DraftDestination> {
+        const { projectId, planId, action, expectedRevision, deviceId, requestId } = options;
+        const requestHash = stableHash({
+            kind: "saved_draft",
+            projectId,
+            planId,
+            action,
+            expectedRevision,
+            session: options.runwieldSessionId,
+        });
+        const key = `plan:${deviceId || ""}:${projectId}:${requestId}`;
+        const pending = this.pendingCreateRequests.get(key);
+        if (pending) {
+            if (pending.requestHash !== requestHash)
+                throw new Error("Operation request id was reused with different input");
+            await pending.settled;
+            return await this.startSavedDraftAction(options);
+        }
+        const existing = this.store.findOperationReceiptByRequest({ deviceId, requestId, requestHash, projectId });
+        if (existing) {
+            if (action === "resume_planning" && existing.status === "completed" && existing.runwieldSessionId) {
+                const session = this.store.getSessionById(existing.runwieldSessionId);
+                if (session && !session.archivedAt && sessionBelongsToOwnerProject(this.store, session, projectId)) {
+                    return {
+                        operationId: existing.operationId,
+                        sessionUrl: this.draftSessionUrl(projectId, session.runwieldSessionId, existing.operationId),
+                    };
+                }
+            }
+            return await this.waitForDraftDestination(existing.operationId);
+        }
+        const project = openRegisteredWorkspaceProject(projectId, this.store.projects);
+        const planStore = openPlanStore(project);
+        const planKey = `${projectId}:${planId}`;
+        if (this.startingDraftPlans.has(planKey))
+            throw new Error("This Plan already has an action starting. Refresh its progress.");
+        const ready = Promise.withResolvers<void>();
+        this.startingDraftPlans.add(planKey);
+        this.pendingCreateRequests.set(key, { requestHash, settled: ready.promise });
+        const requireIdlePlan = () => {
+            if (findActivePlanOperation(this, projectId, planId)) {
+                throw new Error("This Plan already has work in progress. Refresh the Plan to open its Session.");
+            }
+        };
+        try {
+            const plan = await readWorkspacePlan(planStore, planId);
+            const blocker = draftPlanActionBlocker(plan);
+            if (blocker) throw new Error(blocker);
+            if (planRevision(plan) !== expectedRevision)
+                throw new Error("The saved draft changed. Refresh the Plan and try again.");
+            requireIdlePlan();
+            if (action === "resume_planning" && plan.state.execution?.mode === "worktree") {
+                await executionLocation(project, plan).catch((error: Error) => {
+                    throw new Error(`${error.message} Check the saved worktree before trying again.`, { cause: error });
+                });
+            }
+            const candidates = await this.runtime.listPlanAssociatedSessions(project.root, planId);
+            const currentAssociation = (sessionId: string) =>
+                this.store.listSessionPlanAssociations(sessionId, projectId).at(-1)?.planId;
+            const requested = options.runwieldSessionId;
+            if (
+                requested &&
+                (!candidates.some((candidate) => candidate.runwieldSessionId === requested && !candidate.archivedAt) ||
+                    currentAssociation(requested) !== planId)
+            ) {
+                throw new Error(
+                    "The selected Session is not working on this Plan in this Project. Refresh the Plan and try again.",
+                );
+            }
+            const candidate = candidates.find(
+                (entry) =>
+                    (!requested || entry.runwieldSessionId === requested) &&
+                    !entry.archivedAt &&
+                    entry.safePlanningResume &&
+                    currentAssociation(entry.runwieldSessionId) === planId,
+            );
+            const { currentId } = await findAssociatedPlanSessions(this.store, projectId, planId);
+            const checkedSessions = new Set([currentId, requested, candidate?.runwieldSessionId]);
+            for (const sessionId of checkedSessions) {
+                if (!sessionId) continue;
+                const projection = await sessionProjection(this.store, projectId, planId, sessionId);
+                const blocker = draftSessionProjectionBlocker(projection);
+                if (blocker) throw new Error(blocker);
+            }
+            let runwieldSessionId = candidate?.runwieldSessionId;
+            if (candidate) {
+                if (!(await this.runtime.verifyPlanAssociatedSession(candidate)).ok) {
+                    throw new Error(
+                        "The saved planning Session could not be read. Open it or refresh the Plan and try again.",
+                    );
+                }
+                if (
+                    [...this.operations.values()].some(
+                        (operation) =>
+                            operation.runwieldSessionId === candidate.runwieldSessionId &&
+                            operation.status === "running",
+                    ) ||
+                    (await liveSession.discover({ projectId, runwieldSessionId: candidate.runwieldSessionId })).length
+                ) {
+                    throw new Error("The planning Session is busy. Open it or try again when it is idle.");
+                }
+                if (currentAssociation(candidate.runwieldSessionId) !== planId) {
+                    throw new Error("The planning Session changed Plans. Refresh the Plan and try again.");
+                }
+            }
+            requireIdlePlan();
+            if (!candidate) {
+                const created = await this.runtime.createSession({ cwd: project.root });
+                try {
+                    runwieldSessionId = this.runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId;
+                    if (!runwieldSessionId)
+                        throw new Error("A working Session could not be created. Refresh and try again.");
+                    await this.runtime.recordPlanAssociation(created.sessionId, {
+                        planId,
+                        planName: plan.name,
+                        purpose: action === "resume_planning" ? "planning" : "review",
+                    });
+                } finally {
+                    await this.runtime.closeSessionWhenIdle(created.sessionId);
+                }
+                requireIdlePlan();
+            }
+            if (!runwieldSessionId) throw new Error("No working Session is available. Refresh and try again.");
+            const started = await this.startPlanWorkflowOperation(
+                {
+                    ...options,
+                    runwieldSessionId,
+                    planName: plan.name,
+                    triageMeta: { planId, status: plan.state.status },
+                    draft: { expectedRevision, intent: action === "resume_planning" ? "resume" : "review" },
+                },
+                false,
+                requestHash,
+            );
+            return this.waitForDraftDestination(started.operationId);
+        } finally {
+            this.startingDraftPlans.delete(planKey);
+            this.pendingCreateRequests.delete(key);
+            ready.resolve();
+        }
+    }
+
+    private draftSessionUrl(projectId: string, sessionId: string, operationId: string) {
+        return `/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}?operation=${encodeURIComponent(operationId)}`;
+    }
+
+    private async waitForDraftDestination(operationId: string): Promise<DraftDestination> {
+        const ready = Promise.withResolvers<DraftDestination>();
+        const unsubscribe = this.subscribeOperation(operationId, () => {
+            const operation = this.operations.get(operationId);
+            const interaction = operation?.liveInteraction;
+            if (
+                operation?.status === "running" &&
+                interaction?.request.type === "plan_review" &&
+                interaction.request.reviewUrl
+            ) {
+                ready.resolve({ operationId, reviewUrl: interaction.request.reviewUrl });
+            } else if (
+                operation?.status !== "failed" &&
+                operation?.runwieldSessionId &&
+                (operation.planningReady || interaction)
+            ) {
+                const url = this.draftSessionUrl(operation.projectId, operation.runwieldSessionId, operationId);
+                ready.resolve({
+                    operationId,
+                    sessionUrl: interaction
+                        ? `${url}#interaction-${encodeURIComponent(interaction.interactionId)}`
+                        : url,
+                });
+            } else if (operation?.status !== "running") {
+                ready.reject(
+                    new Error(
+                        operation?.error ||
+                            "There is no active review or working Session for this request. Refresh the Plan and try again.",
+                    ),
+                );
+            }
+        });
+        try {
+            return await ready.promise;
+        } finally {
+            unsubscribe();
+        }
+    }
+
     async startPlanWorkflowHandoff(options: StartPlanWorkflowHandoffOptions) {
         const session = this.store.getSessionById(options.runwieldSessionId);
         if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
@@ -2304,7 +2615,9 @@ export class WorkspaceSessionContinuationService {
     }
 
     async startPlanWorkflowOperation(
-        options: Parameters<WorkspaceSessionContinuationService["startPlanWorkflowHandoff"]>[0],
+        options: StartPlanWorkflowHandoffOptions & {
+            draft?: { expectedRevision: string; intent: "resume" | "review" };
+        },
         review: boolean,
         requestHash: string,
     ) {
@@ -2348,6 +2661,17 @@ export class WorkspaceSessionContinuationService {
                 unsubscribe = this.runtime.subscribeSessionEvents(sessionId, (event) =>
                     this.appendOperationEvent(operationId, event),
                 );
+                if (options.draft) {
+                    await this.runtime.continueSavedDraft(sessionId, planId, {
+                        intent: options.draft.intent,
+                        expectedDraftRevision: options.draft.expectedRevision,
+                        onPlanningReady: () => {
+                            const running = this.operations.get(operationId);
+                            if (running) this.setOperation(operationId, { ...running, planningReady: true });
+                        },
+                    });
+                    return;
+                }
                 const status = String(options.triageMeta?.status || "");
                 if (options.action === "retry_work_record") {
                     const result = await this.runtime.retryWorkRecord(sessionId, options.planName);
@@ -2369,7 +2693,6 @@ export class WorkspaceSessionContinuationService {
                               planName: options.planName,
                               planContent: options.planContent || "",
                               triageMeta,
-                              trigger: options.action === "recover" ? "repair" : "session_resume",
                           });
                 if (result?.error) throw new Error(result.error);
                 if (result && "kind" in result && result.kind === "failed") {
@@ -2413,7 +2736,6 @@ export class WorkspaceSessionContinuationService {
             planContent: options.planContent || "",
             triageMeta,
             executionContext: result.executionContext,
-            trigger: "execution_completion",
         });
     }
 

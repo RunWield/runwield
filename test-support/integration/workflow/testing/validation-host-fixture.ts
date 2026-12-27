@@ -32,6 +32,7 @@ const base = defineGitFixture(async (cwd) => {
 interface HostFixtureOptions {
     nonGit?: boolean;
     command?: string | null;
+    setupCommand?: string;
     codeReview?: "none" | "ask" | "always";
     planMarkdown?: string;
     autoMerge?: boolean;
@@ -50,6 +51,8 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
     const approved = await store.plans.approve(plan.id, approvalHash(plan.body));
     if (options.recordMetrics) await setCustomSetting("workflowMetrics", true, "project", root);
     setExactProjectCustomSetting("codereview", options.codeReview ?? "always", root);
+    if (options.setupCommand !== undefined)
+        setExactProjectCustomSetting("worktree_setup_command", options.setupCommand, root);
     if (options.command !== null)
         await workflowValidationCommand.save(root, options.command ?? "sh verify.sh", "exact-project");
     if (options.nonGit) workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");

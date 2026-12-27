@@ -27,7 +27,7 @@ type AssistantMessageOptions = Partial<
 >;
 
 type SystemStatusOptions = Partial<
-    Pick<RuntimeSystemStatusEvent, "level" | "header" | "validationProgress" | "messageId">
+    Pick<RuntimeSystemStatusEvent, "level" | "header" | "artifactLink" | "validationProgress" | "messageId">
 >;
 
 /**
@@ -69,6 +69,7 @@ export function emitSystemStatus(
         message: String(message),
         level: options.level || "info",
         ...(options.header ? { header: options.header } : {}),
+        ...(options.artifactLink ? { artifactLink: options.artifactLink } : {}),
         ...(options.validationProgress ? { validationProgress: options.validationProgress } : {}),
     });
 }

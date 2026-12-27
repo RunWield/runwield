@@ -18,6 +18,16 @@ So a project file overrides your personal one, and your personal one overrides t
 
 Run `/reload` after editing anything here so the current Session picks it up.
 
+## Remote access
+
+For remote Sessions, RunWield uses OpenSSH SFTP on your laptop. The remote host needs SSHFS, FUSE 3,
+and access to `/dev/fuse`. RunWield mounts your laptop’s `~/.wld` in a temporary private directory on
+the host. It also mounts `~/.agents` when present and installed package directories outside those folders.
+Edits to personal files change the originals on your laptop. The remote Project’s `.wld` stays on the host.
+
+**Connect only to a trusted host.** Your `~/.wld` can contain credentials. The remote host can request
+other files your laptop account can access, even outside the mounted directories.
+
 ## Agents
 
 An Agent definition is a Markdown file. Its YAML front matter sets its name, tools, and behavior. The body is its prompt.
@@ -27,8 +37,9 @@ The file name is the Agent's ID: `.wld/agents/reviewer.md` defines the `reviewer
 `/agent reviewer` or `wld agent reviewer`. IDs use lowercase letters, numbers, and hyphens. A file with the same name as a
 bundled Agent, such as `engineer.md`, customizes that Agent instead of creating a new one.
 
-The bundled Agents are `guide`, `ideator`, `planner`, `architect`, `engineer`, `operator`, `tester`, `router`,
-`plan-engineer`, `frontend-engineer`, and `recorder`. Run `wld agent` to see the ones you can pick by hand.
+Run `wld agent` to see which Agents you can select. The bundled choices are `guide`, `ideator`,
+`product-planner`, `planner`, `architect`, `engineer`, `operator`, `tester`, and `router`. Workflows start
+`plan-engineer`, `frontend-engineer`, `ai-reviewer`, and `recorder` automatically.
 
 ### How layers merge
 
@@ -71,8 +82,9 @@ connections. The Claude CLI backend retains direct tools without advertising cod
 its external host's tool loop.
 
 Codemode runs JavaScript in Pi 1.5.0's QuickJS sandbox. It has no filesystem, network, Node APIs, or timers of its own.
-It can only call the Agent's authorized tools. Workflow decisions and interactive orchestration remain direct calls
-and cannot be batched inside a script. For example, an Agent with `read` can combine two files:
+It can only call the Agent's authorized tools. Read-only `read_plan` is callable from scripts on Pi; `write_plan`,
+workflow decisions, and interactive orchestration remain direct calls and cannot be batched inside a script. For example,
+an Agent with `read` can combine two files:
 
 ```javascript
 const values = await Promise.all([tools.read({ path: "left.txt" }), tools.read({ path: "right.txt" })]);
@@ -122,13 +134,13 @@ See [presentation settings](settings.md#codemode) and [MCP tools](mcp.md).
 
 `toolSets` gives an Agent a group of related tools without listing each one:
 
-| Set     | Tools                                                                                                                                               |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | `read`, `grep`, `find`, `ls`, the code exploration tools (`code_search`, ...), `memory`, `user_interview`, Work Record search, read-only delegation |
-| `write` | `edit`, `write`, `multi_file_edit`, write delegation                                                                                                |
-| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown files only                                                                                      |
-| `shell` | `bash`, `background_task`                                                                                                                           |
-| `web`   | `web_search`, `web_fetch`, `web_code_search`, `web_docs_search`                                                                                     |
+| Set     | Tools                                                                                                                                                                         |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`  | `read`, `grep`, `find`, `ls`, `git_status`, `git_diff`, the code exploration tools (`code_search`, ...), `memory`, `user_interview`, Work Record search, read-only delegation |
+| `write` | `edit`, `write`, `multi_file_edit`, write delegation                                                                                                                          |
+| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown files only                                                                                                                |
+| `shell` | `bash`, `background_task`                                                                                                                                                     |
+| `web`   | `web_search`, `web_fetch`, `web_code_search`, `web_docs_search`                                                                                                               |
 
 Use `tools` alongside it for anything else, such as image generation:
 
