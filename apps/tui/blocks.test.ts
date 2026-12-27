@@ -622,6 +622,28 @@ test("ToolExecutionGroupBlock expands complete output and images, then collapses
     }
 });
 
+test("CORE-TUI-PLAN-BLOCK-2: expanded group shows the Plan name and ID in the body", () => {
+    const group = new ToolExecutionGroupBlock();
+    const save = new ToolExecutionBlock("write_plan", "Save Plan draft: old-name");
+    group.addBlock(save);
+    save.setOutput("Saved old-name (plan-id)\nHash 123abc");
+    save.endExecution(false, null);
+    const render = () =>
+        group
+            .render(100)
+            .map((line) => stripAnsi(line).trim())
+            .filter(Boolean);
+    assertEquals(render(), ["Save Plan draft: old-name"]);
+
+    group.setExpanded(true);
+    assertEquals(render(), ["Save Plan draft: old-name", "Saved old-name (plan-id)", "Hash 123abc"]);
+    save.setTitle("Save Plan draft: New title");
+    assertEquals(render(), ["Save Plan draft: New title", "Saved old-name (plan-id)", "Hash 123abc"]);
+
+    group.setExpanded(false);
+    assertEquals(render(), ["Save Plan draft: New title"]);
+});
+
 // ─── PromptSelectBlock ───────────────────────────────────────────────────────
 
 test("PromptSelectBlock renders with uniform background", () => {

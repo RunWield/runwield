@@ -41,6 +41,7 @@ test("read_plan returns a child and its dependency states without writing or cla
             { id: missing, name: undefined, status: null },
         ],
         body: plan.body,
+        planTitle: plan.name,
     });
     assert.match(JSON.stringify(result.content), /missing/);
     assert.equal(await readFile(path, "utf8"), before);

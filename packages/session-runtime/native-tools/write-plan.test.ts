@@ -62,6 +62,7 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     });
     const id = first.details?.id;
     assert(id);
+    assert.deepEqual(first.details, { id, name: "account", hash: planBodyHash("scope"), planTitle: "account" });
     assert.equal(session.getWorkflowContext()?.planId, id);
     assert.deepEqual((await plans.get(id)).settings, {
         targetBranch: "main",
@@ -74,14 +75,15 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     await assert.rejects(run({ id }), /Use read_plan/);
     const receipt = await read(id);
     const lock = await plans.lock(id, "Other Session");
-    const update = { id, body: "new scope", expectedHash: receipt.details.hash };
+    const update = { id, body: "# Revised account scope", expectedHash: receipt.details.hash };
     await assert.rejects(run(update), /in use/);
     await plans.unlock(lock);
     const revised = await run({ ...update, settings: { targetBranch: "other" } });
     assert.equal(revised.details?.id, id);
     const revisedHash = revised.details?.hash;
     assert(revisedHash);
-    assert.equal((await read(id)).details.body, "new scope");
+    assert.equal(revised.details?.planTitle, "Revised account scope");
+    assert.equal((await read(id)).details.body, update.body);
     assert.equal((await plans.get(id)).settings.targetBranch, "other");
     assert.equal((await plans.review(id)).previousBody, "scope");
     assert.equal((await plans.get(id)).state.approvedHash, null);
@@ -164,6 +166,7 @@ test("review mode can create one Plan and open one review", async (t) => {
         mode: "review",
     });
     assert.equal(result.details?.outcome, "approved_execute");
+    assert.equal(result.details?.planTitle, "Implementation");
     assert.equal(requests.length, 1);
     assert.deepEqual(
         (await plans.list()).map(({ id }) => id),

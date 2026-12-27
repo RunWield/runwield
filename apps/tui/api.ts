@@ -11,9 +11,13 @@ import {
     type SelectListLayoutOptions,
 } from "@earendil-works/pi-tui";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { WORKFLOW_TOOL_NAMES } from "@runwield/workflow-presentation/tools";
+import { isStandaloneWorkflowToolCall } from "@runwield/workflow-presentation/tools";
 import { imageTheme } from "@runwield/terminal-theme";
-import type { RuntimeKeyboardHelpPayload, RuntimeValidationProgress } from "@runwield/session-runtime/events";
+import type {
+    RuntimeKeyboardHelpPayload,
+    RuntimeToolStartEvent,
+    RuntimeValidationProgress,
+} from "@runwield/session-runtime/events";
 import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 import {
     AgentMessageBlock,
@@ -33,13 +37,14 @@ import {
 } from "./blocks.ts";
 
 const MAX_MESSAGE_LIST_CHILDREN = 1000;
-const WORKFLOW_TOOL_NAME_SET = new Set(WORKFLOW_TOOL_NAMES);
 
 export interface AgentMessageAppender {
     appendText: (delta: string) => void;
 }
 
 export interface ToolExecutionBlockApi {
+    readonly headerText: string;
+    setTitle: (title: string) => void;
     setOutput: (text: string) => void;
     endExecution: (isError: boolean, durationMs: number | null) => void;
     appendDisplayImage?: (base64: string, mimeType: string) => void;
@@ -127,7 +132,12 @@ export interface UiAPI {
     withHiddenInput?: <Result>(operation: () => Promise<Result>) => Promise<Result>;
     disableInput?: () => void;
     enableInput?: () => void;
-    startToolExecution?: (id: string, toolName: string, title: string) => ToolExecutionBlockApi;
+    startToolExecution?: (
+        id: string,
+        toolName: string,
+        title: string,
+        args?: RuntimeToolStartEvent["args"],
+    ) => ToolExecutionBlockApi;
     appendReviewResult?: (agentName: string, markdown: string, approved: boolean) => void;
     updateValidationProgress?: (progress: RuntimeValidationProgress) => void;
     updateValidationReport?: (role: "engineer" | "reviewer", report: ValidationReport) => void;
@@ -239,6 +249,8 @@ export function createSilentUiApi(): UiAPI {
         setValidationPanelVisible: () => {},
         appendSystemMessage: () => {},
         startToolExecution: () => ({
+            headerText: "",
+            setTitle: () => {},
             setOutput: () => {},
             endExecution: () => {},
             bodyText: "",
@@ -702,16 +714,24 @@ export function createUiApi(
             tui.requestRender();
         },
 
-        startToolExecution: (id, toolName, title) => {
+        startToolExecution: (id, toolName, title, args) => {
             if (outputSuppressed) {
                 return {
+                    headerText: title,
+                    setTitle: () => {},
                     setOutput: () => {},
                     endExecution: () => {},
                     bodyText: "",
                     startTime: Date.now(),
                 };
             }
-            const block = new ToolExecutionBlock(toolName, title);
+            const standaloneWorkflow = isStandaloneWorkflowToolCall(toolName, args);
+            const block = new ToolExecutionBlock(toolName, title, standaloneWorkflow && toolName === "write_plan");
+            const originalSetTitle = block.setTitle.bind(block);
+            block.setTitle = (text) => {
+                originalSetTitle(text);
+                invalidateMessageBlock(block);
+            };
             const originalSetOutput = block.setOutput.bind(block);
             block.setOutput = (text) => {
                 originalSetOutput(text);
@@ -742,7 +762,7 @@ export function createUiApi(
                 block.setExpanded(true);
                 appendMessageListChild(block);
                 appendMessageListChild(new Spacer(1));
-            } else if (WORKFLOW_TOOL_NAME_SET.has(toolName) || toolName === "code_review") {
+            } else if (standaloneWorkflow || toolName === "code_review") {
                 closeCurrentToolGroup();
                 appendMessageListChild(block);
                 appendMessageListChild(new Spacer(1));
@@ -762,7 +782,9 @@ export function createUiApi(
 
         toggleToolOutputsExpanded: () => {
             const toolBlocks = messageList.children.filter(
-                (child) => child instanceof ToolExecutionGroupBlock || child instanceof ToolExecutionBlock,
+                (child): child is VisibleToolBlock =>
+                    child instanceof ToolExecutionGroupBlock ||
+                    (child instanceof ToolExecutionBlock && !child.alwaysExpanded),
             );
             const retainedToolBlocks = new Set(toolBlocks);
             const requestedBlocks = getVisibleToolBlocks?.() ?? toolBlocks.slice(-1);

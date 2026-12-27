@@ -1,4 +1,6 @@
-/** Tool calls shown as expanded workflow blocks in TUI and Workspace Session history. */
+import type { RuntimeToolStartEvent } from "@runwield/session-runtime/events";
+
+/** Workflow tool names in Workspace Session history. */
 export const WORKFLOW_TOOL_NAMES: readonly string[] = Object.freeze([
     "triage_report",
     "write_plan",
@@ -15,3 +17,11 @@ export const WORKFLOW_TOOL_NAMES: readonly string[] = Object.freeze([
     "work_record_completed",
     "manual_qa_completed",
 ]);
+
+/** Whether the TUI shows this call outside the tool group. */
+export function isStandaloneWorkflowToolCall(toolName: string, args?: RuntimeToolStartEvent["args"]): boolean {
+    if (toolName === "write_plan") {
+        return Boolean(args && typeof args === "object" && !Array.isArray(args) && args.mode === "review");
+    }
+    return WORKFLOW_TOOL_NAMES.includes(toolName);
+}

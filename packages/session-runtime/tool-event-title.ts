@@ -5,6 +5,7 @@
  * of whether the event came from an active turn or persisted history.
  */
 
+import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { RuntimeToolKind } from "./events.ts";
 
 interface CodeBatchOperation {
@@ -122,7 +123,11 @@ function getFilePathForTool(toolName: string, args: RuntimeToolTitleArgs | null 
     }
 }
 
-function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | null | undefined): string {
+function formatToolEventTitle(
+    toolName: string,
+    args: RuntimeToolTitleArgs | null | undefined,
+    result?: ToolResult["details"],
+): string {
     const filePath = getFilePathForTool(toolName, args);
     let headerArgs: string | string[] = "";
     if (filePath) headerArgs = filePath;
@@ -165,7 +170,8 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
     } else if (toolName === "read_plan" || toolName === "write_plan") {
         const action =
             toolName === "read_plan" ? "Read Plan" : (PLAN_WRITE_ACTIONS.get(args?.mode ?? "") ?? "Save Plan draft");
-        const target = args?.name || args?.id;
+        const planTitle = Array.isArray(result) ? undefined : result?.planTitle;
+        const target = (typeof planTitle === "string" && planTitle.trim()) || args?.name || args?.id;
         return target ? `${action}: ${target}` : action;
     } else if (toolName === "plan_prototype") {
         const action = args?.action ? `Prototype ${args.action}` : "Prototype";
@@ -245,6 +251,7 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
 export function describeRuntimeTool<Args extends RuntimeToolTitleArgs>(
     toolName: string,
     args: Args | null | undefined,
+    result?: ToolResult["details"],
 ): RuntimeToolDescriptor {
     let kind: RuntimeToolKind = "other";
     if (
@@ -293,5 +300,5 @@ export function describeRuntimeTool<Args extends RuntimeToolTitleArgs>(
     else if (toolName === "bash" || toolName === "run_command") kind = "execute";
     else if (toolName === "web_fetch") kind = "fetch";
     else if (toolName === "code_investigate" || toolName === "delegate_agent") kind = "think";
-    return { toolName, title: formatToolEventTitle(toolName, args), kind };
+    return { toolName, title: formatToolEventTitle(toolName, args, result), kind };
 }
