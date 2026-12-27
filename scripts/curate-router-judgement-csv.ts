@@ -6,9 +6,9 @@ import process from "node:process";
  * Apply deterministic fixture-curation rules to Router judgement CSV files.
  */
 
-import { parseArgs } from "../src/shared/cli-args.ts";
+import { parseArgs } from "../apps/cli/args.ts";
 import { dirname, join } from "node:path";
-import { getHomeDir } from "../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { parseCsv, toCsv } from "./router-eval-utils.ts";
 import { JUDGEMENT_COLUMNS } from "./write-router-judgement-csv.ts";
 

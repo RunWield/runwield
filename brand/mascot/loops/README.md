@@ -12,7 +12,7 @@ The concept has been hand-authored into a strict one-bit 20 × 18 grid. The curr
 uses a deeper central split with tapering outer edges to recover the W shape. Small typing marks remain at the keyboard;
 props sit beside or in front of the body. These tiny sprites are a first animation study derived from
 `../concept-v3.png`; the owner approved their integration. `sprites.ts` re-exports the production frames from
-`src/ui/mascot/frames.ts` for both surfaces. Background pixels are transparent; the drawing needs only one foreground
+`packages/bundled-assets/mascot/frames.ts` for both surfaces. Background pixels are transparent; the drawing needs only one foreground
 color against the surface. White on black is shown in the preview.
 
 Base holds the cursor on for two frames, then off for two frames (600 ms each). Eye blinks remain on frames 3 and 7. The
@@ -26,7 +26,7 @@ and Guide.
 All Engineer variants share Engineer's keyboard through the same alias map: Plan Engineer, Frontend Engineer, and
 Reviewer Feedback Engineer. Recorder and Tester are intentionally omitted from the visible mascot set per the owner.
 Operator uses the approved lever rocking on a fixed pedestal, with a chunky handle and pauses at both ends. The gear
-drawing remains commented in `src/ui/mascot/frames.ts`; restore it and six 220 ms durations to return to the gear. The
+drawing remains commented in `packages/bundled-assets/mascot/frames.ts`; restore it and six 220 ms durations to return to the gear. The
 earlier Unicode circle experiment was too tiny and was removed. Slicer shares Planner's clipboard. Delegated agents
 inherit their parent's mascot, including aliases; nested delegation retains the inherited ancestor identity. Init uses
 Base. Manual QA uses the Operator runtime identity.

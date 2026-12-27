@@ -150,6 +150,5 @@
     "setInterval",
     "setTimeout",
     "addEventListener",
-    "removeEventListener",
-    "Deno"
+    "removeEventListener"
 ]

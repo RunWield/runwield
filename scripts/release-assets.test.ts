@@ -13,7 +13,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { prepareReleaseAssets } from "./release-assets.ts";
 import { sha256File } from "./build-metadata.ts";

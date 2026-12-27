@@ -1,4 +1,4 @@
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 /**
@@ -8,7 +8,7 @@ import process from "node:process";
  */
 
 import { basename, join } from "node:path";
-import { parseArgs } from "../src/shared/cli-args.ts";
+import { parseArgs } from "../apps/cli/args.ts";
 import { toolRegistry } from "@runwield/tools";
 
 const { hasRetiredRoutingIntent, normalizeRoutingIntent } = toolRegistry.get("triage_report");

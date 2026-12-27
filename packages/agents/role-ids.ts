@@ -33,6 +33,7 @@ export const AGENTS = Object.freeze({
     REVIEWER_FEEDBACK_ENGINEER: "reviewer-feedback-engineer",
     SLICER: "slicer",
     IDEATOR: "ideator",
+    PRODUCT_PLANNER: "product-planner",
     INIT: "init",
     DELEGATED: "delegated",
 } as const);

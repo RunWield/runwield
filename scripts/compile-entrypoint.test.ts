@@ -2,11 +2,13 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { removeExecutableFixtureDirectory } from "../src/testing/runtime-executable-fixture.ts";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { getCwd } from "@runwield/resources/home";
+import { removeExecutableFixtureDirectory } from "../test-support/runtime-executable-fixture.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { compileBun } from "./compile-bun.ts";
 import { captureScriptProcess } from "./script-process.ts";
-import { customEntry, makeControlFixture } from "../src/shared/remote/session-save-test-fixture.ts";
+import { customEntry } from "../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture } from "../apps/cli/cmd/remote/testing/session-channel-fixture.ts";
 
 test("diagnostic entrypoints compile with the real embedded runtime payload", async () => {
     await mkdir(".ci-cache", { recursive: true });
@@ -19,8 +21,12 @@ test("diagnostic entrypoints compile with the real embedded runtime payload", as
             `
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { RUNWIELD_ROOT } from "../../runtime-root.ts";
-console.log(JSON.stringify({ marker: "real-diagnostic-entry", logo: readFileSync(join(RUNWIELD_ROOT, "brand/logo.svg"), "utf8") }));
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
+console.log(JSON.stringify({
+    marker: "real-diagnostic-entry",
+    logo: readFileSync(join(RUNWIELD_ROOT, "brand/logo.svg"), "utf8"),
+    sleepPrompt: readFileSync(join(RUNWIELD_ROOT, "apps/cli/cmd/sleep/prompt.md"), "utf8"),
+}));
 `,
         );
         await compileBun(binary, undefined, undefined, undefined, entry);
@@ -41,6 +47,7 @@ console.log(JSON.stringify({ marker: "real-diagnostic-entry", logo: readFileSync
         assertEquals(JSON.parse(new TextDecoder().decode(output.stdout)), {
             marker: "real-diagnostic-entry",
             logo: await readFile("brand/logo.svg", "utf8"),
+            sleepPrompt: await readFile("apps/cli/cmd/sleep/prompt.md", "utf8"),
         });
     } finally {
         await removeExecutableFixtureDirectory(root);
@@ -48,15 +55,14 @@ console.log(JSON.stringify({ marker: "real-diagnostic-entry", logo: readFileSync
 });
 
 test("relocated production CLI saves a remote Session without source files or an event-loop turn", async () => {
-    const fixture = await makeControlFixture();
+    const fixture = await makeSaveChannelFixture();
     const binary = join(fixture.root, process.platform === "win32" ? "wld.exe" : "wld");
     try {
-        await fixture.ready();
         await compileBun(binary);
         const contents = customEntry();
         // On macOS also deny access to checkout source and dependencies. Other hosts
         // still run from a separate project with no runtime files beside the binary.
-        const sandbox = `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(resolve("."))}))`;
+        const sandbox = `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(getCwd())}))`;
         const output = await captureScriptProcess(process.platform === "darwin" ? "/usr/bin/sandbox-exec" : binary, {
             args: [
                 ...(process.platform === "darwin" ? ["-p", sandbox, binary] : []),
@@ -68,8 +74,8 @@ test("relocated production CLI saves a remote Session without source files or an
             input: JSON.stringify({
                 connection: {
                     baseUrl: fixture.baseUrl,
-                    credential: fixture.control.credential,
-                    operation: fixture.owner.operation,
+                    credential: fixture.service.credential,
+                    operation: fixture.initialChannel.operation,
                     timeoutMs: 1000,
                 },
                 contents,
@@ -78,11 +84,11 @@ test("relocated production CLI saves a remote Session without source files or an
         });
         assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
         assertEquals(new TextDecoder().decode(output.stdout).includes("Packaged remote Session save passed."), true);
-        assertEquals(fixture.owner.inspect().contents, fixture.initial + contents);
-        assertEquals(
-            fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).generation?.generation,
-            0,
-        );
+        assertEquals(fixture.read(), fixture.initial + contents);
+        await fixture.initialChannel.close();
+        const fresh = await fixture.begin();
+        assertEquals((await fresh.send("hydrate", 0)).contents, fixture.initial + contents);
+        await fresh.close();
     } finally {
         await fixture.close();
     }

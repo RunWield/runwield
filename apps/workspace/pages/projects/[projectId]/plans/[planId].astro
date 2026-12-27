@@ -1,0 +1,204 @@
+---
+import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
+import WorkspaceLayout from "../../../../layouts/WorkspaceLayout.astro";
+import OwnerReviewLayout from "../../../../layouts/OwnerReviewLayout.astro";
+import { PlanDetail, type PlanDetailData } from "../../../../components/PlanDetail.tsx";
+import { PlanReviewSurface } from "@runwield/browser-review/react/PlanReviewSurface";
+import { PlanHomeSurface } from "../../../../react/PlanHomeSurface.tsx";
+import { sessionBelongsToOwnerProject } from "../../../../server/owner-projects.ts";
+import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-data.ts";
+import type { WorkspaceSessionContinuationService } from "../../../../server/session-continuation.ts";
+import {
+    getAstroOwnerWorkspaceSessionContinuation,
+    getAstroOwnerWorkspaceStore,
+    loadOwnerProjectPlanDetail,
+} from "../../../../server/astro-owner-data.ts";
+
+type CanonicalPlanError = { error: string; repair: string };
+
+type WorkspaceSessionContinuation = Pick<WorkspaceSessionContinuationService, "getLivePlanReview">;
+
+const projectId = Astro.params.projectId ?? "";
+const planId = Astro.params.planId ?? "";
+const documentName = planId === "document" ? Astro.url.searchParams.get("name") || undefined : undefined;
+const requestedSessionId = Astro.url.searchParams.get("session") || "";
+const operationId = Astro.url.searchParams.get("operation") || "";
+const interactionId = Astro.url.searchParams.get("interaction") || "";
+let liveReview: Awaited<ReturnType<NonNullable<WorkspaceSessionContinuation["getLivePlanReview"]>>> | null = null;
+let plan: PlanDetailData | null = null;
+let error: CanonicalPlanError | null = null;
+let reviewError: CanonicalPlanError | null = null;
+try {
+    plan = await loadOwnerProjectPlanDetail(projectId, planId, { reviewOnly: Boolean(operationId && interactionId), documentName });
+} catch (caught) {
+    const serializedError = await serializeCanonicalPlanError(caught) as CanonicalPlanError;
+    error = serializedError;
+    Astro.response.status = serializedError.error.includes("not found") || serializedError.error.includes("Plan not found")
+        ? 404
+        : 409;
+}
+const provenSessionId = requestedSessionId;
+if (provenSessionId && operationId && interactionId) {
+    try {
+        const continuation = getAstroOwnerWorkspaceSessionContinuation() as WorkspaceSessionContinuation | null;
+        liveReview = await continuation?.getLivePlanReview?.({
+            projectId,
+            planId,
+            runwieldSessionId: provenSessionId,
+            operationId,
+            interactionId,
+        }) || null;
+    } catch (caught) {
+        reviewError = await serializeCanonicalPlanError(caught) as CanonicalPlanError;
+        Astro.response.status = 409;
+    }
+}
+const fromDashboard = Astro.url.searchParams.get("from") === "dashboard";
+let searchReturnHref = "";
+try {
+    const candidate = new URL(Astro.url.searchParams.get("return") || "", Astro.url.origin);
+    if (candidate.origin === Astro.url.origin && candidate.pathname === "/search") {
+        searchReturnHref = `${candidate.pathname}${candidate.search}`;
+    }
+} catch {
+    searchReturnHref = "";
+}
+const store = getAstroOwnerWorkspaceStore();
+const requestedSession = store && requestedSessionId ? store.getSessionById(requestedSessionId) : null;
+const sessionId = liveReview || (store && requestedSession && sessionBelongsToOwnerProject(store, requestedSession, projectId) &&
+    store.listSessionPlanAssociations(requestedSessionId, projectId).some((entry) => entry.planId === planId))
+    ? requestedSessionId
+    : "";
+const projectHref = `/projects/${encodeURIComponent(projectId)}`;
+const sessionHref = sessionId ? `${projectHref}/sessions/${encodeURIComponent(sessionId)}` : "";
+const planHomePayload = plan
+    ? {
+        mode: "workspace",
+        packageDocument: plan.packageDocument,
+        documentUrl: plan.packageDocument ? `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}/documents` : undefined,
+        planId,
+        planName: plan.planName,
+        title: plan.title || plan.planName || planId,
+        status: plan.status || plan.attrs?.status,
+        statusLabel: plan.statusLabel,
+        classification: plan.classification || plan.attrs?.classification,
+        type: plan.type || plan.attrs?.type,
+        parentPlan: plan.parentPlan || plan.attrs?.parentPlan,
+        artifactPath: plan.path,
+        markdown: plan.markdown || plan.body || "",
+        returnHref: searchReturnHref || (fromDashboard ? "/" : `/projects/${encodeURIComponent(projectId)}/plans`),
+        returnLabel: searchReturnHref ? "Back to Search" : fromDashboard ? "Back to Dashboard" : "Back to Plans",
+        planHref: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}`,
+        sessionHref,
+        reviewHref: liveReview && sessionId
+            ? `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${encodeURIComponent(sessionId)}&operation=${encodeURIComponent(operationId)}&interaction=${encodeURIComponent(interactionId)}`
+            : "",
+        reviewKind: liveReview ? "plan" : "",
+        interactionHref: "",
+        progressApiUrl: documentName ? "" : `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}/progress${sessionId ? `?session=${encodeURIComponent(sessionId)}` : ""}`,
+        continueUrl: "",
+        planWorkflowUrl: sessionId
+            ? `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/plan-workflow`
+            : "",
+        draftWorkflowUrl: `/api/owner${projectHref}/plans/${encodeURIComponent(planId)}/workflow`,
+        children: plan.children?.map((child) => ({
+            id: child.planId,
+            title: child.title || child.planName,
+            href: `${projectHref}/plans/${encodeURIComponent(child.planId)}`,
+        })),
+        workflow: {
+            sessionState: "",
+            degradedMessage: plan.readAvailability?.kind === "pending" ? plan.readAvailability.message || "Workflow details pending." : "",
+            progressFacts: [],
+        },
+    }
+    : null;
+const reviewPayload = plan && liveReview
+    ? {
+        mode: "workspace",
+        csrfToken: Astro.cookies.get("rw_owner_csrf")?.value || "",
+        sequenceDocuments: liveReview.request?.planReview?.sequenceDocuments,
+        prototypes: liveReview.request?.planReview?.prototypes,
+        plan: liveReview.request?.planReview?.plan ?? plan.markdown ?? plan.body ?? "",
+        documentRevision: liveReview.request?.planReview?.documentRevision,
+        frontmatter: liveReview.request?.planReview?.frontmatter,
+        previousPlan: liveReview.request?.planReview?.previousPlan,
+        changed: liveReview.request?.planReview?.changed === true,
+        projectId,
+        planId,
+        planPath: plan.path,
+        classification: liveReview.request?.planReview?.classification,
+        ...(liveReview.request?.planReview?.reviewKind
+            ? { reviewKind: liveReview.request.planReview.reviewKind }
+            : {}),
+        ...(liveReview.request?.planReview?.productReview
+            ? { productReview: liveReview.request.planReview.productReview }
+            : {}),
+        agentLabel: liveReview.request?.planReview?.agentLabel || "Planner",
+        runwieldSessionId: sessionId,
+        reviewContext: {
+            projectLabel: projectId,
+            sessionHref,
+            sessionLabel: sessionId,
+            actingSession: sessionId,
+            planLabel: plan.title || plan.planName || planId,
+            planStatus: plan.status || plan.attrs?.status,
+            live: true,
+        },
+        interactionAnswerUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/session-operations/${
+            encodeURIComponent(operationId)
+        }/interactions/${encodeURIComponent(interactionId)}/answer`,
+        interactionAnswerBaseUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/session-operations/${
+            encodeURIComponent(operationId)
+        }/interactions`,
+        interactionId,
+        operationStatusUrl: `/api/owner/session-operations/${encodeURIComponent(operationId)}?view=plan-review`,
+        planDetailUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}`,
+        prototypeReadUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/plans`,
+        progressUrl: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${
+            encodeURIComponent(sessionId)
+        }`,
+    }
+    : null;
+const Layout = reviewPayload || reviewError ? OwnerReviewLayout : WorkspaceLayout;
+const workspaceProps = Layout === WorkspaceLayout
+    ? { surfaceTitle: planHomePayload?.title || "", selectedTab: "projects", url: Astro.url.href }
+    : {};
+---
+<Layout
+    title={plan ? `${plan.planName} · RunWield Workspace` : "Project Plan · RunWield Workspace"}
+    {...workspaceProps}
+>
+    {reviewError ? (
+        <section class="error-panel" role="alert">
+            <h2>Plan review could not be refreshed</h2>
+            <p>{reviewError.error}</p>
+            {reviewError?.repair && <p>{reviewError.repair}</p>}
+            <a href={Astro.url.pathname + Astro.url.search}>Reload review</a>
+        </section>
+    ) : error ? (
+        <section class="error-panel">
+            <h2>Project Plan lookup failed</h2>
+            <p>{error.error}</p>
+            <p>{error.repair}</p>
+        </section>
+    ) : reviewPayload ? (
+        <PlanReviewSurface payload={reviewPayload} client:only="react">
+            <LoadingSurface slot="fallback" label="Loading Plan review" />
+        </PlanReviewSurface>
+    ) : planHomePayload ? (
+        <PlanHomeSurface payload={planHomePayload} presentation="workspace" client:only="react">
+            <LoadingSurface slot="fallback" label="Loading Plan" />
+        </PlanHomeSurface>
+    ) : (
+        <PlanDetail
+            plan={plan!}
+            url={Astro.url.href}
+            editIntent={false}
+            progress={null}
+            projectId={projectId}
+            runwieldSessionId={sessionId}
+            client:load
+        />
+    )}
+</Layout>

@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
-import { ok as assert, match as assertMatch } from "node:assert/strict";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals, match as assertMatch, ok as assert } from "node:assert/strict";
 import { deliver, type MetricsExportKind } from "./exporter.ts";
-import { attributes, metadata, native, span, withServer } from "../../src/testing/langfuse-exporter-fixture.ts";
+import { attributes, metadata, native, span, withServer } from "../../test-support/langfuse-exporter-fixture.ts";
 import { captured, observation, type ObservationFields } from "./test-fixture.ts";
 
 test("complete measured request has native non-overlapping buckets and supplied estimated USD cost", async () => {

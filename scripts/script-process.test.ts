@@ -2,19 +2,20 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import process from "node:process";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { captureScriptProcess, waitForScriptExit } from "./script-process.ts";
 
 test(
     "script processes preserve signal exit codes across capture and inherited I/O",
     {
         skip: process.platform === "win32",
+        timeout: 5_000,
     },
     async () => {
         const args = ["-c", "kill -TERM $$"];
         const expected = 128 + constants.signals.SIGTERM;
         const captured = await captureScriptProcess("/bin/sh", { args });
-        const inherited = await waitForScriptExit(spawn("/bin/sh", args, { stdio: "ignore" }));
+        const inherited = await waitForScriptExit(spawn("/bin/sh", args, { stdio: "inherit" }));
         for (const output of [captured, inherited]) {
             assertEquals(output.code, expected);
             assertEquals(output.success, false);
@@ -32,7 +33,7 @@ test("script process capture transports stdin bytes and starts with only the req
         clearEnv: true,
         env: { WLD_CAPTURE_MARKER: "only requested" },
     };
-    // Deno's eval spelling differs, while the fixture itself uses the portable node API.
+    // The fixture uses the portable node API via `--eval`.
 
     const output = await captureScriptProcess(process.execPath, options);
     assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));

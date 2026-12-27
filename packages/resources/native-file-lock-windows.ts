@@ -1,4 +1,4 @@
-/** Win32 byte-range locks, sharing the same kernel ownership as Deno's file locks. */
+/** Win32 byte-range locks using LockFileEx / UnlockFileEx semantics. */
 import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { toNamespacedPath } from "node:path";

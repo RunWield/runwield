@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$1" = rebase ] || exit 0
+exec "$(dirname -- "$0")/sync-skills-pin" ORIG_HEAD

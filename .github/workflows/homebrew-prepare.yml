@@ -32,8 +32,16 @@ jobs:
               with:
                   bun-version-file: .bun-version
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies
-              run: bun run install:locked
+              run: bun run install:locked:root
 
             - name: Require explicit package selection
               env:

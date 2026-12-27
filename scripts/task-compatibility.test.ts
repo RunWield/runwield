@@ -6,15 +6,13 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { captureScriptProcess } from "./script-process.ts";
 
-// Public tasks from the final Deno toolchain at 9d4bb0374. Keep this inventory
-// independent of the active package manifest so accidental renames fail CI.
+// Public task inventory kept independent of the active package manifest so accidental renames fail CI.
 // Intentionally retired tasks are removed from this inventory.
 const LEGACY_TASKS = [
     "ci",
     "cli",
     "submodules:check",
     "submodules:check:remote",
-    "snip:check",
     "doc-links:check",
     "docs:stage",
     "docs:dev",
@@ -54,8 +52,6 @@ const LEGACY_TASKS = [
     "package:winget",
     "compile:watch",
     "prototype",
-    "test:golden-tui",
-    "test:golden-tui:extensive",
 ];
 
 interface PackageConfig {
@@ -81,13 +77,6 @@ test("retained public tasks remain available under their original Bun script nam
         ok(scripts[task], `Missing original task: ${task}`);
         ok(!/\bdeno\b|\brun [\w:]+:bun\b/.test(scripts[task]), `Noncanonical task: ${task}`);
     }
-    for (const [alias, canonical] of Object.entries({
-        "ci:bun": "ci",
-        "check:bun": "check",
-        "lint:bun": "lint",
-        "workspace:build:bun": "workspace:build",
-    }))
-        strictEqual(scripts[alias], `bun run ${canonical}`);
 });
 
 test("original compound task names preserve argument boundaries and prerequisite failures", async () => {
@@ -113,15 +102,7 @@ test("original compound task names preserve argument boundaries and prerequisite
             args: ["a directory/test.ts", "--filter", "literal [name]"],
             last: {
                 path: "scripts/run-tests.ts",
-                args: [
-                    "--exclude",
-                    "src/ui/tui/golden-scenarios",
-                    "--exclude",
-                    "src/ui/tui/testing",
-                    "a directory/test.ts",
-                    "--filter",
-                    "literal [name]",
-                ],
+                args: ["a directory/test.ts", "--filter", "literal [name]"],
             },
         },
         {
@@ -134,7 +115,7 @@ test("original compound task names preserve argument boundaries and prerequisite
             args: ["--mode", "test mode"],
             last: {
                 path: "node_modules/astro/bin/astro.mjs",
-                args: ["build", "--config", "src/ui/workspace/astro.config.ts", "--mode", "test mode"],
+                args: ["build", "--config", "apps/workspace/astro.config.ts", "--mode", "test mode"],
             },
         },
         {
@@ -143,6 +124,27 @@ test("original compound task names preserve argument boundaries and prerequisite
             last: {
                 path: "scripts/check-workspace.ts",
                 args: ["--minimumSeverity", "error"],
+            },
+        },
+        {
+            task: "workspace:remote",
+            args: [],
+            last: { path: "apps/plan-server/remote-server.ts", args: [] },
+        },
+        {
+            task: "workspace:test",
+            args: ["--filter", "remote"],
+            last: {
+                path: "scripts/run-tests.ts",
+                args: [
+                    "--isolated",
+                    "apps/workspace",
+                    "apps/plan-server",
+                    "packages/browser-review",
+                    "apps/cli/cmd/plans/ui.test.ts",
+                    "--filter",
+                    "remote",
+                ],
             },
         },
         {
@@ -178,7 +180,7 @@ test("original compound task names preserve argument boundaries and prerequisite
     ];
     try {
         await writeFile(join(root, "package.json"), JSON.stringify(await packageConfig()));
-        await mkdir(join(root, "src/ui/workspace"), { recursive: true });
+        await mkdir(join(root, "apps/workspace"), { recursive: true });
         for (const path of paths) {
             await mkdir(dirname(join(root, path)), { recursive: true });
             await writeFile(

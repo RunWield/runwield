@@ -593,9 +593,8 @@ export function createRoleRegistry() {
                 : undefined;
         const temperature = normalizeTemperature(mergedAttrs.temperature);
         const contextContract = normalizeContextContract(mergedAttrs.contextContract, agentName);
-        // Merged, so a project or home layer can mark its own Agent workflow-only —
-        // or unhide a bundled one. The flag controls discoverability only; workflow
-        // dispatch loads and activates the exact Agent identity either way.
+        // A project or home layer can hide or unhide an Agent from /agent.
+        // Workflow dispatch can still load the Agent by name.
         const workflowOnly = mergedAttrs.workflowOnly === true;
         const busyLines = normalizeBusyLines(mergedAttrs.busyLines);
         const bashAllowedCommands = normalizeBashAllowedCommands(
@@ -669,6 +668,7 @@ export function createRoleRegistry() {
         }
 
         const role = await loadPaths(canonicalName, filePaths, scope, sharedPractice);
+        if (role.workflowOnly) return role;
         return { ...role, tools: addUniversalTools(role.tools) };
     }
 

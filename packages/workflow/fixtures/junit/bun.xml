@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1" time="0.002">
+  <testsuite name="sample.test.ts" file="sample.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.002" hostname="runner">
+    <testcase name="labels &lt;small&gt; &amp; &quot;large&quot; &apos;items&apos;" classname="cart &amp; stock" time="0.001" file="sample.test.ts" line="5" assertions="1" />
+    <testcase name="deferred" classname="" time="0.000" file="sample.test.ts" line="9" assertions="0"><skipped /></testcase>
+  </testsuite>
+</testsuites>

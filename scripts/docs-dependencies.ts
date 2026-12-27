@@ -19,10 +19,7 @@ export async function prepareDocsDependencies(root: string): Promise<void> {
             verbatimSymlinks: true,
             mode: constants.COPYFILE_FICLONE,
             async filter(source, target) {
-                if (
-                    topLevel &&
-                    [".bun", ".deno", ".astro", ".vite"].includes(relative(modules, source).split(sep)[0])
-                ) {
+                if (topLevel && [".bun", ".astro", ".vite"].includes(relative(modules, source).split(sep)[0])) {
                     return false;
                 }
                 if (platform === "win32" && (await lstat(source)).isSymbolicLink()) {

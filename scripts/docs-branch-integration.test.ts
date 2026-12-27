@@ -12,7 +12,7 @@ import {
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { assertEquals, assertRejects, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../test-support/assertions.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { PUBLIC_DOCS } from "./public-docs.ts";
@@ -80,8 +80,6 @@ test("docs branch publishes Stable content, preserves corrections, and stops on 
         for (const path of [
             ".github/workflows/docs.yml",
             ".gitignore",
-            "deno.json",
-            "deno.lock",
             "scripts/public-docs.ts",
             "scripts/check-public-docs.ts",
             "scripts/docs-dev.ts",
@@ -91,14 +89,7 @@ test("docs branch publishes Stable content, preserves corrections, and stops on 
             "scripts/reconcile-docs-branch.sh",
             "scripts/verify-docs-source.ts",
         ]) {
-            const content =
-                path === ".gitignore"
-                    ? "# fixture\n"
-                    : path === "deno.json"
-                      ? '{"lock":false}\n'
-                      : path === "deno.lock"
-                        ? "{}\n"
-                        : `${path}\n`;
+            const content = path === ".gitignore" ? "# fixture\n" : `${path}\n`;
             await write(join(work, path), content);
         }
         await write(join(work, "src", "product.ts"), "export const product = 'STABLE-A';\n");

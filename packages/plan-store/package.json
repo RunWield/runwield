@@ -1,0 +1,13 @@
+{
+    "name": "@runwield/plan-store",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./index.ts"
+    },
+    "dependencies": {
+        "@runwield/projects": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/plan-lifecycle": "workspace:*"
+    }
+}

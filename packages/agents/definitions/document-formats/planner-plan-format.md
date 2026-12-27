@@ -1,7 +1,7 @@
-For local and manual-SSH authoring, submit the Markdown body below as `plan_written.contextMarkdown`, without YAML.
-Use `definition` for summary, workKind, complexity, affectedPaths, Tickets, supersedes and browser dev-server facts. Use `parentPlan`, `order`, `dependencies` and `targetBranch` for applicable relationships.
-Core assigns identity and creation time. Never write `plan.wld.json`. Managed-remote workflows retain their existing
-admitted metadata contract until their separate storage migration.
+Pass the entire Markdown below as `write_plan.body`, including verification, without YAML. Put summary, work kind,
+complexity, affected paths, Ticket references, and the target branch under `settings` where applicable. Use `parentId` and `dependencies` for relationships, and `settings.order` to order Sequence children.
+Read a saved Plan with `read_plan`. Copy its body revision to `expectedHash` when replacing the body. Omit `mode` to save
+quietly. Set `mode: "review"` to submit. Core assigns the ID and owns the Plan metadata file.
 
 # <Plan Title>
 
@@ -90,6 +90,9 @@ confirms it. An existing declared value is already confirmed; preserve it unless
   RunWield will run the full CI always after plan implementation.
 - Manual: precise user flows / checks
 - Expected results for key scenarios
+- For each claimed scenario: name the exact existing or planned test and the result it must prove. Follow the
+  [engineering practice for test names](../shared-practice/engineering-practice.md#engineering-practice). For a manual
+  test, name the test and state what to observe.
 - For browser UI work: the exact headed-browser checks a Frontend Engineer must perform, and the dev-server command and
   URL if known.
 - When existing tests cover code this Plan reshapes: which behavior must still be protected afterwards, and which
@@ -98,6 +101,11 @@ confirms it. An existing declared value is already confirmed; preserve it unless
 - When applicable: confirm the glossary describes implemented behavior and does not promote unimplemented proposals.
 - When a PRD applies: turn relevant capability scenarios into concrete checks, preserve unaffected behavior, and verify
   the owning PRD and references are synchronized without falsely claiming unmet targets were delivered.
+
+### Scenarios
+
+Include this optional subsection when the Plan claims scenarios. Start each bullet with one bold scenario ID. Add the
+full Given/When/Then text after the ID for a Plan-local scenario.
 
 ## Edge Cases & Considerations
 

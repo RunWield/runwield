@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { animations, svgPath } from "../../../src/ui/mascot/frames.ts";
+import { animations, svgPath } from "../../../packages/bundled-assets/mascot/frames.ts";
 
 // README companions use the approved pixels, with a quieter reading pace for Reviewer.
 const here = new URL("./", import.meta.url);

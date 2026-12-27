@@ -12,12 +12,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { installPackageHelperFixtures } from "./package-helper-fixtures.ts";
 import { verifyBuildArtifact } from "./build-metadata.ts";
 import { captureScriptProcess } from "./script-process.ts";
-import { removeExecutableFixtureDirectory } from "../src/testing/runtime-executable-fixture.ts";
+import { removeExecutableFixtureDirectory } from "../test-support/runtime-executable-fixture.ts";
 import {
     SIDEBAR_MOTION_SOURCE,
     SIDEBAR_MOTION_URL,
     transpileSidebarMotionScript,
-} from "../src/ui/workspace/server/public-workspace-assets.ts";
+} from "@runwield/browser-review/server/public-workspace-assets";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -36,7 +36,7 @@ async function unusedPort(): Promise<number> {
 export async function checkBunPackage(
     path: string,
     assetsDirectory = join(ROOT, "dist/workspace-bun/client"),
-    helperFixturePath = join(ROOT, "src/testing/workflow-binary-fixture.sh"),
+    helperFixturePath = join(ROOT, "test-support/workflow-binary-fixture.sh"),
 ): Promise<void> {
     const executable = resolve(path);
     const metadata = await verifyBuildArtifact(executable);
@@ -71,7 +71,8 @@ export async function checkBunPackage(
             const sandbox = `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(ROOT)}))`;
             const command = platform === "darwin" ? "/usr/bin/sandbox-exec" : relocated;
             // Qualification deliberately runs from its disposable home, not a user project.
-            const acknowledgedArgs = ["--allow-system-directory", ...args];
+            // Preflight dispatches before directory admission and accepts only its single flag.
+            const acknowledgedArgs = args[0] === "--remote-preflight" ? args : ["--allow-system-directory", ...args];
             const commandArgs =
                 platform === "darwin" ? ["-p", sandbox, relocated, ...acknowledgedArgs] : acknowledgedArgs;
             const child = spawn(command, commandArgs, { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
@@ -87,9 +88,12 @@ export async function checkBunPackage(
         for (const args of [
             ["--help"],
             ["--version"],
+            ["--remote-preflight"],
             ["plans"],
+            ["theme", "--list"],
             ["package-smoke", "image-resize"],
             ["package-smoke", "codemode"],
+            ["package-smoke", "metrics-export"],
             ["package-smoke", "skills"],
         ]) {
             const running = start(args);
@@ -98,8 +102,15 @@ export async function checkBunPackage(
                 equal(await running.finished, 0, running.output());
                 if (args[0] === "--help") match(running.output(), /RunWield.*Plan-by-Default/s);
                 else if (args[0] === "--version") ok(running.output().includes(metadata.version));
-                else if (args[0] === "plans") match(running.output(), /No saved plans found/);
+                else if (args[0] === "--remote-preflight") {
+                    const identity = JSON.parse(running.output());
+                    equal(identity.version, metadata.version);
+                    equal(identity.buildId, metadata.buildId);
+                    equal(identity.protocol, metadata.protocol);
+                } else if (args[0] === "plans") match(running.output(), /No saved plans found/);
+                else if (args[0] === "theme") match(running.output(), /catppuccin-mocha/);
                 else if (args[1] === "codemode") match(running.output(), /Packaged codemode passed/);
+                else if (args[1] === "metrics-export") match(running.output(), /Packaged metrics export passed/);
                 else if (args[1] === "skills") match(running.output(), /Packaged skills passed/);
                 else match(running.output(), /Packaged image resize passed/);
             } finally {
@@ -107,6 +118,26 @@ export async function checkBunPackage(
             }
         }
         const project = join(home, "agent-project");
+        const preferences = join(home, ".wld");
+        await mkdir(preferences, { recursive: true });
+        const settingsPath = join(preferences, "settings.json");
+        const settings = JSON.stringify({ activeModelPreset: "codex" });
+        await writeFile(settingsPath, settings);
+        const presetCheck = start(["package-smoke", "model-presets"], home);
+        const presetTimeout = setTimeout(() => presetCheck.child.kill("SIGKILL"), 30_000);
+        try {
+            equal(await presetCheck.finished, 0, presetCheck.output());
+            match(presetCheck.output(), /Packaged model presets passed/);
+            const extracted = await readFile(join(preferences, "bundled-model-presets", "codex.json"), "utf8");
+            deepEqual(
+                JSON.parse(extracted),
+                JSON.parse(await readFile(join(ROOT, "packages/bundled-assets/model-presets/codex.json"), "utf8")),
+            );
+            equal(await readFile(settingsPath, "utf8"), settings);
+        } finally {
+            clearTimeout(presetTimeout);
+            await unlink(settingsPath);
+        }
         const personalDefinitions = join(home, ".wld", "agents");
         const projectDefinitions = join(project, ".wld", "agents");
         const personalPrompt = `Personal Router instructions ${randomUUID()}.`;
@@ -126,7 +157,7 @@ export async function checkBunPackage(
             args: [
                 "--no-env-file",
                 "--no-install",
-                join(ROOT, "src/cli.ts"),
+                join(ROOT, "apps/cli/cli.ts"),
                 "--allow-system-directory",
                 "package-smoke",
                 "agents",
@@ -159,7 +190,7 @@ export async function checkBunPackage(
         for (const file of ["SKILL.md", "LICENSE"]) {
             deepEqual(
                 await readFile(join(home, ".wld/bundled-skills/write-tests", file)),
-                await readFile(join(ROOT, "src/skills/write-tests", file)),
+                await readFile(join(ROOT, "packages/bundled-assets/skills/write-tests", file)),
                 `Packaged write-tests/${file} must match the runtime source bytes`,
             );
         }
@@ -184,22 +215,24 @@ export async function checkBunPackage(
                     clearTimeout(timeout);
                 }
             };
-            const planId = randomUUID();
             const planFile = join(original, "relocation.md");
-            const summary = `Saved Plan ${planId} survives the checkout move.`;
-            await writeFile(
-                planFile,
-                `---\nplanId: ${planId}\nstatus: draft\nsummary: ${summary}\n---\n# Relocation check\n`,
-            );
-            await run(["plans", "import", "relocation.md"], original);
+            const markdown = `# Relocation check\n\nSaved Plan ${randomUUID()} survives the checkout move.\n`;
+            await writeFile(planFile, markdown);
+            const imported = await run(["plans", "import", "relocation.md"], original);
+            const planId = /Imported Plan relocation \(([^)]+)\)/.exec(imported)?.[1];
+            ok(planId, imported);
             await unlink(planFile);
-            const projectIdArgs = ["config", "--local", "--get", "runwield.projectid"];
-            const projectId = await git(original, projectIdArgs);
-            ok(projectId, "Import must bind the checkout to a project");
+            const readProjectId = async (cwd: string) => {
+                const marker = JSON.parse(await readFile(join(cwd, ".wld", "project.json"), "utf8"));
+                ok(typeof marker.id === "string" && marker.id, "The checkout marker must contain a Project ID");
+                return marker.id;
+            };
+            const projectId = await readProjectId(original);
             const checkSavedPlan = async (cwd: string) => {
-                ok((await run(["plans"], cwd)).includes(summary), "The packaged CLI must list the saved Plan");
-                match(await run(["plans", "history", planId], cwd), /No milestones recorded/);
-                equal(await git(cwd, projectIdArgs), projectId, "Moving the checkout must preserve its project ID");
+                const listing = await run(["plans"], cwd);
+                ok(listing.includes(`relocation (${planId})`), listing);
+                equal(await run(["plans", "read", planId, "--stdout"], cwd), markdown);
+                equal(await readProjectId(cwd), projectId, "Moving the checkout must preserve its Project ID");
             };
             await checkSavedPlan(original);
             await rename(original, moved);
@@ -226,7 +259,7 @@ export async function checkBunPackage(
         try {
             equal(await onboarding.finished, 0, onboarding.output());
             ok(reachedPicker, onboarding.output());
-            doesNotMatch(onboarding.output(), /Deno is not defined|Fatal error|ReferenceError/);
+            doesNotMatch(onboarding.output(), /Fatal error|ReferenceError/);
             ok(onboarding.output().includes("\x1b[?1049l"), "onboarding leaves the alternate screen");
             ok(onboarding.output().includes("\x1b[?25h"), "onboarding restores the cursor");
             let unexpected = "";
@@ -278,7 +311,7 @@ export async function checkBunPackage(
                 equal(response.status, 200, assetUrl.pathname);
                 match(response.headers.get("content-type") || "", /(?:text|application)\/javascript/i);
                 const sidebarMotion = assetUrl.pathname === SIDEBAR_MOTION_URL;
-                const sourcePath = sidebarMotion ? SIDEBAR_MOTION_SOURCE : `src/ui${assetUrl.pathname}`;
+                const sourcePath = sidebarMotion ? SIDEBAR_MOTION_SOURCE : `packages${assetUrl.pathname}`;
                 const source = await readFile(join(ROOT, sourcePath));
                 const expected = sidebarMotion
                     ? new TextEncoder().encode(transpileSidebarMotionScript(source.toString("utf8")))

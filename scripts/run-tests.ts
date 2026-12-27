@@ -55,7 +55,7 @@ export interface RunnerArguments {
     shard: string | undefined;
     /** Directory for per-test JUnit reports. */
     reportDir: string | undefined;
-    /** Deno-compatible test name substring or /regular expression/. */
+    /** Test name substring or /regular expression/. */
     filter: string | undefined;
     /** Every remaining argument, in the order it was given. */
     rest: string[];
@@ -94,13 +94,6 @@ const SKIP_DIRS = new Set([
     ".history",
     ".wld",
 ]);
-const DENO_SNIP_FILTER_FILES = [
-    "deno-check.yaml",
-    "deno-fmt.yaml",
-    "deno-lint.yaml",
-    "deno-test.yaml",
-    "deno-task.yaml",
-];
 
 async function* findTestFiles(dir: string): AsyncGenerator<string> {
     for await (const entry of await fsReaddir(dir, { withFileTypes: true })) {
@@ -119,25 +112,20 @@ async function* findTestFiles(dir: string): AsyncGenerator<string> {
 export async function createSandboxEnv(sandboxRoot: string, name: string): Promise<TestSandboxEnvironment> {
     const home = join(sandboxRoot, name);
     const temp = join(home, "tmp");
-    const snipFiltersDir = join(home, ".config", "snip", "filters");
     await Promise.all([
         fsMkdir(join(home, ".wld"), { recursive: true }),
         fsMkdir(join(home, "AppData", "Roaming"), { recursive: true }),
         fsMkdir(join(home, "AppData", "Local"), { recursive: true }),
         fsMkdir(join(home, "ProgramData"), { recursive: true }),
         fsMkdir(temp, { recursive: true }),
-        fsMkdir(snipFiltersDir, { recursive: true }),
+        fsMkdir(join(home, ".config"), { recursive: true }),
         fsMkdir(join(home, ".cache"), { recursive: true }),
         fsMkdir(join(home, ".local", "share"), { recursive: true }),
     ]);
-    await Promise.all(
-        DENO_SNIP_FILTER_FILES.map((fileName) =>
-            fsCopyFile(join(REPO_ROOT, "src", "snip-filters", fileName), join(snipFiltersDir, fileName)),
-        ),
-    );
-    // Reuse installed ML dependencies, never the user's database or configuration.
+    // Reuse installed ML dependencies unless running in FTS-only mode.
     // Otherwise each isolated file downloads the same models before it can index a Work Record.
-    const sourceHome = process.env.HOME || process.env.USERPROFILE;
+    const ftsOnly = /^(1|true|yes|on)$/i.test((process.env.MNEMOTECA_FTS_ONLY || "").trim());
+    const sourceHome = ftsOnly ? undefined : process.env.HOME || process.env.USERPROFILE;
     if (sourceHome) {
         const runtime = join(home, ".local", "share", "mnemoteca");
         await fsMkdir(runtime, { recursive: true });
@@ -154,7 +142,7 @@ export async function createSandboxEnv(sandboxRoot: string, name: string): Promi
     if (process.platform === "win32") {
         await fsWriteFile(join(home, ".gitconfig"), "[core]\n\tlongpaths = true\n");
     }
-    // WLD_TEST_SANDBOX_HOME is the marker src/constants.ts refuses to run without.
+    // WLD_TEST_SANDBOX_HOME is the marker packages/resources/home.ts refuses to run without.
     return {
         HOME: home,
         USERPROFILE: home,
@@ -236,17 +224,6 @@ export function selectTestShard(files: string[], shard: string | undefined) {
     return [...files].sort().filter((_file, position) => position % count === index - 1);
 }
 
-/**
- * Prepare shared immutable repositories when the selected suite has Golden scenarios.
- */
-export async function prepareGoldenFixtures(files: string[], sandboxRoot: string) {
-    if (!files.some((file) => file.replaceAll("\\", "/").includes("/src/ui/tui/golden-scenarios/"))) return "";
-    const { prepareGoldenRepositoryTemplates } = await import("../src/ui/tui/testing/isolated-environment.ts");
-    const root = join(sandboxRoot, "golden-fixtures");
-    await prepareGoldenRepositoryTemplates(root);
-    return root;
-}
-
 function isPathAtOrBelow(root: string, file: string) {
     if (file === root) return true;
     const child = relative(root, file);
@@ -264,7 +241,7 @@ function isExcluded(file: string, excludedPaths: string[]) {
 }
 
 /**
- * Read the pinned Bun reporter's summary and require recorded test cases.
+ * Read the Bun reporter's summary and require recorded test cases.
  * Assertions may be zero for node:assert tests, so they are not a completion signal.
  */
 function readBunTestReport(xml: string) {
@@ -282,8 +259,7 @@ function readBunTestReport(xml: string) {
     if (tests === 0 || tests !== [...markup.matchAll(/<testcase\b/g)].length || skipped > tests) {
         throw new Error("JUnit report contains no tests or inconsistent test counts.");
     }
-    if (count("failures") > 0) throw new Error("JUnit report contains failing tests.");
-    return { tests, skipped };
+    return { tests, skipped, failures: count("failures") };
 }
 
 async function runIsolatedSuite(
@@ -332,8 +308,6 @@ async function runIsolatedSuite(
     const previousTimings = options.timingsFile ? await readTestTimings(options.timingsFile) : {};
     const files = orderTestsByTiming(selectTestShard(discoveredFiles, options.shard), REPO_ROOT, previousTimings);
 
-    const goldenFixtureRoot = await prepareGoldenFixtures(files, sandboxRoot);
-
     // Most integration work waits on Git and other subprocesses. Keep enough
     // independent files in flight to use the machine, with an explicit override
     // for smaller CI runners and concurrent local workloads.
@@ -362,6 +336,7 @@ async function runIsolatedSuite(
             for (const key of ["WLD_TEST_SSHFS", "WLD_TEST_SSHFS_STALL"]) {
                 if (process.env[key] === "1") env[key] = "1";
             }
+            if (process.env.MNEMOTECA_FTS_ONLY) env.MNEMOTECA_FTS_ONLY = process.env.MNEMOTECA_FTS_ONLY;
 
             for (const key of ["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TERM", "TZ"]) {
                 if (process.env[key]) env[key] = process.env[key];
@@ -372,7 +347,6 @@ async function runIsolatedSuite(
 
             // Nested runner tests must exercise their entire fixture suite.
             env.WLD_TEST_SHARD = "";
-            if (goldenFixtureRoot) env.WLD_GOLDEN_FIXTURE_ROOT = goldenFixtureRoot;
             slotRuns += 1;
             const reportPath = join(reportDir, `${name.replace(/[^a-zA-Z0-9.-]/g, "_")}.xml`);
             // Each child writes into its fresh sandbox; report files from other
@@ -413,8 +387,9 @@ async function runIsolatedSuite(
             let skipped = false;
             try {
                 const xml = await fsReadFile(freshReportPath, "utf8");
-                await fsCopyFile(freshReportPath, reportPath);
                 const evidence = readBunTestReport(xml);
+                await fsCopyFile(freshReportPath, reportPath);
+                if (evidence.failures > 0) throw new Error("JUnit report contains failing tests.");
                 skipped = evidence.tests === evidence.skipped;
             } catch (error) {
                 evidenceFailure = `Missing or invalid fresh JUnit test evidence: ${error instanceof Error ? error.message : String(error)}`;
@@ -493,10 +468,7 @@ export async function main(args = process.argv.slice(2)) {
         (arg, index) => arg.startsWith("-") && !(index === 0 && arg === "--isolated"),
     );
     if (unsupported.length) {
-        throw new Error(
-            `Unsupported Bun test runner options: ${unsupported.join(", ")}. ` +
-                "Deno runtime flags cannot be ignored. See docs/contributing.md#task-compatibility.",
-        );
+        throw new Error(`Unsupported Bun test runner options: ${unsupported.join(", ")}.`);
     }
 
     // Worktree paths encode the project path again; keep Windows sandboxes below Git's path limit.
@@ -505,16 +477,21 @@ export async function main(args = process.argv.slice(2)) {
     );
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
-    const suite =
-        runnerArgs.some((arg) => arg.includes("src/ui/tui/golden-scenarios")) &&
-        !excludedPaths.some((path) => path.endsWith("src/ui/tui/golden-scenarios"))
-            ? "golden"
-            : "tests";
-    const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const nested = Boolean(process.env["WLD_TEST_SANDBOX_HOME"]);
+    const reportsRoot = nested ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
+    const focused = runnerArgs.length > 0 || filter !== undefined;
     const suffix = shard ? `-${shard.replace("/", "-of-")}` : "";
-    const reportDir = requestedReportDir || join(reportsRoot, `${suite}${suffix}-report`);
-    const timingsFile = requestedTimingsFile || join(reportsRoot, `${suite}${suffix}-timings.json`);
+    let reportDir = requestedReportDir ?? join(reportsRoot, `tests${suffix}-report`);
     try {
+        if (focused && !nested && !requestedReportDir) {
+            const focusedRoot = join(reportsRoot, "focused-tests");
+            await fsMkdir(focusedRoot, { recursive: true });
+            reportDir = await fsMkdtemp(join(focusedRoot, "run-"));
+            console.log(`Reports: ${reportDir}`);
+        }
+        const timingsFile =
+            requestedTimingsFile ??
+            (focused ? join(reportDir, "timings.json") : join(reportsRoot, `tests${suffix}-timings.json`));
         if (runnerArgs[0] === "--isolated") {
             const roots = runnerArgs.slice(1);
             if (roots.length === 0) throw new Error("--isolated requires at least one test file or directory.");

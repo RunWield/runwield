@@ -25,7 +25,7 @@ export function parseCompileCommand(args: string[]): CompileCommandOptions {
         const argument = args[index];
         if (argument === "--reload") {
             throw new Error(
-                "compile --reload is Deno-specific and has no frozen-install equivalent. " +
+                "compile --reload has no frozen-install equivalent. " +
                     "Run bun run install:locked before bun run compile; dependency refresh requires an explicit lockfile update.",
             );
         }

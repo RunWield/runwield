@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { captureScriptProcess } from "./script-process.ts";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
-import { getCwd } from "../src/constants.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { findTrackedPrototypeArtifacts, validatePrototypeSetup } from "./run-prototype.ts";
 
@@ -92,12 +92,7 @@ test("prototype launcher executes the configured Bun script and preserves its ex
             'import {writeFile} from "node:fs/promises"; await writeFile("ran.txt", "configured dev task"); const input = await Bun.stdin.text(); console.log("received:" + input.trim()); console.error("diagnostic"); process.exit(7);',
         );
         const result = await captureScriptProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                fileURLToPath(new URL("./run-prototype.ts", import.meta.url)),
-                "real-launch",
-            ]),
+            args: bunRunArgs(fileURLToPath(new URL("./run-prototype.ts", import.meta.url)), "real-launch"),
             cwd: dir,
             input: "owner input\n",
             stdout: "piped",
@@ -119,13 +114,19 @@ test("repository scan catches force-added ignored prototypes and production prot
         await makePrototype(dir, "tracked-prototype");
         await fsMkdir(join(dir, "docs"), { recursive: true });
         await fsMkdir(join(dir, "scripts"), { recursive: true });
-        await fsMkdir(join(dir, "src", "skills", "prototype"), { recursive: true });
+        await fsMkdir(join(dir, "packages", "bundled-assets", "skills", "prototype"), { recursive: true });
         await fsMkdir(join(dir, "src", "ui", "__fixtures__"), { recursive: true });
         await fsWriteFile(join(dir, "docs", "DesignPrototype.md"), "production docs are guarded\n");
         await fsWriteFile(join(dir, "scripts", "foo.prototype.js"), "export const x = 1;\n");
         await fsWriteFile(join(dir, "scripts", "foo.prototype.test.js"), `// ${marker}\n`);
-        await fsWriteFile(join(dir, "src", "skills", "prototype", "helper.js"), `// ${marker}\n`);
-        await fsWriteFile(join(dir, "src", "skills", "prototype", "README.md"), `${marker} docs\n`);
+        await fsWriteFile(
+            join(dir, "packages", "bundled-assets", "skills", "prototype", "helper.js"),
+            `// ${marker}\n`,
+        );
+        await fsWriteFile(
+            join(dir, "packages", "bundled-assets", "skills", "prototype", "README.md"),
+            `${marker} docs\n`,
+        );
         await fsWriteFile(join(dir, "src", "ui", "Widget.prototype.test.js"), "export const x = 1;\n");
         await fsWriteFile(join(dir, "src", "ui", "WidgetPrototype.js"), "export const x = 1;\n");
         await fsWriteFile(join(dir, "src", "ui", "marker.js"), `// ${marker}\n`);
@@ -138,8 +139,8 @@ test("repository scan catches force-added ignored prototypes and production prot
                 "docs/DesignPrototype.md",
                 "scripts/foo.prototype.js",
                 "scripts/foo.prototype.test.js",
-                "src/skills/prototype/helper.js",
-                "src/skills/prototype/README.md",
+                "packages/bundled-assets/skills/prototype/helper.js",
+                "packages/bundled-assets/skills/prototype/README.md",
                 "src/ui/Widget.prototype.test.js",
                 "src/ui/WidgetPrototype.js",
                 "src/ui/marker.js",
@@ -151,10 +152,10 @@ test("repository scan catches force-added ignored prototypes and production prot
         });
         assertEquals(await findTrackedPrototypeArtifacts({ cwd: dir }), [
             "docs/DesignPrototype.md",
+            "packages/bundled-assets/skills/prototype/helper.js",
             "prototypes/tracked-prototype/README.md",
             "scripts/foo.prototype.js",
             "scripts/foo.prototype.test.js",
-            "src/skills/prototype/helper.js",
             "src/ui/Widget.prototype.test.js",
             "src/ui/WidgetPrototype.js",
             "src/ui/marker.js",

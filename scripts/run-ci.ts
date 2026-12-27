@@ -1,14 +1,14 @@
 #!/usr/bin/env bun
-import { getCwd } from "../src/constants.ts";
-import { spawnNativeProcess } from "../src/shared/foreground-process.ts";
+import { getCwd } from "@runwield/resources/home";
+import { openNativeFileLock } from "@runwield/resources/fs";
+import { spawnNativeProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { runWithSnip, writeSnipCommandResult } from "./run-with-snip.ts";
 
 import process from "node:process";
 
-export const PRE_TEST_TASKS = [
+export const STATIC_CHECK_TASKS = [
     "submodules:check",
-    "snip:check",
     "check",
     "workspace:check",
     "lint",
@@ -16,6 +16,10 @@ export const PRE_TEST_TASKS = [
     "doc-links:check",
     "docs:check",
     "skills:sync:check",
+] as const;
+
+export const PRE_TEST_TASKS = [
+    ...STATIC_CHECK_TASKS,
     // The suites below skip the build their everyday tasks run first; building
     // here overlaps it with the checks instead of serializing it before tests.
     "workspace:build",
@@ -62,6 +66,7 @@ function printFailureSummary(failures: CiTaskResult[]): void {
 
 export interface CiOptions {
     sourceOnly?: boolean;
+    staticOnly?: boolean;
 }
 
 export async function runCi(executeTask: ExecuteCiTask, options: CiOptions = {}): Promise<CiResult> {
@@ -77,13 +82,14 @@ export async function runCi(executeTask: ExecuteCiTask, options: CiOptions = {})
               })
             : null;
     try {
-        const preTestRuns = PRE_TEST_TASKS.map((taskName) => settleTask(taskName, executeTask));
+        const tasksToRun = options.staticOnly ? STATIC_CHECK_TASKS : PRE_TEST_TASKS;
+        const preTestRuns = tasksToRun.map((taskName) => settleTask(taskName, executeTask));
         const preTestResults = await Promise.all(preTestRuns);
         const preTestFailures = failedTasks(preTestResults);
 
-        if (preTestFailures.length > 0) {
+        if (preTestFailures.length > 0 || options.staticOnly) {
             printFailureSummary(preTestFailures);
-            return { exitCode: 1, failures: preTestFailures };
+            return { exitCode: preTestFailures.length > 0 ? 1 : 0, failures: preTestFailures };
         }
 
         const testResult = await settleTask(options.sourceOnly ? "test:suite" : "test:all:suite", executeTask);
@@ -116,21 +122,23 @@ function formatElapsed(elapsedMs: number): string {
     return `${(elapsedMs / 1000).toFixed(1)}s`;
 }
 
-if (import.meta.main) {
-    if (process.argv.slice(2).some((arg) => arg !== "--source-only" && arg !== "--fail-fast")) {
-        throw new Error("usage: bun run ci [--source-only] [--fail-fast]");
+async function runCli(cliArgs: string[]): Promise<number> {
+    if (cliArgs.some((arg) => arg !== "--source-only" && arg !== "--static-only" && arg !== "--fail-fast")) {
+        throw new Error("usage: bun run ci [--static-only] [--source-only] [--fail-fast]");
     }
     const start = performance.now();
     const timings: CiTaskResult[] = [];
     const result = await runCi(
         async (name) => {
-            const task = await executeRuntimeTask(name, process.argv.slice(2).includes("--fail-fast"));
+            const task = await executeRuntimeTask(name, cliArgs.includes("--fail-fast"));
             timings.push(task);
             return task;
         },
-        { sourceOnly: process.argv.slice(2).includes("--source-only") },
+        {
+            sourceOnly: cliArgs.includes("--source-only"),
+            staticOnly: cliArgs.includes("--static-only"),
+        },
     );
-    await fsMkdir(".ci-cache", { recursive: true });
     await fsWriteFile(
         ".ci-cache/ci-timings.json",
         JSON.stringify(
@@ -143,5 +151,20 @@ if (import.meta.main) {
         ) + "\n",
     );
     if (result.exitCode === 0) console.log(`CI passed (${formatElapsed(performance.now() - start)})`);
-    process.exit(result.exitCode);
+    return result.exitCode;
+}
+
+if (import.meta.main) {
+    await fsMkdir(".ci-cache", { recursive: true });
+    // The build replaces the Workspace files that the running suite still needs.
+    const lock = openNativeFileLock(".ci-cache/ci.lock");
+    try {
+        if (!lock.tryLockSync(true)) {
+            console.log("Waiting for another CI run in this checkout to finish.");
+            await lock.lock(true);
+        }
+        process.exitCode = await runCli(process.argv.slice(2));
+    } finally {
+        lock.close();
+    }
 }

@@ -1,0 +1,769 @@
+import assert from "node:assert/strict";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { approvalHash, openPlanStore, PlanInUse } from "@runwield/plan-store";
+import { captureWorktreeTree, planWorkspace, projectGit, projects } from "@runwield/projects";
+import { RuntimeEventTypes, type RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
+import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
+import { parseDeliveryReport } from "@runwield/workflow/delivery-report";
+import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { createSlicerFinalizeTool } from "@runwield/session-runtime/slicer";
+import { toolRegistry, type ReviewFindingInput } from "@runwield/tools";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import {
+    confirmReviewedEpicDelivery,
+    reconcileEpicDelivery,
+    runEpicIntegrationGate,
+    type EpicGateHost,
+} from "@runwield/workflow/epic-integration";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
+import { configureFixtureIdentity, defineGitFixture, git } from "../../git-test-fixture.ts";
+
+const context = {} as ExtensionToolContext;
+const gitFixture = defineGitFixture(async (cwd) => {
+    await writeFile(join(cwd, ".gitignore"), ".wld/\n");
+    await writeFile(join(cwd, "feature.txt"), "base\n");
+    await git(cwd, ["add", "."]);
+    await git(cwd, ["commit", "-m", "Base"]);
+});
+const draft = {
+    executionAgent: "engineer" as const,
+    collaborationRecommendation: "autonomous" as const,
+    affectedPaths: ["feature.txt"],
+    content: "# Scope\n\nChange feature.txt.",
+};
+
+async function fixture(t: TestContext, body = "# Integration Plan") {
+    const root = await gitFixture.checkout();
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const epic = await plans.write({ name: "project", type: "epic", body });
+    const writer = await plans.lock(epic.id, "review");
+    try {
+        await plans.approve(epic.id, approvalHash(epic.body), writer);
+        await plans.advance(writer, { type: "set_status", status: "ready_for_decomposition" });
+    } finally {
+        await plans.unlock(writer);
+    }
+    const slicer = createSlicerFinalizeTool({ cwd: root, planName: epic.name });
+    t.after(async () => {
+        for (const entry of await plans.list()) {
+            const tree = await projectGit.worktree(project, entry.id).catch(() => undefined);
+            if (tree) await git(root, ["worktree", "remove", "--force", tree.path]).catch(() => undefined);
+        }
+        await rm(root, { recursive: true, force: true });
+    });
+    return { root, project, plans, epic, slicer };
+}
+
+function withClaims(body: string, ...ids: string[]): string {
+    return [body, "", "## Verification Plan", "### Scenarios", ...ids.map((id) => `- **${id}** Check ${id}.`)].join(
+        "\n",
+    );
+}
+
+async function decompose(
+    slicer: Awaited<ReturnType<typeof fixture>>["slicer"],
+    children: { name: string; body: string }[],
+) {
+    const result = await slicer.execute(
+        "finalize",
+        {
+            confirmation: "The user approved these slices.",
+            children: children.map(({ name, body }, index) => ({
+                ...draft,
+                title: name,
+                summary: `Deliver ${name}`,
+                order: index + 1,
+                dependencies: [],
+                content: body,
+            })),
+        },
+        undefined,
+        undefined,
+        context,
+    );
+    assert.equal(result.details.error, "");
+}
+
+async function verifyChildByUser(plans: Awaited<ReturnType<typeof fixture>>["plans"], name: string) {
+    const child = await plans.get(name);
+    const writer = await plans.lock(child.id, "user verification");
+    try {
+        await plans.advance(writer, {
+            type: "user_verify",
+            at: new Date().toISOString(),
+            note: "Verified on the Epic.",
+        });
+    } finally {
+        await plans.unlock(writer);
+    }
+}
+
+function gateHost(inspect: (request: Parameters<EpicGateHost["runReviewer"]>[0]) => void): EpicGateHost {
+    return {
+        emitStatus() {},
+        registerActiveInteraction() {},
+        unregisterActiveInteraction() {},
+        requestInteraction: () => Promise.resolve({ outcome: "canceled" }),
+        runReviewer(request) {
+            inspect(request);
+            const { report } = toolRegistry.get("review_complete").prepare({ approved: true });
+            assert.ok(report.accepted);
+            return Promise.resolve({
+                kind: "reviewer",
+                outcome: "completed",
+                reviewOutcome: report.details,
+                usedDiffTool: false,
+                trustedOpaqueMcpReview: false,
+            });
+        },
+    };
+}
+
+const gateChecks = {
+    async run({ cwd }: { cwd: string }) {
+        const result = await workflowValidationCommand.run({ cwd, settingsPolicy: "exact-project" });
+        if (result.kind === "command_missing") throw new Error("The Epic check command is missing.");
+        return result;
+    },
+};
+
+test("CORE-EPIC-1: saves scenario results at the Epic head with every claim source", async (t) => {
+    const { root, project, plans, epic, slicer } = await fixture(t, withClaims("# Integration Plan", "EPIC-1"));
+    await decompose(slicer, [
+        { name: "child-a", body: withClaims("# Child A", "EPIC-1", "A-1") },
+        { name: "child-b", body: withClaims("# Child B", "B-1") },
+    ]);
+    for (const name of ["child-a", "child-b"]) {
+        const child = await plans.get(name);
+        await plans.approve(child.id, approvalHash(child.body));
+        const workflow = await openCheckoutWorkflow({ cwd: root, planId: child.id, planName: child.name });
+        const attempt = await workflow.startOrResume();
+        try {
+            const { executionCwd, executionId, writer } = attempt.state;
+            assert.ok(executionCwd && executionId && writer);
+            await writeFile(join(executionCwd, `${name}.txt`), `${name} delivered\n`);
+            if (name === "child-a") {
+                setExactProjectCustomSetting("test_results_path", "gate-results.xml", executionCwd);
+                await git(executionCwd, ["add", "-f", ".wld/settings.json"]);
+            }
+            await attempt.acceptCompletion({});
+            await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+            await plans.advance(writer, { type: "set_status", status: "reviewed" });
+            await publishValidatedPlan(project, writer, executionId, approvalHash(child.body), {
+                expectedTree: await captureWorktreeTree(executionCwd),
+            });
+            await finishPlanPublication(project, writer, executionId, approvalHash(child.body));
+        } finally {
+            await attempt.release();
+        }
+    }
+    const tree = await projectGit.worktree(project, epic.id);
+    assert.ok(tree);
+    const head = await git(tree.path, ["rev-parse", "HEAD"]);
+    setExactProjectCustomSetting("codereview", "none", root);
+    setExactProjectCustomSetting("test_results_path", "wrong-results.xml", root);
+    await workflowValidationCommand.save(
+        root,
+        `test -f child-a.txt && test -f child-b.txt && printf '%s\n' '<testsuite><testcase name="EPIC-1: combined" /><testcase name="A-1: delivered" /></testsuite>' > gate-results.xml`,
+    );
+    let reviewerRequest = "";
+    const result = await runEpicIntegrationGate({
+        projectRoot: root,
+        epicPlanName: epic.id,
+        host: gateHost((request) => {
+            reviewerRequest = request.userRequest;
+        }),
+        localCI: gateChecks,
+    });
+    assert.equal(result.kind, "passed", JSON.stringify(result));
+    const json = await plans.deliveryReport(epic.id);
+    assert.ok(json);
+    const report = parseDeliveryReport(json);
+    assert.equal(report.checkedCommit, head);
+    assert.deepEqual(
+        report.scenarios?.toSorted((a, b) => a.id.localeCompare(b.id)),
+        [
+            {
+                id: "A-1",
+                result: "test passed",
+                sources: ["child-a"],
+                matches: [{ name: "A-1: delivered", className: "", status: "passed" }],
+            },
+            { id: "B-1", result: "no tagged test", sources: ["child-b"], matches: [] },
+            {
+                id: "EPIC-1",
+                result: "test passed",
+                sources: ["Epic", "child-a"],
+                matches: [{ name: "EPIC-1: combined", className: "", status: "passed" }],
+            },
+        ],
+    );
+    const table = reviewerRequest.split("## Scenario evidence\n")[1] ?? "";
+    assert.match(table, /EPIC-1 \| test passed \| EPIC-1: combined \(passed\) \| Epic, child-a/);
+    assert.match(table, /A-1 \| test passed \| A-1: delivered \(passed\) \| child-a/);
+    assert.match(table, /B-1 \| no tagged test \| — \| child-b/);
+});
+
+test("a gate setup failure saves no report or repair draft", async (t) => {
+    const { root, plans, epic, slicer } = await fixture(t);
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    setExactProjectCustomSetting("codereview", "none", root);
+    setExactProjectCustomSetting("worktree_setup_command", "exit 23", root);
+    await workflowValidationCommand.save(root, "true");
+    const run = (host: EpicGateHost) =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host,
+            localCI: gateChecks,
+        });
+    const result = await run(gateHost(() => assert.fail("The gate must pause before review.")));
+    assert.equal(result.kind, "paused");
+    assert.match(result.reason, /setup did not complete \(exit 23\)/);
+    assert.equal(await plans.deliveryReport(epic.id), undefined);
+    assert.deepEqual(
+        (await plans.list()).filter((entry) => entry.parentId === epic.id).map(({ name }) => name),
+        ["child"],
+    );
+    setExactProjectCustomSetting("worktree_setup_command", "true", root);
+    assert.equal((await run(gateHost(() => undefined))).kind, "passed");
+    assert.ok(await plans.deliveryReport(epic.id));
+});
+
+test("Slicer resolves forward child dependencies and publishes a child to the Epic branch", async (t) => {
+    const { root, project, plans, epic, slicer } = await fixture(t);
+    const rejected = await slicer.execute(
+        "empty-confirmation",
+        { confirmation: "", children: [{ ...draft, title: "first", summary: "First", order: 1, dependencies: [] }] },
+        undefined,
+        undefined,
+        context,
+    );
+    assert.match(rejected.details.error, /confirmation/);
+    assert.equal((await plans.list()).length, 1);
+    const submitted = {
+        confirmation: "The user approved these slices.",
+        children: [
+            { ...draft, title: "second", summary: "Second", order: 2, dependencies: ["first"] },
+            { ...draft, title: "first", summary: "First", order: 1, dependencies: [] },
+        ],
+    };
+    const finalized = await slicer.execute("finalize", submitted, undefined, undefined, context);
+    assert.equal(finalized.details.error, "");
+    const originalHead = await git(root, ["rev-parse", "main"]);
+    const tree = await projectGit.worktree(project, epic.id);
+    assert.ok(tree);
+    const first = await plans.get("first");
+    const second = await plans.get("second");
+    assert.equal(first.parentId, epic.id);
+    assert.deepEqual(second.dependencies, [first.id]);
+    assert.equal(first.settings.targetBranch, tree.branch);
+    assert.equal((await plans.get(epic.id)).state.status, "in_progress");
+    assert.equal((await reconcileEpicDelivery(root, epic.id)).gateReady, false);
+    assert.equal((await slicer.execute("retry", submitted, undefined, undefined, context)).details.error, "");
+    assert.equal((await plans.get("first")).id, first.id);
+
+    await plans.approve(first.id, approvalHash(first.body));
+    const workflow = await openCheckoutWorkflow({ cwd: root, planId: first.id, planName: first.name });
+    const attempt = await workflow.startOrResume();
+    const { executionCwd, executionId, writer } = attempt.state;
+    assert.ok(executionCwd && executionId && writer);
+    await writeFile(join(executionCwd, "feature.txt"), "delivered to Epic\n");
+    await attempt.acceptCompletion({ executionReport: "Updated the Epic feature." });
+    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+    const candidate = await captureWorktreeTree(executionCwd);
+    await publishValidatedPlan(project, writer, executionId, approvalHash(first.body), { expectedTree: candidate });
+    await finishPlanPublication(project, writer, executionId, approvalHash(first.body));
+    await attempt.release();
+    assert.equal(await git(root, ["show", tree.branch + ":feature.txt"]), "delivered to Epic");
+    assert.equal(await git(root, ["rev-parse", "main"]), originalHead);
+    assert.equal((await reconcileEpicDelivery(root, epic.id)).gateReady, false);
+
+    const user = await plans.lock(second.id, "user verifies");
+    await plans.advance(user, {
+        type: "user_verify",
+        at: new Date().toISOString(),
+        note: "Verified the remaining slice.",
+    });
+    await plans.unlock(user);
+    assert.equal((await reconcileEpicDelivery(root, epic.id)).gateReady, true);
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "grep -q 'delivered to Epic' feature.txt");
+    let inspected = false;
+    const host: EpicGateHost = {
+        emitStatus() {},
+        registerActiveInteraction() {},
+        unregisterActiveInteraction() {},
+        requestInteraction: () => Promise.resolve({ outcome: "canceled" }),
+        runReviewer(request) {
+            assert.equal(request.reviewerMode, "integration");
+            assert.match(request.review?.fullDiff ?? "", /delivered to Epic/);
+            inspected = true;
+            const { report } = toolRegistry.get("review_complete").prepare({ approved: true });
+            assert.ok(report.accepted);
+            return Promise.resolve({
+                kind: "reviewer",
+                outcome: "completed",
+                reviewOutcome: report.details,
+                usedDiffTool: false,
+                trustedOpaqueMcpReview: false,
+            });
+        },
+    };
+    const gate = await runEpicIntegrationGate({
+        projectRoot: root,
+        epicPlanName: epic.id,
+        host,
+        localCI: {
+            async run({ cwd }) {
+                const result = await workflowValidationCommand.run({ cwd, settingsPolicy: "exact-project" });
+                if (result.kind === "command_missing") throw new Error("The Epic check command is missing.");
+                return result;
+            },
+        },
+    });
+    assert.equal(gate.kind, "passed", JSON.stringify(gate));
+    assert.equal(inspected, true);
+    assert.equal((await plans.get(epic.id)).state.status, "reviewed");
+    assert.equal(await confirmReviewedEpicDelivery(root, epic.id), false);
+    await git(root, ["merge", "--ff-only", tree.branch]);
+    const reviewed = await plans.get(epic.id);
+    const reviewer = await plans.lock(epic.id, "Other Session");
+    await assert.rejects(
+        confirmReviewedEpicDelivery(root, epic.id, (owner) => {
+            assert.equal(owner, "Other Session");
+            return Promise.resolve(false);
+        }),
+        PlanInUse,
+    );
+    assert.deepEqual(await plans.checkWriter(reviewer), reviewed);
+
+    assert.equal(
+        await confirmReviewedEpicDelivery(root, epic.id, async (owner) => {
+            assert.equal(owner, "Other Session");
+            await git(root, ["reset", "--hard", originalHead]);
+            return true;
+        }),
+        false,
+    );
+    assert.deepEqual(await plans.get(epic.id), reviewed);
+    await git(root, ["merge", "--ff-only", tree.branch]);
+    assert.equal(await confirmReviewedEpicDelivery(root, epic.id), true);
+    assert.equal((await plans.get(epic.id)).state.status, "verified");
+});
+
+test("the Epic gate retains findings across repair and refuses a verdict that omits an open finding", async (t) => {
+    const { root, project, plans, epic, slicer } = await fixture(t);
+    const finalized = await slicer.execute(
+        "finalize",
+        {
+            confirmation: "The user approved this slice.",
+            children: [{ ...draft, title: "child", summary: "Implement the feature", order: 1, dependencies: [] }],
+        },
+        undefined,
+        undefined,
+        context,
+    );
+    assert.equal(finalized.details.error, "");
+    const child = await plans.get("child");
+    const finishChild = async (id: string) => {
+        const writer = await plans.lock(id, "user verification");
+        await plans.advance(writer, {
+            type: "user_verify",
+            at: new Date().toISOString(),
+            note: "Verified on the Epic.",
+        });
+        await plans.unlock(writer);
+    };
+    await finishChild(child.id);
+    const tree = await projectGit.worktree(project, epic.id);
+    assert.ok(tree);
+    await writeFile(join(tree.path, "feature.txt"), "broken integration\n");
+    await git(tree.path, ["commit", "-am", "Child integration"]);
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "true");
+
+    const reviewItem = {
+        title: "First seam",
+        requirement: "Ship together",
+        evidence: "The integration is broken.",
+        status: "new" as const,
+    };
+    type ReviewerRequest = Parameters<EpicGateHost["runReviewer"]>[0];
+    interface ReviewerAnswer {
+        approved: boolean;
+        findings?: ReviewFindingInput[];
+    }
+    const gate = (review: (request: ReviewerRequest) => Promise<ReviewerAnswer | undefined>) =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host: {
+                emitStatus() {},
+                registerActiveInteraction() {},
+                unregisterActiveInteraction() {},
+                requestInteraction: () => Promise.resolve({ outcome: "canceled" }),
+                async runReviewer(request) {
+                    const answer = await review(request);
+                    const report = answer && toolRegistry.get("review_complete").prepare(answer).report;
+                    if (report) assert.ok(report.accepted);
+                    return {
+                        kind: "reviewer",
+                        outcome: "completed",
+                        reviewOutcome: report ? report.details : null,
+                        usedDiffTool: false,
+                        trustedOpaqueMcpReview: false,
+                    };
+                },
+            },
+            localCI: {
+                async run({ cwd }) {
+                    const result = await workflowValidationCommand.run({ cwd, settingsPolicy: "exact-project" });
+                    if (result.kind === "command_missing") throw new Error("The Epic check command is missing.");
+                    return result;
+                },
+            },
+        });
+    const unanswered = await gate(() => Promise.resolve(undefined));
+    assert.equal(unanswered.kind, "paused");
+    assert.equal((await plans.get(epic.id)).validationCheckpoint, undefined);
+    const stale = await gate(async () => {
+        await git(tree.path, ["commit", "--allow-empty", "-m", "Move the Epic branch during review"]);
+        return { approved: true };
+    });
+    assert.equal(stale.kind, "paused");
+    assert.match(stale.reason, /changed during review/);
+    assert.equal((await plans.get(epic.id)).validationCheckpoint, undefined);
+    const oldHead = await git(tree.path, ["rev-parse", "HEAD"]);
+    const first = await gate((request) => {
+        assert.equal(request.reviewerMode, "integration");
+        assert.match(request.review?.fullDiff ?? "", /broken integration/);
+        return Promise.resolve({ approved: false, findings: [reviewItem] });
+    });
+    assert.equal(first.kind, "findings", JSON.stringify(first));
+    const checkpoint = (await plans.get(epic.id)).validationCheckpoint;
+    assert.ok(checkpoint);
+    assert.equal(JSON.parse(checkpoint).checkedCommit, oldHead);
+    assert.deepEqual(
+        JSON.parse(checkpoint).ledger.items.map(({ id }: { id: string }) => id),
+        ["R1-1"],
+    );
+    const repair = await plans.get(first.repairChild.childPlanName!);
+    assert.equal(repair.parentId, epic.id);
+    assert.match(repair.body, /### R1-1[.:] First seam/);
+    const firstReport = await plans.deliveryReport(epic.id);
+    assert.ok(firstReport);
+    const report = parseDeliveryReport(firstReport);
+    assert.equal(report.checkedCommit, oldHead);
+    assert.deepEqual(
+        report.rows.map(({ label, outcome }) => [label, outcome]),
+        [
+            ["Project checks", "Passed"],
+            ["Integration review (round 1)", "Findings"],
+            ["Code Review", "Not run"],
+            ["Scenarios", "None claimed"],
+        ],
+    );
+    assert.match(report.rows[1].detail, /R1-1.*First seam/);
+    assert.deepEqual(report.scenarios, []);
+    await writeFile(join(tree.path, "repair.txt"), "fixed integration\n");
+    await git(tree.path, ["add", "repair.txt"]);
+    await git(tree.path, ["commit", "-m", "Deliver the repair"]);
+    await finishChild(repair.id);
+    let calls = 0;
+    const second = await gate((request) => {
+        assert.equal(request.reviewerMode, "integration_verify");
+        assert.match(request.userRequest, /R1-1/);
+        assert.match(request.review?.repairDiff ?? "", /repair.txt/);
+        assert.doesNotMatch(request.review?.repairDiff ?? "", /diff --git a\/feature.txt/);
+        calls++;
+        return Promise.resolve(
+            calls === 1
+                ? { approved: true }
+                : {
+                      approved: true,
+                      findings: [
+                          { ...reviewItem, id: "R1-1", status: "fix_confirmed", evidence: "The repair connects it." },
+                      ],
+                  },
+        );
+    });
+    assert.equal(second.kind, "passed", JSON.stringify(second));
+    assert.equal(calls, 2);
+    const completed = (await plans.get(epic.id)).validationCheckpoint;
+    assert.ok(completed);
+    assert.equal(JSON.parse(completed).ledger.items[0].status, "fix_confirmed");
+    const secondReport = await plans.deliveryReport(epic.id);
+    assert.ok(secondReport);
+    const retried = parseDeliveryReport(secondReport);
+    assert.equal(retried.checkedCommit, await git(tree.path, ["rev-parse", "HEAD"]));
+    assert.equal(retried.rows.find(({ label }) => label === "Integration review (round 2)")?.outcome, "Passed");
+});
+
+for (const automatic of [false, true]) {
+    test(`CORE-EPIC-3: ${automatic ? "automatic" : "manual"} gate pass links to the saved report in the Session`, async (t) => {
+        await withRuntimeCommandFixture("epic-gate-report-", async ({ setModelResponseFactories }) => {
+            const { root, plans, epic, slicer } = await fixture(t, withClaims("# Integration Plan", "EPIC-2"));
+            await decompose(slicer, [{ name: "child", body: draft.content }]);
+            setExactProjectCustomSetting("codereview", "none", root);
+            await workflowExecutionPreferences.update(root, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: false,
+            });
+            await workflowValidationCommand.save(root, "true");
+            const store = openFileSessionStore();
+            const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: root });
+                const statuses: RuntimeSystemStatusEvent[] = [];
+                runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type === RuntimeEventTypes.SYSTEM_STATUS) statuses.push(event);
+                });
+                setModelResponseFactories([
+                    ...(automatic
+                        ? [
+                              () =>
+                                  fauxAssistantMessage(
+                                      fauxToolCall("review_diff", { command: "show", path: "feature.txt" }),
+                                  ),
+                              () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                          ]
+                        : []),
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                ]);
+                if (automatic) {
+                    const child = await plans.get("child");
+                    await plans.approve(child.id, approvalHash(child.body));
+                    const workflow = await openCheckoutWorkflow({ cwd: root, planId: child.id, planName: child.name });
+                    const attempt = await workflow.startOrResume();
+                    const { executionCwd } = attempt.state;
+                    assert.ok(executionCwd);
+                    await writeFile(join(executionCwd, "feature.txt"), "delivered to Epic\n");
+                    await attempt.acceptCompletion({});
+                    await attempt.release();
+                    const result = await runtime.runValidation(sessionId, {
+                        planName: child.name,
+                        triageMeta: { planId: child.id },
+                    });
+                    assert.equal(result?.kind, "verified", JSON.stringify(result));
+                } else {
+                    await verifyChildByUser(plans, "child");
+                    const result = await runtime.runEpicIntegrationGate(sessionId, { epicPlanName: epic.id });
+                    assert.equal(result.kind, "passed", JSON.stringify(result));
+                }
+                const status = statuses.find(
+                    ({ message }) => message === `Integration review passed for ${epic.name}.`,
+                );
+                assert.equal(status?.level, "success");
+                assert.ok(status.artifactLink);
+                const session = runtime.getSessionSnapshot(sessionId);
+                assert.ok(session?.managed);
+                const artifact = session.artifacts.find(
+                    ({ artifactId }) => artifactId === status.artifactLink?.artifactId,
+                );
+                assert.ok(artifact);
+                const opened = await readSessionArtifact(root, artifact, { projectId: session.managed.projectId });
+                assert.match(opened.markdown, /Integration Gate Report/);
+                assert.match(opened.markdown, /EPIC-2 \| no tagged test \| — \| Epic/);
+                assert.equal((await plans.get(epic.id)).state.status, "reviewed");
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        });
+    });
+}
+
+for (const { family, automatic } of [
+    { family: "epic", automatic: false },
+    { family: "epic", automatic: true },
+    { family: "sequence", automatic: false },
+] as const) {
+    test(`the next ${family} child reads published sibling code after ${automatic ? "automatic continuation" : "manual load"} and reuses its checkout`, async () => {
+        await withRuntimeCommandFixture(
+            `planning-${family}-child-`,
+            async ({ projectRoot: root, setModelResponseFactories }) => {
+                await git(root, ["init", "-b", "main"]);
+                await configureFixtureIdentity(root);
+                await git(root, ["commit", "--allow-empty", "-m", "Initial"]);
+                await git(root, ["switch", "-c", "feature/family"]);
+                const project = await projects.open(root);
+                const { plans } = openPlanStore(project);
+                const parent = await plans.write({
+                    name: "family",
+                    type: family,
+                    body: "# Family",
+                    settings: { targetBranch: "feature/family" },
+                });
+                const author = await projectGit.createPlanningCheckout(project, {
+                    sessionId: "planning-author",
+                    targetBranch: "feature/family",
+                    startCommit: await git(root, ["rev-parse", "HEAD"]),
+                    planId: parent.id,
+                });
+                await plans.approve(parent.id, approvalHash(parent.body));
+                if (family === "epic") {
+                    const owner = await plans.lock(parent.id, "reviewer");
+                    await plans.advance(owner, { type: "set_status", status: "ready_for_decomposition" });
+                    await plans.unlock(owner);
+                    const slicer = createSlicerFinalizeTool({ cwd: root, planName: parent.name });
+                    const result = await slicer.execute(
+                        "finalize",
+                        {
+                            confirmation: "Use these slices.",
+                            children: [
+                                {
+                                    ...draft,
+                                    title: "first",
+                                    summary: "Publish the shared file",
+                                    order: 1,
+                                    dependencies: [],
+                                },
+                                {
+                                    ...draft,
+                                    title: "second",
+                                    summary: "Use the shared file",
+                                    order: 2,
+                                    dependencies: ["first"],
+                                },
+                            ],
+                        },
+                        undefined,
+                        undefined,
+                        context,
+                    );
+                    assert.equal(result.details.error, "");
+                    assert.equal((await projectGit.worktree(project, parent.id))?.path, author.path);
+                    assert.equal((await plans.get(parent.id)).state.execution?.mode, "worktree");
+                } else {
+                    const first = await plans.write({
+                        name: "first",
+                        parentId: parent.id,
+                        body: "Publish the shared file",
+                    });
+                    await plans.write({
+                        name: "second",
+                        parentId: parent.id,
+                        body: "Use the shared file",
+                        dependencies: [first.id],
+                    });
+                }
+                const first = await plans.get("first");
+                const second = await plans.get("second");
+                await plans.approve(first.id, approvalHash(first.body));
+                const attempt = await (
+                    await openCheckoutWorkflow({ cwd: root, planId: first.id, planName: first.name })
+                ).startOrResume();
+                const { executionCwd, writer, executionId } = attempt.state;
+                assert.ok(executionCwd && writer && executionId);
+                await writeFile(join(executionCwd, "sibling-output.txt"), "Only child A published this.\n");
+                await attempt.acceptCompletion({});
+                if (!automatic) {
+                    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                    await publishValidatedPlan(project, writer, executionId, approvalHash(first.body), {
+                        expectedTree: await captureWorktreeTree(executionCwd),
+                    });
+                    await finishPlanPublication(project, writer, executionId, approvalHash(first.body));
+                }
+                await attempt.release();
+                const cleanUpFirst = async () => {
+                    const publication = (await plans.get(first.id)).state.publication;
+                    assert.ok(publication.status === "published");
+                    assert.equal(await planWorkspace(project).hasUnpublishedWork(first.id, publication.commit), false);
+                    await planWorkspace(project).discard(first.id);
+                };
+                if (!automatic) await cleanUpFirst();
+                await git(root, ["switch", "main"]);
+
+                const store = openFileSessionStore();
+                const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+                try {
+                    const { sessionId } = await runtime.createSession({ cwd: root });
+                    let readPublishedCode = false;
+                    setModelResponseFactories([
+                        ...(automatic
+                            ? [
+                                  () =>
+                                      fauxAssistantMessage(
+                                          fauxToolCall("review_diff", { command: "show", path: "sibling-output.txt" }),
+                                      ),
+                                  () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                                  () =>
+                                      fauxAssistantMessage(
+                                          fauxToolCall("qa_checklist_generated", {
+                                              checklistMarkdown:
+                                                  "Manual verification steps for first\n- [ ] Read the shared file.",
+                                          }),
+                                      ),
+                              ]
+                            : []),
+                        async () => {
+                            if (automatic) await cleanUpFirst();
+                            return fauxAssistantMessage(fauxToolCall("read", { path: "sibling-output.txt" }));
+                        },
+                        ({ messages }) => {
+                            const last = messages.at(-1);
+                            assert.equal(last?.role, "toolResult", JSON.stringify(last));
+                            assert.equal(last.toolName, "read", JSON.stringify(last));
+                            assert.equal(last.isError, false, JSON.stringify(last));
+                            assert.match(JSON.stringify(last.content), /Only child A published this\./);
+                            readPublishedCode = true;
+                            return fauxAssistantMessage(fauxText("The sibling code is here."));
+                        },
+                    ]);
+                    if (automatic) {
+                        setExactProjectCustomSetting("codereview", "none", root);
+                        setExactProjectCustomSetting("generateManualQaChecklist", true, root);
+                        await workflowExecutionPreferences.update(root, "project", {
+                            key: "autoGenerateWorkRecords",
+                            enabled: false,
+                        });
+                        await workflowValidationCommand.save(root, "true");
+                        const completed = await runtime.runValidation(sessionId, {
+                            planName: first.name,
+                            triageMeta: { planId: first.id },
+                        });
+                        assert.equal(completed?.kind, "verified", JSON.stringify(completed));
+                        assert.ok(completed?.epicContinuation);
+                    } else {
+                        const planned = await runtime.runPlanningAgent(sessionId, {
+                            agentName: "planner",
+                            intent: "resume",
+                            planName: second.name,
+                            triageMeta: { planId: second.id, classification: "PLANNED_CHANGE" },
+                            initialRequest: "Read the shared file.",
+                        });
+                        assert.equal(planned.outcome, "no_call");
+                    }
+                    assert.equal(readPublishedCode, true);
+                    const plannedTree = await projectGit.worktree(project, second.id);
+                    assert.ok(plannedTree && plannedTree.path !== author.path && plannedTree.path !== executionCwd);
+                    await plans.approve(second.id, approvalHash(second.body));
+                    const next = await (
+                        await openCheckoutWorkflow({ cwd: root, planId: second.id, planName: second.name })
+                    ).startOrResume();
+                    assert.equal(next.state.executionCwd, plannedTree.path);
+                    assert.equal(next.state.worktreeBaseBranch, family === "epic" ? author.branch : "feature/family");
+                    assert.equal((await projectGit.worktree(project, parent.id))?.path, author.path);
+                    await next.release();
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                    store.close();
+                }
+            },
+        );
+    });
+}

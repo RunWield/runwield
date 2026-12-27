@@ -1,0 +1,37 @@
+import { test } from "node:test";
+import { deepEqual, equal, rejects } from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import { getHomeDir } from "@runwield/resources/home";
+import { projects } from "@runwield/projects";
+import { openPlanStore, approvalHash } from "@runwield/plan-store";
+
+test("a retry preserves the saved checklist after a child moves and the old name is reused", async () => {
+    const project = await projects.open(await mkdtemp(join(getHomeDir(), "checklist-")));
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "project", type: "epic", body: "Release" });
+    const child = await plans.write({ name: "one", parentId: parent.id, body: "Build the page." });
+    const hash = approvalHash(child.body);
+    await plans.approve(child.id, hash);
+    const writer = await plans.lock(child.id, "test");
+    const checklist = "- [ ] Open the page.";
+    await rejects(plans.saveManualQa(writer, " "), /empty/);
+    equal(await plans.manualQa(child.id), undefined);
+    equal(await plans.saveManualQa(writer, checklist), true);
+    equal(await plans.saveManualQa(writer, "- [ ] Retry"), false);
+    await plans.unlock(writer);
+    await plans.rename(child.id, "new-name");
+    const next = await plans.write({ name: "one", parentId: parent.id, body: "Another draft" });
+    await rejects(plans.saveManualQa(writer, "stale"), /lock lost/);
+    await plans.archive(parent.id);
+    const reopened = openPlanStore(project).plans;
+    deepEqual(await reopened.list(), []);
+    equal(await reopened.manualQa(child.id), checklist);
+    equal(await reopened.manualQa(next.id), undefined);
+    await reopened.restore(parent.id);
+    equal(await reopened.manualQa(child.id), checklist);
+    const saved = await reopened.get(child.id);
+    equal(saved.state.approvedHash, hash);
+    equal(saved.body, child.body);
+    equal((await reopened.list()).length, 3);
+});

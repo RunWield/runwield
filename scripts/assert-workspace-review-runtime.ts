@@ -1,4 +1,4 @@
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { readFile as fsReadFile } from "node:fs/promises";
 import process from "node:process";
 /**

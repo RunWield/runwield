@@ -1,6 +1,6 @@
 import type { TerminalRuntime } from "./terminal-fixture.ts";
 import { bashFixtureExecutable, bashFixturePath, quoteBashFixture } from "./bash-fixture.ts";
-import { captureForegroundProcess } from "../src/shared/captured-process.ts";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import {
@@ -14,12 +14,11 @@ import {
 import process from "node:process";
 import { join } from "node:path";
 
-import { RUNWIELD_ROOT } from "../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 
 /**
- * Deno runs test modules concurrently inside one process, so `Deno.cwd()` is
- * shared mutable state that any other test file may chdir out from under us.
- * Anchor every repository path to the shared runtime root instead.
+ * Test helpers anchor every repository path to the shared runtime root instead
+ * of relying on process.cwd() remaining unchanged across tests.
  */
 export const REPO_ROOT = RUNWIELD_ROOT;
 
@@ -63,9 +62,11 @@ export type InstallFixture = Awaited<ReturnType<typeof createFixture>>;
 
 export const VERSIONS = {
     runwield: "v9.9.9",
-    cymbal: "v0.14.0",
-    ketch: "v0.13.0",
-    snip: "v0.22.0",
+    mnemoteca: "v0.4.0",
+    cymbal: "v0.19.0",
+    ketch: "v0.22.1",
+    agentBrowser: "0.45.1",
+    snip: "v0.27.0",
 };
 
 export const BINARY_NAMES: BinaryName[] = ["wld", "mnemoteca", "cymbal", "ketch", "agent-browser", "snip"];
@@ -81,16 +82,7 @@ export async function writeExecutable(path: string, body: string) {
 
 export async function makeArchive(root: string, binaryName: string, entryName = binaryName) {
     const dir = await fsMkdtemp(join(root ?? tmpdir(), "runwield-fixture-"));
-    const body =
-        binaryName === "wld"
-            ? `#!/usr/bin/env bash
-if [[ "$1" == "snip-filters" && "$2" == "install" ]]; then
-  printf 'snip=%s\npath=%s\n' "$(command -v snip || true)" "$PATH" >> "\${WLD_FILTER_LOG:?}"
-  exit 0
-fi
-echo wld version
-`
-            : `#!/usr/bin/env bash\necho ${binaryName} version\n`;
+    const body = `#!/usr/bin/env bash\necho ${binaryName} version\n`;
     await writeExecutable(join(dir, entryName), body);
     const archive = join(root, `${binaryName}-${entryName}.tar.gz`);
     const status = await captureScriptProcess("tar", { args: ["-czf", archive, "-C", dir, entryName] });
@@ -179,7 +171,7 @@ export async function createFixture(options: InstallFixtureOptions = {}) {
         join(fixtureDir, "mnemoteca-install.sh"),
         `#!/usr/bin/env bash
 set -euo pipefail
-printf 'repo=%s\\ninstall_dir=%s\\ndb_path=%s\\n' "\${MNEMOTECA_REPO:-}" "\${INSTALL_DIR:-}" "\${MNEMOTECA_DB_PATH-unset}" >> '${bashFixturePath(mnemotecaInstallerLog)}'
+printf 'repo=%s\\ninstall_dir=%s\\ndb_path=%s\\nversion=%s\\n' "\${MNEMOTECA_REPO:-}" "\${INSTALL_DIR:-}" "\${MNEMOTECA_DB_PATH-unset}" "\${VERSION:-latest}" >> '${bashFixturePath(mnemotecaInstallerLog)}'
 ${
     options.mnemotecaInstallerPrompts
         ? `printf 'Mnemoteca upgrade prompt: '
@@ -227,22 +219,8 @@ case "$url" in
     [[ "$latest_api_failures" == *' runwield '* ]] && exit 22
     body='{"url":"https://api.github.com/repos/gandazgul/runwield/releases/1","tag_name":"${VERSIONS.runwield}"}'
     ;;
-  *api.github.com/repos/1broseidon/cymbal/releases/latest*)
-    [[ "$latest_api_failures" == *' cymbal '* ]] && exit 22
-    body='{"url":"https://api.github.com/repos/1broseidon/cymbal/releases/1","tag_name":"${VERSIONS.cymbal}"}'
-    ;;
-  *api.github.com/repos/1broseidon/ketch/releases/latest*)
-    [[ "$latest_api_failures" == *' ketch '* ]] && exit 22
-    body='{"url":"https://api.github.com/repos/1broseidon/ketch/releases/1","tag_name":"${VERSIONS.ketch}"}'
-    ;;
-  *api.github.com/repos/edouard-claude/snip/releases/latest*)
-    [[ "$latest_api_failures" == *' snip '* ]] && exit 22
-    body='{"url":"https://api.github.com/repos/edouard-claude/snip/releases/1","tag_name":"${VERSIONS.snip}"}'
-    ;;
+  *api.github.com/repos/*/releases/latest*) body='{"tag_name":"v99.0.0"}' ;;
   *github.com/gandazgul/runwield/releases/latest*) effective_url='https://github.com/gandazgul/runwield/releases/tag/${VERSIONS.runwield}' ;;
-  *github.com/1broseidon/cymbal/releases/latest*) effective_url='https://github.com/1broseidon/cymbal/releases/tag/${VERSIONS.cymbal}' ;;
-  *github.com/1broseidon/ketch/releases/latest*) effective_url='https://github.com/1broseidon/ketch/releases/tag/${VERSIONS.ketch}' ;;
-  *github.com/edouard-claude/snip/releases/latest*) effective_url='https://github.com/edouard-claude/snip/releases/tag/${VERSIONS.snip}' ;;
   *api.github.com/repos/gandazgul/runwield/releases/tags/*)
     [[ "$release_api_failures" == *' runwield '* ]] && exit 22
     file='${bashFixturePath(join(fixtureDir, "wld-release.json"))}'
@@ -262,7 +240,7 @@ case "$url" in
   *github.com/1broseidon/cymbal/releases/expanded_assets/*) file='${bashFixturePath(join(fixtureDir, "cymbal-expanded-assets.html"))}' ;;
   *github.com/1broseidon/ketch/releases/expanded_assets/*) file='${bashFixturePath(join(fixtureDir, "ketch-expanded-assets.html"))}' ;;
   *github.com/edouard-claude/snip/releases/expanded_assets/*) file='${bashFixturePath(join(fixtureDir, "snip-expanded-assets.html"))}' ;;
-  *raw.githubusercontent.com/RunWield/mnemoteca/main/install.sh) file='${bashFixturePath(join(fixtureDir, "mnemoteca-install.sh"))}' ;;
+  *raw.githubusercontent.com/RunWield/mnemoteca/${VERSIONS.mnemoteca}/install.sh) file='${bashFixturePath(join(fixtureDir, "mnemoteca-install.sh"))}' ;;
   */SHA256SUMS) file='${bashFixturePath(join(fixtureDir, "SHA256SUMS"))}' ;;
   */checksums.txt) file='${bashFixturePath(join(fixtureDir, "checksums.txt"))}' ;;
   *) file='${bashFixturePath(fixtureDir)}'/"$(basename "$url")" ;;
@@ -283,14 +261,20 @@ fi
         `#!/usr/bin/env bash
 set -euo pipefail
 prefix=""
+spec=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --prefix) prefix="$2"; shift 2 ;;
+    agent-browser*) spec="$1"; shift ;;
     *) shift ;;
   esac
 done
 if [[ -z "$prefix" ]]; then
   echo "missing npm prefix" >&2
+  exit 1
+fi
+if [[ "$spec" != 'agent-browser@${VERSIONS.agentBrowser}' ]]; then
+  echo "expected pinned agent-browser package, got $spec" >&2
   exit 1
 fi
 mkdir -p "$prefix/bin"
@@ -351,7 +335,7 @@ export async function runInstallerInPseudoTty(
     )} WLD_INSTALL_DIR=${quoteShell(bashFixturePath(fixture.installDir))} WLD_NONINTERACTIVE=0 WLD_TEST_UNAME_S=${quoteShell(
         fixture.os,
     )} WLD_TEST_UNAME_M=${quoteShell(fixture.arch)} ${Object.entries(options.extraEnv ?? {})
-        .map(([key, value]) => `${key}=${quoteShell(key === "WLD_FILTER_LOG" ? bashFixturePath(value) : value)}`)
+        .map(([key, value]) => `${key}=${quoteShell(value)}`)
         .join(" ")} /bin/bash ${quoteShell(bashFixturePath(scriptPath))} ${quoteShell(VERSIONS.runwield)}`;
     if (process.versions.bun) {
         // macOS `script` rejects Bun's socket-backed stdin; attach an actual PTY directly.

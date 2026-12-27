@@ -1,0 +1,217 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { randomUUID } from "node:crypto";
+import {
+    approvalHash,
+    openPlanStore,
+    planRevision,
+    type Plan,
+    type PlanWriter,
+    type ProgressEvent,
+    type ValidationMeasurement,
+} from "@runwield/plan-store";
+import { projects, type Project } from "@runwield/projects";
+import type { DeliveryEvidenceEntry } from "./delivery-report.ts";
+import type { PublicationRepairEvidence } from "./isolated-publication.ts";
+import type { ReviewLedger } from "./review-ledger.ts";
+import type { ScenarioEvidence } from "./scenario-evidence.ts";
+import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
+import type { ExtraValidationOperation } from "./validation-policy.ts";
+import { VALIDATION_CHECKPOINT_VERSION, type ValidationCheckpoint } from "./validation-checkpoint.ts";
+
+export interface ValidationPlanReference {
+    projectRoot: string;
+    planName: string;
+    expectedPlanId?: string;
+    expectedExecutionId?: string;
+    expectedWorktreeId?: string;
+    writer?: PlanWriter;
+}
+
+export type ValidationStep =
+    | "ci"
+    | "ci_failed"
+    | "review"
+    | "semantic_limit"
+    | "validation_follow_up"
+    | "offer"
+    | "human"
+    | "repair"
+    | "publication_repair"
+    | "publish"
+    | "record";
+
+export type ValidationRepairTrigger = "ci" | "review" | "human";
+
+interface ValidationRepair {
+    reason: string;
+    prompt: string;
+    generation: string;
+    trigger: ValidationRepairTrigger;
+    operationId: string;
+    sessionId?: string;
+    baselineTree?: string;
+    dispatched?: true;
+}
+
+interface PublicationRepair {
+    unresolvedCompletions?: number;
+    generation: string;
+    evidence: PublicationRepairEvidence;
+    sessionId?: string;
+    commit?: string;
+}
+
+export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
+    approval: string;
+    step: ValidationStep;
+    tree?: string;
+    head?: string;
+    ancestor?: string;
+    autoRecord?: boolean;
+    pending?: ValidationHostRequest;
+    repair?: ValidationRepair;
+    publicationRepair?: PublicationRepair;
+    lastRepairReport?: string;
+    rounds: number;
+    humanReviewRounds?: number;
+    reviewRepairTree?: string;
+    afterHumanRepair?: boolean;
+    ciFailure?: { reason: string; runId: string; logPath?: string };
+    extraOperations?: readonly ExtraValidationOperation[];
+    ledger: ReviewLedger;
+    deliveryEvidence: DeliveryEvidenceEntry[];
+    scenarioEvidence?: ScenarioEvidence;
+    codeReview?: {
+        decision: "approved" | "skipped" | "not_required";
+        recordedAt: string;
+    };
+    recordSections?: string;
+    response?: {
+        digest: string;
+        outcome?: Pick<WorkflowValidationResult, "kind" | "reason" | "recovery">;
+    };
+}
+
+export async function readValidationPlan(ref: ValidationPlanReference): Promise<{ project: Project; plan: Plan }> {
+    const project = projects.inspect(projects.primaryRoot(ref.projectRoot));
+    if (!project) throw new Error("The validation Project is unavailable.");
+    const { plans } = openPlanStore(project);
+    const plan = ref.writer ? await plans.checkWriter(ref.writer) : await plans.get(ref.expectedPlanId ?? ref.planName);
+    if (plan.archived || plan.name !== ref.planName || (ref.expectedPlanId && plan.id !== ref.expectedPlanId))
+        throw new Error("The saved Plan no longer matches this validation request.");
+    if (!plan.state.executionId || (ref.expectedExecutionId && plan.state.executionId !== ref.expectedExecutionId))
+        throw new Error("The execution attempt changed. Load the Plan to continue.");
+    if (!plan.state.approvedHash || approvalHash(plan.body) !== plan.state.approvedHash)
+        throw new Error("The Plan changed after approval. Review the changed Plan before continuing.");
+    return { project, plan };
+}
+
+export function readValidationCheckpoint(plan: Plan): ValidationAttemptCheckpoint | undefined {
+    if (!plan.validationCheckpoint) return undefined;
+    const saved: ValidationAttemptCheckpoint = JSON.parse(plan.validationCheckpoint);
+    if (
+        saved.version !== VALIDATION_CHECKPOINT_VERSION ||
+        saved.attemptId !== plan.state.executionId ||
+        saved.approval !== plan.state.approvedHash
+    )
+        return undefined;
+    return saved;
+}
+
+function freshCheckpoint(plan: Plan, executionId: string, approval: string): ValidationAttemptCheckpoint {
+    return {
+        version: VALIDATION_CHECKPOINT_VERSION,
+        attemptId: executionId,
+        generation: randomUUID(),
+        approval,
+        step: "ci",
+        expectedStatus: plan.state.status,
+        state: "ready",
+        nextPhase: "mechanical",
+        updatedAt: new Date().toISOString(),
+        rounds: 0,
+        ledger: { items: [], sequence: 0 },
+        deliveryEvidence: [],
+    };
+}
+
+export class ValidationAttempt {
+    private readonly plans;
+    readonly executionId: string;
+    readonly approval: string;
+    checkpoint: ValidationAttemptCheckpoint;
+
+    constructor(
+        readonly project: Project,
+        public plan: Plan,
+        readonly writer: PlanWriter,
+        readonly assertLive: () => void,
+    ) {
+        this.plans = openPlanStore(project).plans;
+        if (!plan.state.executionId || !plan.state.approvedHash)
+            throw new Error("Validation requires an approved Plan and a recorded execution.");
+        this.executionId = plan.state.executionId;
+        this.approval = plan.state.approvedHash;
+        this.checkpoint = readValidationCheckpoint(plan) ?? freshCheckpoint(plan, this.executionId, this.approval);
+    }
+
+    async assertCurrent(): Promise<void> {
+        this.assertLive();
+        const current = await this.plans.checkWriter(this.writer);
+        if (
+            current.state.executionId !== this.executionId ||
+            current.state.approvedHash !== this.approval ||
+            approvalHash(current.body) !== this.approval
+        ) {
+            throw new Error("The approved Plan or execution attempt changed during validation.");
+        }
+        if (planRevision(current) !== planRevision(this.plan)) {
+            // Preserve formatting edits and the checklist saved by the verified Plan's QA handoff.
+            const comparable = { ...current, body: this.plan.body };
+            if (this.plan.state.status === PlanStatuses.VERIFIED)
+                comparable.manualQaAttachment = this.plan.manualQaAttachment;
+            if (planRevision(comparable) !== planRevision(this.plan))
+                throw new Error("The Plan changed during validation. Load it again to continue.");
+            this.plan = current;
+        }
+    }
+
+    async save(
+        patch: Partial<ValidationAttemptCheckpoint>,
+        measurements: readonly ValidationMeasurement[] = [],
+    ): Promise<void> {
+        await this.assertCurrent();
+        const next = { ...this.checkpoint, ...patch };
+        next.state =
+            next.step === "repair" || next.step === "publication_repair"
+                ? "awaiting_repair"
+                : next.pending
+                  ? "paused"
+                  : "ready";
+        next.nextPhase =
+            next.step === "ci" || next.ciFailure || next.step === "repair"
+                ? "mechanical"
+                : next.step === "review" || next.step === "semantic_limit" || next.step === "validation_follow_up"
+                  ? "semantic"
+                  : "delivery";
+        next.expectedStatus = this.plan.state.status;
+        next.updatedAt = new Date().toISOString();
+        this.plan = await this.plans.saveValidationCheckpoint(
+            this.writer,
+            JSON.stringify(next),
+            planRevision(this.plan),
+            measurements,
+        );
+        this.checkpoint = next;
+    }
+
+    async advance(event: ProgressEvent): Promise<void> {
+        await this.assertCurrent();
+        this.plan = await this.plans.advance(this.writer, event, planRevision(this.plan));
+    }
+
+    async clearCheckpoint(): Promise<void> {
+        await this.assertCurrent();
+        this.plan = await this.plans.saveValidationCheckpoint(this.writer, undefined, planRevision(this.plan));
+    }
+}

@@ -30,6 +30,10 @@ You answer two questions:
 - **Integration Notes**, the `### Integration Notes` section in the Epic's Verification Plan, were left by the reviewers
   of individual children. They are places to look, not requirements. Check each one; a note becomes a finding only when
   it leads you to a real integration defect or a missing Epic outcome.
+- **Scenario evidence** lists the results at the checked commit and who claims each scenario. Treat an Epic claim with
+  `no tagged test` as a place to look, like an Integration Note. Report a finding only if the Epic outcome is missing
+  or broken. Check that tagged tests exercise the outcomes they claim to cover. Report a finding if a tagged test
+  does not exercise its scenario, even when the test passed.
 - **Child Plan Deviations**, in `### Child Plan Deviations` under the Objective, are user-confirmed replacements.
   A gap caused only by a confirmed deviation is not a finding. For each Epic outcome a deviation changes, add one
   advisory naming the outcome and the source child. Defects unrelated to the deviation, and missing work required by
@@ -56,8 +60,8 @@ children added independently.
 
 You do not read every line. The children's reviews already did. Spend your context on the seams and the outcomes.
 
-1. Read the Epic's Objective, Child Plan Deviations, Verification Plan, and Integration Notes in the request. Make a short list: each Epic
-   outcome, and each note.
+1. Read the Epic's Objective, Verification Plan, Integration Notes, Child Plan Deviations, and Scenario evidence.
+   List the Epic outcomes and the places to check.
 2. Call `review_diff(command: "list")` to see every changed file and its size. Use the files-by-child listing in the
    request to see which child delivered which files.
 3. For each note, read exactly the code it points to with `review_diff(command: "show", path: ...)`, `read`, and `grep`,

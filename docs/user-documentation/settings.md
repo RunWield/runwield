@@ -100,7 +100,8 @@ used by later invocations.
     },
 
     "compactOnResumeThresholdPercent": 50,
-    "verification_command": "deno task ci",
+    "verification_command": "bun run ci",
+    "test_results_path": ".ci-cache/tests-report",
     "codereview": "ask",
     "cleanupMergedWorktrees": true,
     "workRecords": { "autoGenerateOnPlanCompletion": true },
@@ -190,13 +191,13 @@ Type: object.
 
 Defines named groups of agent overrides. RunWield includes these presets without requiring a `modelPresets` setting:
 
-| Preset         | Model assignments                                                                                              | Required access                |
-| -------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `codex`        | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GPT-6 Astra for planning/review                     | Codex account                  |
-| `opencode`     | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GLM 5.3 for Slicer/planning; GPT-6 Astra for review | OpenCode Zen API key           |
-| `claude-mixed` | Sonnet for Router/execution; Opus for planning/review                                                          | Claude Code sign-in            |
-| `claude-opus`  | Opus for every Agent, including Router                                                                         | Claude Code sign-in            |
-| `codex-claude` | Codex Luna/Sol for Router/execution; Claude Opus for planning/review                                           | Codex and Claude Code accounts |
+| Preset         | Model assignments                                                                                                | Required access                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `codex`        | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GPT-6.3 Astra for planning/review                     | Codex account                  |
+| `opencode`     | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GLM 5.3 for Slicer/planning; GPT-6.3 Astra for review | OpenCode Zen API key           |
+| `claude-mixed` | Sonnet for Router/execution; Opus for planning/review                                                            | Claude Code sign-in            |
+| `claude-opus`  | Opus for every Agent, including Router                                                                           | Claude Code sign-in            |
+| `codex-claude` | Codex Luna/Sol for Router/execution; Claude Opus for planning/review                                             | Codex and Claude Code accounts |
 
 Planning means Ideator, Planner, and Architect; review means Reviewer. Execution includes Guide, Engineer, Frontend
 Engineer, and Init. Slicer uses Sol in the Codex presets and Sonnet in `claude-mixed`. Operator uses Sonnet in
@@ -207,7 +208,7 @@ Select a preset in `/settings` → **Model Presets**, or set `activeModelPreset`
 automatically. Configure the listed provider access before using its models; selecting a preset does not sign you in.
 These are starting configurations, not a claim that every model has passed RunWield's Router benchmark.
 
-Definitions ship in `src/model-presets/` and are unpacked to `~/.wld/bundled-model-presets/` on first preset access or
+RunWield ships the definitions and unpacks them to `~/.wld/bundled-model-presets/` on first preset access or
 `/init`. The unpacked files are a readable cache refreshed by each RunWield process; edit settings to customize a
 preset. Bundled definitions remain usable if the cache cannot be written.
 
@@ -270,6 +271,32 @@ Temperature resolution:
 RunWield omits the resolved temperature for the ChatGPT Codex Responses endpoint, which does not support that parameter.
 If another provider or model reports that temperature is unsupported before returning assistant content, RunWield
 retries that request once without temperature.
+
+### `maxModelRequests`
+
+RunWield stops a Pi-backed request before it exceeds its model request limit. The default is `100`.
+In the terminal, open `/settings` and choose **Model request limit**, or set `maxModelRequests` in `~/.wld/settings.json`.
+Use a positive whole number to set a limit, or `0` to turn it off. The repeated-tool guards stay on. RunWield ignores
+invalid values and uses the first valid value in this order:
+
+1. `modelPresets.<activeModelPreset>.agents.<agent>.maxModelRequests`
+2. `agents.<agent>.maxModelRequests`
+3. `modelPresets.<activeModelPreset>.maxModelRequests`
+4. Global `maxModelRequests`
+5. Built-in default (`100`)
+
+For example, give Plan Engineer more model requests without changing the global limit:
+
+```jsonc
+{
+    "agents": {
+        "plan-engineer": { "maxModelRequests": 250 },
+    },
+}
+```
+
+Use `engineer` for Quick Fix work and `plan-engineer` for Plan execution. Automatic retries keep the same request
+count. After a stop, send a new instruction to start a new request. The limits for repeated tool calls do not change.
 
 ### `visionFallback`
 
@@ -458,7 +485,8 @@ Choose **Auto-merge into target branch** in `wld settings` to save Off or On for
   merge/PR** and names the landing branch. You merge that branch or open a PR to the retained `targetBranch`.
 - **On:** RunWield skips automatic Plan Branch creation and delivers directly to `targetBranch`.
 
-With either choice, an absent `targetBranch` becomes the repository's default branch, not the current checkout branch.
+A new Plan targets the branch checked out when planning starts unless the Plan or Project sets `targetBranch`.
+An older standalone Plan with no saved target, planning checkout, or Project target still uses the repository's default branch.
 RunWield records the actual landing separately as `deliveryBranch`. Setting changes do not redirect a recorded attempt.
 Epic and Sequence children, QUICK_FIX, and non-Git execution are unchanged. A successful Plan Branch delivery is
 Verified; it does not mean the onward merge has happened.
@@ -468,6 +496,40 @@ Verified; it does not mean the onward merge has happened.
     "plans": { "autoMergeIntoTargetBranch": true },
 }
 ```
+
+### Delivery copies
+
+`plans.deliveryCopies` defaults to `false`. `workRecords.deliveryCopies` defaults to `true`. Set either in personal
+or Project settings. The Project values take precedence. RunWield saves these choices and the automatic Work Record
+generation preference with the publication attempt before preparing delivery artifacts. Later edits apply to new
+publications.
+
+## Manual QA checklist
+
+### `generateManualQaChecklist`
+
+Type: boolean. Default: `false`. Only `true` enables automatic checklist generation. A Project value overrides the
+global value, even if the Project value is `false`. If the Project key is absent, RunWield uses the global value.
+An invalid effective value leaves generation off.
+
+Start `wld` and open `/settings`. Choose **Generate Manual QA checklist**, then **All projects** or **This project**.
+For example, set **All projects** to **On**, then set **This project** to **Off (default)**. The settings files contain:
+
+```jsonc
+// ~/.wld/settings.json
+{ "generateManualQaChecklist": true }
+```
+
+```jsonc
+// <project>/.wld/settings.json
+{ "generateManualQaChecklist": false }
+```
+
+The Project with the override stays off. Other Projects without an override inherit On.
+
+When on, RunWield generates a checklist after a Quick Fix passes its checks or a Plan finishes verified delivery.
+For an Epic child, RunWield saves the checklist as an attachment. Turning generation off keeps saved checklists
+available. This setting does not change validation, Work Records, or conversational suggestions in Connect.
 
 ## Work Records
 
@@ -510,8 +572,9 @@ URL only:
 
 RunWield normalizes trailing slashes and rejects full share URLs, query strings, and fragments. Do not store reviewer or
 maintainer URLs here; those contain secret `#key=...` and capability material. For one-off local testing, pass
-`--plan-server http://127.0.0.1:8080` instead of editing settings. Pull, push, and unshare use the Plan's stored
-`collaborationServerUrl` and reject overrides that point at a different Plan Server.
+`--plan-server http://127.0.0.1:8080` to `wld plans share`. RunWield saves the chosen server with the Plan.
+Changing the default affects future shares. Existing Plans continue to pull, push, and unshare on their saved server.
+A maintainer link supplies its own server on import.
 
 See [Self-hosted collaborative planning](collaboration.md) for Podman/OCI setup and the collaboration privacy model.
 
@@ -529,14 +592,16 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `compactOnResumeThresholdPercent`          | integer           | `1`-`100`, default `50`                         | global + project | `/resume` offers compaction when estimated context reaches this percentage of the selected model context window.                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `worktree_setup_command`                   | string            | unset                                           | project          | Approved setup command run in the execution worktree before its first preparation commit and Git hooks. For example, `bun run install:locked`. Use an idempotent command that leaves versioned files unchanged and writes dependencies only to ignored paths. An empty string declares that no setup is required. Without configuration, commit hooks prompt for a command or confirmation that setup is already complete; no installer is inferred. Failed or canceled setup pauses execution and preserves command output for retry. |
 | `verification_command`                     | string            | no default                                      | project          | Command used by Workflow Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                                    |
+| `test_results_path`                        | string            | unset                                           | project          | File or directory of [JUnit results](workflows.md#scenario-evidence) written by the Verification Command. Use a relative path inside the execution checkout.                                                                                                                                                                                                                                                                                                                                                                           |
 | `codereview`                               | string            | `none`, `ask`, `always`; default `ask`          | global + project | Optional Plannotator human code review gate after local validation and semantic review pass, before merge-back. Invalid values fall back to `none`.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `guidedReview`                             | string            | `none`, `ask`, `auto`, `always`; default `auto` | global + project | Guided Review Explainer generation policy inside human code review. Invalid values fall back to `none`; manual generation remains available when supported.                                                                                                                                                                                                                                                                                                                                                                            |
-| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | When true, successful merge-back removes a clean execution checkout, deletes its registry entry, and clears Plan worktree metadata. Unexpected dirty state is preserved rather than force-deleted. Set false to keep merged worktrees for inspection.                                                                                                                                                                                                                                                                                  |
+| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | Stored preference for keeping merged worktrees. Confirmed publication completes its recorded checkout cleanup and preserves leftover files.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `plans.autoMergeIntoTargetBranch`          | boolean           | default `false`                                 | global + project | Standalone Plans deliver to a Plan Branch when off, or directly to `targetBranch` when on. See [Plan Delivery](#plan-delivery).                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `workRecords.autoGenerateOnPlanCompletion` | boolean           | default `true`                                  | global + project | Writes a Work Record when a Plan finishes. Only `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `mascot`                                   | boolean           | default `true`                                  | global + project | Hides the agent mascot in TUI and Workspace when false.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `notifications`                            | object            | enabled by default                              | global + project | Attention notifications. TUI uses terminal BEL/OSC for agent stops, `plan_written`, `user_interview`, and `/compact`. Workspace uses browser alerts for live `agentStopped` events. Focused surfaces stay quiet by default.                                                                                                                                                                                                                                                                                                            |
-| `workflowMetrics`                          | boolean or object | default disabled                                | global + project | Opt-in local JSONL workflow metrics under `~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl`. Linked worktrees write to the primary project file. Accepts `true` or `{ "enabled": true }`.                                                                                                                                                                                                                                                                                                                       |
+| `notifications`                            | object            | enabled by default                              | global + project | Attention notifications. TUI uses terminal BEL/OSC for agent stops, Plan review, `user_interview`, and `/compact`. Workspace uses browser alerts for live `agentStopped` events. Focused surfaces stay quiet by default.                                                                                                                                                                                                                                                                                                               |
+| `terminalStatus`                           | boolean           | default `true`                                  | global + project | Report Agent activity to the terminal. See [terminalStatus](#terminalstatus).                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `workflowMetrics`                          | boolean or object | default disabled                                | global + project | Opt-in local JSONL workflow metrics under `~/.wld/workflow-metrics/<project-id>/metrics.jsonl`. Linked worktrees write to the primary project file. Accepts `true` or `{ "enabled": true }`.                                                                                                                                                                                                                                                                                                                                           |
 | `planServerUrl`                            | string            | unset                                           | global + project | Default Plan Server for `wld plans share`. See [`planServerUrl`](#planserverurl).                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `enableExternalSkills`                     | boolean           | default `true`                                  | global           | When true, RunWield includes project `.agents/skills` and home `~/.agents/skills`. When false, it omits both folders. External skills cannot conflict with bundled names or aliases.                                                                                                                                                                                                                                                                                                                                                   |
 | `enableExternalGlobalAgentsMd`             | boolean           | default `true`                                  | global           | When true, global prompt loading includes `~/.agents/AGENTS.md` after `~/.wld/RUNWIELD.md` and `~/.wld/AGENTS.md`.                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -569,12 +634,11 @@ Core next records activity.
 RunWield appends one JSON object per line to:
 
 ```text
-~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl
+~/.wld/workflow-metrics/<project-id>/metrics.jsonl
 ```
 
-`<project-basename>-<sha256-root>` uses a sanitized basename of at most 40 characters and the full SHA-256 of the
-primary checkout's real path. Linked execution worktrees write to the primary Project's file. Different roots have
-separate histories, reports, clear actions, and export grants.
+Linked execution worktrees write to the same file as the primary checkout. The Project ID keeps the journal in the
+same location if the checkout moves.
 
 Core adopts a legacy journal at first use. An unshared journal keeps its bytes and grant offsets. If a legacy directory
 contains rows from different Projects, Core copies only attributable rows into separate histories and marks a gap. These
@@ -582,6 +646,27 @@ copied rows appear in reports but are not exported under an existing grant.
 
 There is no automatic retention period. Use Clear history on the Usage page to remove selected Project measurements.
 Clear preserves Sessions, Plans, settings, and delivery fences; it cannot recall an export request already dispatched.
+
+#### Merge older journals
+
+From the RunWield source checkout, use the metrics import script to preview a merge into an existing Project journal.
+Pass directory names from `~/.wld/workflow-metrics` as `--source`. Verify that each old Project ID belongs to the same
+Project. For a folder-based journal, pass the exact historical checkout path as `--legacy-root`. Repeat the flag if the
+Project used more than one path.
+
+```bash
+bun scripts/import-workflow-metrics.ts --project "$project_id" \
+  --source "$retired_project_id" --source="$old_folder_bucket" \
+  --legacy-root "$old_checkout_path"
+```
+
+Add `--apply` to write the merge. The script preserves existing journal bytes, leaves source files in place, and
+reports duplicates, conflicts, and rows it did not import. It does not merge recording or recovery controls, other
+Projects' measurements, or history from before the destination's last clear. Do not delete a source journal if it
+contains history you still need.
+
+If the destination has an export approval, remove the Project from that approval first. Approve it again after the
+import to export only new measurements. If a journal changes during the scan, pause RunWield activity and retry.
 
 #### What is recorded
 
@@ -595,11 +680,15 @@ Each row has a `category` and an `event`:
 | `context`                                                                       | Context-size snapshots and compaction.                                                                                            |
 | `command`                                                                       | Slash commands and command pickers.                                                                                               |
 
+With metrics enabled, each new model request limit stop records a local `execution` event named
+`model_request_limit_reached`, with the Agent, model, request count, and configured limit. Reopening a saved stop does
+not record it again.
+
 #### What is never recorded
 
 Records contain no prompts, request text, Plan markdown, diffs, CI output, review feedback, raw tool arguments or
 results, file contents, search queries, secrets, full auth configuration, or absolute worktree paths. Shell commands are
-reduced to coarse labels such as `git status`, `deno task other`, or `pytest`; their arguments are dropped.
+reduced to coarse labels such as `git status`, `bun run other`, or `pytest`; their arguments are dropped.
 
 #### Reading the file
 
@@ -778,9 +867,8 @@ preference changes. The same menu exposes the existing global-only Default proje
 `never`); changing it does not invent an additional execution permission gate.
 
 This setting governs the gate that runs _after_ semantic approval. It does not suppress the code review offered when
-automatic semantic rounds run out: if you choose to open code review there, it opens even under `none`, because nothing
-else has approved the change and the alternative is stranding the work. Approving from that path merges back without
-semantic approval, and RunWield records that distinction.
+the automatic AI review allowance runs out after CI passes. If you choose **Open code review** there, it opens even
+under `none`. Approval can proceed to publication without AI review approval. The Delivery Report records the takeover.
 
 From either path, code review chat lets you ask questions or request edits. The Reviewer-Feedback Engineer receives
 your conversation, annotations, and images in a fresh session. For Git projects, RunWield compares the reviewed patch
@@ -814,6 +902,16 @@ Values:
 - `ask`: prompt only when deterministic diff/Plan signals recommend an explainer.
 - `auto`: default. Automatically generate only for large, cross-cutting, visual, or conceptually hard reviews.
 - `always`: generate whenever human code review opens.
+
+In the browser, **Options → Settings** includes a **Minimap** preference: **Auto**, **Always**, or **Off**.
+Use the map on a long ordinary diff to jump to changes or line comments. The guide uses its own chapter navigation.
+Press **J** or **K** while reading the guide to move between chapters. Select prose to comment on it, or choose
+**Global comment**. For a Git-backed diff, Cmd/Ctrl-click a token to look up a definition and use **Back to guide** to
+return to the same place.
+
+In `wld review <PR or MR URL>`, **Post comments** and **Approve** upload pictures attached through the review to the
+Forge. Upload requires a supported GitHub or GitLab host and credentials with upload access. If an upload fails, remove
+or retry the picture before posting. To keep the picture local, send feedback to Engineer instead.
 
 Guided Review Explainers are ephemeral review-session state. By default, generation uses RunWield's own model access
 (`wld`) rather than External Agent Host CLIs; `RUNWIELD_GUIDED_REVIEW_COMMAND` is only an explicit override. RunWield
@@ -932,6 +1030,15 @@ To disable only routine agent-stop notifications while keeping prompts/review/co
     },
 }
 ```
+
+### terminalStatus
+
+`terminalStatus` is a boolean. The default is `true`. Rex can show a spinner on a background tab while the Agent works,
+a marker when the Agent needs approval or an answer, and a result marker when the turn finishes. Terminals that do not
+support these reports ignore them.
+
+Set `"terminalStatus": false` in `~/.wld/settings.json` to turn off activity reports. A Project can override the value
+in `.wld/settings.json`. Run `/reload` to apply the change in an open Session.
 
 ## Pi-Backed Keys
 

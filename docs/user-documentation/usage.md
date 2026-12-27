@@ -6,6 +6,9 @@ This page covers day-to-day commands and where RunWield keeps its data. For how 
 Editor features, terminal shortcuts, image paste, and message queueing work as in Pi. See
 [Pi Usage](https://pi.dev/docs/latest/usage) and [Pi Keybindings](https://pi.dev/docs/latest/keybindings).
 
+Upgrading from 0.15.0? Finish pending Plans before you upgrade, then
+[run `wld import` once per Project](workflows.md#upgrading-from-0150) to copy Plans, Work Records and memories.
+
 ## Starting RunWield
 
 ```bash
@@ -47,6 +50,19 @@ Switch Agents with `/agent <name>`. To change an Agent's prompt, tools, or model
 and [Settings](settings.md#agent-model-overrides).
 
 Agents working on browser UI can open a real browser to check their work, using the bundled `agent-browser-use` Skill.
+
+### Working across Git checkouts
+
+- Run `wld agent planner` or `wld agent architect` to start a new planning Session. Use `/agent planner` or
+  `/agent architect` to plan in the current conversation. Planning starts from committed files on the branch where
+  you launched RunWield, including from a linked worktree. Your uncommitted work stays where you made it.
+- Use `/agent engineer` to work in the checkout where you launched RunWield. RunWield does not switch its branch or
+  start a Quick Fix. If you return to Router and it starts a Quick Fix, the fix and its checks also run there.
+- Switch back to Planner or Architect to continue in the same eligible planning checkout. When a switch changes
+  checkouts, RunWield tells you where the Agent will work and where your earlier edits stay.
+- Use `/resume` or `wld --continue` to reopen a saved Session with its Agent and checkout, even if you open RunWield
+  from another checkout of the Project. An unfinished Plan execution keeps its assigned checkout. If a required
+  checkout is unavailable, RunWield names the Session and the path to restore.
 
 ## Slash commands
 
@@ -98,13 +114,15 @@ wld plans …                      # list and manage Plans; see Plans and workfl
 wld load-plan <name-or-path>     # continue a Plan
 wld wr …                         # Work Records; see below
 wld workspace serve              # start Workspace; see Workspace
+wld acp                          # serve an ACP client over stdio
 wld theme <name> | --list        # set or list themes
 wld install <source>             # install a package (themes, prompt templates)
 wld remove <source>              # remove a package
 ```
 
 Plan commands are covered in [Plans and workflows](workflows.md#working-with-plans), and sharing commands in
-[Self-hosted collaboration](collaboration.md).
+[Self-hosted collaboration](collaboration.md). See [Reconnect an ACP client](sessions.md#reconnect-an-acp-client) for
+saved history and live work.
 
 ## Files and shell commands
 
@@ -149,7 +167,6 @@ wld wr list --all              # include older and maintenance records
 wld wr search <query>          # search Work Records
 wld wr read <recordId>         # open one in a read-only browser view
 wld wr backfill                # create missing records for finished Plans
-wld wr index rebuild           # rebuild the search index
 ```
 
 If writing a Work Record fails, the Plan stays finished. Run `wld wr backfill` to try again. To stop automatic Work
@@ -163,7 +180,8 @@ Records, set [`workRecords.autoGenerateOnPlanCompletion`](settings.md#workrecord
 | Global settings              | `~/.wld/settings.json`                      |
 | Credentials                  | `~/.wld/auth.json`                          |
 | Custom models                | `~/.wld/models.json`                        |
-| Sessions                     | `~/.wld/sessions/`                          |
+| Project identity             | `.wld/project.json`                         |
+| New Sessions                 | `~/.wld/projects/<projectId>/sessions/`     |
 | Global instructions          | `~/.wld/RUNWIELD.md` or `~/.wld/AGENTS.md`  |
 | Your Agents and prompts      | `~/.wld/agents/`, `~/.wld/prompts/`         |
 | Project settings             | `.wld/settings.json`                        |

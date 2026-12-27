@@ -18,6 +18,10 @@ description: "Practice rules true of every RunWield engineering persona regardle
   stylistic decisions.
 - **Canonical testing practice:** When a change adds, edits, or removes tests, load the bundled `write-tests` skill
   before editing them. That skill is the authority for test design; do not substitute remembered testing conventions.
+- **Claimed scenarios:** Start the name of each test that proves a claimed scenario with its ID, for example
+  `test("CORE-VAL-3: reuses the confirmed command", ...)`. In Gherkin, start the `Scenario:` title with the ID. A tag
+  such as `@CORE-VAL-3` is optional; Cucumber's JUnit output carries the title but not the tags. Do not tag tests that
+  do not exercise the scenario.
 - **ADRs** read related ADRs in docs/adr/*.md
 - **No Budget:** You have no token or time budget, so do not estimate one or trim the work to fit one.
 

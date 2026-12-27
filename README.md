@@ -2,6 +2,10 @@
 
 # RunWield
 
+> **Upgrading to 0.16 requires a one-time import.** RunWield 0.16 reworks the Plan Store.
+> Finish pending work with your old `wld` before upgrading. Then run [`wld import`](docs/user-documentation/workflows.md#upgrading-from-0150)
+> once per existing Project to copy Plans, Work Records and memories. New Projects can skip this step.
+
 > **v0.14.0: RunWield is open source under MIT.** The CLI, TUI, personal Workspace, and ACP server remain free forever.
 > [Read the announcement](https://runwield.dev/blog/runwield-is-open-source) · [MIT license](LICENSE)
 
@@ -31,6 +35,29 @@ ideate -> plan -> execute -> record -> use records to plan better
 
 ## Install in 30 seconds
 
+**Keep your coding agent. Ship changes you can maintain.**
+
+Claude Code, Codex, Pi, and OpenCode are general-purpose coding tools. RunWield is a specialized engineering workflow
+for changes you’ll have to live with: agree on a plan before coding, run the project’s checks, review the diff against
+the plan, and keep a record of what passed and why the change was made.
+
+### 1. Try it in Claude Code
+
+Install [RunWield Core](https://docs.runwield.dev/quickstart/#install), make sure `wld` is on your PATH, then install
+the plugin inside Claude Code:
+
+```text
+/plugin marketplace add RunWield/plugins
+/plugin install wld@runwield
+```
+
+From Claude Code in your project, start a feature with `/wld:request Add an export button to the current report`.
+Claude Code makes the model calls using your existing setup. You don’t need a RunWield account, a separate model login,
+or Workspace. See the [Claude Code preview guide](https://docs.runwield.dev/connect-claude-code/) for supported versions
+and setup. Use the standalone install command below to install Core on macOS or Linux.
+
+### 2. Run standalone with your own model
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/RunWield/runwield/main/install.sh | bash
 ```
@@ -41,14 +68,12 @@ Then, from your project root:
 wld
 ```
 
-First run asks you to connect a model — a subscription login or your own API key. RunWield works with any provider. Then
-run `/init` once to let it explore the repo and build project context, and just say what you want:
+Choose a supported subscription or API provider on first run, or connect a local OpenAI-compatible server such as
+LM Studio. See [Providers and Models](https://docs.runwield.dev/providers/) for local model setup. Then run `/init` once to let it explore the repo and build project context, and just say what you want:
 
 ```text
 > fix the failing parser test
 ```
-
-macOS and Linux, installs to `~/.local/bin`, no root required.
 
 For setup details, including model provider authentication, runtime helpers, and running from source, see the
 [Quickstart Guide](https://docs.runwield.dev/quickstart/).
@@ -56,10 +81,6 @@ For setup details, including model provider authentication, runtime helpers, and
 Choose a bundled model preset in `/settings` → **Model Presets**: `codex`, `opencode`, `claude-mixed`,
 `claude-opus`, or `codex-claude`. See the [preset reference](https://docs.runwield.dev/settings/#modelpresets) for model
 assignments and customization.
-
-We recommend Gemma4 31B through Ollama Cloud for Router. Starting November 9, 2026, Ollama's Free plan switches to
-pay-as-you-go billing, and this model requires prepaid usage credits. See [Ollama pricing](https://ollama.com/pricing)
-for current rates. Local models remain free to run through Ollama.
 
 > **I'm looking for five developers to try RunWield on one real, non-trivial change.** I'll personally help you get
 > running, fix anything that blocks you within a day, and give you a direct say in the roadmap.
@@ -72,15 +93,8 @@ for current rates. Local models remain free to run through Ollama.
 **RunWield Core** owns local workflow truth. **RunWield Connect** brings those gates into an external agent host.
 **RunWield Workspace** provides the browser Session and collaboration surfaces.
 
-The Claude Code **FEATURE Preview** keeps the conversation and every model call in Claude Code. Core needs no model
-credentials or RunWield account. Install the `wld` plugin from the **RunWield** marketplace in Claude Code:
-
-```text
-/plugin marketplace add RunWield/plugins
-/plugin install wld@runwield
-```
-
-Start with `/wld:request`. See the [Claude guide](docs/user-documentation/connect-claude-code.md) for setup and migration.
+The Claude Code **FEATURE Preview** keeps the conversation and model calls in Claude Code. Core owns the approved Plan,
+workflow gates, recovery, and delivery evidence. See [the Claude Code install path](#1-try-it-in-claude-code).
 
 [RunWield Connect for Codex](docs/user-documentation/connect-codex.md) provides one explicit `$wld:run` skill for
 starting or resuming work in the desktop app and CLI. The native package is available for FEATURE Preview qualification;
@@ -99,6 +113,27 @@ So the expensive part is never the typing. It's the moment you're staring at a 4
 what the model _thought_ it was building, and deciding whether to spend an hour reviewing it or an afternoon redoing it.
 You never got to say "no, not like that" while it was still cheap. And when you finally merge, everything you learned
 along the way evaporates — the next session starts from zero and makes a version of the same mistake.
+
+### What RunWield adds to a default Claude Code session
+
+Claude Code can plan, run tests, and use subagents. RunWield ties those steps together so you don’t have to prompt for
+each handoff or remember which checks ran.
+
+- **Hold implementation until you approve the Plan.** For a checkout change, you can settle what should happen when the
+  cart is empty before any code is written. The workflow tracks the exact revision you approved.
+- **Check the behavior that green tests can miss.** Say a save fails and silently clears the user’s draft. The project
+  checks may pass, but an independent reviewer compares the diff against the Plan’s requirement to preserve the draft.
+  If review finds the gap, a repair agent addresses it and the checks run again.
+- **Keep the decision and the proof.** A Work Record captures what changed, why, and what was verified, so the next
+  engineer doesn’t have to reconstruct the decision from a chat transcript.
+
+### Why the system prompt matters
+
+In standalone RunWield, the runtime builds a role-specific system prompt. You can
+[replace an agent’s default prompt body](https://docs.runwield.dev/customization/#examples) rather than
+stack another request on top of it. A Reviewer needs a different job from an Engineer: find evidence that the diff
+breaks the approved behavior, rather than finish the implementation. Claude Code Connect gives Claude role instructions
+but does not replace the host’s system prompt.
 
 ### What RunWield does differently
 
@@ -177,7 +212,9 @@ You type `wld "add rate limiting to the public API"`. Then:
 8. **Delivery is verified by Git**, and the plan flips to `verified`. By default it lands on `plan/<plan-name>`, ready
    for you to merge or open a PR to the intended target. [Auto-merge into target branch](docs/user-documentation/settings.md#plan-delivery)
    delivers directly to that target when enabled.
-9. **A Manual QA checklist and a Work Record** are generated automatically, so the reasoning survives the PR.
+9. **A Work Record** is generated when automatic recording is on. To also get a checklist of manual checks after
+   verified delivery, turn on [Generate Manual QA checklist](docs/user-documentation/settings.md#manual-qa-checklist).
+   The checklist is off by default.
 
 Every one of those steps is a place you can interrupt, redirect, or stop. That's the whole idea.
 
@@ -236,8 +273,23 @@ The agent roster:
 | Recorder          | Writes the durable Work Record after completion.                                                       |
 
 RunWield keeps personal Plans, Work Records and workflow state under `~/.wld/projects/<projectId>/`. The repository keeps
-Project settings, Agent overrides and project documentation. Ordinary SSH uses the remote account’s personal store.
-When you launch `wld remote <host>` from a laptop, the laptop owns the Plans and Work Records.
+Project settings, Agent overrides and project documentation. `wld remote <host>` mounts the laptop's personal store.
+
+In an existing Linux SSH shell, you can use the same store by mounting the laptop's `~/.wld` and pointing `wld` at
+the mountpoint. Set the owner to the laptop's absolute home path. Use a nonwritable directory underneath the mount
+and let only one machine write to an SSHFS store at a time.
+
+```sh
+export WLD_PERSONAL_STORE_ROOT=/absolute/path/to/mounted-wld
+export WLD_PERSONAL_STORE_OWNER=/Users/your-name
+cd /path/to/execution-checkout
+wld wr retry my-plan
+wld wr read work-record-id --no-open
+```
+
+The shell keeps its execution `HOME` and uses its own model, Session, and Memory configuration. If the mount is lost,
+restore it before retrying with the same Project and Plan IDs. From the laptop, use
+`wld wr read <recordId> --project <projectId>` to read the record without a local checkout.
 
 **Documentation:** [public manual](https://docs.runwield.dev) · [usage](https://docs.runwield.dev/usage/) ·
 [plans and workflows](https://docs.runwield.dev/workflows/) · [settings](https://docs.runwield.dev/settings/) ·
@@ -260,7 +312,7 @@ See [RunWield Skills](https://github.com/RunWield/skills). Contributors maintain
 
 ### Contributing
 
-Use the Bun version in the root `.bun-version`. The commands below can be run with `./scripts/with-bun.sh` in place of `bun`.
+Use the Bun version in the root `.bun-version`.
 
 ```bash
 bun run install:locked       # frozen root and docs graphs; no lifecycle scripts

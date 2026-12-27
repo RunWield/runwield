@@ -155,8 +155,8 @@ package does not establish complete workflow acceptance; Codex's desktop and CLI
 
 `wld attached activate` binds one host request to one Attached Workflow Record. Current Router instructions are
 available explicitly by action ID. `triage_report` hands a `PLANNED_CHANGE` request to the Planner or closes a conversational
-route with a role handoff. `plan_written` assigns the Plan ID and Triage front matter. The Plan stays an ordinary draft that Core can open and execute. Claude starts the
-plugin MCP server and lists its tools when the plugin loads; Codex does the same. Before a tool call, Core inspects no prompt or repository
+route with a role handoff. A submitted Plan appears as a draft with a stable ID and its work classification.
+Claude and Codex make the RunWield tools available when the plugin loads. Before a tool call, Core inspects no prompt or repository
 and writes no workflow state.
 
 **Requirement: Keep the marketplace brand and short plugin identity distinct.**
@@ -276,8 +276,8 @@ historical FEATURE evidence.
 
 **Requirement: Offer direct and routed entry to the same current role.**
 
-- Dedicated source commands are `/runwield:ideator` and `/runwield:guide` in Claude Code, and `$runwield:ideator` and
-  `$runwield:guide` in Codex. They skip activation, status, and Router. Distribution retains the existing `wld` namespace.
+- Dedicated source commands are `/wld:ideator` and `/wld:guide` in Claude Code, and `$wld:ideator` and
+  `$wld:guide` in Codex. They skip activation, status, and Router.
 - Normal `/wld:request` or `$wld:run` requests retain Router. `IDEATION` hands off to Ideator; `INQUIRY` hands off to
   Guide. The host retains the original request and answers it as the selected role.
 - Both paths fetch `get_role_instructions`. It accepts only `role: ideator | guide` and host evidence; MCP supplies the
@@ -313,8 +313,9 @@ entrypoints instead of invented Agent switches.
 
 A saved document or conversational answer starts no Plan, implementation, commit, or publication. An explicit planning
 request starts a new normal Connect request with the agreed task and relevant artifact references, never the host
-transcript. Preserve Router, `start_planning`, Plan review, and execution gates; do not submit an `INQUIRY` or `IDEATION`
-outcome to `plan_written`.
+transcript. Preserve Router, `start_planning`, Plan review, and execution gates. Agents use `read_plan` for authorized
+reads and `write_plan` to save a draft. Draft saves keep the pending planning action. Only `write_plan` with
+`mode: "review"` submits a linked Plan or new Plan for review. Inquiry and Ideation do not write Plans.
 
 **Acceptance scenarios: Role conversations.**
 
@@ -413,32 +414,38 @@ extend the [Codex qualification evidence](#codex-acceptance) or claim an unobser
 
 ### Shared Plan and verification outcomes
 
-**Local canonical access:** Ordinary local/manual-SSH entry uses Core’s personal Project store, including an empty
-store. New authoring submits Markdown prose and typed definition facts; hosts do not write protected metadata or rely
-on checkout Plan copies. Read and review operations revalidate their own Project/action/revision authority. Restricted
-hosts continue through authorized Plan and Work Record operations without requiring arbitrary home-directory access.
-Managed-remote ownership activation remains deferred; its current admitted contract is preserved.
+**Open the same saved work across clients.** Connect and other RunWield clients show the same saved Plans and
+Work Records for the Project. A Plan imported from Markdown opens as a draft. Browsing a Project with only
+unimported checkout documents shows an empty Plan list. If saved text has changed, submitting a stale edit
+prompts the user to refresh.
 
-**Acceptance:** A Plan imported or authored through one local surface is the same ID and current revision when read
-from another. Unimported checkout documents remain invisible and stale action evidence cannot authorize a save.
+Saved documents remain available when the execution checkout is missing. Resuming unfinished work still
+requires RunWield to confirm the original attempt. Running RunWield directly in an SSH shell uses the remote
+account's store by default. With an explicit mount or a managed remote connection, saved Plans and Work Records
+stay with the laptop account, including after a disconnect. See [Core remote connection](runwield-core-prd.md#remote-connection).
 
-**Internally admitted package path:** Connect reads the same home Plan identity through Core's `read_plan` tool.
-Workers receive explicit instructions to read the current action's Plan before acting, including validation workers.
-`work_record_search` and `work_record_read` reuse Core's canonical Work Record retrieval and role-based current/all
-policy. A stable record ID identifies a Work Record within the workflow's Project; a filesystem path never authorizes
-access. Search hydrates canonical records and reports stale index candidates and status/supersession notices.
+**Read saved documents without home directory access.** The external host can read the selected Plan and find
+permitted Work Records for the current action. Search shows whether a record is current or has been replaced.
+If a document changes during a read, the host asks for a fresh read. If the host refuses access and no permitted
+route remains, the worker stops the affected work.
 
-**Requirement: Deliver canonical documents without host home access.** Current action identity scopes each read.
-Bounded UTF-8 pages include a document revision; continuation requires that revision and rejects changed input. Reads
-and rejected requests do not advance workflow or modify canonical documents. The external host authorizes the MCP
-call; Core supplies the text from its own authorized store. If the host denies tools and no authorized route remains,
-the worker stops dependent work. Core does not grant host roots or create repository copies or links. Public default
-package admission is current for ordinary local and manual-SSH launches; managed-remote ownership activation remains target scope.
+**Remove obsolete Plans during planning.** Connect uses the [Core cleanup rules](runwield-core-prd.md#listing-direct-deletion-archiving-and-pruning)
+for `delete`, `archive`, and `verify_and_archive`. The current prepared planning action authorizes the call. A stable
+ID selects the cleanup target in the same Project, even when the workflow is linked to a different Plan. A cleanup
+receipt lists the affected IDs. Retrying an accepted operation returns the same receipt. Cleanup preserves an active
+linked Plan. If cleanup removes the linked Plan, the workflow clears that selection and can save a new Plan.
 
-**Acceptance:** A restricted host unable to read canonical home files can read the selected Plan and searchable Work
-Records through the real Core MCP carrier. Invalid paths, stale action identities, unavailable record IDs and stale
-page revisions return no content and preserve documents and workflow state. Current-only roles cannot read archived
-or superseded records; Recorder retains all-status access. Reconnect reads the same edited canonical content.
+**Acceptance scenarios**
+
+- A Plan saved through one client opens in another with the same ID and current text, including when the
+  execution checkout is missing.
+- A host restricted from reading home files can still read the selected Plan and search permitted Work Records.
+  Rejected requests reveal no content and leave saved documents and workflow untouched. Recorder can find
+  archived and superseded records. Roles limited to current records see only those records.
+- After reconnecting, the host opens the same Project and sees the latest saved edits.
+- With an active planning action linked to Plan A, Planner deletes an obsolete child B by ID. The host receives B's
+  ID and the next planning action still points to A. Planner archives A and retries the accepted operation. The host
+  receives the same receipt. Planner can save and submit a new Plan for review without reopening A.
 
 **Scope and maturity:** The Claude FEATURE Preview delivers Plan review, Feedback, approval, and readiness through
 Plannotator and Core. Review decisions are durable before browser acknowledgment. Claude retrieves Feedback and image
@@ -475,6 +482,8 @@ authority over the decision and workflow state.
 
 **Acceptance scenarios: Bounded host handoffs.**
 
+- Given MCP status waits while the browser commits a Plan decision, status reads the settled Plan and returns the
+  decision through the normal workflow handoff.
 - Given a large Plan, diff, or execution report, repeated MCP status omits its content. A current action can fetch the
   complete instructions or bounded artifact pages, and an old action cannot retrieve a newer action's content.
 - Given no configured validation command, Core returns a durable text question and runs no CI before a valid answer.
@@ -515,13 +524,15 @@ the external host. The host continues to own its conversation and model calls.
 
 **Requirement: Preserve the selected Plan approval action.**
 
-Approve & Run authorizes immediate execution after readiness. Approve for Later leaves the Plan `ready_for_work` and
-starts no execution. Claude reports that it is saved; `/wld:implement` starts it later. If recovery finds approval
-without a saved approval action, Claude does not infer permission to run. Shared execution completes readiness when a
-crash left the Plan `approved`. A review decision also checks the saved controller revision under the Plan lock; a
-newer Core decision cannot be overwritten by a stale Attached round. Pending draft review follows the
-[Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle): feedback does not create a separate status. Status reads
-remain read-only, and reopening refreshes the review basis without replacing the pending round.
+Plans checks the displayed Plan and its workflow evidence under the Plan lock. It saves the decision before the
+Attached browser acknowledges it. Normal status recovers that decision after process loss and finishes readiness
+through the shared Workflow. Inspect-only status is read-only.
+
+Approve & Run authorizes immediate execution of the revision that passed readiness. Approve for Later leaves the
+Plan `ready_for_work` until the user invokes `/wld:implement`. An approval with no saved Run action remains saved
+for later. A newer Core decision supersedes a stale Attached round. A bookkeeping write preserves the open review
+and its chat. Reopening refreshes the review basis without replacing the pending round. Pending draft review follows
+the [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle).
 
 **Acceptance scenarios:**
 
@@ -531,10 +542,38 @@ remain read-only, and reopening refreshes the review basis without replacing the
 
 - **Save for later:** After Approve for Later, status reports `plan_saved`, no execution worktree exists, and
   `/wld:implement` starts the ready Plan. Approve & Run still reports `plan_ready` and continues immediately.
-- **Approval recovery:** After process loss between approval and readiness, status reports saved work without inventing
-  an approval action. Explicit implementation completes readiness and starts execution.
+- **Approval recovery:** Given Plans saved an Attached decision before the process stopped, a fresh host finishes
+  readiness and reports `plan_saved` for Approve for Later or `plan_ready` for Approve & Run. Status creates no
+  execution attempt. After Approve & Run, the host's execution request starts the reviewed revision and replay
+  returns the same attempt. Inspect-only status leaves the pending workflow and Plan unchanged.
+- **Approval from another surface:** Given Core independently approved the Plan, Attached reports `plan_saved`
+  unless it has a saved Run action for that approval.
 - **Concurrent review:** After Core records a newer decision, the older Attached round is rejected without changing
   the Plan or its pending Attached outcome.
+
+<a id="saved-sequence-review"></a>
+
+**Requirement: Review a saved Sequence in the external host.**
+
+When the user supplies a saved Sequence's parent Plan ID, Connect opens the shared grouped Plan Review for that
+Project through Core. The browser shows the overview and the child Plans in execution order. The reviewer can chat
+with the coordinating host, edit or annotate individual Plans, and refresh the group when any member changes. Core
+owns the [Plan Lifecycle](runwield-core-prd.md#plan-lifecycle), review freshness, and durable decisions. An ordinary
+Plan Review resume without a parent ID first inspects existing work and does not create a workflow.
+
+Approve for Later saves the group. Approve & Run selects the first eligible child as the only authorized execution.
+The host continues that child's ordinary implementation, validation, recording, and delivery. After Core confirms
+publication, the host reports the next eligible child when there is one. Each further child requires separate user
+authorization. Compact status returns the Sequence identity and continuation information without repeating the Plans.
+
+**Acceptance scenario: Open, save, and run a saved Sequence.**
+
+Given a saved Sequence without an open Connect workflow, the user opens it by parent Plan ID in Claude Code or
+Codex. The children appear in their saved order. A chat exchange leaves review open. Feedback saves the submitted
+edits against their own Plans, while a stale tab set cannot change the group. Reopening shows the latest full group.
+Approve for Later leaves the group saved without an execution attempt. In a later review, Approve & Run authorizes
+only the first eligible child's ordinary workflow. After publication, Connect names the next eligible child and stops
+before starting it. A resume without a parent ID does not open a new workflow.
 
 **Requirement: Answer review chat in the coordinating Claude session.**
 
@@ -658,7 +697,7 @@ QUICK_FIX, and safe-handoff fallback beyond non-Git consent remain targets.
 
 - `start_validation` runs the shared Core attempt owner and validation engine without a Core Session or model turn. Core
   owns CI, semantic convergence, finding identities, recovery, and all gate predicates. These remain authoritative under
-  [Core semantic review and repair](runwield-core-prd.md#semantic-review-and-repair).
+  [Core semantic review and repair](runwield-core-prd.md#semantic-review-and-repair-id-prefix-core-rev).
 - The Attached record persists each reviewer, repair, or user-decision request and its action identity. An outcome is
   saved before Core runs CI, outside the Attached record lock. A fresh process can restore the request or resume the
   saved outcome. Concurrent calls report that validation is running instead of starting competing host workers.
@@ -682,6 +721,7 @@ QUICK_FIX, and safe-handoff fallback beyond non-Git consent remain targets.
 
 **Acceptance scenarios:**
 
+- After the user stops validation or closes Code Review, losing the host acknowledgement and resubmitting the same answer returns the saved pause. Running validation again requires a fresh request.
 - Given an approved ready Plan, Claude automatically starts execution, reports the isolation disclosure, and dispatches
   a fresh host worker with its role and Plan path. The invoking checkout stays intact except the managed ignore block.
 - Given a non-Git project without remembered consent, a fresh conversation retrieves the same question. Proceed uses
@@ -758,12 +798,12 @@ use. The earlier record remains current until explicit confirmation.
 
 Attached delivery starts no Core Operator or Manual QA model turn and saves no Epic-child Manual QA artifact. After
 `delivered`, `/wld:validate` instructs Claude to suggest manual checks from the Plan in the conversation. These
-checks are not saved as documents, Memories, or Work Records and do not claim user verification. Core's own Recorder and
-Manual QA turns remain unchanged.
+checks are not saved as documents, Memories, or Work Records and do not claim user verification. Core's
+[Manual QA checklist setting](runwield-core-prd.md#manual-qa-checklist) does not control these suggestions.
 
 Shared requirements: [Core Work records](runwield-core-prd.md#work-records) and
-[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements). Attached planning
-uses the same guidance within each user project’s own PRD structure.
+[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd).
+Attached planning uses the same guidance within each user project’s own PRD structure.
 
 **Acceptance scenarios:**
 
@@ -811,11 +851,11 @@ cannot take over its execution attempt. Compatibility, consent, current-action, 
 
 **Move/link acceptance scenarios:**
 
-- Given a pending workflow in an admitted Project, moving and re-entering it lets a fresh process restore the same
+- After RunWield confirms a Project move, re-entering the Project lets a fresh process restore the same
   workflow and action IDs. Its next accepted operation advances the existing revision once; replay changes no bytes.
 - Given accepted linked clones, lookup reaches their bound histories. A declined clone or foreign workflow ID grants no
   mutation authority, and incompatible hosts retain their existing refusal.
-- Given a workflow created between successive admitted moves, restore and continuation retain its intermediate
+- Given a workflow created between successive confirmed moves, restore and continuation retain its intermediate
   historical root and original storage directory.
 - Given an unrelated directory reusing a moved Project's old root, status reports the location mismatch, latest-open
   restore excludes the old workflow, and instructions and callbacks retain the foreign-Project refusal.
@@ -828,7 +868,7 @@ cannot take over its execution attempt. Compatibility, consent, current-action, 
 validation operation as running, with its operation identity, start time, and available checkpoint progress. It does
 not suggest starting another validation operation. Recovery guidance appears after the operation has settled or its
 owner is gone; elapsed time alone does not establish interruption. Shared Core owns
-[latest-failure repair context](runwield-core-prd.md#validation) and full validation before publication.
+[latest-failure repair context](runwield-core-prd.md#validation-id-prefix-core-val) and full validation before publication.
 
 **Requirement: Start with necessary setup and preserve work after interruption.**
 
@@ -892,13 +932,11 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
 - **Saved planning context:** Given process loss before Triage or planning completes, `/wld:plan-review` restores
   the pending action. `get_instructions` returns the saved explicit request and, for the Planner, the saved Triage
   outcome. A new conversation does not need the old conversation's text.
-- **Existing-Plan planning handoff:** Given a user-selected draft Epic child on its target branch and a dirty invoking
-  checkout, native activation or continuation binds that exact Plan identity. Before Planner edits, an explicit Core
-  planning operation prepares a source checkout on the target branch. The Planner reads the canonical Plan with
-  `read_plan` and submits its edits with `plan_written`. A child stored only in Git requires explicit import. Retrying the same action
-  reuses preparation and preserves unrelated invoking-checkout changes. Passive status, instruction, and document reads
-  do not create planning worktrees. Preparation failures stop dependent work for repair and native retry; they do not
-  authorize manual worktrees, proxy instructions, or implementation of another child.
+- **Continue planning an existing Epic child.** Starting or resuming work on a chosen draft child opens that
+  saved Plan for editing. A child stored only in Git needs an explicit import. If planning needs an isolated
+  checkout, RunWield checks the target branch and preserves unrelated changes in the user's checkout. Checking
+  status, reading instructions, and viewing the Plan leave worktrees untouched. If preparation fails, the user
+  can retry the same child after resolving the issue.
 - **Saved delivery recovery:** Given process loss during Code Review, recording, artifact sealing, publication, or
   cleanup, a fresh Claude conversation uses `status` and `/wld:validate` to resume from shared durable evidence.
   Accepted sections and decisions are not repeated. Plans, work, Work Records, and recovery evidence remain available;
@@ -918,7 +956,7 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
 
 ### Compatibility and honest availability
 
-**Scope and maturity:** The Core-owned [Compatibility Matrix](../../src/shared/attached/compatibility.ts) recognizes
+**Scope and maturity:** The Core-owned [Compatibility Matrix](../../packages/connect/compatibility.ts) recognizes
 Claude Code and Codex. Claude's tested entries and [host guide](../user-documentation/connect-claude-code.md) retain the
 source and permission limits in [Preview Acceptance](#preview-acceptance). Codex has no tested-version entries yet;
 policy coverage includes Codex `0.164.x` separately from its exact-run ledger. Protocol probes do not qualify a complete desktop or CLI
@@ -1109,10 +1147,10 @@ product semantics. Later adapters must reuse the host-neutral Core contract rath
 
 ### Preview Acceptance
 
-**Recorded evidence:** [Claude Code 2.1.303](../../src/attached/claude/acceptance/results/claude-code-2.1.303.json)
+**Recorded evidence:** [Claude Code 2.1.303](../../test-support/connect/claude/acceptance/results/claude-code-2.1.303.json)
 passes the 16-step headless journey and the extra lifecycle, safety, and provenance checks. The result identifies its
 Core commit, dirty-source digest, adapter contract, plugin version, and bypassed permissions in a throwaway repository.
-The [Compatibility Matrix](../../src/shared/attached/compatibility.ts) and
+The [Compatibility Matrix](../../packages/connect/compatibility.ts) and
 [Claude guide](../user-documentation/connect-claude-code.md) name exactly that tested version and its limits.
 
 Preview release also requires a complete default-permissions headed journey against the final source. The saved
@@ -1142,8 +1180,8 @@ separates native installed-package protocol checks from real ephemeral host skil
 Neither scope alone proves the desktop UI journey or permits a tested-version compatibility entry.
 
 Observed evidence is saved for Codex `0.164.0-alpha.11.1` at source `a2ff2ef73`: the
-[installed protocol summary](../../src/attached/codex/acceptance/results/codex-0.164.0-alpha.11.1-installed-protocol.json)
-and [source-skill summary](../../src/attached/codex/acceptance/results/codex-0.164.0-alpha.11.1-source-skill.json) both pass
+[installed protocol summary](../../test-support/connect/codex/acceptance/results/codex-0.164.0-alpha.11.1-installed-protocol.json)
+and [source-skill summary](../../test-support/connect/codex/acceptance/results/codex-0.164.0-alpha.11.1-source-skill.json) both pass
 their stated scopes. The live run uses explicit package configuration and full access in disposable repositories.
 Installed complete-workflow, desktop UI, default-permissions and stable-version qualification remain open.
 
@@ -1167,7 +1205,7 @@ A private transcript sentinel found in durable artifacts fails qualification eve
 
 ### Conversation acceptance
 
-[Automated conversation tests](../../src/shared/attached/conversation.test.ts) cover direct and routed roles through
+[Automated conversation tests](../../apps/cli/cmd/attached/conversation.test.ts) cover direct and routed roles through
 both MCP adapters, current overrides and Skills, settings inheritance, storage/privacy, replay, bound-Plan preservation,
 and selection of older open delivery work. These checks do not prove live host dialogue or native model selection.
 
@@ -1326,6 +1364,6 @@ evidence under the [compatibility policy](#compatibility-and-honest-availability
   an acceptance question. Other host/version ranges need their own evidence.
 - **Claude installation and update:** Use the `runwield` marketplace and `wld@runwield` plugin, with Core installed
   separately through its installer or package manager. Core owns compatibility checks and exact update guidance. Stable
-  packages come from `RunWield/plugins`; local source-checkout packages retain `runwield@runwield` for development.
+  packages come from `RunWield/plugins`; local source-checkout packages also use `wld@runwield`.
 
 Transport, internal workflow contracts, and worker coordination belong in architecture and implementation planning.

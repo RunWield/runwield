@@ -1,9 +1,7 @@
-import { serveHttp } from "../../src/shared/http-server.ts";
 import { test } from "node:test";
-import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { deliver } from "./exporter.ts";
-import { withServer } from "../../src/testing/langfuse-exporter-fixture.ts";
+import { withServer } from "../../test-support/langfuse-exporter-fixture.ts";
 import { observation } from "./test-fixture.ts";
 type TimeoutHandle = ReturnType<typeof setTimeout>;
 
@@ -156,9 +154,9 @@ test("deadline covers delayed response headers", async () => {
     );
 });
 test("transport failure is uncertain and has no automatic retry", async () => {
-    const listener = serveHttp({ hostname: "127.0.0.1", port: 0 }, () => new Response());
-    const port = listener.addr.port;
-    await listener.shutdown();
+    const listener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    const port = listener.port;
+    await listener.stop();
     assertEquals(
         (
             await deliver(observation(), {

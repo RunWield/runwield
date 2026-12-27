@@ -1,0 +1,383 @@
+import { readFile as fsReadFile } from "node:fs/promises";
+import { captureForegroundProcess } from "@runwield/resources/process";
+/**
+ * @module tools/delegate-agent
+ * Context-isolated foreground Delegated Agent Session tool.
+ */
+
+import { join } from "node:path";
+import { toolRegistry, type DelegationMode } from "@runwield/tools";
+import { defineTool } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { formatProviderModelReference } from "@runwield/pi-ai";
+import type { HostedSession } from "../hosted-session.ts";
+import {
+    agentRegistry,
+    type DelegatedAuthority,
+    type DelegatedRoleId,
+    type DelegatedSubAgentDefinitionId,
+} from "@runwield/agents";
+import type { BashAllowedCommands } from "@runwield/parsing/bash-command-policy";
+import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
+import type { BackgroundTaskState, RunDelegatedAgentSession } from "@runwield/session-runtime/background-tasks";
+
+const delegateAgent = toolRegistry.get("delegate_agent");
+
+interface DelegateAgentToolOptions {
+    hostedSession: HostedSession;
+    cwd: string;
+    parentTools: string[];
+    bashAllowedCommands?: BashAllowedCommands;
+    /** Modes the parent Agent may delegate with; absent allows every mode. */
+    delegationModes?: readonly DelegationMode[];
+    runIsolatedAgentSession: RunDelegatedAgentSession;
+    modelOverride?: string;
+    thinkingLevelOverride?: ThinkingLevel;
+}
+
+interface DelegatedChangeEntry {
+    path: string;
+    status: string;
+    contentHash: string | null;
+}
+
+interface DelegatedChangeSnapshot {
+    head: string | null;
+    entries: DelegatedChangeEntry[];
+}
+
+interface PorcelainStatusEntry {
+    status: string;
+    path: string;
+}
+
+export interface DelegateAgentDetails {
+    ok: boolean;
+    mode: DelegationMode;
+    role: string;
+    requestedAuthority?: DelegationMode;
+    effectiveAuthority?: DelegationMode;
+    roleAuthorityCeiling?: DelegatedAuthority;
+    output?: string;
+    task_id?: string;
+    state?: BackgroundTaskState;
+    log_path?: string;
+    tools?: string[];
+    changedPaths?: string[] | null;
+    changeAttributionComplete?: boolean;
+    committedChangesDetected?: boolean;
+    error?: string;
+    validRoles?: DelegatedRoleId[];
+}
+
+type DelegateAgentResult = AgentToolResult<DelegateAgentDetails> & { isError?: boolean };
+
+function errorMessage(value: null | undefined | string | number | boolean | Error): string {
+    return value instanceof Error ? value.message : String(value);
+}
+
+export function resolveDelegatedToolNames(parentTools: string[], id: DelegatedSubAgentDefinitionId): string[] {
+    const allowed = new Set(agentRegistry.isolated.toolCeiling(id));
+    return [...new Set(parentTools)].filter((toolName) => allowed.has(toolName));
+}
+
+/**
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {Promise<string>}
+ */
+async function runGit(cwd: string, args: string[]): Promise<string> {
+    const output = await captureForegroundProcess("git", { args, cwd });
+    if (output.code !== 0) {
+        throw new Error(new TextDecoder().decode(output.stderr).trim() || `git ${args.join(" ")} failed`);
+    }
+    return new TextDecoder().decode(output.stdout);
+}
+
+/**
+ * @param {string} cwd
+ * @param {string} path
+ * @returns {Promise<string | null>}
+ */
+async function hashWorktreeFile(cwd: string, path: string): Promise<string | null> {
+    try {
+        const bytes = await fsReadFile(join(cwd, path));
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * @param {string} line
+ * @returns {PorcelainStatusEntry | null}
+ */
+function parsePorcelainLine(line: string): PorcelainStatusEntry | null {
+    if (!line.trim()) return null;
+    const status = line.slice(0, 2);
+    const rawPath = line.slice(3).trim();
+    if (!rawPath) return null;
+    const renameParts = rawPath.split(" -> ");
+    return { status, path: renameParts[renameParts.length - 1] };
+}
+
+/**
+ * @param {string} cwd
+ * @returns {Promise<DelegatedChangeSnapshot | null>}
+ */
+async function captureDelegatedChangeSnapshot(cwd: string): Promise<DelegatedChangeSnapshot | null> {
+    try {
+        const [head, output] = await Promise.all([
+            runGit(cwd, ["rev-parse", "HEAD"])
+                .then((value) => value.trim())
+                .catch(() => null),
+            runGit(cwd, ["status", "--porcelain", "--untracked-files=all"]),
+        ]);
+        const entries = [];
+        for (const line of output.split("\n")) {
+            const parsed = parsePorcelainLine(line);
+            if (!parsed) continue;
+            entries.push({
+                path: parsed.path,
+                status: parsed.status,
+                contentHash: await hashWorktreeFile(cwd, parsed.path),
+            });
+        }
+        return { head, entries: entries.sort((a, b) => a.path.localeCompare(b.path)) };
+    } catch {
+        return null;
+    }
+}
+
+function diffDelegatedChangeSnapshot(
+    before: DelegatedChangeSnapshot | null,
+    after: DelegatedChangeSnapshot | null,
+): string[] | null {
+    if (!after || delegatedHeadChanged(before, after)) return null;
+    if (!before) return after.entries.map((entry) => entry.path);
+    const beforeSignatures = new Map(
+        before.entries.map((entry) => [entry.path, `${entry.status}\0${entry.contentHash || ""}`]),
+    );
+    const afterSignatures = new Map(
+        after.entries.map((entry) => [entry.path, `${entry.status}\0${entry.contentHash || ""}`]),
+    );
+    return [...new Set([...beforeSignatures.keys(), ...afterSignatures.keys()])]
+        .filter((path) => beforeSignatures.get(path) !== afterSignatures.get(path))
+        .sort();
+}
+
+function delegatedHeadChanged(before: DelegatedChangeSnapshot | null, after: DelegatedChangeSnapshot | null): boolean {
+    return Boolean(before?.head && after?.head && before.head !== after.head);
+}
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function truncateToolText(text: string): string {
+    const trimmed = text.trim();
+    return trimmed.length > 20000 ? `${trimmed.slice(0, 19950)}\n\n[Delegated output truncated]` : trimmed;
+}
+
+function resolveDelegatedModelOverride(
+    hostedSession: HostedSession,
+    explicitOverride: string | undefined,
+): string | undefined {
+    if (explicitOverride) return explicitOverride;
+    if (hostedSession.isUserModelOverride()) return undefined;
+    const activeModel = hostedSession.getActiveModelState();
+    return activeModel.model ? formatProviderModelReference(activeModel) : undefined;
+}
+
+function resolveDelegatedThinkingLevelOverride(
+    hostedSession: HostedSession,
+    explicitOverride: ThinkingLevel | undefined,
+): ThinkingLevel | undefined {
+    return explicitOverride || hostedSession.getThinkingLevel() || undefined;
+}
+
+/**
+ * @param {DelegateAgentToolOptions} opts
+ * @returns {import('@earendil-works/pi-coding-agent').ToolDefinition}
+ */
+export function createDelegateAgentTool(opts: DelegateAgentToolOptions) {
+    if (!opts.hostedSession) throw new Error("createDelegateAgentTool: hostedSession is required");
+    if (!opts.cwd) throw new Error("createDelegateAgentTool: cwd is required");
+    if (!opts.runIsolatedAgentSession) throw new Error("createDelegateAgentTool: runIsolatedAgentSession is required");
+    const roleIds = agentRegistry.delegation.listRoles();
+    const definition = delegateAgent.define(opts.delegationModes ?? delegateAgent.modes, roleIds);
+    const allowedModes = definition.parameters.properties.mode.enum;
+    return defineTool<typeof definition.parameters, DelegateAgentDetails>({
+        ...definition,
+        async execute(toolCallId, params, signal, _onUpdate, _ctx): Promise<DelegateAgentResult> {
+            const request = delegateAgent.prepare(params);
+            const { mode: requestedMode, role: requestedRole } = request;
+            if (!request.ok) {
+                return {
+                    content: [{ type: "text" as const, text: request.message }],
+                    details: { ok: false, mode: requestedMode, role: requestedRole, error: request.error },
+                    isError: true,
+                };
+            }
+            const { brief } = request;
+            const delegation = agentRegistry.delegation.resolve(requestedMode, requestedRole);
+            if (!delegation) {
+                const message = `Delegation failed: unknown role "${requestedRole}". Valid roles: ${roleIds.join(
+                    ", ",
+                )}.`;
+                return {
+                    content: [{ type: "text" as const, text: message }],
+                    details: {
+                        ok: false,
+                        mode: requestedMode,
+                        role: requestedRole,
+                        error: "unknown_role",
+                        validRoles: [...roleIds],
+                    },
+                    isError: true,
+                };
+            }
+
+            const { role, effectiveAuthority: mode, definitionId } = delegation;
+            if (!allowedModes.includes(mode)) {
+                return {
+                    content: [
+                        {
+                            type: "text" as const,
+                            text: `Delegation failed: this Agent can't delegate in ${mode} mode. Allowed: ${allowedModes.join(
+                                ", ",
+                            )}.`,
+                        },
+                    ],
+                    details: { ok: false, mode, role: role.id, error: "delegation_mode_denied" },
+                    isError: true,
+                };
+            }
+            const childTools = resolveDelegatedToolNames(opts.parentTools, definitionId);
+            const userRequest = [`Delegation mode: ${mode}`, "", "## Brief", brief].join("\n");
+            const modelOverride = resolveDelegatedModelOverride(opts.hostedSession, opts.modelOverride);
+            const thinkingLevelOverride = resolveDelegatedThinkingLevelOverride(
+                opts.hostedSession,
+                opts.thinkingLevelOverride,
+            );
+            if (params.background) {
+                try {
+                    signal?.throwIfAborted();
+                    const status = opts.hostedSession.backgroundTasks.startDelegate({
+                        agentName: agentRegistry.ids.primary.DELEGATED,
+                        userRequest,
+                        cwd: opts.cwd,
+                        subAgentDefinition: { id: definitionId, options: { delegatedRole: role.id } },
+                        toolNames: childTools,
+                        inheritedBashAllowedCommands: opts.bashAllowedCommands,
+                        includeEditFallback: false,
+                        modelOverride,
+                        thinkingLevelOverride,
+                        projectStateContext: opts.hostedSession.getProjectStateContext(),
+                        parentToolCallId: toolCallId,
+                        parentExecutionId: opts.hostedSession.getToolExecutionId(toolCallId),
+                    });
+                    return {
+                        content: [{ type: "text" as const, text: JSON.stringify(status) }],
+                        details: { ok: true, mode, role: role.id, ...status },
+                    };
+                } catch (error) {
+                    const message = errorMessage(error instanceof Error ? error : String(error));
+                    return {
+                        content: [{ type: "text" as const, text: `Delegation failed: ${message}` }],
+                        details: { ok: false, mode, role: role.id, error: message },
+                        isError: true,
+                    };
+                }
+            }
+            let release: (() => void) | undefined;
+            let beforeSnapshot: DelegatedChangeSnapshot | null = null;
+            try {
+                release = opts.hostedSession.acquireDelegatedAgentLease(mode);
+                beforeSnapshot = mode === "write" ? await captureDelegatedChangeSnapshot(opts.cwd) : null;
+                signal?.throwIfAborted?.();
+                const messages = await opts.runIsolatedAgentSession({
+                    hostedSession: opts.hostedSession,
+                    agentName: agentRegistry.ids.primary.DELEGATED,
+                    userRequest,
+                    cwd: opts.cwd,
+                    subAgentDefinition: {
+                        id: definitionId,
+                        options: { delegatedRole: role.id },
+                    },
+                    toolNames: childTools,
+                    inheritedBashAllowedCommands: opts.bashAllowedCommands,
+                    includeEditFallback: mode === "write",
+                    modelOverride,
+                    thinkingLevelOverride,
+                    projectStateContext: opts.hostedSession.getProjectStateContext(),
+                    signal,
+                    parentToolCallId: toolCallId,
+                    parentExecutionId: opts.hostedSession.getToolExecutionId(toolCallId),
+                });
+                const output = truncateToolText(
+                    extractAssistantOutput(messages) || "(Delegated Agent returned no text.)",
+                );
+                const afterSnapshot = mode === "write" ? await captureDelegatedChangeSnapshot(opts.cwd) : null;
+                const changedPaths =
+                    mode === "write" ? diffDelegatedChangeSnapshot(beforeSnapshot, afterSnapshot) : undefined;
+                const committedChangesDetected =
+                    mode === "write" ? delegatedHeadChanged(beforeSnapshot, afterSnapshot) : undefined;
+                return {
+                    content: [{ type: "text" as const, text: output }],
+                    details: {
+                        ok: true,
+                        mode,
+                        role: role.id,
+                        requestedAuthority: requestedMode,
+                        effectiveAuthority: mode,
+                        roleAuthorityCeiling: role.authorityCeiling,
+                        output,
+                        tools: childTools,
+                        changedPaths,
+                        changeAttributionComplete:
+                            mode === "write"
+                                ? Boolean(beforeSnapshot && afterSnapshot && !committedChangesDetected)
+                                : undefined,
+                        committedChangesDetected,
+                    },
+                };
+            } catch (error) {
+                const afterSnapshot =
+                    mode === "write" && release ? await captureDelegatedChangeSnapshot(opts.cwd) : null;
+                const changedPaths =
+                    mode === "write" && release
+                        ? diffDelegatedChangeSnapshot(beforeSnapshot, afterSnapshot)
+                        : undefined;
+                const committedChangesDetected =
+                    mode === "write" && release ? delegatedHeadChanged(beforeSnapshot, afterSnapshot) : undefined;
+                const caughtMessage = errorMessage(error instanceof Error ? error : String(error));
+                const message = `Delegation failed: ${caughtMessage}`;
+                return {
+                    content: [{ type: "text" as const, text: message }],
+                    details: {
+                        ok: false,
+                        mode,
+                        role: role.id,
+                        requestedAuthority: requestedMode,
+                        effectiveAuthority: mode,
+                        roleAuthorityCeiling: role.authorityCeiling,
+                        error: caughtMessage,
+                        tools: childTools,
+                        changedPaths,
+                        changeAttributionComplete:
+                            mode === "write" && release
+                                ? Boolean(beforeSnapshot && afterSnapshot && !committedChangesDetected)
+                                : undefined,
+                        committedChangesDetected,
+                    },
+                    isError: true,
+                };
+            } finally {
+                release?.();
+            }
+        },
+    });
+}

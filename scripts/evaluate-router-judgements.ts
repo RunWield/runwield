@@ -6,9 +6,9 @@ import process from "node:process";
  * Score human-filled Router judgement CSV files.
  */
 
-import { parseArgs } from "../src/shared/cli-args.ts";
+import { parseArgs } from "../apps/cli/args.ts";
 import { dirname, join } from "node:path";
-import { getHomeDir } from "../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { parseCsv, scoreAgainstHuman } from "./router-eval-utils.ts";
 
 export interface RouterJudgementSummary {

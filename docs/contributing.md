@@ -27,9 +27,8 @@ Product and architecture guidance:
 
 ## Development setup
 
-Use the root `.bun-version` for local work, CI, and releases. Run `./scripts/with-bun.sh` in place of `bun` to select that version.
-The launcher reuses a matching Bun on PATH or uses `bun x` to fetch and cache the selected runtime.
-Change the root file to upgrade.
+Install the Bun version listed in the root `.bun-version`. CI and releases also use this version.
+Update `.bun-version` to change the version used by the project.
 Install the pinned root and docs dependencies before running commands:
 
 ```bash
@@ -48,17 +47,14 @@ bun run docs:check
 bun run compile
 ```
 
-`bun run ci` runs all ten static gates, then the source tests and Golden TUI portfolio in one isolated worker queue.
+`bun run ci` runs all ten static gates, then the source test suite in one isolated worker queue.
 `bun run pr:check` is an alias for that complete local gate. Successful CI prints one summary; failure diagnostics are
-filtered through Snip and retained in the reported log. Use `bun run ci --source-only` when a separate required Golden
-job owns those scenarios, as the PR and release workflows do. On macOS, CI prevents automatic idle sleep while its
+filtered through Snip and retained in the reported log. On macOS, CI prevents automatic idle sleep while its
 checks run and releases the sleep assertion when they finish. The display can still sleep. Manual sleep and lid closure
 can still suspend CI.
 
-`bun run test` remains the focused source suite. `bun run test:golden-tui` runs the composed TUI scenarios and their
-harness tests; `test:golden-tui:extensive` runs the same complete portfolio. Always use these tasks or
-`bun scripts/run-tests.ts <test paths or runner options>`; never invoke `bun test` directly. Each file gets a separate
-process, HOME, temporary directory, and Mnemoteca database.
+`bun run test` runs the focused source suite. Always use this task or `bun scripts/run-tests.ts <test paths or runner options>`;
+never invoke `bun test` directly. Each file gets a separate process, HOME, temporary directory, and Mnemoteca database.
 
 Workspace memory diagnostics use the same Bun compiler and embedded payload as the CLI:
 
@@ -70,7 +66,7 @@ bun scripts/workspace-memory-check.ts --scenario combined
 ```
 
 Each scenario measures source and standalone execution, with and without forced collection, in disposable homes.
-Historical Deno memory measurements remain historical baselines; the current diagnostic reports Bun measurements.
+Current diagnostics report Bun memory measurements.
 
 Interactive RunWield sessions expect these helper binaries in `PATH`:
 
@@ -83,27 +79,19 @@ Interactive RunWield sessions expect these helper binaries in `PATH`:
 The shell installer is the normal standalone recovery path for missing helper binaries. Package-managed installs should
 be repaired with their package manager instead. The Homebrew formula uses `gandazgul/tap/mnemoteca`,
 `1broseidon/tap/cymbal`, `ketch`, `agent-browser`, and `git`; it does not run helper setup during formula installation.
-RunWield also ships bundled Snip filters for Deno validation output; install or remove user-level copies with:
-
-```bash
-wld snip-filters install
-wld snip-filters cleanup
-```
 
 ## Task compatibility
 
 Use the established task names with Bun: `bun run compile`, `bun run ci`, `bun run workspace:build`, and so on.
-All 49 original Deno task names remain available. See the [complete task audit](bun-task-compatibility.md) for
-per-task argument contracts and explicit runtime-specific exceptions.
 
 ```bash
 bun run compile --output "bin/my wld" --target x86_64-unknown-linux-gnu
-bun run test:suite src/shared/example.test.ts --filter "test name"
-bun run test:suite src/shared/example.test.ts --filter '/^test name$/'
+bun run test:suite test-support/integration/example.test.ts --filter "test name"
+bun run test:suite test-support/integration/example.test.ts --filter '/^test name$/'
 ```
 
 `compile --reload` has no frozen-install equivalent and fails explicitly; install locked dependencies before compiling.
-Deno-specific test flags are rejected, including permissions, coverage, watch and shuffle options. The portable runner
+Runtime-specific test flags are rejected, including permissions, coverage, watch and shuffle options. The portable runner
 options remain available. Workspace development/build commands require explicitly exported environment variables;
 ambient `.env` loading is disabled. Production-equivalent container sandboxing is deferred for the test images.
 
@@ -146,56 +134,42 @@ See the [Core PRD](prd/runwield-core-prd.md#remote-connection) and the [SSH rele
 
 Use this as an orientation map, not a directory inventory:
 
-- `src/cli.ts` is the executable entry point and command dispatch module. It delegates command behavior to handlers
-  registered from `src/cmd/`.
-- `src/cmd/` owns CLI command boundaries such as `router`, `load-plan`, `plans`, `workspace`, `init`, settings, auth,
+- `apps/cli/cli.ts` is the executable entry point and command dispatch module. It delegates command behavior to handlers
+  registered from `apps/cli/cmd/`.
+- `apps/cli/cmd/` owns CLI command boundaries such as `router`, `load-plan`, `plans`, `workspace`, `init`, settings, auth,
   and install/update helpers.
-- `src/shared/session/` is the live Session runtime center of gravity: hosted sessions, agent construction, transcript
+- `packages/session-runtime/` owns the live Session runtime: hosted sessions, agent construction, transcript
   segments, adapter-neutral events, and continuation control.
-- `src/shared/workflow/` owns routing decisions, Plan approval/execution orchestration, lifecycle transitions,
-  mechanical and semantic validation, repairs, and Epic/FEATURE flow.
-- `src/shared/` also contains cross-cutting project state, settings, model/resource handling, collaboration, worktrees,
-  work records, and runtime preflight helpers.
-- `packages/agents/definitions/`, `src/prompt-templates/`, and `src/skills/` are the bundled agent, slash-prompt, and skill
+- `packages/workflow/` owns routing, execution preparation, validation, repair, publication, and usage reporting.
+  `packages/workflow-presentation/` supplies the workflow summary and validation labels used by TUI and Workspace.
+- `apps/cli/metrics-export/` owns exporter grants, scheduling, and the isolated exporter process.
+  `test-support/integration/workflow/` contains workflow qualification that exercises multiple hosts.
+- `packages/resources/` owns portable process and filesystem primitives. `packages/projects/` and
+  `packages/project-runtime/` own project identity and worktrees. `packages/plans/` owns collaboration and Work Records.
+- `packages/agents/definitions/`, `packages/bundled-assets/prompt-templates/`, and `packages/bundled-assets/skills/` are the bundled agent, slash-prompt, and skill
   layers. Project `.wld/` overrides home `~/.wld/`, which overrides these bundled defaults.
-- `src/extensions/` contains runtime integrations for Mnemoteca, Cymbal, and Snip. Keep integration-specific tools,
-  hooks, and tests isolated there when practical.
-- `src/tools/` contains RunWield-specific agent tools that are not better owned by an extension package.
-- `src/ui/tui/` is the terminal adapter. `src/ui/workspace/`, `src/review-workspace-server.ts`, and `src/ui/review/` are
-  the browser Workspace and review surfaces. Shared visual language belongs in `src/ui/design-system/` and
-  `src/ui/theme/`.
+- `packages/session-runtime/` owns built-in Pi hooks, native file and Bash bindings, and helper adapters for Memory, Cymbal, Ketch, and Snip.
+- `packages/tools/` owns RunWield tool contracts. `packages/session-runtime/` binds tools that require a live Session.
+- `apps/plan-server/` owns self-hosted Plan sharing, including the HTTP API, database, and encrypted review page.
+  Build the deployable bundle with `bun run workspace:remote:build`.
+- `apps/tui/` is the terminal adapter. `apps/workspace/` owns the personal browser Workspace and Astro build.
+  `packages/browser-review/` owns the shared Plan, code, and document review surfaces and their HTTP handlers.
+  `packages/owner-coordination/` owns browser pairing, devices, and Session coordination.
+  `packages/design-system/` owns browser styles and components. `packages/terminal-theme/` owns terminal themes.
 - `docs/plans/` stores durable Plan Markdown. `docs/` (outside `docs/plans/`) stores user, contributor, architecture,
   ADR, PRD, and product docs.
 
-## Golden TUI Scenarios
-
-Golden TUI Scenarios are deterministic, Playwright-like regression tests for the composed terminal UI and workflow
-runtime. Run them with:
-
-```bash
-bun run test:golden-tui
-# release-tier alias
-bun run test:golden-tui:extensive
-```
-
-Golden tests exercise the real TUI composition, Session Runtime, workflow transitions, storage, and Git repositories.
-Keep these journey tests: passing isolated source tests cannot prove that those pieces work together. Their terminal
-adapter and scripted external model responses make failures reproducible without replacing internal machinery.
-
-Golden setup copies immutable real Git baselines into separate repositories and remotes. Each scenario still gets its
-own mutable filesystem, settings, stores, and locks. Fixture providers preserve streaming deltas without artificial
-network delays; scenarios that test interruption can explicitly request slow streaming with `modelTokensPerSecond`.
+## Test runner reports and sharding
 
 Local runs use up to eight workers, bounded by available CPUs; override with `WLD_TEST_CONCURRENCY`. PRs and releases
-run four source shards with four workers each and four Golden shards with three workers each. Every shard is required.
-The standalone Golden workflow also covers pushes to `main` and `release/**`. Shard membership depends only on the
-sorted file list, never a runner's timing cache. Reproduce one shard with `--shard 2/4` in isolated discovery mode or
+run four source shards with four workers each. Every shard is required. Shard membership depends only on the sorted
+file list, never a runner's timing cache. Reproduce one shard with `--shard 2/4` in isolated discovery mode or
 `WLD_TEST_SHARD=2/4`. Nested runner tests clear the inherited shard selection.
 
 Timing does not require verbose output. Reports under `.ci-cache/` contain:
 
 - `ci-timings.json`: elapsed time for every CI task.
-- `tests[-N-of-M]-timings.json` and `golden[-N-of-M]-timings.json`: file timing history used for scheduling.
+- `tests[-N-of-M]-timings.json`: file timing history used for scheduling.
 - `*-report/run.json`: file durations, prewarm time, worker count, and pass/fail/skip totals for the latest run.
 - `*-report/*.xml`: the isolated runner's JUnit results with each test's name, duration, failure, and ignored status.
 
@@ -204,46 +178,25 @@ files and early successful exits fail the gate. Files containing only explicit s
 as passing. The report directory belongs to one invocation: old XML and `run.json` are removed before scheduling,
 including reports for files skipped by fail-fast. Remove obsolete empty test files from discovery and the Bun inventory.
 
-Use `--report-dir <directory>` for separate benchmark runs and `--timings-file <file>` for an explicit history. CI
-uploads these reports even on failure. Timing history starts slow files first from the first observation. Dependency
-caches can be reused with `WLD_TEST_DENO_DIR`; mutable RunWield state remains isolated per file. `bun run ci` collects
+By default, a run that names a test file or directory, or uses `--filter`, prints its own report directory under
+`.ci-cache/focused-tests/`. This directory contains the JUnit reports, `run.json`, and `timings.json`. These defaults
+leave the full-suite reports and timing history unchanged. Use `--report-dir <directory>` or `--timings-file <file>`
+to select a different location. CI uploads full-suite reports even on failure.
+
+Timing history starts slow files first from the first observation. Dependency caches can be reused; mutable RunWield
+state remains isolated per file. `bun run ci` collects
 all failures by default so an Agent can repair them together. Use `bun run ci --fail-fast` for quicker first-failure
 feedback: it stops scheduling new files after a failure and lets active files finish. Passing runs still execute every
 selected test; failures and unexecuted files never produce a green gate.
 
-Author scenarios under `src/ui/tui/golden-scenarios/` and shared harness helpers under `src/ui/tui/testing/`:
-
-- use hand-written scenario scripts and assertions; do not use raw Session Transcript JSONL as the scenario format;
-- drive user behavior through terminal actions or the public Golden runner, not by reaching into private TUI blocks;
-- keep expected answers, scripts, images, and fixtures outside the temporary Project root when an Agent's tools could
-  discover them;
-- declare coverage capabilities on scenarios and back each declaration with an assertion wrapped by
-  `assertCoverageWith`;
-- prefer semantic assertions: normalized screen text, Runtime events, Plan metadata, workflow outcomes, worktree/Git
-  facts, Session replacement identity, validation evidence, Work Records, and cleanup state;
-- normalize unstable UUIDs, paths, ports, durations, commit hashes, and animation frames only at comparison/reporting
-  edges.
-
-When diagnosing a failure, inspect the retained artifact path in the thrown error. Golden diagnostics should identify
-the scenario, active Agent/phase, recent Runtime activity, last normalized screen, remaining scripted turns, and durable
-temp state. Update expected output only when the user-visible workflow behavior intentionally changed; do not weaken a
-scenario to bypass a real Runtime, workflow, Plan Review, validation, worktree, or TUI defect.
-
-Golden TUI Scenarios are not browser Plan Review tests, live-model benchmarks, ACP parity tests, or true-PTY smoke
-tests. Browser behavior remains owned by Workspace/Playwright coverage; future PTY smoke tests should stay as a thin
-startup/raw-terminal layer rather than replacing these deterministic scenarios.
-
 ## Bundled runtime extensions
 
-Runtime integrations live under `src/extensions/`. They are loaded as Pi extension factories during Agent Session setup.
-
-- `src/extensions/mnemoteca/` adds memory recall, storage, and deletion tools backed by Mnemoteca.
-- `src/extensions/cymbal/` adds code search, symbol lookup, impact analysis, and tracing tools backed by Cymbal.
-- `src/extensions/snip/` adds a fail-open `tool_call` hook that prefixes eligible agent `bash` commands with Snip.
-
-Keep extension behavior isolated to the extension package where practical. Session wiring should decide whether an
-extension is available and register it; the extension should own its event handlers, tool definitions, command
-rewriting, and focused tests.
+Agent Session setup loads the [built-in Pi hooks](../packages/session-runtime/native-pi-hooks.ts)
+from Session Runtime. These include Codemode, Plan re-anchoring after compaction, and Snip for eligible bash commands
+when the helper is available. Session Runtime also supplies the
+[native capability adapters](../packages/session-runtime/native-capability-tools.ts) for Memory, Cymbal
+code intelligence, and Ketch web tools in Pi and Claude CLI. Native Pi Session setup also uses the
+[file and Bash bindings](../packages/session-runtime/native-file-shell-tools.ts) from Session Runtime.
 
 ## Code style
 
@@ -254,12 +207,12 @@ rewriting, and focused tests.
   complex types.
 - Export reusable types from the module that owns them and import them through its public surface. Avoid standalone
   shared-type modules.
-- Keep CLI entry points thin. Command behavior belongs under `src/cmd/<command>/`; shared behavior belongs under
-  `src/shared/` or the narrower center of gravity that owns it.
-- Resolve home and cwd through `getHomeDir()` and `getCwd()` from `src/constants.ts` in `src/`. Do not read
-  `Deno.env.get("HOME")` or `Deno.cwd()` directly in source, and do not cache process-global state at module scope.
+- Keep the CLI dispatcher thin. Put terminal presentation and interactive startup in `apps/tui/`, shared CLI commands
+  in `apps/cli/cmd/`, and domain behavior in its owning package.
+- Resolve home and cwd through `getHomeDir()` and `getCwd()` from `@runwield/resources/home`. Read their values at
+  the point of use so they reflect the active process context.
 - Wrap tests that mutate `HOME` or the working directory in `withProcessGlobalTestLock` from
-  `src/testing/process-global-lock.ts`.
+  `test-support/process-global-lock.ts`.
 - Preserve the layered customization model: project `.wld/` overrides home `~/.wld/`, which overrides bundled defaults.
 - Keep docs, plans, ADRs, PRDs, and Work Records as Markdown.
 
@@ -293,9 +246,9 @@ checkout:
 
 ## Plan Server development
 
-The checked-in Bun containers are for testing, with equivalent Deno runtime permission enforcement deferred.
+The checked-in Bun containers are for testing.
 They are not hardened production definitions. Compose keeps loopback publishing, a nonroot process, a read-only root,
-dropped capabilities and no-new-privileges. These controls do not recreate Deno's filesystem or subprocess allowlists.
+dropped capabilities and no-new-privileges.
 Do not mount sensitive host paths or credentials into this test image.
 
 Run the collaboration Plan Server from source without a container:
@@ -369,5 +322,12 @@ notices for third-party material and identify its source. Earlier releases retai
 ## Maintaining portable skills
 
 The `skills/` submodule checks out [RunWield/skills](https://github.com/RunWield/skills). Initialize it with
-`git submodule update --init skills`. Core keeps the review baseline and fails CI when the portable skills drift from
-their reviewed source definitions. See [skills maintenance](skills-maintenance.md) for the edit and publication steps.
+`git submodule update --init skills`.
+
+Enable the repository hooks with `bun run githooks:install`. When a checkout, merge, or rebase changes
+the `skills` pin, the hooks move a clean, detached checkout from the old pin to the new one. The hooks use commits
+already available locally and leave branches, local commits, and file edits alone. If the new commit is missing, run
+`git submodule update --init skills` after saving any work in `skills/`.
+
+Core keeps the review baseline and fails CI when the portable skills drift from their reviewed source definitions.
+See [skills maintenance](skills-maintenance.md) for the edit and publication steps.

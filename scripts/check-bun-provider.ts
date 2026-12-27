@@ -78,7 +78,7 @@ try {
     const project = join(home, "project");
     const bin = join(home, "bin");
     await Promise.all([mkdir(state), mkdir(project), mkdir(bin)]);
-    await installPackageHelperFixtures(bin, argv[3] || join(ROOT, "src/testing/workflow-binary-fixture.sh"));
+    await installPackageHelperFixtures(bin, argv[3] || join(ROOT, "test-support/workflow-binary-fixture.sh"));
     const models = {
         providers: {
             fixture: {
@@ -182,7 +182,7 @@ try {
         ok(names.includes("memory"));
         ok(names.includes("code_search"));
         equal(output.includes("Extension warning"), false);
-        equal(output.includes("Deno is not defined"), false);
+        equal(output.includes("Fatal error"), false);
         ok(output.includes("\x1b[?1049l"));
         ok(output.includes("\x1b[?25h"));
         let unexpected = "";

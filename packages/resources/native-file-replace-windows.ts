@@ -37,7 +37,7 @@ function windowsAPI(): ReplaceSymbols {
 }
 
 /**
- * Used only after ordinary rename reports access denied. Match Rust/Deno's
+ * Used only after ordinary rename reports access denied. Match Rust's
  * FileRenameInfoEx fallback: replace the directory entry atomically while open
  * handles continue reading the previous file. Never unlink or copy the target.
  * https://github.com/rust-lang/rust/blob/1.92.0/library/std/src/sys/fs/windows.rs#L1200

@@ -1,4 +1,4 @@
-import type { RunWieldPackageInstall } from "../src/shared/package-install.ts";
+import type { RunWieldPackageInstall } from "@runwield/resources/runtime-install";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import {

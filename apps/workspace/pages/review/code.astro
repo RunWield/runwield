@@ -1,0 +1,24 @@
+---
+import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
+import ReviewLayout from "@runwield/browser-review/layouts/ReviewLayout.astro";
+import { CodeReviewSurface } from "@runwield/browser-review/react/CodeReviewSurface";
+import { escapeReviewPayloadJson } from "@runwield/browser-review/server/review-payload-json";
+
+const payloadHeader = Astro.request.headers.get("x-runwield-review-payload") || "";
+let payload = null;
+try {
+    payload = payloadHeader ? JSON.parse(decodeURIComponent(payloadHeader)) : null;
+} catch {
+    payload = null;
+}
+if (!payload) {
+    return new Response("Review token required.", { status: 401 });
+}
+const embeddedPayload = escapeReviewPayloadJson(JSON.stringify(payload));
+---
+<ReviewLayout title="Code Review · RunWield Workspace">
+    <script is:inline type="application/json" data-code-review-payload set:html={embeddedPayload} />
+    <CodeReviewSurface payload={payload} client:only="react">
+        <div slot="fallback"><LoadingSurface label="Loading code review" /></div>
+    </CodeReviewSurface>
+</ReviewLayout>

@@ -6,8 +6,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import type { JsonRecord, JsonValue } from "../src/shared/jsonc.ts";
-import type { PublicationPhase } from "../src/shared/workflow/publication-attempt.ts";
+import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 
 const evidenceDirectory = /^runwield-golden-tui-(?:timeout|child-failure|failure)-[a-z0-9]+$/i;
 const safeLabel = /^[a-z0-9_-]{1,120}$/i;
@@ -39,7 +38,6 @@ const runtimeEventKinds = new Set([
     "busy_changed",
     "cancellation",
     "interaction_resolved",
-    "managed_sync_state_changed",
     "queued_message_changed",
     "system_status",
     "tool_end",
@@ -88,7 +86,9 @@ function completionTraces(value: JsonValue | undefined, secondaryLanes: string[]
                 kind,
             ) ||
             /^fixture-route:(?:unassigned|actor-rejected|reviewer-matched)$/.test(kind) ||
-            /^completion:(?:tool-accepted|tool-rejected|tool-other|engineer-unfinished|checkpoint-failed)$/.test(kind) ||
+            /^completion:(?:tool-accepted|tool-rejected|tool-other|engineer-unfinished|checkpoint-failed|review-incomplete-inspection|review-accepted|review-other)$/.test(
+                kind,
+            ) ||
             kind === "validation-ci:started"
         ) {
             trace.push(kind);
@@ -157,7 +157,7 @@ const publicationPhases = [
     "target_published",
     "publication_verified",
     "cleanup_complete",
-] as const satisfies readonly PublicationPhase[];
+] as const;
 const checkStates = ["pending", "running", "passed", "failed", "skipped", "canceled"];
 
 function enumValue(value: JsonValue | undefined, accepted: readonly string[]): string | undefined {

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { materializeFixture } from "./materialize.ts";
 import type { BenchmarkCase, RunManifest } from "./records.ts";
 import { appendResult, latestResults, readRun } from "./records.ts";

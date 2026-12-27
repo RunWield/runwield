@@ -1,0 +1,12 @@
+{
+    "name": "@runwield/plan-lifecycle",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./index.ts",
+        "./status": "./status.ts"
+    },
+    "dependencies": {
+        "marked": "18.0.11"
+    }
+}

@@ -1,0 +1,31 @@
+import { test, expect } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { projects } from "@runwield/projects";
+import { verifyPublication } from "./publication-receipt.ts";
+
+test("confirm delivery from the recorded branch and commit even after later commits and packed refs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "confirm-publication-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    git("commit", "--allow-empty", "-qm", "start");
+    const project = await projects.open(root);
+    git("switch", "-qc", "plan/work");
+    git("commit", "--allow-empty", "-qm", "Reviewed");
+    const receipt = { status: "published" as const, landingBranch: "plan/work", commit: git("rev-parse", "HEAD") };
+    git("commit", "--allow-empty", "-qm", "Later changes");
+    git("pack-refs", "--all");
+    expect(await verifyPublication(project, receipt)).toBe(true);
+    expect(await verifyPublication(project, { ...receipt, landingBranch: "main" })).toBe(false);
+    git("switch", "-q", "main");
+    git("branch", "-f", receipt.landingBranch, "main");
+    expect(await verifyPublication(project, receipt)).toBe(false);
+    git("branch", "-D", receipt.landingBranch);
+    await expect(verifyPublication(project, receipt)).rejects.toThrow();
+    expect(await verifyPublication(project, { status: "pending" })).toBe(false);
+    expect(await verifyPublication(project, { status: "in_place" })).toBe(true);
+});

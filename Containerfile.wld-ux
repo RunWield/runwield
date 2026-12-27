@@ -24,7 +24,7 @@
 FROM debian:trixie-slim AS wld-ux-base
 
 # Keep the existing UID/home so persistent Workspace mounts retain ownership.
-RUN useradd --uid 1993 --user-group --create-home --home-dir /home/deno deno
+RUN useradd --uid 1993 --user-group --create-home --home-dir /home/runwield runwield
 
 USER root
 RUN apt-get update \
@@ -50,19 +50,19 @@ RUN apt-get update \
     && npm --version \
     && rm -rf /var/lib/apt/lists/*
 
-ENV HOME=/home/deno \
-    WLD_INSTALL_DIR=/home/deno/.local/bin \
-    PATH=/home/deno/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+ENV HOME=/home/runwield \
+    WLD_INSTALL_DIR=/home/runwield/.local/bin \
+    PATH=/home/runwield/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     WLD_NEW_USER_UX_CONTAINER=1 \
     WLD_NONINTERACTIVE=1 \
     NO_COLOR=0
 
-RUN mkdir -p /workspace/project /home/deno/.wld /home/deno/.local/bin \
-    && chown -R deno:deno /workspace /home/deno
+RUN mkdir -p /workspace/project /home/runwield/.wld /home/runwield/.local/bin \
+    && chown -R runwield:runwield /workspace /home/runwield
 
-COPY --chown=deno:deno install.sh /tmp/install.sh
+COPY --chown=runwield:runwield install.sh /tmp/install.sh
 
-USER deno
+USER runwield
 WORKDIR /workspace/project
 
 ARG WLD_INSTALL_REFRESH=manual
@@ -75,7 +75,7 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh 
     && agy --version \
     && rm /tmp/install-agy.sh
 
-VOLUME ["/workspace/project", "/home/deno/.wld"]
+VOLUME ["/workspace/project", "/home/runwield/.wld"]
 
 FROM wld-ux-base AS wld-ux-latest
 
@@ -91,7 +91,7 @@ ENTRYPOINT ["wld"]
 
 FROM wld-ux-base AS wld-ux-current
 
-COPY --chown=deno:deno bin/wld /tmp/wld-current
+COPY --chown=runwield:runwield bin/wld /tmp/wld-current
 
 RUN install -m 755 /tmp/wld-current "$WLD_INSTALL_DIR/wld" \
     && command -v wld mnemoteca cymbal ketch agent-browser snip \
@@ -107,11 +107,11 @@ ENTRYPOINT ["wld"]
 # Persistent owner Workspace; compile bin/wld for the image architecture first.
 FROM wld-ux-current AS wld-workspace
 
-ENV MNEMOTECA_DB_PATH=/home/deno/.wld/mnemoteca.db
-RUN mkdir -p /home/deno/.agents
+ENV MNEMOTECA_DB_PATH=/home/runwield/.wld/mnemoteca.db
+RUN mkdir -p /home/runwield/.agents
 COPY --chmod=755 packaging/workspace/entrypoint.sh /usr/local/bin/workspace-entrypoint
 
 EXPOSE 8787
-VOLUME ["/home/deno/.agents"]
+VOLUME ["/home/runwield/.agents"]
 ENTRYPOINT ["/usr/local/bin/workspace-entrypoint"]
 CMD []

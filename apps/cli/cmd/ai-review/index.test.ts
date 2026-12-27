@@ -1,0 +1,77 @@
+import process from "node:process";
+import { test } from "node:test";
+import { fauxAssistantMessage, fauxText, getSystemMessageText } from "@earendil-works/pi-ai";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { parseGuidedReviewMetadataLine, parseGuidedReviewUsageEventLine } from "@runwield/browser-review/guided-review-protocol";
+import { getCliCommandDefinitions, requiresProjectDirectoryConsent } from "../registry.ts";
+import { runAiReviewCommand } from "./index.ts";
+
+test("ai-review runs the read-only AI Reviewer and emits usage, metadata, and final JSON", async () => {
+    await withRuntimeCommandFixture("ai-review-command-", async ({ projectRoot, setModelResponseFactory }) => {
+        const result = JSON.stringify({ schemaVersion: 1, specSource: null, findings: [] });
+        let systemPrompt = "";
+        setModelResponseFactory((context) => {
+            systemPrompt = context.messages
+                .filter((message) => message.role === "system")
+                .map((message) => getSystemMessageText(message))
+                .join("\n");
+            return fauxAssistantMessage(fauxText(result));
+        });
+        process.chdir(projectRoot);
+        let stdout = "";
+        let stderr = "";
+        const events: string[] = [];
+        const code = await runAiReviewCommand({
+            readStdin: () => Promise.resolve("Review this patch; return findings JSON."),
+            writeStdout: (text) => {
+                stdout += text;
+                events.push("stdout");
+            },
+            writeStderr: async (text) => {
+                await Promise.resolve();
+                stderr += text;
+                events.push("stderr");
+            },
+        });
+        assertEquals(code, 0);
+        assertStringIncludes(systemPrompt, "You are the AI Reviewer");
+        assertEquals(stdout, `${result}\n`);
+        const frames = stderr.trim().split("\n");
+        const usage = frames.map(parseGuidedReviewUsageEventLine).find(Boolean);
+        const metadata = frames.map(parseGuidedReviewMetadataLine).find(Boolean);
+        assertEquals(usage?.usage.inputTokens, 0);
+        assertEquals((usage?.usage.cacheWriteTokens || 0) > 0, true);
+        assertEquals((usage?.usage.outputTokens || 0) > 0, true);
+        assertEquals(metadata?.provider, "runtime-command-fixture");
+        assertEquals(metadata?.model, "fixture-model");
+        assertEquals(events, ["stderr", "stderr", "stdout"]);
+    });
+});
+
+test("ai-review rejects an empty prompt without starting a Session", async () => {
+    let stdout = "";
+    let stderr = "";
+    assertEquals(
+        await runAiReviewCommand({
+            readStdin: () => Promise.resolve(" \n"),
+            writeStdout: (text) => {
+                stdout += text;
+            },
+            writeStderr: (text) => {
+                stderr += text;
+            },
+        }),
+        1,
+    );
+    assertEquals(stdout, "");
+    assertStringIncludes(stderr, "requires a prompt on stdin");
+});
+
+test("ai-review requires project consent and stays out of the public CLI commands", () => {
+    assertEquals(requiresProjectDirectoryConsent("ai-review"), true);
+    assertEquals(
+        getCliCommandDefinitions().some((command) => command.name === "ai-review"),
+        false,
+    );
+});

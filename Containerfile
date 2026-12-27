@@ -1,5 +1,4 @@
-# Test image. Bun has no equivalent to the former Deno filesystem/subprocess
-# permissions. Do not treat this definition as a hardened production deployment.
+# Test image. Do not treat this definition as a hardened production deployment.
 # Supply the checked-out pin via scripts/plan-server-container.sh or --build-arg.
 ARG BUN_VERSION
 FROM docker.io/oven/bun:${BUN_VERSION} AS bun-base
@@ -8,17 +7,33 @@ FROM bun-base AS builder
 ARG BUN_VERSION
 WORKDIR /app
 
-COPY .bun-version bunfig.toml package.json bun.lock runtime-root.ts tsconfig*.json ./
+COPY .bun-version bunfig.toml package.json bun.lock tsconfig*.json ./
+COPY apps/cli ./apps/cli
+COPY apps/plan-server ./apps/plan-server
+COPY apps/tui ./apps/tui
+COPY apps/workspace ./apps/workspace
+COPY packages/acp ./packages/acp
 COPY packages/agents ./packages/agents
+COPY packages/browser-review ./packages/browser-review
 COPY packages/bundled-assets ./packages/bundled-assets
+COPY packages/connect ./packages/connect
+COPY packages/design-system ./packages/design-system
+COPY packages/owner-coordination ./packages/owner-coordination
 COPY packages/parsing ./packages/parsing
-COPY packages/plans ./packages/plans
+COPY packages/pi-ai ./packages/pi-ai
+COPY packages/plan-lifecycle ./packages/plan-lifecycle
+COPY packages/plan-server ./packages/plan-server
+COPY packages/plan-store ./packages/plan-store
 COPY packages/projects ./packages/projects
 COPY packages/resources ./packages/resources
 COPY packages/session-files ./packages/session-files
+COPY packages/session-runtime ./packages/session-runtime
+COPY packages/terminal-theme ./packages/terminal-theme
 COPY packages/tools ./packages/tools
+COPY packages/workflow ./packages/workflow
+COPY packages/workflow-presentation ./packages/workflow-presentation
+COPY plugins ./plugins
 COPY scripts ./scripts
-COPY src ./src
 COPY third_party ./third_party
 COPY packaging/remote ./packaging/remote
 COPY brand/logo.svg ./brand/logo.svg

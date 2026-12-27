@@ -295,8 +295,8 @@ function backupOwnerDatabase(
     now?: OpenOwnerDatabaseOptions["now"],
 ) {
     if (!dbPath || dbPath === ":memory:" || !fileExists(dbPath)) return;
-    // Use SQLite's opened location. Deno resolves macOS /var and /tmp aliases
-    // when opening a database, but VACUUM INTO does not pass through that resolver.
+    // Use SQLite's opened location so macOS /var and /tmp symlink aliases resolve
+    // consistently with the active database handle.
     const openedPath = db.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file;
     if (typeof openedPath !== "string" || !openedPath) throw new Error("Cannot locate the owner database for backup.");
     const backupPath = backupPathFor(openedPath, sourceVersion, now);

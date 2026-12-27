@@ -57,7 +57,7 @@ prompt with `promptOverride: true` also removes lower-layer reminders.
 
 Some tools are **protected**: if the bundled Agent has one, a narrower tool list in an override gets it back anyway.
 They cover memory, code exploration (`code_*`), web access (`web_*`), and workflow tools such as `task_completed`,
-`plan_written`, and `user_interview`, which RunWield needs to move work forward.
+`read_plan`, `write_plan`, and `user_interview`, which RunWield needs to move work forward.
 
 Model, thinking level, and temperature in an Agent file are defaults. [`agents`](settings.md#agents) and
 `defaultModel` in settings win over them, so use settings to pick models.
@@ -71,8 +71,9 @@ connections. The Claude CLI backend retains direct tools without advertising cod
 its external host's tool loop.
 
 Codemode runs JavaScript in Pi 1.5.0's QuickJS sandbox. It has no filesystem, network, Node APIs, or timers of its own.
-It can only call the Agent's authorized tools. Workflow decisions and interactive orchestration remain direct calls
-and cannot be batched inside a script. For example, an Agent with `read` can combine two files:
+It can only call the Agent's authorized tools. Read-only `read_plan` is callable from scripts on Pi; `write_plan`,
+workflow decisions, and interactive orchestration remain direct calls and cannot be batched inside a script. For example,
+an Agent with `read` can combine two files:
 
 ```javascript
 const values = await Promise.all([tools.read({ path: "left.txt" }), tools.read({ path: "right.txt" })]);
@@ -122,13 +123,13 @@ See [presentation settings](settings.md#codemode) and [MCP tools](mcp.md).
 
 `toolSets` gives an Agent a group of related tools without listing each one:
 
-| Set     | Tools                                                                                                                                               |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | `read`, `grep`, `find`, `ls`, the code exploration tools (`code_search`, ...), `memory`, `user_interview`, Work Record search, read-only delegation |
-| `write` | `edit`, `write`, `multi_file_edit`, write delegation                                                                                                |
-| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown files only                                                                                      |
-| `shell` | `bash`, `background_task`                                                                                                                           |
-| `web`   | `web_search`, `web_fetch`, `web_code_search`, `web_docs_search`                                                                                     |
+| Set     | Tools                                                                                                                                                                         |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`  | `read`, `grep`, `find`, `ls`, `git_status`, `git_diff`, the code exploration tools (`code_search`, ...), `memory`, `user_interview`, Work Record search, read-only delegation |
+| `write` | `edit`, `write`, `multi_file_edit`, write delegation                                                                                                                          |
+| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown files only                                                                                                                |
+| `shell` | `bash`, `background_task`                                                                                                                                                     |
+| `web`   | `web_search`, `web_fetch`, `web_code_search`, `web_docs_search`                                                                                                               |
 
 Use `tools` alongside it for anything else, such as image generation:
 

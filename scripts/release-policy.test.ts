@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { match as assertMatch } from "node:assert/strict";
 import { load } from "js-yaml";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 
 interface ReleaseStep {
     name?: string;
@@ -40,7 +40,10 @@ function checkout(job: ReleaseJob): ReleaseStep {
 }
 
 test("release prompt starts with the three release choices before policy discovery", async () => {
-    const prompt = await fsReadFile(new URL("../src/prompt-templates/release.md", import.meta.url), "utf8");
+    const prompt = await fsReadFile(
+        new URL("../packages/bundled-assets/prompt-templates/release.md", import.meta.url),
+        "utf8",
+    );
     const choiceIndex = prompt.indexOf("What kind of release operation should I run?");
     const discoveryIndex = prompt.indexOf("Discover the repository's release policy");
 
@@ -67,16 +70,7 @@ test("release prompt starts with the three release choices before policy discove
 test("publication requires all qualification gates and preserves release channel and immutable bytes", async () => {
     const jobs = (await workflow()).jobs;
     const release = jobs.release;
-    for (const gate of [
-        "ci",
-        "golden",
-        "release-check",
-        "assets",
-        "homebrew-check",
-        "native-package-check",
-        "unix-checks",
-        "containers-checks",
-    ]) {
+    for (const gate of ["ci", "assets", "homebrew-check", "native-package-check", "unix-checks", "containers-checks"]) {
         assertEquals(release.needs?.includes(gate), true, `Publication must depend on ${gate}`);
         assertStringIncludes(release.if || "", `needs.${gate}.result == 'success'`);
     }
@@ -105,22 +99,18 @@ test("recovery qualifies immutable tagged product with current workflow tooling"
         script(jobs.metadata),
         'git fetch --no-recurse-submodules --no-tags origin "refs/tags/$RELEASE_TAG"',
     );
-    for (const name of ["release-check", "build", "release", "golden-shards"]) {
+    for (const name of ["build", "release"]) {
         assertEquals(checkout(jobs[name]).with?.ref, "${{ needs.metadata.outputs.source_sha }}");
     }
+    assertEquals(checkout(jobs["static-checks"]).with?.ref, "${{ github.sha }}");
+    assertStringIncludes(script(jobs["static-checks"]), 'git checkout -B main "$GITHUB_SHA"');
+    assertStringIncludes(script(jobs["static-checks"]), "bun run ci --static-only");
     assertEquals(checkout(jobs["ci-shards"]).with?.ref, "${{ github.sha }}");
     assertStringIncludes(script(jobs["ci-shards"]), 'git checkout -B main "$GITHUB_SHA"');
-    assertStringIncludes(script(jobs["golden-shards"]), "runner=scripts/run-tests.ts");
-    assertStringIncludes(script(jobs["golden-shards"]), "runner=scripts/run-tests.js");
-    assertStringIncludes(
-        script(jobs["golden-shards"]),
-        'bun "$runner" --isolated src/ui/tui/testing src/ui/tui/golden-scenarios',
-    );
-    assertStringIncludes(script(jobs["release-check"]), "--runtime bun --binary-only");
-    assertStringIncludes(
-        script(jobs.build),
-        'bun run compile:bun "${{ matrix.binary_name }}" "${{ matrix.bun_target }}"',
-    );
+    const containers = await workflow("release-containers");
+    const unix = await workflow("release-unix");
+    assertStringIncludes(script(containers.jobs["linux-toolchain"]), "--runtime bun --binary-only");
+    assertStringIncludes(script(unix.jobs.package), "--runtime bun --binary-only");
     const compile = jobs.build.steps.find((step) => step.run?.includes("bun run compile --output"));
     assertEquals(compile?.env?.WLD_BUILD_VERSION, "${{ needs.metadata.outputs.build_version }}");
     const schema = jobs.assets.steps.find((step) => step.with?.path === "release-source");
@@ -132,7 +122,8 @@ test("release tooling installs local dependencies before qualification", async (
     for (const name of ["metadata", "docs-artifact", "assets", "homebrew-check", "homebrew-package", "build"]) {
         const job = jobs[name];
         assertEquals(checkout(job).with?.submodules, "recursive", name);
-        const install = job.steps.findIndex((step) => step.run === "bun run install:locked");
+        const expectedInstall = name === "docs-artifact" ? "bun run install:locked" : "bun run install:locked:root";
+        const install = job.steps.findIndex((step) => step.run === expectedInstall);
         assertEquals(install > job.steps.indexOf(checkout(job)), true, name);
         assertEquals(
             job.steps.some(
@@ -153,8 +144,14 @@ test("Homebrew validates both channels but publishes only qualified Stable depen
     assertStringIncludes(script(check), "--test-only");
     assertStringIncludes(publish.if || "", "needs.metadata.outputs.kind == 'stable'");
     assertStringIncludes(publish.if || "", "needs.release.result == 'success'");
+    const expectedMacosRunsOn =
+        '${{ inputs.macos_runner == \'github-hosted\' && fromJSON(\'["macos-latest"]\') || fromJSON(\'["self-hosted", "macOS", "ARM64", "runwield-release"]\') }}';
+    assertEquals(
+        jobs["native-package-check"]["runs-on"],
+        '${{ matrix.runner == \'macos-arm64\' && (inputs.macos_runner == \'github-hosted\' && fromJSON(\'["macos-latest"]\') || fromJSON(\'["self-hosted", "macOS", "ARM64", "runwield-release"]\')) || matrix.runner }}',
+    );
     for (const job of [check, publish]) {
-        assertEquals(job["runs-on"], "macos-15");
+        assertEquals(job["runs-on"], expectedMacosRunsOn);
         assertEquals(job["timeout-minutes"], 30);
         const commands = script(job);
         assertEquals(commands.includes("--mnemoteca-tag"), false);
@@ -182,10 +179,6 @@ test("Homebrew validates both channels but publishes only qualified Stable depen
         "${{ secrets.HOMEBREW_TAP_TOKEN }}",
     );
     assertStringIncludes(script(check), "gh api repos/RunWield/homebrew-tap --jq '.permissions.push' | grep -Fx true");
-});
-
-test("Golden qualification runs for direct main and release-branch pushes", async () => {
-    assertEquals((await workflow("golden")).on.push?.branches, ["main", "release/**"]);
 });
 
 test("manual Homebrew preparation requires explicit package selection and archives no checkout metadata", async () => {

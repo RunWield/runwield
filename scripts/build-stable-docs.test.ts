@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { prepareStableDocs } from "./build-stable-docs.ts";
 
 test("historical docs reject graph drift before preparing dependencies", async () => {

@@ -12,6 +12,8 @@ tools:
     - grep
     - find
     - ls
+    - git_status
+    - git_diff
     - code_search
     - code_show
     - code_outline

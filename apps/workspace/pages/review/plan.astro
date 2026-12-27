@@ -1,0 +1,34 @@
+---
+import { sessionArtifactKindLabel } from "@runwield/workflow-presentation/session-sidebar";
+import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
+import ReviewLayout from "@runwield/browser-review/layouts/ReviewLayout.astro";
+import { ArtifactReadSurface } from "@runwield/browser-review/react/ArtifactReadSurface";
+import { PlanReviewSurface } from "@runwield/browser-review/react/PlanReviewSurface";
+import { escapeReviewPayloadJson } from "@runwield/browser-review/server/review-payload-json";
+
+const payloadHeader = Astro.request.headers.get("x-runwield-review-payload") || "";
+let payload = null;
+try {
+    payload = payloadHeader ? JSON.parse(decodeURIComponent(payloadHeader)) : null;
+} catch {
+    payload = null;
+}
+if (!payload) {
+    return new Response("Review token required.", { status: 401 });
+}
+const isArtifactRead = payload.surface === "artifact-read";
+const artifactKind = typeof payload.artifactKind === "string" ? payload.artifactKind : "";
+const artifactLabel = sessionArtifactKindLabel(artifactKind);
+const pageTitle = isArtifactRead ? `${artifactLabel} · RunWield Workspace` : "Plan Review · RunWield Workspace";
+const embeddedPayload = escapeReviewPayloadJson(JSON.stringify(payload));
+---
+<ReviewLayout title={pageTitle}>
+    <script is:inline type="application/json" data-review-payload set:html={embeddedPayload} />
+    {isArtifactRead
+        ? <ArtifactReadSurface payload={payload} client:only="react">
+            <div slot="fallback"><LoadingSurface label="Loading artifact" /></div>
+        </ArtifactReadSurface>
+        : <PlanReviewSurface payload={payload} client:only="react">
+            <div slot="fallback"><LoadingSurface label="Loading Plan review" /></div>
+        </PlanReviewSurface>}
+</ReviewLayout>

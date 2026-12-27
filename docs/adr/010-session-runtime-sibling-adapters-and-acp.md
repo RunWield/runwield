@@ -19,9 +19,9 @@ other transports should attach to the same core runtime surface as the TUI.
 ## Decision
 
 Introduce a `SessionRuntime` layer above `SessionHost`/`HostedSession` and below
-all user-interface adapters. `src/shared/session/session-runtime.ts` is its sole
-public source surface. Private TypeScript owners under
-`src/shared/session/runtime/` divide events, queues, managed operations,
+all user-interface adapters. Applications use the public entries of
+`@runwield/session-runtime`. The root entry defines the session operations.
+Private TypeScript owners under `packages/session-runtime/runtime/` divide events, queues, managed operations,
 lifecycle, turns, reads, settings, workflow, image, and local-shell behavior
 without exposing those implementations to consumers. `SessionRuntime` owns
 adapter-neutral session operations such as create, load, prompt, cancel,
@@ -31,7 +31,7 @@ direction is an ACP client of a separate `wld` process, not another runtime
 inside its UI host. External clients such as IDEs or chat bridges also reach the
 runtime through ACP. These clients are never children of the TUI. The existing
 in-process Workspace adapter is a migration baseline; the
-[desktop Epic](../plans/local-workspace-desktop.md) tracks its removal, and
+[desktop Epic](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/local-workspace-desktop.md) tracks its removal, and
 [proposed ADR-020](020-electron-workspace-acp-client.md) details the
 client/process design.
 
@@ -55,13 +55,14 @@ and ACP. Adapters render the checkpoint report through the ordinary event stream
 and accept follow-up messages through their normal prompt path. They do not
 advertise or collect a Pair checkpoint form. The shared runtime restores the
 durable checkpoint and execution context before root Agent activation.
-Background Task completion is generated Session input, not a user follow-up: it
-does not resolve the checkpoint or answer an interaction.
+Background Task results and timer wakes are generated Session input. They do not resolve the checkpoint or answer
+an interaction.
 
 The Hosted Session owns a bounded, process-local Background Task registry
-independently of a disposable root Agent turn. SessionRuntime schedules
-completed results through root-targeted steering or managed generated turns;
-adapters show those turns in the existing conversation. The shared runtime
+independently of a disposable root Agent turn. SessionRuntime delivers shell and delegate results and timer wakes
+through root-targeted steering or managed generated turns. The task ID controls the task. Each wake has a separate
+receipt for delivery and attribution; a recurring timer retains at most one unconsumed wake. Adapters show generated
+turns in the existing conversation. Replay shows delivered input without starting work. The shared runtime
 rejects the first eligible `task_completed` call while Background Tasks run and
 reports their IDs and kinds. It explains that the next eligible call cancels
 remaining tasks and accepts completion. Every accepted completion suppresses
@@ -70,7 +71,8 @@ still permits result delivery. Cancellation is not successful test evidence, and
 later work may start new tasks. ACP may emit updates after an earlier prompt
 response, without extending that response or fabricating a client request.
 Workspace can keep its Session owner while tasks remain after a browser tab
-closes. Neither adapter takes over task control from another process.
+closes. Neither adapter takes over task control from another process. [ADR-021](021-detachable-acp-operations.md)
+defines the recurring timer cutoff at `wld acp` input closure.
 
 Each Hosted Session carries an absolute project root. Shared catalogs, layered
 settings, Plans, workflow metrics, memory commands, validation, and Worktree
@@ -79,9 +81,10 @@ Session id is an in-process runtime identity and is deliberately distinct from
 both persisted SessionManager ids and transport-facing ACP session ids, so
 loading the same persisted conversation never aliases mutable runtime state.
 
-Adapters consume ordered semantic events and install a typed interaction
-adapter. They do not pass a rendering object to `createPromptReadySession()`,
-`loadSession()`, or `promptSession()`. During the remaining workflow migration,
+Adapters open a new Session with `createSession()` and can select its initial agent.
+They use `resumeSession()` to reopen a saved Session and receive its replay events.
+Adapters consume ordered semantic events and install a typed interaction adapter.
+During the remaining workflow migration,
 `SessionRuntime` owns a private compatibility presentation port that translates
 legacy engine output calls into the same event stream; this port is not an
 adapter extension API. Runtime adapters use `getSessionSnapshot()`, runtime
@@ -89,9 +92,15 @@ events, runtime actions, and interaction requests only. Workspace clients
 consume their negotiated ACP representations, including workbench extensions,
 without importing the runtime implementation.
 
+Saved-Plan review uses the same Session interaction and Agent handoffs for direct
+load, idle reopen, and conversation continuation. Session Runtime opens and
+re-arms the review, and applies execution handoffs after the review writer
+settles. Plans owns persisted review approvals, evidence, and lifecycle
+transitions. The adapter owns rendering and the review surface.
+
 ## Consequences
 
-- ACP must not import or call `src/ui/tui/chat-session.ts` TUI internals to
+- ACP must not import or call `apps/tui/chat-session.ts` TUI internals to
   submit prompts.
 - TUI-specific orchestration that is actually session behavior should move into
   `SessionRuntime` or lower-level shared modules.
@@ -117,10 +126,10 @@ without importing the runtime implementation.
   invariants. Cancellation does not release the turn or permit disposal until
   the underlying Agent Session prompt settles; different Hosted Sessions remain
   independently promptable.
-- Production modules under `src/shared` and `src/tools` cannot import `src/ui`
-  or `src/acp`; automated boundary tests enforce the dependency direction.
+- Production modules under `src/shared` and `src/tools` keep their dependencies
+  independent of `apps/tui`, `src/ui`, `@runwield/acp`, and the CLI's ACP adapter in `apps/cli/cmd/acp`.
 - TUI composition, terminal integration helpers, and their tests live under
-  `src/ui/tui`. The `src/shared` tree is reserved for reusable runtime, session,
+  `apps/tui`. The `src/shared` tree is reserved for reusable runtime, session,
   model, workflow, Plan, tool-support, and platform policy.
 - Core requests user attention through semantic runtime events. Desktop
   notification delivery and terminal activation are TUI adapter behavior, so ACP

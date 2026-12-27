@@ -21,7 +21,7 @@
         },
         "modelPresets": {
             "type": "object",
-            "description": "Named groups of per-agent overrides and optional vision fallback overrides.",
+            "description": "Named groups of per-agent and preset-wide overrides.",
             "additionalProperties": {
                 "$ref": "#/$defs/modelPreset"
             }
@@ -29,6 +29,11 @@
         "visionFallback": {
             "$ref": "#/$defs/providerModelReferenceObject",
             "description": "Vision-capable fallback model used to describe images when the active model is text-only."
+        },
+        "maxModelRequests": {
+            "$ref": "#/$defs/maxModelRequests",
+            "description": "Global model request limit for Pi-backed requests. Agent and active preset limits take precedence.",
+            "default": 100
         },
         "compactOnResumeThresholdPercent": {
             "$ref": "#/$defs/compactOnResumeThresholdPercent"
@@ -41,6 +46,10 @@
             "type": "string",
             "description": "Command used by workflow validation. Usually project-scoped."
         },
+        "test_results_path": {
+            "type": "string",
+            "description": "JUnit file or directory written by the Verification Command, relative to the execution checkout root."
+        },
         "codereview": {
             "type": "string",
             "enum": ["none", "ask", "always"],
@@ -51,6 +60,11 @@
             "type": "string",
             "enum": ["none", "ask", "auto", "always"],
             "description": "Guided Review Explainer generation policy inside validation-time human code review. Manual generation remains available when the review surface supports it."
+        },
+        "generateManualQaChecklist": {
+            "type": "boolean",
+            "default": false,
+            "description": "Generate advisory manual checks after a successful Quick Fix or verified Plan delivery. A Project setting overrides the global setting."
         },
         "cleanupMergedWorktrees": {
             "type": "boolean",
@@ -71,6 +85,11 @@
         "notifications": {
             "$ref": "#/$defs/notifications",
             "description": "Terminal bell and desktop attention notifications for agent stops, plan review, user interview prompts, and /compact completion."
+        },
+        "terminalStatus": {
+            "type": "boolean",
+            "default": true,
+            "description": "Report Agent activity to the terminal with OSC 7501. Set false to stop the reports."
         },
         "imageGeneration": {
             "$ref": "#/$defs/imageGeneration",
@@ -396,6 +415,9 @@
                 "thinkingLevel": {
                     "$ref": "#/$defs/thinkingLevel"
                 },
+                "maxModelRequests": {
+                    "$ref": "#/$defs/maxModelRequests"
+                },
                 "temperature": {
                     "type": "number",
                     "minimum": 0,
@@ -413,6 +435,9 @@
             "type": "object",
             "additionalProperties": true,
             "properties": {
+                "maxModelRequests": {
+                    "$ref": "#/$defs/maxModelRequests"
+                },
                 "agents": {
                     "$ref": "#/$defs/agentOverridesMap"
                 },
@@ -483,6 +508,12 @@
             "items": {
                 "type": "string"
             }
+        },
+        "maxModelRequests": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Maximum model requests allowed for one Pi-backed request. Use 0 to turn off the limit."
         },
         "compactOnResumeThresholdPercent": {
             "type": "integer",

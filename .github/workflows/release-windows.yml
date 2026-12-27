@@ -114,11 +114,6 @@ jobs:
                   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                   & "$bin/bun.exe" -e 'if (process.arch !== "${{ matrix.arch }}" || process.versions.bun !== process.env.WLD_EXPECTED_BUN_VERSION) throw new Error("Wrong native Bun runtime")'
                   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            - name: Install legacy Deno only for release interoperability
-              if: matrix.phase == 'package'
-              uses: denoland/setup-deno@v2
-              with:
-                  deno-version: v2.9.7
             - name: Install archive tools for package tests
               if: matrix.phase == 'source'
               run: |
@@ -170,6 +165,13 @@ jobs:
                     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                   }
                   $env:GOBIN >> $env:GITHUB_PATH
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ matrix.arch }}-
             - name: Install separate frozen root and docs graphs
               id: install
               run: bun run install:locked
@@ -182,10 +184,6 @@ jobs:
             - name: Build embedded Workspace for source integration tests
               if: matrix.phase == 'source'
               run: bun run workspace:build
-            - name: Verify Bun and Deno share native lock ownership
-              if: ${{ matrix.phase == 'package' && !cancelled() && steps.install.outcome == 'success' }}
-              timeout-minutes: 2
-              run: bun scripts/check-lock-interoperability.ts (Get-Command deno).Source
             - name: Compare native atomic replacement semantics
               if: ${{ matrix.phase == 'package' && !cancelled() && steps.install.outcome == 'success' }}
               run: |
@@ -203,7 +201,6 @@ jobs:
                   '@
                   node --eval $probe
                   bun --eval $probe
-                  deno eval $probe
                   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             - name: Run isolated source and Golden shard
               if: ${{ matrix.phase == 'source' && !cancelled() && steps.install.outcome == 'success' }}
@@ -217,22 +214,36 @@ jobs:
             - name: Qualify native locking, process trees and compiled identity
               if: ${{ matrix.phase == 'package' && !cancelled() && steps.install.outcome == 'success' }}
               timeout-minutes: 12
+              shell: bash
               run: |
-                  $runner = "scripts/run-tests.ts"
-                  if (-not (Test-Path $runner)) { $runner = "scripts/run-tests.js" }
-                  bun $runner src/shared/native-file-lock.test.ts src/shared/foreground-process.test.ts src/shared/runtime-identity.test.ts src/shared/sqlite.test.ts src/shared/private-json-file.test.ts scripts/run-bun-tests.test.ts src/cmd/load-plan/reopen-plan-review-worktree.integration.test.ts src/shared/primary-checkout.test.ts src/cmd/load-plan/primary-plan-recovery.test.ts src/cmd/load-plan/plan-authority.integration.test.ts src/cmd/load-plan/legacy-validation.integration.test.ts scripts/install-platforms.test.ts scripts/install-integrity.test.ts scripts/install-interaction.test.ts scripts/pre-commit-hook.test.ts scripts/docs-workflow.test.ts scripts/public-docs.test.ts src/shared/owner-coordination/database.test.ts src/shared/session/live-session-connection.test.ts src/shared/session/live-session-events.test.ts src/testing/workflow-binary-fixtures.test.ts src/shared/remote/entry-isolation.test.ts
+                  runner=scripts/run-tests.ts
+                  if [ ! -f "$runner" ]; then runner=scripts/run-tests.js; fi
+                  load_plan=apps/cli/cmd/load-plan
+                  if [ ! -d "$load_plan" ]; then load_plan=src/cmd/load-plan; fi
+                  test_path() {
+                    if [ -f "$1" ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi
+                  }
+                  checkout_test=$(test_path packages/projects/checkout.test.ts "$(test_path src/shared/primary-checkout.test.ts src/shared/project-checkout.test.ts)")
+                  bun "$runner" \
+                    "$(test_path test-support/integration/resources/native-file-lock.test.ts src/shared/native-file-lock.test.ts)" \
+                    "$(test_path test-support/integration/resources/foreground-process.test.ts src/shared/foreground-process.test.ts)" \
+                    "$(test_path test-support/integration/resources/runtime-identity.test.ts src/shared/runtime-identity.test.ts)" \
+                    "$(test_path test-support/integration/resources/sqlite.test.ts src/shared/sqlite.test.ts)" \
+                    "$(test_path test-support/integration/resources/private-json-file.test.ts src/shared/private-json-file.test.ts)" \
+                    "$load_plan/reopen-plan-review-worktree.integration.test.ts" "$checkout_test" \
+                    "$load_plan/primary-plan-recovery.test.ts" "$load_plan/plan-authority.integration.test.ts" "$load_plan/legacy-validation.integration.test.ts" \
+                    scripts/install-platforms.test.ts scripts/install-integrity.test.ts scripts/install-interaction.test.ts \
+                    scripts/pre-commit-hook.test.ts scripts/docs-workflow.test.ts scripts/public-docs.test.ts \
+                    "$(test_path packages/owner-coordination/database.test.ts "$(test_path src/shared/owner-coordination/database.test.ts src/shared/owner-coordination/database.test.js)")" \
+                    "$(test_path packages/session-runtime/live/connection.test.ts src/shared/session/live-session-connection.test.ts)" \
+                    "$(test_path packages/session-runtime/live/projection.test.ts src/shared/session/live-session-events.test.ts)" \
+                    "$(test_path test-support/workflow-binary-fixtures.test.ts src/testing/workflow-binary-fixtures.test.ts)" \
+                    "$(test_path apps/cli/cmd/remote/entry-isolation.test.ts src/shared/remote/entry-isolation.test.ts)"
             - name: Compile native executable and embedded Workspace
               id: compile
               if: ${{ matrix.phase == 'package' && !cancelled() && steps.install.outcome == 'success' }}
               timeout-minutes: 10
-              run: |
-                  if (Test-Path scripts/compile-command.ts) {
-                    bun run compile --output bin/wld.exe --target bun-windows-${{ matrix.arch }}
-                  } else {
-                    # Immutable RC1 checkouts predate the unified compile command.
-                    bun run compile:bun bin/wld.exe bun-windows-${{ matrix.arch }}
-                  }
-                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              run: bun run compile --output bin/wld.exe --target bun-windows-${{ matrix.arch }}
             - name: Qualify relocated package
               if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
               timeout-minutes: 5

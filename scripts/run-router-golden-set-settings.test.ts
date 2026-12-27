@@ -1,9 +1,9 @@
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { test } from "node:test";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { main } from "./run-router-golden-set.ts";
 
 interface RouterRequestSettings {

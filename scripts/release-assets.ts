@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { expectedReleaseAssetNames, parseReleaseTag } from "./release.ts";
 import { releaseLicense } from "./release-license.ts";
 import { verifyBuildArtifact } from "./build-metadata.ts";
-import { extractReleaseRuntime, type LauncherIdentity } from "../src/shared/remote/release-artifact.ts";
+import { extractReleaseRuntime, type LauncherIdentity } from "../apps/cli/cmd/remote/release-artifact.ts";
 
 /**
  * Explicit development bundle. Never builds a missing runtime, and never

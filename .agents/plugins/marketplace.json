@@ -5,10 +5,10 @@
     },
     "plugins": [
         {
-            "name": "runwield",
+            "name": "wld",
             "source": {
                 "source": "local",
-                "path": "./src/attached/codex/plugin"
+                "path": "./plugins/codex"
             },
             "policy": {
                 "installation": "AVAILABLE",

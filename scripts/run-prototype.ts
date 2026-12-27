@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { type ScriptProcessOptions, captureScriptProcess } from "./script-process.ts";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import process from "node:process";
 /**
@@ -162,7 +162,7 @@ function isPrototypeArtifactFilename(basename: string): boolean {
 function isAllowedPrototypeConventionFile(file: string): boolean {
     const normalized = file.replaceAll("\\", "/");
     const basename = normalized.split("/").at(-1) || normalized;
-    if (normalized.startsWith("src/skills/prototype/") && /\.mdx?$/i.test(basename)) return true;
+    if (normalized.startsWith("packages/bundled-assets/skills/prototype/") && /\.mdx?$/i.test(basename)) return true;
     return /(^|\/)(?:__fixtures__|fixtures|testdata)(\/|$)/.test(normalized);
 }
 

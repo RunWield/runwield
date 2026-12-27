@@ -86,5 +86,5 @@ test("compile accepts every original platform target and rejects dependency relo
     ]) {
         deepStrictEqual(parseCompileCommand(["--target", canonical]).target, bun);
     }
-    throws(() => parseCompileCommand(["--reload"]), /Deno-specific.*frozen-install/);
+    throws(() => parseCompileCommand(["--reload"]), /frozen-install/);
 });

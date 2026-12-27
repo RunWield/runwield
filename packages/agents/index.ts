@@ -1,4 +1,6 @@
-export { createAgentRegistry } from "./registry.ts";
+import { createAgentRegistry, type AgentRegistry } from "./registry.ts";
+
+export { createAgentRegistry };
 export type { AgentDelegationRegistry, AgentRegistry, AgentRegistryIds, IsolatedAgentRegistry } from "./registry.ts";
 export type {
     AgentContextContract,
@@ -17,3 +19,6 @@ export type {
     ReviewerSubAgentMode,
     SubAgentDefinitionId,
 } from "./isolated.ts";
+
+/** Shared registry for effective definitions and their presentation metadata. */
+export const agentRegistry: AgentRegistry = createAgentRegistry();

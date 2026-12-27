@@ -41,7 +41,7 @@ AI chat product. Agents are implementation partners inside the planning loop, no
 - interactive TUI
 - local web UI clients
 - Sessions across TUI, browser, and ACP-compatible external clients
-- Router, Ideator, Planner, Architect, Slicer, Engineer, Operator, Reviewer, Tester, and Recorder agents
+- Router, Ideator, Product Planner, Planner, Architect, Slicer, Engineer, Operator, Reviewer, Tester, and Recorder agents
 - local Plans, PRDs, ADRs, and Work Records as markdown artifacts
 - local execution, validation, and recovery workflows
 
@@ -209,7 +209,7 @@ each surface document owns its detailed behavior. A reference adds context, not 
 
 Workspace owns [Personal usage and outcomes](runwield-workspace-prd.md#personal-usage-and-outcomes), including its
 owner-only browser report and Project access. Core owns the
-[measurement and reporting rules](runwield-core-prd.md#usage-measurement-and-export).
+[measurement and reporting rules](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage).
 
 When behavior changes, update the owning capability and its acceptance scenarios in the same implementation change.
 Other PRDs and Plans link to that owner. Proposed additions, changes, and removals stay labeled until reconciled with
@@ -238,9 +238,14 @@ projects become independently deliverable children. Work Kind preserves whether 
 refactor, maintenance, or documentation.
 
 Detailed owners: [Core request routing](runwield-core-prd.md#request-routing),
+[Product Planner and technical handoff](runwield-core-prd.md#product-planner-and-technical-handoff),
+[Retained local prototype storage](runwield-core-prd.md#retained-local-prototype-storage-and-tooling),
 [Plan review](runwield-core-prd.md#plan-review), and
-[Epic decomposition and hold](runwield-core-prd.md#epic-decomposition-and-hold). Workspace may also offer direct actions
-into Ideator, Planner, or Architect when the user already knows the artifact they need.
+[Epic decomposition and hold](runwield-core-prd.md#epic-decomposition-and-hold). Workspace owns
+[Product Review and technical handoff](runwield-workspace-prd.md#product-review-and-technical-handoff) and
+[retained local prototype review](runwield-workspace-prd.md#retained-local-prototype-review), and may also offer direct
+actions into Ideator, Product Planner, Planner, or Architect when the user already knows the artifact they need.
+Product planning and acceptance stay separate from technical submission and execution approval.
 
 **Acceptance scenarios:**
 
@@ -282,7 +287,7 @@ recovery above.
 
 ### Factory recipes
 
-**Scope and maturity:** Initial personal Kubernetes deployment with GitHub Router recipes. Other unattended loops,
+**Scope and maturity:** Initial [personal Kubernetes deployment](../reports/factory-router.md) with GitHub Router recipes. Other unattended loops,
 shared memory, production tenancy, and desktop/SaaS recipe management remain targets.
 
 **Requirement: Deploy opinionated RunWield workflows as recipes.**
@@ -330,7 +335,7 @@ conversion to proprietary document-only storage. Work Records distill results an
 review logs or replacing Git’s commit history. Operational memory remains separate from these durable artifacts.
 
 Detailed owners:
-[Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements),
+[Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd),
 [Work records](runwield-core-prd.md#work-records), and
 [project context](runwield-core-prd.md#project-context-and-initialization). Workspace owns
 [durable knowledge search](runwield-workspace-prd.md#durable-knowledge-search).
@@ -417,7 +422,7 @@ phone. Connect brings the same workflow to supported external agent hosts. Each 
 current delivery from proposed work.
 
 The linked Core, Workspace, and Connect PRDs define their release outcomes. Architecture is recorded in [ADRs](../adr/);
-implementation work is tracked in [Plans](../plans/).
+RunWield tracks implementation work in [Plans](../user-documentation/workflows.md#working-with-plans).
 
 ### Living Product Requirements
 

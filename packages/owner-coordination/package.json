@@ -1,0 +1,16 @@
+{
+    "name": "@runwield/owner-coordination",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./index.ts",
+        "./crypto": "./crypto.ts",
+        "./pairing": "./pairing.ts"
+    },
+    "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/projects": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/session-runtime": "workspace:*"
+    }
+}

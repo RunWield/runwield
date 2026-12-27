@@ -165,11 +165,10 @@ export function getServerEntryImportPaths(source: string, entryDir: string): str
 
 /**
  * Some npm CommonJS shims in the bundled Astro server call the generated
- * dynamic require helper for `node:child_process` even though the Deno bundle
- * also emits static Node built-in imports. That works under `deno run`, but a
- * `deno compile` executable cannot satisfy dynamic require at runtime. Reuse
- * the emitted static imports so the standalone Workspace runtime can be loaded
- * by the release binary.
+ * dynamic require helper for `node:child_process` even though the bundle
+ * also emits static Node built-in imports. Compiled standalone executables
+ * cannot satisfy dynamic require at runtime, so reuse the emitted static
+ * imports so the standalone Workspace runtime can load cleanly.
  */
 export function normalizeCompiledNodeChildProcessImports(source: string): string {
     const importPattern =
@@ -189,9 +188,8 @@ export function normalizeCompiledNodeChildProcessImports(source: string): string
 
 /**
  * React's browser server renderer creates a MessageChannel at module scope.
- * Deno's MessagePorts are referenced by default, so an executable that renders
- * one Workspace page stays alive after its HTTP server closes. Replace bundled
- * channels with a subclass whose ports do not keep the process alive.
+ * Referenced MessagePorts keep an executable alive after its HTTP server closes,
+ * so replace bundled channels with a subclass whose ports do not hold the event loop open.
  */
 export function unrefBundledMessageChannels(source: string): string {
     const channelNames = [...source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new MessageChannel/g)].map(
@@ -236,34 +234,43 @@ function sortBundledManifestAssets(source: string): string {
     );
 }
 
-/**
- * Astro can expose the entry before its chunks and final manifest are ready.
- * Wait for both before invoking `bun build`, so the runtime does not retain
- * Astro's temporary manifest placeholder.
- */
-async function waitForFinalServerEntry(serverEntry: string): Promise<void> {
+async function getWorkspaceServerEntryIssue(
+    serverEntry: string,
+    transpiler: Bun.Transpiler,
+): Promise<Error | undefined> {
+    const source = await fsReadFile(serverEntry, "utf8");
+    if (!source.trim() || source.includes("@@ASTRO_MANIFEST_REPLACE@@")) {
+        return new Error("Workspace server manifest is not finalized.");
+    }
+    // Astro overwrites the manifest-bearing module in place. A partial read can
+    // lose the placeholder while still containing invalid JavaScript.
+    try {
+        transpiler.scan(source);
+    } catch (error) {
+        if (!(error instanceof AggregateError)) throw error;
+        return new Error(`Workspace server entry is not valid JavaScript: ${serverEntry}`, { cause: error });
+    }
     const entryDir = dirname(serverEntry);
+    const missing: string[] = [];
+    for (const path of getServerEntryImportPaths(source, entryDir)) {
+        const stat = await fsStat(path).catch((error) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+            throw error;
+        });
+        if (!stat?.isFile()) missing.push(path);
+    }
+    if (missing.length > 0) return new Error(`Workspace server imports are missing: ${missing.join(", ")}`);
+}
+
+async function waitForFinalServerEntry(serverEntry: string): Promise<void> {
+    const transpiler = new Bun.Transpiler({ loader: "js" });
     const deadline = Date.now() + 5000;
     while (true) {
-        const source = await fsReadFile(serverEntry, "utf8");
-        const missing: string[] = [];
-        for (const path of getServerEntryImportPaths(source, entryDir)) {
-            const stat = await fsStat(path).catch((error) => {
-                if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-                throw error;
-            });
-            if (!stat?.isFile()) missing.push(path);
-        }
-        const manifestPending = source.includes("@@ASTRO_MANIFEST_REPLACE@@");
-        if (missing.length === 0 && !manifestPending) return;
-        if (Date.now() >= deadline) {
-            throw new Error(
-                manifestPending
-                    ? "Workspace server manifest is not finalized."
-                    : `Workspace server imports are missing: ${missing.join(", ")}`,
-            );
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        const issue = await getWorkspaceServerEntryIssue(serverEntry, transpiler);
+        if (!issue) return;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw issue;
+        await delay(Math.min(100, remaining));
     }
 }
 
@@ -295,7 +302,25 @@ export async function buildWorkspaceRuntime(
     await fsMkdir(dirname(serverOutput), { recursive: true });
 
     await waitForFinalServerEntry(serverEntry);
-    await port.run(process.execPath, ["build", "--target", "bun", "--minify", "--outfile", serverOutput, serverEntry]);
+    try {
+        await port.run(process.execPath, [
+            "build",
+            "--target",
+            "bun",
+            "--minify",
+            "--outfile",
+            serverOutput,
+            serverEntry,
+        ]);
+    } catch (error) {
+        await fsRm(serverOutput, { force: true }).catch((cleanupError) => {
+            throw new AggregateError(
+                [error, cleanupError],
+                `Could not remove the failed Workspace bundle: ${serverOutput}`,
+            );
+        });
+        throw error;
+    }
     await waitForFile(serverOutput);
     await fsWriteFile(
         serverOutput,

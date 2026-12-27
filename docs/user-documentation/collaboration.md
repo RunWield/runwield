@@ -7,10 +7,13 @@ with it.
 This guide uses placeholder addresses such as `https://plans.example.com`; replace them with your own.
 
 The current `Containerfile` and `compose.yml` are **test-only, non-hardened Bun definitions**. They retain a nonroot
-user, loopback publishing, persistent `/data`, and Compose read-only/capability restrictions. Bun does not enforce the
-former Deno read/write allowlists or subprocess denial. Equivalent isolation is deferred; do not mount credentials or
+user, loopback publishing, persistent `/data`, and Compose read-only/capability restrictions. Do not mount credentials or
 sensitive host directories into these test containers. The deployment profiles below describe operational requirements,
 not production qualification of the current image.
+
+Upgrade the Plan Server before creating new shares with `wld`. The updated client uses a random request ID so
+you can retry a share after a lost reply and recover its original links. Existing reviewer and maintainer links
+continue to work after the upgrade.
 
 ## Deployment profiles
 
@@ -22,7 +25,7 @@ proxy, SSH tunnel, VPN port forward, or equivalent network configuration.
 
 ### Accountless public deployment
 
-The Plan Server has no user accounts and no password for creating Shared Spaces. Anyone who can reach `POST /api/spaces`
+The Plan Server has no user accounts and no password for creating Shared Spaces. Anyone who can reach `POST /api/spaces/replay`
 can attempt to create encrypted Shared Spaces. For an internet-facing instance, run the Plan Server behind Nginx or an
 equivalent reverse proxy that owns public TLS, request-size limits, and per-IP rate limits. Enable optional inactivity
 retention if you want abandoned public links to be removed automatically.
@@ -91,7 +94,7 @@ The Plan Server rejects JSON request bodies larger than `RUNWIELD_REMOTE_MAX_REQ
 the app if the proxy is misconfigured. Your reverse proxy should enforce the same or smaller body limit so oversized
 requests fail before reaching Bun.
 
-The Nginx example applies a stricter rate limit to `POST /api/spaces` than to ordinary review traffic. Anyone can call
+The Nginx example applies a stricter rate limit to `POST /api/spaces/replay` than to ordinary review traffic. Anyone can call
 that endpoint, so on a public server, watch disk use and request rates.
 
 Inactivity retention is optional:
@@ -101,7 +104,8 @@ Inactivity retention is optional:
   `wld plans pull`, and the remote review page;
 - new Revisions, comments, resolve/reopen, and close refresh expiry;
 - reads and page reloads do not refresh expiry;
-- cleanup hard-deletes expired ciphertext and capability hashes;
+- deletion and expiry remove the share, its revisions, comments, and capability hashes. The server retains only the
+  random create request ID. A late retry returns a gone response. A deliberate new share receives a fresh ID;
 - expired links behave like deleted/not-found remotes, and local Plans stay locked until a maintainer uses
   `wld plans unshare <plan>` recovery.
 
@@ -129,14 +133,15 @@ Global setting example in `~/.wld/settings.json`:
 }
 ```
 
-For one command, pass `--plan-server` instead of editing settings:
+To choose a server when first publishing a Plan, pass `--plan-server`:
 
 ```bash
 wld plans share my-plan --plan-server http://127.0.0.1:8080
 ```
 
-Pull, push, and unshare refuse a `--plan-server` override that does not match the Plan's stored
-`collaborationServerUrl`, so a maintainer cannot accidentally mutate a different Plan Server.
+RunWield saves the server and Shared Space with the Plan. Pull by name or ID and unshare use that saved binding,
+even after the default server changes. Pulling a maintainer link uses the server in the link. Pushing a later revision
+uses the saved binding too. If you pass `--plan-server` to push, the URL must match the saved server.
 
 ## Collaboration workflow
 
@@ -163,7 +168,9 @@ Pull, push, and unshare refuse a `--plan-server` override that does not match th
     ```
 
     Pull decrypts the latest Revision and its comments locally, updates or creates a locked local Plan, reports current
-    expiry when present, and launches Planner or Architect with decrypted review context for incorporation.
+    expiry when present, and launches Planner or Architect with decrypted review context for incorporation. Use
+    `--to` on the first import to choose the local name. On later pulls, use that name, the Plan ID, or the original
+    maintainer link to refresh the same Plan.
 
 4. After accepting the local Plan revision, publish it:
 
@@ -180,9 +187,10 @@ Pull, push, and unshare refuse a `--plan-server` override that does not match th
     wld plans unshare my-plan
     ```
 
-    Unshare is destructive and CLI-only in v1. It requires maintainer secrets, deletes the remote Shared Space, removes
-    matching local collaboration secrets, and clears local Shared Plan Lock metadata. `--force` skips prompts but not
-    authorization or safety checks.
+    Unshare shows the saved server, Shared Space, and revision before deleting the shared copy. It requires
+    maintainer access. The Plan Server checks that the approved revision and status still match. Upgrade an older
+    Plan Server before running unshare with an updated client. After confirmed removal, the local Plan keeps its
+    content and becomes editable, and RunWield removes the matching sharing credentials. `--force` skips the prompt.
 
 ## Privacy model
 

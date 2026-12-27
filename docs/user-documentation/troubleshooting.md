@@ -28,7 +28,8 @@ installing RunWield.
 ## A saved Plan won't load
 
 - Run `wld plans` to see Plan names.
-- Load by name with `wld load-plan <name>`, or by path with `wld load-plan docs/plans/<name>.md`.
+- If you upgraded from 0.15.0, [import your committed Plans](workflows.md#upgrading-from-0150) first.
+- Load a saved Plan with `wld load-plan <name-or-id>`.
 - `/resume` is for Sessions, not Plans.
 - If the Plan file was deleted or damaged while it was running in a worktree, load it by name. See
   [Plan recovery](workflows.md#plan-recovery).

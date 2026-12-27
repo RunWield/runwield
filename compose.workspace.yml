@@ -20,5 +20,5 @@ services:
             - "127.0.0.1:8787:8787"
         volumes:
             - ${RUNWIELD_PROJECT_ROOT:?Set the absolute path to your projects folder}:/workspace/project
-            - ${RUNWIELD_STATE_ROOT:?Set the absolute path to your .wld folder}:/home/deno/.wld
-            - ${RUNWIELD_AGENTS_ROOT:?Set the absolute path to your .agents folder}:/home/deno/.agents
+            - ${RUNWIELD_STATE_ROOT:?Set the absolute path to your .wld folder}:/home/runwield/.wld
+            - ${RUNWIELD_AGENTS_ROOT:?Set the absolute path to your .agents folder}:/home/runwield/.agents

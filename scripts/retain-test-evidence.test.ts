@@ -1,4 +1,4 @@
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -19,7 +19,7 @@ test("test cleanup retains Golden failure diagnostics but not sandbox HOME or ca
         const destination = join(root, "evidence");
         for (const path of [
             "home-slot",
-            "deno-dir",
+            "cache-dir",
             "slot/tmp/unrelated",
             "slot/tmp/runwield-golden-tui-timeout-123",
             "slot/tmp/runwield-golden-tui-child-failure-456",
@@ -98,7 +98,9 @@ test("artifact reports preserve failure checkpoints but omit transcripts, paths 
                     "runtime:fixture-route:actor-rejected",
                     "runtime:completion:tool-accepted",
                     "runtime:completion:checkpoint-failed",
+                    "runtime:completion:review-incomplete-inspection",
                     "concurrent:transcriptsecret:runtime:fixture-route:reviewer-matched",
+                    "concurrent:transcriptsecret:runtime:completion:review-accepted",
                     ...Array.from({ length: 40 }, () => "concurrent:transcriptsecret:runtime:busy_changed"),
                 ],
                 validationErrors: JSON.stringify({
@@ -199,8 +201,9 @@ test("artifact reports preserve failure checkpoints but omit transcripts, paths 
                 "fixture-route:actor-rejected",
                 "completion:tool-accepted",
                 "completion:checkpoint-failed",
+                "completion:review-incomplete-inspection",
             ],
-            ["tool:result:task_completed:ok", "fixture-route:reviewer-matched"],
+            ["tool:result:task_completed:ok", "fixture-route:reviewer-matched", "completion:review-accepted"],
         ]);
         assertEquals(observed.planObservation, {
             executionStatus: "reviewed",

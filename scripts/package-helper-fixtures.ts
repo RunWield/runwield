@@ -15,7 +15,7 @@ export async function installPackageHelperFixtures(bin: string, shellFixturePath
             "--compile",
             "--no-compile-autoload-dotenv",
             "--no-compile-autoload-bunfig",
-            join(ROOT, "src/testing/workflow-binary-fixture.ts"),
+            join(ROOT, "test-support/workflow-binary-fixture.ts"),
             "--outfile",
             binary,
         ], { encoding: "utf8", timeout: 60_000 });

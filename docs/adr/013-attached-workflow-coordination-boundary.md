@@ -103,6 +103,10 @@ Provide MCP as a thin protocol adapter over the same coordinator operation surfa
 The MCP adapter may translate framing and schemas but must not contain Plan Lifecycle, validation, worktree, or recovery
 logic. Every MCP operation, including instruction, artifact, and pending-chat reads, is also a `wld attached` operation.
 
+The CLI and MCP carriers and browser reviews share the coordinator at `@runwield/connect`. Workflow owns the Attached Workflow Record,
+its codec, and the rules for replaying a saved operation and checking the current revision and pending action. The
+shippable host packages are in `plugins/claude` and `plugins/codex`. The Core marketplaces reference those directories.
+
 Claude and Codex share one MCP carrier for schemas, progress, bounded status waits, review hosting, and shutdown.
 `wld attached mcp` preserves the Claude launch path; `wld attached mcp codex` selects the Codex package. Selection alone
 is not host evidence: the carrier accepts only observed client initialization identities for that adapter. Claude's
@@ -164,12 +168,15 @@ preserve existing Native and Managed behavior and is a hard prerequisite for Att
   cannot acquire an Attached-specific meaning.
 - The Attached coordinator needs its own durable request binding and external-action checkpoints, but these records must
   reference rather than duplicate Plan Status, Plan Events, worktree registry state, or validation evidence.
-- Attached Review Rounds persist identity and the actual reviewed revision before opening Plannotator. A browser
-  decision applies through Core and commits its Attached outcome before acknowledgment. The MCP process hosts the
-  surface, reuses its page across rounds, and stops it when the host transport closes. Transport close also cancels
+- Attached Review Rounds persist identity and the actual reviewed revision before opening Plannotator. Plans commits
+  the answer against that revision before Attached acknowledges it. The Attached record references the submitted
+  answer so a fresh process can recover the committed outcome and continue Workflow readiness. Approve for Later
+  prepares the Plan for work. Approve & Run authorizes the reviewed Plan revision, and the host starts that work
+  through Workflow's execution entry point. The MCP process hosts the surface, reuses its page across rounds, and
+  stops it when the host transport closes. Transport close also cancels
   running Core checks and waits up to 10 seconds for in-flight operations before process exit. Interrupted checks keep
   their resumable checkpoint and record no CI failure; a fresh process runs them again. `status` rehosts a pending round
-  after process loss or returns its saved outcome; `/runwield:plan-review` can find the project's most recent open
+  after process loss or returns its saved outcome; `/wld:plan-review` can find the project's most recent open
   workflow in a fresh host conversation. No host transcript enters the payload or record. Core's local
   `waitForDecision()` promise remains a waiter, not Attached review authority.
 - The adapter needs a versioned compatibility matrix and black-box coverage for supported Claude Code versions, subagent

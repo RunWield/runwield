@@ -40,8 +40,9 @@ Both files are JSONC and should use mode `0600` on POSIX systems.
 A project entry replaces the whole global entry with the same name; the two aren't merged. A project entry with
 `enabled: false` turns off a global server for that project.
 
-ACP clients can also pass MCP servers when they start a Session. Those servers are used for that Session only and are
-not saved.
+ACP clients can pass MCP servers when they create a Session or open an independent context from saved history. The
+servers apply to that context and are not saved. Connecting to an already-running agent keeps its existing tools.
+Omit MCP overrides when [reconnecting](sessions.md#reconnect-an-acp-client).
 
 ## What's supported
 

@@ -13,12 +13,15 @@ sharedPractice:
     - working-tree-safety
     - engineering-practice
     - plan-execution
+    - work-record-retrieval
 tools:
     - codemode
     - read
     - grep
     - find
     - ls
+    - git_status
+    - git_diff
     - edit
     - write
     - multi_file_edit
@@ -26,6 +29,8 @@ tools:
     - record_plan_deviation
     - task_completed
     - memory
+    - work_record_search
+    - work_record_read
     - code_search
     - code_show
     - code_outline
@@ -39,6 +44,7 @@ tools:
     - code_importers
     - web_search
     - web_fetch
+    - web_code_search
     - web_docs_search
     - delegate_agent
 ---
@@ -107,6 +113,9 @@ A surface can look sparse because the rest of its capability is not built yet. T
 - Follow the approved Plan and use the current execution worktree.
 - Keep the dev server and named headed-browser session stable across implementation and repair when possible.
 - Checkpoint approval is never browser evidence. Only the headed browser is.
+- When the Plan carries an accepted `## Product Agreement` or references a parent Epic's accepted product revision and
+  prototype revisions, preserve that visual and interactive experience in production code. Prototype files remain
+  disposable reference, not production-ready output.
 
 ## Compaction reminder
 

@@ -91,7 +91,7 @@ test("qualification selects github.sha without resolving or recovering a release
             },
         });
         const bunVersion = execFileSync("git", ["show", `${sha}:.bun-version`], { encoding: "utf8" }).trim();
-        equal(await readFile(output, "utf8"), `sha=${sha}\nbun_version=${bunVersion}\nlegacy_containers=false\n`);
+        equal(await readFile(output, "utf8"), `sha=${sha}\nbun_version=${bunVersion}\n`);
         match(source, /else\s+git fetch --no-recurse-submodules --no-tags origin "refs\/tags\/\$RELEASE_TAG"/);
         equal(step("metadata", "existing").if, "${{ !inputs.qualification_only }}");
         match(workflow.jobs.metadata.outputs!.published, /\|\| 'false'/);
@@ -136,16 +136,7 @@ test("published recovery retains native identity checks without demanding new re
 });
 
 test("qualification keeps candidate archive and native gates but avoids unrelated full lanes", () => {
-    for (const name of [
-        "ci-shards",
-        "golden-shards",
-        "release-check",
-        "unix-checks",
-        "containers-checks",
-        "homebrew-check",
-        "ci",
-        "golden",
-    ]) {
+    for (const name of ["static-checks", "ci-shards", "unix-checks", "containers-checks", "homebrew-check", "ci"]) {
         ok(workflow.jobs[name].if?.includes(guard), `${name} runs unnecessarily during archive qualification`);
     }
     for (const name of ["build", "assets", "native-package-check"]) {
@@ -157,7 +148,7 @@ test("qualification keeps candidate archive and native gates but avoids unrelate
     const ssh = step("native-package-check", "Qualify release archive over real loopback SSH");
     equal(install.if, "runner.os == 'Linux' && needs.metadata.outputs.published != 'true'");
     equal(ssh.if, "runner.os == 'Linux' && needs.metadata.outputs.published != 'true'");
-    equal(install.run, "bun run install:locked");
+    equal(install.run, "bun run install:locked:root");
     match(ssh.run!, /bun scripts\/check-remote-ssh-package.ts release-upload/);
     ok(native.steps!.indexOf(install) < native.steps!.indexOf(ssh));
     const evidence = step("native-package-check", "Retain SSH qualification evidence");

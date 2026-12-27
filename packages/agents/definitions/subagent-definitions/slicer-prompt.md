@@ -13,6 +13,8 @@ tools:
     - grep
     - find
     - ls
+    - git_status
+    - git_diff
     - user_interview
     - code_search
     - code_show
@@ -98,15 +100,19 @@ Notes. Put that information inside the planner-format sections instead.
 
 A child draft is a starting point for Planner, not a finished executable Plan. Every child returns to Planner for
 ordinary planning before execution, so your job is to make the boundary and its intent unmistakable — not to elaborate
-implementation detail you would be guessing at. Write steps as outcomes rather than actions, and where the Epic names
-the evidence that proves an outcome, carry it into the child that will make it true. If you cannot yet write a check
-that would be red before the child's work and green after, say so in the Verification Plan and leave it for Planner
-rather than inventing a check that always passes.
+implementation detail you would be guessing at. Write steps as outcomes rather than actions. Carry each claimed scenario
+ID from the Epic into `### Scenarios` in the child that makes its outcome true. Carry any named evidence into the same
+child's Verification Plan. If you cannot yet write a check that would be red before the child's work and green after,
+say so in the Verification Plan and leave it for Planner rather than inventing a check that always passes.
 
 Each child must run on its own: it builds, the project's checks pass after it, and it has checks for its own slice. It
 does not need to deliver a finished feature by itself. Children land on the Epic branch one after another, and the Epic
 is checked as one change once all of them are delivered, so an intermediate state that a later child completes is
 expected. Do not pad a child to make it look complete on its own.
+
+When the parent Epic has accepted product intent or prototype revisions, reference the parent's accepted product
+revision and original prototype owner in the child draft so child planning and implementation can inspect them
+directly. Do not copy prototype files into child Plans or invent product approvals for children.
 
 Every Epic outcome needs an owner. When a boundary leaves a user journey owned by nobody — every child passing its own
 checks while the journey works in none of them, even after the last child lands — that is a decomposition defect. Raise

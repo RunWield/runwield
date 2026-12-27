@@ -6,10 +6,17 @@ import { dirname, join, relative, resolve } from "node:path";
 import { argv, versions } from "node:process";
 import { fileURLToPath } from "node:url";
 import { requireSupportedBun } from "./check-bun-runtime.ts";
-import { BUILD_METADATA_SCHEMA, computeBuildIdentity, REMOTE_PROTOCOL_VERSION, sha256File } from "./build-metadata.ts";
+import {
+    BUILD_IDENTITY_PATH,
+    BUILD_METADATA_SCHEMA,
+    BUILD_VERSION_PATH,
+    computeBuildIdentity,
+    REMOTE_PROTOCOL_VERSION,
+    sha256File,
+} from "./build-metadata.ts";
 import { resolveBuildVersion, writeBuildIdentityFile, writeVersionFile } from "./write-version.ts";
 
-import { SIDEBAR_MOTION_SOURCE } from "../src/ui/workspace/server/public-workspace-assets.ts";
+import { SIDEBAR_MOTION_SOURCE } from "@runwield/browser-review/server/public-workspace-assets";
 
 interface LoadedSource {
     contents: string;
@@ -53,20 +60,18 @@ interface BunBuildRuntime {
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const PASSIVE_PATHS = [
-    "src/ui/workspace/static",
-    "src/ui/design-system/tokens.css",
-    "src/ui/design-system/components.css",
+    "packages/browser-review/static",
+    "packages/design-system/tokens.css",
+    "packages/design-system/components.css",
     SIDEBAR_MOTION_SOURCE,
-    "src/ui/design-system/panel-icon.ts",
+    "packages/design-system/panel-icon.ts",
     "brand/logo.svg",
     "packages/agents/definitions",
-    "src/model-presets",
-    "src/prompt-templates",
+    "packages/bundled-assets/prompt-templates",
     "packages/agents/SYSTEM_PROMPT_TEMPLATE.md",
-    "src/cmd/sleep/prompt.md",
-    "src/skills",
-    "src/snip-filters",
-    "src/ui/theme/catppuccin-mocha.json",
+    "apps/cli/cmd/sleep/prompt.md",
+    "packages/bundled-assets/skills",
+    "packages/terminal-theme/catppuccin-mocha.json",
 ];
 
 /** Stable content manifest covers every passive embedded byte, including generated CSS/JS/WASM. */
@@ -107,7 +112,7 @@ export async function compileBun(
     target?: string,
     runtime?: string,
     expectedBuildId?: string,
-    entrypoint = "src/cli.ts",
+    entrypoint = "apps/cli/cli.ts",
 ): Promise<void> {
     requireSupportedBun();
     const entry = resolve(ROOT, entrypoint);
@@ -121,8 +126,9 @@ export async function compileBun(
     const require = createRequire(import.meta.url);
     const piRoot = dirname(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))));
     const piManifest = JSON.parse(await readFile(join(piRoot, "package.json"), "utf8"));
-    if (piManifest.version !== "1.6.0") {
-        throw new Error("Codemode asset adapter requires Pi 1.6.0; requalify before upgrading.");
+    const qualifiedPiVersion = "1.10.0";
+    if (piManifest.version !== qualifiedPiVersion) {
+        throw new Error(`Codemode asset adapter requires Pi ${qualifiedPiVersion}; requalify before upgrading.`);
     }
     const bun: BunBuildRuntime = require("bun");
     await mkdir(join(ROOT, ".ci-cache"), { recursive: true });
@@ -135,12 +141,12 @@ export async function compileBun(
             return result.status === 0 ? result.stdout.trim() || undefined : undefined;
         },
     });
-    await writeVersionFile(join(ROOT, "src/shared/version.js"), version);
+    await writeVersionFile(join(ROOT, BUILD_VERSION_PATH), version);
     try {
-        await stat(join(ROOT, "src/shared/build-identity.js"));
+        await stat(join(ROOT, BUILD_IDENTITY_PATH));
     } catch (error) {
         if (!(error instanceof Error) || Reflect.get(error, "code") !== "ENOENT") throw error;
-        await writeBuildIdentityFile(join(ROOT, "src/shared/build-identity.js"), "0".repeat(64));
+        await writeBuildIdentityFile(join(ROOT, BUILD_IDENTITY_PATH), "0".repeat(64));
     }
     async function build(options: BuildOptions) {
         const result = await bun.build(options);
@@ -152,42 +158,66 @@ export async function compileBun(
             await mkdir(dirname(join(staging, path)), { recursive: true });
             await cp(join(ROOT, path), join(staging, path), { recursive: true, errorOnExist: true, force: false });
         }
+        const imageResizeWorker = "packages/pi-ai/image-resize-worker.ts";
+        const codemodeWorker = "packages/session-runtime/native-pi-hooks/codemode-worker.ts";
         const plugins: BuildPlugin[] = [
             {
                 name: "runwield-bun-runtime-assets",
                 setup(api) {
-                    api.onLoad({ filter: /[\\/]src[\\/]shared[\\/]photon-loader\.ts$/ }, () => ({
-                        contents:
-                            'import photon from "@silvia-odwyer/photon-node"; export function loadPhoton() { return photon; }',
-                        loader: "js",
-                    }));
-                    api.onLoad({ filter: /[\\/]src[\\/]shared[\\/]version\.js$/ }, () => ({
+                    api.onLoad(
+                        { filter: /[\\/]packages[\\/]session-runtime[\\/]native-images[\\/]photon-loader\.ts$/ },
+                        () => ({
+                            contents:
+                                'import photon from "@silvia-odwyer/photon-node"; export function loadPhoton() { return photon; }',
+                            loader: "js",
+                        }),
+                    );
+                    api.onLoad({ filter: /[\\/]packages[\\/]resources[\\/]version\.ts$/ }, () => ({
                         contents: `export const VERSION = ${JSON.stringify(version)};`,
                         loader: "js",
                     }));
-                    api.onLoad({ filter: /[\\/]src[\\/]shared[\\/]build-identity\.js$/ }, () => ({
+                    api.onLoad({ filter: /[\\/]packages[\\/]resources[\\/]build-identity\.ts$/ }, () => ({
                         contents: `export const BUILD_ID = ${JSON.stringify(
                             buildId,
                         )}; export const REMOTE_PROTOCOL_VERSION = ${REMOTE_PROTOCOL_VERSION};`,
                         loader: "js",
                     }));
                     // Owner-approved build adapter: upstream exposes neither asset option publicly.
-                    // Keep upstream execution intact; only initialize its embedded WASM path.
+                    // Supply the embedded worker and WASM paths while retaining upstream execution.
                     api.onLoad({ filter: /pi-coding-agent[\\/]dist[\\/]config\.js$/ }, async ({ path }) => {
                         const source = await readFile(path, "utf8");
+                        const workerPath = 'return "./src/extensions/codemode/worker.ts";';
                         if (
                             !source.includes("export function setEmbeddedQuickJSWasmPath(path)") ||
-                            !source.includes('return "./src/extensions/codemode/worker.ts";')
+                            !source.includes(workerPath)
                         ) {
-                            throw new Error("Pi 1.6.0 codemode asset contract changed; requalify packaging.");
+                            throw new Error(
+                                `Pi ${qualifiedPiVersion} codemode asset contract changed; requalify packaging.`,
+                            );
                         }
                         return {
                             contents:
-                                source +
+                                source.replace(workerPath, `return "./${codemodeWorker}";`) +
                                 '\nimport embeddedQuickJS from "quickjs-wasi/quickjs.wasm";\nsetEmbeddedQuickJSWasmPath(embeddedQuickJS);\n',
                             loader: "js",
                         };
                     });
+                    api.onLoad(
+                        { filter: /pi-coding-agent[\\/]dist[\\/]utils[\\/]image-resize\.js$/ },
+                        async ({ path }) => {
+                            const source = await readFile(path, "utf8");
+                            const bundledWorker = '"./src/utils/image-resize-worker.ts"';
+                            if (!source.includes(bundledWorker)) {
+                                throw new Error(
+                                    `Pi ${qualifiedPiVersion} image resize worker contract changed; requalify packaging.`,
+                                );
+                            }
+                            return {
+                                contents: source.replace(bundledWorker, `"./${imageResizeWorker}"`),
+                                loader: "js",
+                            };
+                        },
+                    );
                     api.onLoad({ filter: /photon_rs\.js$/ }, async ({ path }) => {
                         const source = await readFile(path, "utf8");
                         const original = "require('path').join(__dirname, 'photon_rs_bg.wasm')";
@@ -213,7 +243,7 @@ export async function compileBun(
             recursive: true,
         });
         // Runtime/compiler and Bun lock contribute to identity; output path and
-        // architecture do not. This cannot masquerade as the current Deno build.
+        // architecture do not.
         buildId = await computeBuildIdentity(
             ROOT,
             `bun:${versions.bun}`,
@@ -238,10 +268,10 @@ export async function compileBun(
         await build({
             entrypoints: [
                 entry,
-                join(ROOT, "src/utils/image-resize-worker.ts"),
-                join(ROOT, "src/extensions/codemode/worker.ts"),
-                join(ROOT, "src/shared/remote/session-save-worker.ts"),
-                join(ROOT, "src/shared/workflow/metrics-exporter-worker.ts"),
+                join(ROOT, imageResizeWorker),
+                join(ROOT, codemodeWorker),
+                join(ROOT, "packages/session-runtime/remote/session-save-worker.ts"),
+                join(ROOT, "apps/cli/metrics-export/metrics-exporter-worker.ts"),
             ],
             root: ROOT,
             target: "bun",
@@ -253,7 +283,7 @@ export async function compileBun(
                 ...(target ? { target } : {}),
                 ...(runtime ? { executablePath: resolve(runtime) } : {}),
                 assets: [
-                    join(staging, "src"),
+                    join(staging, "apps"),
                     join(staging, "packages"),
                     join(staging, "brand"),
                     join(staging, "dist"),

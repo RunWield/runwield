@@ -73,7 +73,7 @@ Rules:
 ## Color
 
 Use the product design-system colors as the brand base. Catppuccin Mocha can inform warmth, but it must not become a
-copy of the Catppuccin palette. Browser runtime colors live in `src/ui/design-system/themes/dark.ts`, separate from
+copy of the Catppuccin palette. Browser runtime colors live in `packages/design-system/themes/dark.ts`, separate from
 geometry and typography in `tokens.css`. The current browser identity is dark even with light OS or TUI settings. Keep
 the browser theme renderer and separate token sets ready for future light/custom themes; no theme picker or light theme
 is shipped. TUI appearance is unchanged. Generated palettes are reference material, not brand replacements.
@@ -104,7 +104,7 @@ Palette rules:
 ## Typography
 
 Use Outfit Variable for headings, body, and controls, with IBM Plex Mono for code and technical metadata. Browser fonts
-are locally bundled in `src/ui/design-system/fonts.css`, matching the sibling `../runwield.dev/` website.
+are locally bundled in `packages/design-system/fonts.css`, matching the sibling `../runwield.dev/` website.
 
 - Headings: Outfit Variable, medium to semibold weight.
 - Body and controls: compact sans, readable at 12-14px in product UI.

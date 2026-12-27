@@ -4,8 +4,8 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineGitFixture, git } from "../src/shared/git-test-fixture.ts";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { defineGitFixture, git } from "../test-support/git-test-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { bashFixtureExecutable } from "./bash-fixture.ts";
 import { captureScriptProcess } from "./script-process.ts";
 

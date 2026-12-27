@@ -1,10 +1,10 @@
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { cp, mkdir, mkdtemp, readFile as fsReadFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { captureScriptProcess } from "./script-process.ts";
-import { defineGitFixture } from "../src/shared/git-test-fixture.ts";
+import { defineGitFixture } from "../test-support/git-test-fixture.ts";
 import { test } from "node:test";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import {

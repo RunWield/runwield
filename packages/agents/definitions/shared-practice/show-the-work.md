@@ -46,27 +46,27 @@ on(plan write)
 **Order, and where new work enters — a call path:**
 
 ```text
-plan_written
-  validateFrontMatter
+write_plan (review mode)
+  checkBodyRevision
   persistPlan
 ```
 
 **UI structure — a component tree,** carrying the file, the state hooks, and the module boundaries that matter:
 
 ```tsx
-<PlanView> (src/ui/workspace/PlanView.jsx)
+<PlanView> (apps/workspace/PlanView.jsx)
   usePlanEvents()
   <PlanToolbar>
-    <ApproveButton> (src/ui/design-system)
+    <ApproveButton> (packages/design-system)
 ```
 
 **File ownership, or a refactor that moves things — a shallow file tree** with one clause per entry:
 
 ```text
-src/shared/workflow/
-├── plan-actions.ts       # applies a lifecycle transition
-├── controller-registry.ts # owns which controller handles a Plan
-└── sequence-review.ts    # decides when a Sequence advances
+packages/workflow/
+├── plan-actions.ts       # coordinates Plan actions
+├── publication-runtime.ts # opens a publication attempt
+└── validation-command.ts  # runs the verification command
 ```
 
 **What talks to what, a flow, or a state machine — a `mermaid` diagram.** Keep it terminal-readable: a completed,
@@ -95,8 +95,8 @@ A control-flow change:
 A call-path change:
 
 ```diff
- plan_written
-   validateFrontMatter
+ write_plan (review mode)
+   checkBodyRevision
 +  reconcileSequence
    persistPlan
 ```
@@ -104,7 +104,7 @@ A call-path change:
 A file-layout change:
 
 ```diff
- src/shared/workflow/
+ packages/workflow/
 +├── sequence-review.ts   # decides when a Sequence advances
 -└── plan-actions.ts      # transitions and Sequence advancement
 +└── plan-actions.ts      # transitions only

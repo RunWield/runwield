@@ -1,0 +1,55 @@
+import { defineTool } from "@earendil-works/pi-coding-agent";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { toolRegistry } from "@runwield/tools";
+
+const { definition } = toolRegistry.get("read_plan");
+
+export function createReadPlanTool(cwd: string) {
+    return defineTool({
+        ...definition,
+        async execute(_callId, { id }) {
+            const project = projects.inspect(cwd);
+            if (!project) throw new Error("No saved Project for this folder.");
+            const { plans } = openPlanStore(project);
+            const plan = await plans.getById(id);
+            const details = { ...(await plans.readContext(plan)), body: plan.body };
+            const dependencies = details.dependencies.map(
+                ({ id, name, status }) => `${name ? `${name} ` : ""}${id} (${status ?? "missing"})`,
+            );
+            const productLines: string[] = [];
+            if (plan.productOrigin || plan.product) {
+                if (plan.product?.origin === "product") {
+                    productLines.push(`Product Phase: ${plan.product.phase}`);
+                    if (plan.product.destination) {
+                        productLines.push(`Technical Destination: ${plan.product.destination}`);
+                    }
+                    if (plan.product.currentAcceptedRevisionId) {
+                        productLines.push(`Accepted Product Revision: ${plan.product.currentAcceptedRevisionId}`);
+                    }
+                } else {
+                    productLines.push("Product Phase: invalid");
+                }
+            }
+            if (plan.parentId) {
+                const parent = await plans.getById(plan.parentId).catch(() => null);
+                if (parent?.product?.currentAcceptedRevisionId) {
+                    productLines.push(
+                        `Parent Product Acceptance: ${parent.id}@${parent.product.currentAcceptedRevisionId}`,
+                    );
+                }
+            }
+            const text = [
+                `${details.name} (${id})`,
+                `Hash: ${details.hash}`,
+                `Status: ${details.status}`,
+                `Parent: ${details.parentId ?? "none"}`,
+                ...productLines,
+                `Dependencies: ${dependencies.join(", ") || "none"}`,
+                "",
+                plan.body,
+            ].join("\n");
+            return { content: [{ type: "text", text }], details };
+        },
+    });
+}

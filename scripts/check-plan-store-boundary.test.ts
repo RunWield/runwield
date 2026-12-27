@@ -1,140 +1,61 @@
+import { deepStrictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { equal } from "node:assert/strict";
-import {
-    inspectPlanStoreImports,
-    inspectPlanFormatGraph,
-    inspectPlanFilesystemAccess,
-} from "./check-plan-store-boundary.ts";
+import { inspectPlanStoreImports } from "./check-plan-store-boundary.ts";
 
-test("Plan boundary catches static imports, reexports, type queries and constructed dynamic imports", () => {
-    const cases = [
-        'import { readPlanPackage as hidden } from "../plan-store/packages.ts";',
-        'export * from "../plan-store/workflows.ts";',
-        'type Hidden = import("../plan-store/packages.ts").LoadedPlanPackage;',
-        'await import("../plan-store/packages.ts");',
-        'require("../plan-store.js");',
-        'const base = "../plan-store/"; await import(`${base}packages.ts`);',
-        'const target = "../plan-store/" + "packages.ts"; await import(target);',
-        'export { readPlanPackage as publicRead } from "../plan-store/packages.ts";',
-    ];
-    for (const source of cases) equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1, source);
+test("apps and tests use public entry points for storage and identity", () => {
+    for (const file of ["apps/cli/use.ts", "apps/cli/use.test.ts"]) {
+        const violations = inspectPlanStoreImports(
+            file,
+            [
+                'import { openPlanStore } from "@runwield/plan-store";',
+                'import { projects } from "@runwield/projects";',
+                'export { read } from "../../packages/plan-store/filesystem.ts";',
+                'const repo = require("@runwield/projects/git");',
+                'const mod = await import("@runwield/plans/store");',
+                'type Locator = import("@runwield/project-runtime").Locator;',
+                'const explanation = "use @runwield/plan-store";',
+            ].join("\n"),
+        );
+        deepStrictEqual(
+            violations.map((v) => v.line),
+            [3, 4, 5, 6],
+        );
+    }
 });
-
-test("Plan boundary permits public operations, pure formatting and explicit private owner membership", () => {
-    equal(
-        inspectPlanStoreImports("src/tools/example.ts", 'import { loadPlan } from "../plan-store/index.ts";').length,
-        0,
+test("browser code can import Plan statuses, but no other lifecycle subpath", () => {
+    const violations = inspectPlanStoreImports(
+        "apps/workspace/use.tsx",
+        [
+            'import { PlanStatuses } from "@runwield/plan-lifecycle/status";',
+            'import { PlanStatuses } from "../../packages/plan-lifecycle/status.ts";',
+            'import { approvalHash } from "@runwield/plan-lifecycle/approval-hash";',
+        ].join("\n"),
     );
-    equal(
+    deepStrictEqual(
+        violations.map((v) => v.line),
+        [2, 3],
+    );
+});
+test("lifecycle and identity are independent and Plan Server can only be a caller", () => {
+    for (const [owner, dependency] of [
+        ["plan-store", "plan-server"],
+        ["projects", "plan-store"],
+        ["plan-lifecycle", "projects"],
+        ["plan-lifecycle", "workflow"],
+    ]) {
+        const file = "packages/" + owner + "/index.ts";
+        const violations = inspectPlanStoreImports(file, `import "./own.ts";\nimport "@runwield/${dependency}";`);
+        deepStrictEqual(
+            violations.map((v) => v.line),
+            [2],
+        );
+    }
+    deepStrictEqual(
         inspectPlanStoreImports(
-            "src/tools/example.ts",
-            'import { parsePlanFrontMatter } from "@runwield/plans/format";',
-        ).length,
-        0,
+            "packages/plan-store/index.ts",
+            'import "@runwield/plan-lifecycle"; import "@runwield/projects";',
+        ),
+        [],
     );
-    equal(
-        inspectPlanStoreImports("src/plan-store/events.ts", 'import { updatePlanFrontMatter } from "../plan-store.js";')
-            .length,
-        0,
-    );
-    equal(
-        inspectPlanStoreImports("src/tools/example.ts", 'export * from "../shared/workflow/execution-plan-file.js";')
-            .length,
-        1,
-    );
-});
-
-test("the Plans package cannot import application code, including type-only imports", () => {
-    const file = "packages/plans/lifecycle.ts";
-    const source = 'import type { Project } from "../../src/shared/project-runtime-layout.ts";';
-    equal(inspectPlanStoreImports(file, source).length, 1);
-});
-
-test("the public lifecycle and format APIs cannot hide environment I/O", () => {
-    const graph = new Map([
-        ["packages/plans/index.ts", 'export * from "./lifecycle.ts";'],
-        ["packages/plans/lifecycle.ts", 'import { readFileSync } from "node:fs";'],
-    ]);
-    equal(inspectPlanFormatGraph(graph).length, 1);
-});
-
-test("Plan formatting cannot hide persistence behind its pure public facade", () => {
-    const graph = new Map([
-        ["packages/plans/format.ts", 'export * from "./format/implementation.ts";'],
-        ["packages/plans/format/implementation.ts", 'import { loadPlan } from "../../../src/plan-store/index.ts";'],
-    ]);
-    equal(inspectPlanFormatGraph(graph).length, 1);
-    graph.set(
-        "packages/plans/format/implementation.ts",
-        'import type { PlanFrontMatter } from "../../../src/plan-store/index.ts";',
-    );
-    equal(inspectPlanFormatGraph(graph).length, 0);
-    graph.set("packages/plans/format/implementation.ts", 'import { readFile } from "node:fs/promises";');
-    equal(inspectPlanFormatGraph(graph).length, 1);
-    graph.set("packages/plans/format/implementation.ts", 'const dependency = "node:fs"; await import(dependency);');
-    equal(inspectPlanFormatGraph(graph).length, 1);
-});
-
-test("test fixtures cannot become a second production persistence API", () => {
-    equal(
-        inspectPlanStoreImports(
-            "src/tools/example.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
-        ).length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports(
-            "src/plan-store/new-operation.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
-        ).length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports(
-            "src/tools/new.test.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
-        ).length,
-        0,
-    );
-    equal(
-        inspectPlanStoreImports("src/tools/new.test.ts", 'import { updatePlanFrontMatter } from "../plan-store.js";')
-            .length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports(
-            "src/tools/fixture-proxy.ts",
-            'export * from "../shared/testing/plan-state-fixture.ts";',
-        ).length,
-        1,
-    );
-});
-
-test("direct filesystem Plan access is rejected through aliases and local path variables", () => {
-    for (const source of [
-        'import { readFile as read } from "node:fs/promises"; await read(planPath);',
-        'import { rename as move } from "node:fs/promises"; await move(temporary, planPath);',
-        'import fs from "node:fs/promises"; await fs.copyFile(temporary, planPath);',
-        'import fs from "node:fs/promises"; const move = fs.rename; await move(temporary, planPath);',
-        'import fs from "node:fs/promises"; await fs["link"](temporary, planPath);',
-        'const fs = await import("node:fs/promises"); await fs.rename(temporary, planPath);',
-        'const { rename: move } = require("node:fs"); move(temporary, planPath);',
-        'import { readFile } from "node:fs/promises"; await readFile(join(cwd, receipt.lifecyclePlan.path));',
-        'import { readFile } from "node:fs/promises"; await readFile(plan.path);',
-        'import { readFile } from "node:fs/promises"; await readFile(join(dir, "plan.wld.json"));',
-        "await Bun.write(planPath, content);",
-        "await Deno.rename(temporary, planPath);",
-
-        'import fs from "node:fs/promises"; await fs.writeFile(join(root, "docs/plans/p.md"), content);',
-        'import { writeFile as write } from "node:fs/promises"; const target = join(root, PLANS_DIR_NAME, "p.md"); await write(target, content);',
-    ])
-        equal(inspectPlanFilesystemAccess("src/tools/example.ts", source).length, 1);
-    equal(
-        inspectPlanFilesystemAccess(
-            "src/tools/example.ts",
-            'import { readFile } from "node:fs/promises"; await readFile(reportPath);',
-        ).length,
-        0,
-    );
+    deepStrictEqual(inspectPlanStoreImports("packages/plan-server/sharing.ts", 'import "@runwield/plan-store";'), []);
 });

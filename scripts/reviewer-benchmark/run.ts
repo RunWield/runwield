@@ -1,8 +1,8 @@
 import { requireSupportedBun } from "../check-bun-runtime.ts";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { getHomeDir } from "../../src/constants.ts";
-import { openNativeFileLock } from "../../src/shared/native-file-lock.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { admitFixtures } from "./admission.ts";
 import { captureConfiguration, corpusRoot, fixtureHash } from "./configuration.ts";
 import { fixtureVariant, loadFixture, SCENARIO_ID_PATTERN } from "./fixtures.ts";

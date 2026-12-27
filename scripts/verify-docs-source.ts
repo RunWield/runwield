@@ -1,14 +1,12 @@
 import { captureScriptProcess } from "./script-process.ts";
 import process from "node:process";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { PUBLIC_DOCS } from "./public-docs.ts";
 
 const ALLOWED_PATHS = new Set([
     ...PUBLIC_DOCS.map((path) => `docs/${path}`),
     ".github/workflows/docs.yml",
     ".gitignore",
-    "deno.json",
-    "deno.lock",
     "scripts/check-public-docs.ts",
     "scripts/docs-branch-integration.test.ts",
     "scripts/docs-dev.ts",

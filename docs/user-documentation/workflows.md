@@ -27,25 +27,35 @@ When an idea from Ideator is ready to build, send the build request through the 
 
 Engineer makes the change directly. RunWield then runs your project's verification command (`verification_command` in
 [settings](settings.md)). If the checks fail, a fresh Engineer Session fixes them and the checks run again, up to three
-times. Quick fixes have no Plan, no AI review, and no separate worktree.
+times. Quick fixes have no Plan, no AI review, and no separate worktree. With
+[Generate Manual QA checklist](settings.md#manual-qa-checklist) on, RunWield suggests manual checks in the Session
+before handing control back to Engineer. The setting is off by default.
 
 ## Planned changes
 
 1. **Planner writes a Plan.** Plans have editable Markdown documents in your personal home Project store. Core keeps identity and workflow metadata separately.
 2. **You review it** in the browser. Chat with Planner: it can reply without editing, or revise when the Plan must
-   change. The same review stays open. Approve & Run starts work; Approve for Later saves it without starting. You can
-   choose who builds it (Engineer, or Frontend Engineer for browser UI work) and whether to work in **Pair** mode.
-3. **Engineer builds it** in a separate Git worktree, so your checkout stays untouched. In Pair mode (terminal only),
-   Engineer stops at checkpoints so you can approve each step, ask for changes, switch to autonomous, or stop.
+   change. The same review stays open. Approve & Run starts work when its dependencies are complete. If a dependency
+   blocks execution, RunWield saves the approval and names the blocker. Approve for Later saves the approval without
+   starting work. You can choose who builds the Plan (Engineer, or Frontend Engineer for browser UI work) and whether
+   to work in **Pair** mode.
+3. **Engineer builds it** in the Plan’s worktree, so your checkout stays untouched. RunWield starts planning from
+   committed files on your starting branch and refreshes the Plan’s worktree from its saved target before execution.
+   In Pair mode (terminal only), Engineer stops at checkpoints so you can approve each step, ask for changes, switch
+   to autonomous, or stop.
 4. **RunWield validates it:**
-    - Your verification command runs. Failures go to a fresh Engineer Session to fix, up to three rounds.
-    - An AI reviewer compares the change with the Plan. Its findings are fixed and checked again, for a limited number of
-      rounds.
+    - Your Verification Command runs. RunWield can start up to three CI repairs automatically per Plan. The full check
+      runs after each repair, including the third. If CI still fails, RunWield asks before another repair.
+    - AI review checks the change against the Plan. Each Plan gets three automatic AI reviews and their repairs,
+      separate from CI repairs. RunWield asks before doing more. See [Plan recovery](#plan-recovery).
     - If you turned on [`codereview`](settings.md#codereview), you review the code yourself before it's merged.
 5. **RunWield delivers it** to the recorded landing branch, confirms delivery, and marks the Plan verified. By default,
    standalone Plans land on `plan/<plan-name>`; you then merge that branch or open a PR to the intended target. To deliver
-   directly to the target, enable [Auto-merge into target branch](settings.md#plan-delivery). Until delivery is confirmed,
-   the Plan stays reviewed and publication can be retried.
+   directly to the target, enable [Auto-merge into target branch](settings.md#plan-delivery). Review shows the target and
+   who merges before you approve. Until delivery is confirmed,
+   the Plan stays reviewed and publication can be retried. After verified delivery, RunWield can suggest manual checks
+   in the Session if [Generate Manual QA checklist](settings.md#manual-qa-checklist) is on. The checklist does not
+   affect the Delivery Report or automatic Work Record recording.
 
 In review chat, annotations, images, edits, and question answers queue automatically. X excludes a type from one send
 without deleting its items. Send accepts a message, queued context, or both. **Submit answer** sends only that question's
@@ -73,8 +83,10 @@ Large work becomes an **Epic**: a container Plan that holds the design and a lis
    Planned Change.
 
 After one is verified, RunWield starts the next in a fresh Session automatically. It stops at the first Plan that's on
-hold, needs recovery, or depends on a Plan that isn't done. Each verified Plan adds a Manual QA checklist to
-`docs/plans/<epic-name>/manual-qa.md`. The checklist is yours to use; it doesn't affect verification.
+hold, needs recovery, or depends on a Plan that isn't done. If
+[Generate Manual QA checklist](settings.md#manual-qa-checklist) is on, RunWield saves the child's checklist as a Plan
+attachment after verified delivery. Turning the setting off keeps earlier checklists available. The checklist does not
+affect verification or continuation.
 
 An Epic with its own branch receives an integration check after its children are delivered. A passing Epic stays
 **reviewed** until you merge its checked work into the final target; loading the Epic reconciles that delivery.
@@ -101,12 +113,9 @@ You see a Plan's status in `wld plans` and on the Plan Board.
 | `closed_without_verification` | You closed it without verification, including an Epic marked done enough.                           |
 | `on_hold`                     | Paused. Resume it from `wld load-plan` or the Plan Board.                                           |
 
-Older `feedback` and `in_review` Plans read as `draft`. Opening review or chatting preserves approval and readiness;
-a meaningful Plan revision returns an approved or ready Plan to draft. Formatting-only changes preserve its status.
-
-Older saved statuses such as `validated_ci`, `validated_reviewer`, and `validated` are read compatibly. RunWield uses
-saved checks and delivery evidence to show the current status; an unfinished publication stays reviewed. For projects
-without Git, verified means the in-place checks and review finished.
+Opening review or chatting keeps the current status. If approved text changes, RunWield asks you to accept the
+new text before continuing. Ordinary paragraph wrapping and line-ending changes preserve approval. You can still
+see whether validation passed when publication needs a retry.
 
 To mark a Plan **User Verified**, load it with `wld load-plan` or open it in Workspace and add a note explaining how you
 checked it. User Verified Plans count as done for dependencies and Epic progress.
@@ -115,46 +124,95 @@ checked it. User Verified Plans count as done for dependencies and Epic progress
 
 ```bash
 wld plans                          # list active Plans
-wld load-plan <name-or-path>       # review, run, continue, or recover a Plan
-wld plans read <name>              # open a Plan read-only in the browser
-wld plans ui                       # open the Plan Board for this checkout
-wld plans archive <name>           # hide a finished canonical Plan from active listings
-wld plans archive restore <name>   # bring an archived Plan back
-wld plans doctor                   # find and repair problems with Plans and worktrees
+wld load-plan <name-or-id>         # review, run, continue, or recover a Plan
+wld plans read <name-or-id>        # open a read-only view in the browser
+wld plans report <name-or-id>      # print the saved Delivery Report
+wld plans ui                       # open the Plan Board
+wld plans archive <name-or-id>     # move a Plan and its children to the archive
+wld plans archive                  # list archived Plans
+wld plans restore <name-or-id>     # return an archived Plan to the active list
+wld plans delete <name-or-id>      # permanently delete a Plan
+wld plans doctor                   # check Plans, dependencies, and worktrees
 ```
 
-Plans are Markdown with YAML front matter. RunWield manages the front matter; the body is yours to edit with any tool. A
-plain Markdown file becomes a canonical draft when you explicitly import or load its file path; name lookup does not adopt checkout files.
+After confirmed publication, the TUI and Workspace show the Delivery Report. Use `wld plans report <plan> --json`
+to print the saved JSON. The report stays with the Plan after RunWield removes the execution worktree and when you
+rename or archive the Plan. The report shows CI runs and repairs, full and short AI reviews, AI repairs, and the new,
+still failing, and reopened blocking findings. Logs and review outcomes stay with the report. Counts do not depend on
+Usage recording. Older Plans can have no saved report.
 
-Finished Plans (`verified`, `user_verified`, `closed_without_verification`) can be archived directly. Other statuses
-need `--force`, and a Plan whose worktree still holds unfinished work can't be archived until you resolve it.
+Edit `body.md` directly in your editor. Find the file under `~/.wld/projects/<projectId>/plans/<name>/`.
+RunWield manages the accompanying `<plan-id>.json`. Children live in the parent's `children/` folder. Use the
+ID if more than one Plan has the same name.
 
-To share a Plan with reviewers in the browser, see [Self-hosted collaboration](collaboration.md).
+For a review diff, Plannotator keeps at most one earlier draft until approval. Direct edits show the current
+text for confirmation. Declining keeps your edit and pauses work. Keep a separate backup if you need older text.
+
+Deleting a parent removes its children. If other Plans depend on the deleted Plans, review the list first.
+Choose **No** to keep the dependents and remove the broken links. Choose **Yes** or pass `--cascade` to
+delete them too. Check for unpublished changes before confirming. Work Records and Sessions stay available.
+
+To share a Plan with reviewers, see [Self-hosted collaboration](collaboration.md).
+
+## Scenario evidence
+
+To claim a scenario in a Plan, start a bullet with its bold ID under `### Scenarios` in `## Verification Plan`.
+Start the name of each test that exercises the scenario with the same ID, for example
+`test("EXPORT-1: a completed export includes every selected row", ...)`. An ID must be distinct: `EXPORT-1`
+does not match `XEXPORT-1`, `EXPORT-10`, or `EXPORT-1-2`.
+
+For Gherkin, start the `Scenario:` title with the ID. A tag such as `@EXPORT-1` alone is not enough: Cucumber's
+JUnit output includes the title, but not the tag.
+
+To show individual test results, make the Verification Command write JUnit XML. Set `test_results_path` in the
+execution checkout's `.wld/settings.json` to the XML file or to a directory of XML files. Use a relative path inside
+the checkout. For example, configure the command for your runner and set `test_results_path` to `scenario-results.xml`:
+
+| Runner                | Example command                                                     |
+| --------------------- | ------------------------------------------------------------------- |
+| Bun                   | `bun test --reporter=junit --reporter-outfile=scenario-results.xml` |
+| Vitest                | `vitest run --reporter=junit --outputFile=scenario-results.xml`     |
+| pytest                | `pytest --junitxml=scenario-results.xml`                            |
+| Cucumber (JavaScript) | `cucumber-js --format "junit":"scenario-results.xml"`               |
+
+The RunWield source repository uses its own test runner. The runner writes JUnit files to `.ci-cache/tests-report`.
+
+The Delivery Report shows one row per claim after the Verification Command passes. RunWield ignores reports from
+earlier runs. When no fresh JUnit results are available, an ID in a tracked non-Markdown file at the checked commit
+shows as `tagged; suite passed`. If fresh JUnit results are available but neither the test name nor the class name
+contains the ID, the tracked tag shows as `tagged; not in results`. A `no tagged test` result does not stop delivery.
+A test that carries the ID without exercising the scenario can block AI review.
 
 ## Plan recovery
 
-If work stops partway through, run `wld load-plan <name>`. RunWield checks the Plan, its worktree, and Git, then offers
-the safe next steps, such as retrying validation, inspecting the merge target, or abandoning the attempt.
+Run `wld load-plan <name-or-id>` to inspect an interrupted attempt or continue validation. You can work on
+another Plan or child while this one is open. If a client crashed, confirm takeover to release its lock.
+The earlier client will no longer be able to save. Use `wld plans doctor --repair` to restore a missing Project
+marker when the saved Project can be identified.
 
-`wld plans doctor` repairs problems it can fix safely. Use `--check` to only report them. It never deletes branches or
-folders on its own; those need your explicit choice.
+If validation already paused at a repair or review limit, **Continue validation and publication** shows the saved
+choice before running any checks or starting an Agent:
 
-If the Plan file in your checkout was deleted or damaged while its worktree run was active, load it by name
-(`wld load-plan <name>`). RunWield restores it from the worktree and backs up the damaged copy under `.wld/recovery/`.
+- **Continue validation** allows one extra CI repair, one extra AI review, and its repair when their automatic
+  allowances are spent. Engineer receives the latest saved failure before CI runs again.
+- **Send follow-up to Engineer** asks what to try. Engineer receives your instructions with the latest failure or open
+  Review Issues. RunWield checks the requested repair when it completes.
+- **Come back later** or Escape keeps the decision for the next time. A blank follow-up or a typed message does not
+  approve another cycle.
 
-If you edit an execution worktree after its publication candidate was sealed, RunWield preserves the old attempt and
-runs checks and review again before publishing the changed source. An unchanged publication retry reuses completed
-checks.
+At the AI review limit, **Open code review** is available after CI passes. A Session restart or reapproval with retained
+work does not restore either automatic allowance. A completed destructive worktree reset that returns the Plan to draft
+clears its counts. Reset and deletion do not erase previously collected Usage observations.
 
-Projects without Git work too. Planned Changes run in your current checkout after you agree to it, and Git steps are
-skipped.
+A failed push can leave validation complete and publication unfinished. An unchanged candidate can reuse
+completed checks. If you edit the code, RunWield checks the changed work before publishing it.
+
+Without Git, RunWield asks before working directly in your Project folder.
 
 ## Work Records
 
-When enabled, RunWield prepares a Work Record summarizing the change before publication. It remains pending until
-delivery is confirmed. The published record is then approved and indexed; an interrupted index update retries from
-retained delivery evidence. Child Plans contribute to their eligible parent Epic's record. See
-[Work Records](usage.md#work-records).
+RunWield can save a Markdown summary of completed work. Search reads the current Project's saved Work Records.
+The records keep their links by Plan ID even after you rename or archive a Plan. See [Work Records](usage.md#work-records).
 
 ### Retaining verification and retrying records
 
@@ -168,81 +226,96 @@ If code is delivered but Work Record generation fails, choose **Retry Work Recor
 the implementation or merge. `wld wr backfill` regenerates missing or failed records across completed Plans; use
 `wld wr backfill --dry-run` to preview its scope.
 
-## Upgrading to personal home Plans
+## Import one Markdown file
 
-Local `wld` keeps Plans and Work Records under `~/.wld/projects/<projectId>/`. Manual SSH followed by `wld` uses that
-remote account’s home. Back up this directory alongside your code: Git delivery copies are not the live store.
-Managed `wld remote` keeps canonical Plans and Work Records in the initiating laptop account’s home, even for a
-remote-only Project without a laptop checkout. Code, Git worktrees and execution runtime stay on the remote host.
-If the laptop connection is lost, managed work waits for that owner; it does not switch to the remote account’s
-personal Plans. Opening the same repository through manual SSH uses the remote account’s separate store.
-
-Import old documents explicitly:
+From the Project where you want to work, pass the path to a `.md` file you wrote or received.
+Plain Markdown works without RunWield metadata.
 
 ```sh
-wld plans import docs/plans
-wld plans import /path/to/one-plan.md
-wld wr import docs/work-records
+wld plans import "$HOME/Downloads/My Plan.md"
 ```
 
-Imports preserve source files. Repeating a committed import does not create duplicate Plans. Unselected checkout files
-stay invisible to ordinary Plan and Work Record lists. An empty store can start a new Plan without import.
+You can also use a relative path such as `wld plans import ./proposal.md`. RunWield copies just that file
+into the current Project as a draft. You can move or delete the original afterward. Importing the same
+path again keeps your saved edits.
 
-A successful interactive repository-folder Plan import offers keeping delivered Plan copies in `docs/plans/`, with Yes
-selected by default. Only an actual answer is saved; cancellation or missing terminal input leaves the choice pending.
-File imports and ordinary startup do not ask. Plan copies default off; Work Record copies default on independently.
-Set `plans.deliveryCopies` and `workRecords.deliveryCopies` separately in Project settings. Copies are publication
-outputs: editing one does not edit the canonical Plan or Work Record.
+Run the printed `wld load-plan` command to open the draft. A file from an `archived/` folder inside the
+Project stays archived. For archived Plans, the CLI prints a `wld plans read` command instead.
 
-Use the document paths exposed by RunWield or its browser editor for Plan prose. Agents create Plans through
-`plan_written` with Markdown content and typed definition fields. Do not edit `plan.wld.json` or add lifecycle YAML to
-live Markdown. Existing recorded execution attempts continue through their original owner until delivered or deliberately
-abandoned; importing does not replace or discard their work.
+## Upgrading from 0.15.0
 
-## Plan history
+**Finish pending Plans with the old `wld` before upgrading.** Complete validation and publication, then
+commit the Plan files you want to keep. If a Plan only exists on another branch, bring its Markdown into
+the checkout you intend to import. The new version reads files on disk and does not search Git history.
 
-Run `wld plans history <plan-name-or-id>` to list the version ID, milestone, time and reason. An approval, confirmed
-delivery, manual closure or archive adds a version. Plans created before history was enabled can have an empty list. If an Epic passed integration before Core began retaining its Markdown, confirming publication preserves its verified status without adding a delivered version.
+RunWield 0.16 keeps Plans and Work Records in your personal Project folder and looks up memories by
+Project ID. After upgrading, run `wld import` once in each existing Project on the machine that holds
+your data. New Projects can skip this step. If the Project has no active or archived Plans, RunWield
+shows a reminder once at startup.
 
 ```sh
-wld plans history proposal
-wld plans history show proposal <version>
-wld plans history restore proposal <version>
+wld import --dry-run
+wld import
+wld plans list
+wld plans list --archived
+wld wr list --all
 ```
 
-Show prints the named Markdown documents. Restore makes their complete contents current, including optional
-documents added or removed since the milestone. Core keeps the Plan's current name, relationships and workflow
-evidence. A meaningful change to an approved or ready Plan requires fresh review. If another editor changes any
-document during restore, inspect the live documents before retrying.
+Check the primary checkout and Mnemoteca collection in the preview before confirming. The old collection
+usually has the same name as the checkout folder. If you renamed the folder, use
+`wld import --memory-source old-folder-name`. If unrelated projects shared a folder name, check which
+memories belong here first or use `wld import --skip-memories`. For unattended use, `--yes` confirms the import.
 
-A Plan ID continues to work after rename or archive. Use `wld plans archive restore <plan-id>` before restoring
-content to an archived Plan. You can also copy one historical Markdown document into the live package as an ordinary
-edit. The frozen files live under the personal Project’s `history/` directory. History works without Git. In a managed
-remote session the initiating laptop owns the versions. The history
-and live documents share a disk, so losing that disk also loses its history. Keep a separate backup.
+- RunWield copies regular and core memories, including tags, into the Project ID collection. It skips
+  matching entries and leaves the old collection and global memories alone.
+- RunWield copies Markdown files directly inside `docs/work-records/`. Approved records stay searchable.
+  Draft, pending and superseded records go into the archive. Use `wld wr search <query>` to check the
+  saved records. No index rebuild is needed.
+- RunWield reads `docs/plans/` including `archived/`, copies the Markdown into `~/.wld/projects/<projectId>/`
+  and leaves the source files untouched. Repeating the import from the same paths keeps saved Plan IDs and edits.
+- Each imported Plan starts as a **draft** with a new ID. Archived files stay archived. Old front matter
+  remains readable as text. It does not restore approval, dependencies, validation or publication.
+- A folder import keeps a `classification: PROJECT` Plan such as `release.md` with the child Plans in
+  `release/`. Import the whole folder first. A child imported on its own stays separate on later imports.
+  The generated `release/manual-qa.md` checklist stays in the repository.
+- The import does not read the old internal store or resume Sessions, worktrees or unfinished operations.
+  Leave those files in place if you still need to finish work with 0.15.0.
+
+Use `wld plans read <id> --stdout` to check a saved Plan. To copy only active Plans, use `wld plans import`.
+For custom locations use `wld plans import proposals --include-archived` or `wld wr import <file-or-folder>`.
+
+Local `wld` and manual SSH use the account that runs the command. Managed `wld remote` keeps Plans and
+Work Records on the laptop and runs Git operations on the remote host.
+
+## Moving to another machine
+
+1. Stop RunWield on both machines and copy the entire `~/.wld/projects/<projectId>/` folder to the same
+   location under your new home. Preserve file contents and permissions.
+2. Open the matching checkout. RunWield reads `.wld/project.json`. If the marker is missing, a single matching
+   Git URI restores the ID. When several Projects match, choose which one to open. For a non-Git folder that
+   changed paths, bring the original marker.
+3. Check `wld plans`, your Sessions, and `wld wr`. You can start new work even if an unfinished execution
+   still depends on Git data from the original machine.
+
+Keep the original checkout until you have recovered unpublished work. Protect copies of the saved Project
+as carefully as your private Session transcripts.
 
 ## Prune archived Plans and Work Records
 
-Preview the eligible items before deleting from personal storage.
+Preview eligible items before deleting them.
 
 ```sh
 wld plans prune --dry-run
 wld wr prune --dry-run
 ```
 
-Run the same command without `--dry-run` to confirm interactively. Use `--yes` to confirm without a prompt.
-Archiving a Plan or listing Work Records may show a reminder. Neither action deletes anything.
+Remove `--dry-run` to confirm interactively. Pass `--yes` to confirm without a prompt.
 
-| Project setting                 | Default | What stays                                                  |
-| ------------------------------- | ------: | ----------------------------------------------------------- |
-| `plans.archiveKeepLast`         |      10 | Newest eligible archived families with Work Record coverage |
-| `plans.archiveRetentionDays`    |      14 | Archived families inside the recent window                  |
-| `workRecords.retentionKeepLast` |     100 | Newest Work Records                                         |
-| `workRecords.retentionDays`     |      90 | Work Records inside the recent window                       |
+| Setting                         | Default | What stays                                    |
+| ------------------------------- | ------: | --------------------------------------------- |
+| `plans.archiveRetentionDays`    |      30 | Families archived within the retention period |
+| `workRecords.retentionKeepLast` |     100 | Newest Work Records                           |
+| `workRecords.retentionDays`     |      90 | Recently archived Work Records                |
 
-Both protections apply. Set days to zero to use the count alone. A retained archived Plan keeps the records that cover it.
-Unfinished delivery or recording also keeps the evidence it needs. Pruning a family removes its milestone history.
-
-A confirmed prune removes matching copies from their recorded paths in the bound working tree. Use `git status` to
-inspect those deletions before committing them. Missing, renamed and edited copies are skipped. In a managed remote
-session, the laptop removes the canonical items and the execution host handles the repository copies.
+Plan pruning skips unpublished work and dependencies still needed by active Plans. Retained archived Plans
+protect the Work Records linked to them.

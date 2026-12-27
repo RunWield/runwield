@@ -24,7 +24,7 @@ export function createDelegateAgentDefinition<Role extends string>(
             role: Type.Optional(
                 Type.Enum([...roleIds], {
                     description:
-                        "Optional Delegated Agent Role. Omit (or use 'general') for an unspecialized delegate. Use 'verification-adversary' to have a read-only delegate attack a draft Plan's outcomes, steps, and verification claims with the cheapest counterfeit implementation; a role's authority ceiling can reduce the requested mode.",
+                        "Optional Delegated Agent Role. Omit (or use 'general') for an unspecialized delegate. Use 'verification-adversary' to have a read-only delegate attack a draft Plan's outcomes, steps, and verification claims with the cheapest counterfeit implementation. Use 'product-feasibility-reviewer' to have a read-only delegate challenge a Product Draft's promises against current capabilities, constraints, and alternatives; a role's authority ceiling can reduce the requested mode.",
                 }),
             ),
             background: Type.Optional(
@@ -52,4 +52,40 @@ export function createDelegateAgentDefinition<Role extends string>(
         description: `Run a bounded context-isolated Delegated Agent Session. ${modeGuidance}${backgroundGuidance}`,
         parameters,
     };
+}
+
+interface DelegationInput {
+    mode: DelegationMode;
+    role?: string;
+    brief: string;
+    background?: boolean;
+}
+
+interface DelegationRequest {
+    mode: DelegationMode;
+    role: string;
+}
+
+export type PreparedDelegation =
+    | (DelegationRequest & { ok: true; brief: string })
+    | (DelegationRequest & { ok: false; error: "brief_required" | "background_write_denied"; message: string });
+
+/** Validate the requested delegation before the caller applies its role and authority rules. */
+export function prepareDelegation(params: DelegationInput): PreparedDelegation {
+    const mode = params.mode === "write" ? "write" : "read";
+    const role = typeof params.role === "string" && params.role ? params.role : "general";
+    const brief = typeof params.brief === "string" ? params.brief.trim() : "";
+    if (!brief) {
+        return { ok: false, mode, role, error: "brief_required", message: "Delegation failed: brief is required." };
+    }
+    if (params.background && mode === "write") {
+        return {
+            ok: false,
+            mode,
+            role,
+            error: "background_write_denied",
+            message: "Background delegation requires requested read mode.",
+        };
+    }
+    return { ok: true, mode, role, brief };
 }

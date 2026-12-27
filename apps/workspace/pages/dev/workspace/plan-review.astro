@@ -1,0 +1,17 @@
+---
+import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
+import ReviewLayout from "@runwield/browser-review/layouts/ReviewLayout.astro";
+import { ReviewDevSurface } from "../../../react/ReviewDevSurface.tsx";
+
+if (!import.meta.env.DEV) {
+    return new Response("Not found", { status: 404 });
+}
+const variant = Astro.url.searchParams.get("variant") || "feature";
+---
+<ReviewLayout
+    title="Workspace Plan Review Dev · RunWield"
+>
+    <ReviewDevSurface surface="plan" returnHref="/projects/dev-project/sessions/choose-terraform-folder-name" variant={variant} client:only="react">
+        <LoadingSurface slot="fallback" label="Loading review" />
+    </ReviewDevSurface>
+</ReviewLayout>

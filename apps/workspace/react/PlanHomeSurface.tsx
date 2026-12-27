@@ -1,0 +1,330 @@
+// @ts-nocheck: Component props and event-handler types are implicit.
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
+import { CodeFilePopout } from "@plannotator/ui/components/CodeFilePopout.tsx";
+import { PlanBodyEditor } from "../islands/PlanBodyEditor.tsx";
+import { submitWorkflowAction } from "../browser/workflow-action.ts";
+
+import { useEffect, useMemo, useState } from "react";
+import { ArtifactReadSurface } from "@runwield/browser-review/react/ArtifactReadSurface";
+import { WorkflowSidebar } from "./WorkflowSidebar.tsx";
+import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
+
+function ownerCookie(name) {
+    return (
+        document.cookie
+            .split("; ")
+            .find((value) => value.startsWith(`${name}=`))
+            ?.split("=")
+            .slice(1)
+            .join("=") || ""
+    );
+}
+
+async function ownerFetch(url, options = {}) {
+    const headers = new Headers(options.headers || {});
+    if (!headers.has("content-type")) headers.set("content-type", "application/json");
+    headers.set("x-runwield-csrf", decodeURIComponent(ownerCookie("rw_owner_csrf")));
+    const response = await fetch(url, { ...options, headers });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.error) throw new Error(payload.error || `Request failed with ${response.status}`);
+    return payload;
+}
+
+function progressFacts(progress) {
+    return Array.isArray(progress?.progressFacts) ? progress.progressFacts : [];
+}
+
+function valueFromProgress(payload, progress, field) {
+    return progress && Object.hasOwn(progress, field) ? progress[field] : payload[field];
+}
+
+function buildPresentation(payload, progress) {
+    return buildWorkflowPresentation({
+        planName: payload.title || payload.planName || payload.planId,
+        epicName: payload.epicName || payload.parentPlan,
+        intent: payload.classification,
+        classification: payload.classification,
+        projectPlanType: payload.type || payload.attrs?.type,
+        status:
+            progress?.overall?.state === "completed" ? PlanStatuses.VERIFIED : progress?.plan?.status || payload.status,
+        validationPhase: progress?.plan?.validationPhase || payload.attrs?.validationPhase,
+        progressFacts: progressFacts(progress || payload.workflow),
+        degradedMessage:
+            typeof progress?.degraded?.message === "string"
+                ? progress.degraded.message
+                : typeof payload.workflow?.degradedMessage === "string"
+                  ? payload.workflow.degradedMessage
+                  : "",
+        hasWorkingSession: Boolean(valueFromProgress(payload, progress, "sessionHref")),
+        sessionState: progress?.sessionState,
+        hasLiveQuestion: Boolean(valueFromProgress(payload, progress, "interactionHref")),
+        hasPlanReview: valueFromProgress(payload, progress, "reviewKind") === "plan",
+        hasCodeReview: valueFromProgress(payload, progress, "reviewKind") === "code",
+        canRun: valueFromProgress(payload, progress, "canRun") === true,
+        canResume: valueFromProgress(payload, progress, "canResume") === true,
+        canRecover: Boolean(valueFromProgress(payload, progress, "canRecover")),
+    });
+}
+
+export function PlanHomeSurface({ payload, presentation = "standalone" }) {
+    const [document, setDocument] = useState(payload.packageDocument || null);
+    const [fragment, setFragment] = useState("");
+    const [linkedFile, setLinkedFile] = useState(null);
+    const [documentError, setDocumentError] = useState("");
+    const [documentLoading, setDocumentLoading] = useState(false);
+    async function selectDocument(name) {
+        setDocumentLoading(true);
+        setDocumentError("");
+        try {
+            setDocument(await ownerFetch(`${payload.documentUrl}/${encodeURIComponent(name)}`));
+        } catch (error) {
+            setDocumentError(error.message);
+        } finally {
+            setDocumentLoading(false);
+        }
+    }
+    useEffect(() => {
+        const url = new URL(globalThis.location.href);
+        const resource = url.searchParams.get("document");
+        if (payload.documentUrl && resource) void selectDocument(resource);
+        setFragment(url.hash.slice(1));
+    }, [payload.documentUrl]);
+    async function openDocumentLink(target) {
+        setDocumentError("");
+        setDocumentLoading(true);
+        try {
+            const base = `docs/plans/${document.planName}.md`.replace(/\/[^/]+$/, "");
+            const params = new URLSearchParams({ planId: document.planId, path: target, base });
+            const projectUrl = payload.documentUrl.slice(0, payload.documentUrl.lastIndexOf("/plans/"));
+            const result = await ownerFetch(`${projectUrl}/files/content?${params}`);
+            const hash = target.includes("#") ? target.slice(target.indexOf("#") + 1) : "";
+            if (result.planDocument) {
+                if (result.planDocument.planId !== document.planId) {
+                    const home = projectUrl.replace(/^\/api\/owner/, "");
+                    globalThis.location.assign(
+                        `${home}/plans/${encodeURIComponent(result.planDocument.planId)}?document=${encodeURIComponent(result.planDocument.resource)}${hash ? `#${hash}` : ""}`,
+                    );
+                } else {
+                    setDocument(result.planDocument);
+                    setFragment(hash);
+                }
+            } else {
+                setLinkedFile(result);
+            }
+        } catch (error) {
+            setDocumentError(error.message);
+        } finally {
+            setDocumentLoading(false);
+        }
+    }
+    const [progress, setProgress] = useState(null);
+    useEffect(() => {
+        if (!payload.progressApiUrl) return;
+        let cancelled = false;
+        let inFlight = false;
+        async function refresh() {
+            if (inFlight) return;
+            inFlight = true;
+            try {
+                const next = await ownerFetch(payload.progressApiUrl, { method: "GET" });
+                if (!cancelled) setProgress(next);
+            } catch (error) {
+                if (!cancelled) {
+                    setProgress((current) => ({
+                        ...current,
+                        degraded: { message: error.message || String(error) },
+                        refreshFailed: true,
+                    }));
+                }
+            } finally {
+                inFlight = false;
+            }
+        }
+        refresh();
+        const timer = setInterval(refresh, 5000);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, [payload.progressApiUrl]);
+
+    const displayedRevision = payload.packageDocument?.revision;
+    const draftRevisionBlocker =
+        !displayedRevision || !progress?.expectedRevision
+            ? "The displayed Plan revision could not be confirmed. Reload this page and try again."
+            : displayedRevision !== progress.expectedRevision
+              ? "The saved draft changed. Reload this page before starting a draft action."
+              : "";
+
+    async function runAction(action) {
+        const draft = action.kind === "resume_planning" || action.kind === "review_draft";
+        if (draft && draftRevisionBlocker) throw new Error(draftRevisionBlocker);
+        const actionPayload = {
+            requestId: crypto.randomUUID(),
+            expectedRevision: draft ? displayedRevision : (progress?.expectedRevision ?? payload.expectedRevision),
+            planId: payload.planId,
+            action: action.kind,
+        };
+        const workflowUrl = draft ? payload.draftWorkflowUrl : valueFromProgress(payload, progress, "planWorkflowUrl");
+        if (!workflowUrl) throw new Error("This action is unavailable. Refresh the Plan and try again.");
+        if (draft && progress?.draftSessionId) actionPayload.runwieldSessionId = progress.draftSessionId;
+        const result = await submitWorkflowAction(workflowUrl, actionPayload);
+        if (result.canceled) return "Plan remains on hold.";
+        if (action.kind === "resume_from_hold") {
+            setProgress(await ownerFetch(payload.progressApiUrl, { method: "GET" }));
+            return result.result?.message || "Plan resumed from hold.";
+        }
+        const destination =
+            result.reviewUrl || result.sessionUrl || (!draft && action.kind !== "review_plan" && progress?.sessionHref);
+        if (!destination) throw new Error("No working Session or review was returned. Refresh the Plan and try again.");
+        location.assign(destination);
+    }
+
+    const artifactPayload = useMemo(
+        () => ({
+            markdown: document?.body || payload.markdown || payload.body || "",
+            mode: payload.mode || "dev",
+            artifactKind: "plan",
+            title: payload.title || payload.planName || "Plan",
+            artifactPath: payload.artifactPath,
+            returnHref: payload.returnHref || "/",
+            returnLabel: payload.returnLabel || "Back",
+            imageBaseDir: payload.imageBaseDir,
+            notices: [
+                ...new Set(
+                    [
+                        ...(payload.notices || []),
+                        ...(payload.readAvailability?.kind === "pending" ? [payload.readAvailability.message] : []),
+                        progress?.degraded?.message || payload.workflow?.degradedMessage,
+                    ].filter(Boolean),
+                ),
+            ],
+        }),
+        [payload, progress, document],
+    );
+    const workflow = useMemo(() => buildPresentation(payload, progress), [payload, progress]);
+    const status = progress?.plan?.status || payload.status;
+    const draft =
+        status === PlanStatuses.DRAFT &&
+        progress?.draftActions &&
+        !draftRevisionBlocker &&
+        !progress.degraded &&
+        !progress.sessionState &&
+        !["answer_agent", "review_plan", "review_code"].includes(workflow.action?.kind);
+    const guidance = progress?.refreshFailed
+        ? "Plan progress could not be refreshed. Reload this page and try again."
+        : progress?.plan &&
+            (payload.status === PlanStatuses.DRAFT || status === PlanStatuses.DRAFT) &&
+            draftRevisionBlocker
+          ? draftRevisionBlocker
+          : progress?.draftBlocker ||
+            (!draft &&
+                workflow.action?.kind === "open_plan" &&
+                progress?.overall?.state !== "completed" &&
+                ![PlanStatuses.VERIFIED, PlanStatuses.USER_VERIFIED, PlanStatuses.CLOSED_WITHOUT_VERIFICATION].includes(
+                    status,
+                ) &&
+                !workflow.blocker &&
+                progress?.plan &&
+                "No working Session is available for this Plan. Refresh to check for changes.");
+
+    return (
+        <ArtifactReadSurface
+            payload={artifactPayload}
+            embedded={presentation === "workspace"}
+            showLogo={false}
+            contentsInitiallyOpen={false}
+            documentContent={
+                document && (
+                    <section
+                        className="rw-plan-documents"
+                        aria-label="Plan documents"
+                        onClick={(event) => {
+                            if (event.defaultPrevented) return;
+                            const target = event.target.closest?.("a")?.getAttribute("href");
+                            if (!target || /^(?:#|\/\/|[a-z][a-z0-9+.-]*:)/i.test(target)) return;
+                            event.preventDefault();
+                            void openDocumentLink(target);
+                        }}
+                    >
+                        <div className="rw-plan-document-controls">
+                            <label htmlFor="plan-document">Document</label>{" "}
+                            <select
+                                id="plan-document"
+                                value={document.resource}
+                                disabled={documentLoading}
+                                onChange={(event) => selectDocument(event.target.value)}
+                            >
+                                {document.documents.map((entry) => (
+                                    <option key={entry.name} value={entry.name}>
+                                        {entry.role}
+                                    </option>
+                                ))}
+                            </select>{" "}
+                            <button
+                                type="button"
+                                className="rw-button"
+                                disabled={documentLoading}
+                                onClick={() => selectDocument(document.resource)}
+                            >
+                                Refresh
+                            </button>
+                        </div>
+                        <p role="status">
+                            {documentLoading ? "Loading document…" : `Revision ${document.revision.slice(0, 12)}`}
+                        </p>
+                        {documentError && <p role="alert">{documentError}</p>}
+                        {linkedFile && (
+                            <CodeFilePopout
+                                open
+                                onClose={() => setLinkedFile(null)}
+                                filepath={linkedFile.filepath}
+                                contents={linkedFile.contents}
+                            />
+                        )}
+                        <PlanBodyEditor
+                            key={`${document.resource}:${document.revision}`}
+                            plan={{
+                                planId: `${payload.planId}:${document.resource}`,
+                                workspaceKey: payload.documentUrl,
+                                body: document.body,
+                                bodyHash: document.bodyHash || document.revision,
+                                revision: document.revision,
+                                capabilities: { bodyEditing: document.writable },
+                                documentUrl: `${payload.documentUrl}/${encodeURIComponent(document.resource)}`,
+                                onSaved: setDocument,
+                                resolveLocalLink: (target) => ({
+                                    kind: "open",
+                                    open: () => void openDocumentLink(target),
+                                }),
+                                fragment,
+                            }}
+                        />
+                    </section>
+                )
+            }
+            workflowSidebar={
+                <WorkflowSidebar
+                    presentation={workflow}
+                    embedded
+                    payload={{ ...payload, ...(progress || {}) }}
+                    planHome={{
+                        status:
+                            status === payload.status && payload.statusLabel
+                                ? payload.statusLabel
+                                : status && status[0].toUpperCase() + status.slice(1).replaceAll("_", " "),
+                        guidance,
+                        draft: draft
+                            ? {
+                                  agent: payload.type === "epic" ? "Architect" : "Planner",
+                                  children: payload.children || [],
+                                  run: runAction,
+                              }
+                            : undefined,
+                    }}
+                    onAction={runAction}
+                />
+            }
+        />
+    );
+}
