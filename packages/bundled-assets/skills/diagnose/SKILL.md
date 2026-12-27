@@ -1,6 +1,6 @@
 ---
 name: diagnose
-description: Use this skill when the user reports a bug, says something is broken, throwing errors, or failing — even if they don't say "diagnose" or "debug". Also use for performance regressions, when the user says something is slow, degraded, or slower than before. Follows a feedback-loop → reproduce + minimise → hypothesise → instrument → fix → regression-test loop.
+description: Use this skill when the user reports a bug, says something is broken, throwing errors, or failing — even if they don't say "diagnose" or "debug". Also use for performance regressions, when the user says something is slow, degraded, or slower than before. Follows a feedback-loop → reproduce + minimise → hypothesise → instrument → locate fix → fix → regression-test loop.
 license: MIT; complete terms in LICENSE
 license_details: This complete `src/skills/diagnose/` Skill package is licensed under MIT; see `LICENSE`. It is
     adapted from Matt Pocock's skills repository at `https://github.com/mattpocock/skills/`. This nested license
@@ -98,7 +98,7 @@ Confirm:
 Once the loop is red, shrink the repro to the **smallest scenario that still goes red**. Cut inputs, callers, config,
 data, and steps **one at a time**, re-running the loop after each cut. Keep only what's load-bearing for the failure.
 
-Why bother: a minimal repro shrinks the hypothesis space in Phase 3 and becomes the clean regression test in Phase 5.
+Why bother: a minimal repro shrinks the hypothesis space in Phase 3 and becomes the clean regression test in Phase 6.
 
 Done when **every remaining element is load-bearing**: removing any one of them makes the loop go green.
 
@@ -135,7 +135,22 @@ logs survive; tagged logs die.
 **Perf branch.** For performance regressions, logs are usually wrong. Instead: establish a baseline measurement (timing
 harness, `performance.now()`, profiler, query plan), then bisect. Measure first, fix second.
 
-## Phase 5 — Fix + regression test
+## Phase 5 — Locate the real fix (upstream & impact)
+
+Before editing production code, answer four questions so you fix the defect at its owner instead of patching the symptom:
+
+1. **Upstream origin:** Why did the bad value, state, or timing reach the failing line? Fix the upstream producer or
+   invariant owner instead of adding a defensive guard at the symptom site. Reserve local guards for external trust
+   boundaries such as user input, network, or disk.
+2. **Horizontal spread:** Where else in the codebase does this same assumption, pattern, or bug exist? If multiple
+   sites share it, fix the shared owner or every sibling site instead of patching one caller.
+3. **Caller impact:** What other callers or invariants depend on the behavior you plan to change?
+4. **Check in before editing (when interactive):** Once root cause and fix location are confirmed, present the root
+   cause vs. symptom, sibling and caller impact, and your proposed fix to the user before editing when your workflow
+   contract asks for confirmation or when the real fix is upstream, cross-cutting, or outgrows a bounded fix. Skip
+   pausing only when explicitly instructed to run unattended.
+
+## Phase 6 — Fix + regression test
 
 Write the regression test **before the fix** — but only if there is a **correct seam** for it.
 
@@ -154,7 +169,7 @@ If a correct seam exists:
 4. Watch it pass.
 5. Re-run the Phase 1 feedback loop against the original (un-minimised) scenario.
 
-## Phase 6 — Cleanup + post-mortem
+## Phase 7 — Cleanup + post-mortem
 
 Required before declaring done:
 

@@ -5,7 +5,8 @@ into Codex. Codex owns the conversation and every model call. RunWield Core owns
 
 The Codex adapter is available for **FEATURE Preview qualification** in this source version. It targets the Codex
 desktop app and CLI. Neither surface has a qualified complete workflow yet; this is not a stable-support claim.
-The [Claude Code guide](connect-claude-code.md) has its own tested scope.
+The Codex and [Claude Code](connect-claude-code.md) plugins use the same MCP server and Core workflow coordinator.
+Each guide lists the evidence for its host.
 
 ## Scope and evidence
 

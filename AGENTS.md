@@ -62,12 +62,19 @@ The five living PRDs in `docs/prd/`:
 - `runwield-core-prd.md` — shared local behavior: planning, execution,
   validation, and recovery.
 - `runwield-workspace-prd.md` — the personal browser and shared Plan review.
-- `runwield-connect-prd.md` — use from external hosts (like Claude Code, Codex and Pi).
+- `runwield-connect-prd.md` — Connect for Claude Code and Codex, plus future host targets.
 - `runwield-acp-protocol-prd.md` — compatibility with external ACP clients.
 
 Other PRDs are transient. After implementation, fold their lasting requirements
 into the owning living PRD and delete them. This ownership is specific to this
 repo; bundled agent guidance must work with any user's PRD structure.
+
+## Connect changes
+
+Claude Code and Codex use the same Connect MCP server (`apps/cli/cmd/attached/mcp.ts`) and workflow coordinator
+(`packages/connect`). Plan, implement, and verify shared Connect changes for both hosts. Keep host-specific work in
+its adapter and name any coverage gaps. The Core Claude CLI execution bridge (`packages/session-runtime/mcp/turn/claude-bridge.ts`)
+serves RunWield-owned Sessions and is separate from Connect.
 
 ## Repo Structure
 

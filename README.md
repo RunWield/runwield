@@ -41,10 +41,11 @@ Claude Code, Codex, Pi, and OpenCode are general-purpose coding tools. RunWield 
 for changes you’ll have to live with: agree on a plan before coding, run the project’s checks, review the diff against
 the plan, and keep a record of what passed and why the change was made.
 
-### 1. Try it in Claude Code
+### 1. Try Connect in Claude Code or Codex
 
-Install [RunWield Core](https://docs.runwield.dev/quickstart/#install), make sure `wld` is on your PATH, then install
-the plugin inside Claude Code:
+Install [RunWield Core](https://docs.runwield.dev/quickstart/#install) and make sure `wld` is on your PATH.
+
+**Claude Code:** Run these commands inside Claude Code:
 
 ```text
 /plugin marketplace add RunWield/plugins
@@ -52,9 +53,19 @@ the plugin inside Claude Code:
 ```
 
 From Claude Code in your project, start a feature with `/wld:request Add an export button to the current report`.
-Claude Code makes the model calls using your existing setup. You don’t need a RunWield account, a separate model login,
-or Workspace. See the [Claude Code preview guide](https://docs.runwield.dev/connect-claude-code/) for supported versions
-and setup. Use the standalone install command below to install Core on macOS or Linux.
+**Codex:** Run these commands in your terminal:
+
+```bash
+codex plugin marketplace add RunWield/plugins
+codex plugin add wld@runwield
+```
+
+Start a new Codex chat in your project and use `$wld:run Add an export button to the current report`.
+
+Both hosts use your existing model access. You don’t need a RunWield account, a separate model login, or Workspace.
+See the [Claude Code guide](https://docs.runwield.dev/connect-claude-code/) and
+[Codex guide](https://docs.runwield.dev/connect-codex/) for setup and tested scope. Use the standalone install command
+below to install Core on macOS or Linux.
 
 ### 2. Run standalone with your own model
 
@@ -93,8 +104,8 @@ assignments and customization.
 **RunWield Core** owns local workflow truth. **RunWield Connect** brings those gates into an external agent host.
 **RunWield Workspace** provides the browser Session and collaboration surfaces.
 
-The Claude Code **FEATURE Preview** keeps the conversation and model calls in Claude Code. Core owns the approved Plan,
-workflow gates, recovery, and delivery evidence. See [the Claude Code install path](#1-try-it-in-claude-code).
+Connect keeps the conversation and model calls in Claude Code or Codex. Both plugins use the same MCP server and Core
+workflow coordinator. Core owns the approved Plan, workflow gates, recovery, and delivery evidence.
 
 [RunWield Connect for Codex](docs/user-documentation/connect-codex.md) provides one explicit `$wld:run` skill for
 starting or resuming work in the desktop app and CLI. The native package is available for FEATURE Preview qualification;
@@ -114,9 +125,9 @@ what the model _thought_ it was building, and deciding whether to spend an hour 
 You never got to say "no, not like that" while it was still cheap. And when you finally merge, everything you learned
 along the way evaporates — the next session starts from zero and makes a version of the same mistake.
 
-### What RunWield adds to a default Claude Code session
+### What RunWield adds to Claude Code and Codex
 
-Claude Code can plan, run tests, and use subagents. RunWield ties those steps together so you don’t have to prompt for
+Both hosts can plan, run tests, and use subagents. RunWield ties those steps together so you don’t have to prompt for
 each handoff or remember which checks ran.
 
 - **Hold implementation until you approve the Plan.** For a checkout change, you can settle what should happen when the
@@ -132,8 +143,7 @@ each handoff or remember which checks ran.
 In standalone RunWield, the runtime builds a role-specific system prompt. You can
 [replace an agent’s default prompt body](https://docs.runwield.dev/customization/#examples) rather than
 stack another request on top of it. A Reviewer needs a different job from an Engineer: find evidence that the diff
-breaks the approved behavior, rather than finish the implementation. Claude Code Connect gives Claude role instructions
-but does not replace the host’s system prompt.
+breaks the approved behavior, rather than finish the implementation. Connect provides role instructions without replacing the host’s system prompt.
 
 ### What RunWield does differently
 

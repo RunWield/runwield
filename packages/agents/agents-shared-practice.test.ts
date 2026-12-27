@@ -422,10 +422,28 @@ test("the Slicer receives the show-the-work practice through the subagent regist
     assertStringIncludes(slicer.systemPrompt, SHOW_THE_WORK_MARKER);
 });
 
+test("engineering prompts require fixing root causes instead of symptoms", async () => {
+    for (const name of ["engineer", "plan-engineer", "frontend-engineer"]) {
+        const { systemPrompt } = await agentRegistry.get(name);
+        const normalizedPrompt = systemPrompt.replaceAll(/\s+/g, " ");
+        assertStringIncludes(normalizedPrompt, "Fix the root cause, not the symptom.");
+        assertStringIncludes(normalizedPrompt, "Fix the upstream owner when the invariant belongs there");
+        assertStringIncludes(normalizedPrompt, "Finding the failing line is not the end of diagnosis");
+    }
+    const repairEngineer = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER);
+    const normalizedRepair = repairEngineer.systemPrompt.replaceAll(/\s+/g, " ");
+    assertStringIncludes(normalizedRepair, "Fix the root cause, not the symptom.");
+    assertStringIncludes(normalizedRepair, "Fix the upstream owner when the invariant belongs there");
+});
+
 test("quick fix Engineer receives the bounded-request contract", async () => {
     const { systemPrompt } = await agentRegistry.get("engineer");
     const normalizedPrompt = systemPrompt.replaceAll(/\s+/g, " ");
     assertStringIncludes(systemPrompt, "Quick Fix Checklist");
+    assertStringIncludes(normalizedPrompt, "When to Act Directly vs. Pause Before Editing");
+    assertStringIncludes(normalizedPrompt, "Inspect the relevant code first — and for bugs, diagnose the root cause");
+    assertStringIncludes(normalizedPrompt, "present: (1) root cause vs. symptom");
+    assertEquals(normalizedPrompt.includes("proceed without asking for confirmation"), false);
     assertStringIncludes(
         normalizedPrompt,
         "Multi-step design, architectural decisions, and open-ended exploration belong to the Planner",
@@ -437,10 +455,13 @@ test("quick fix Engineer receives the bounded-request contract", async () => {
     assertStringIncludes(normalizedPrompt, "Finishing vs. Staying Interactive");
     assertStringIncludes(normalizedPrompt, "Exploratory Artifacts");
     assertStringIncludes(normalizedPrompt, "noRepoChanges: true");
-    const planEngineer = await agentRegistry.get("plan-engineer");
-    assertEquals(planEngineer.systemPrompt.includes("Finishing vs. Staying Interactive"), false);
-    assertEquals(planEngineer.systemPrompt.includes("Exploratory Artifacts"), false);
-    assertEquals(planEngineer.systemPrompt.includes("noRepoChanges: true"), false);
+    for (const name of ["plan-engineer", "frontend-engineer"]) {
+        const other = await agentRegistry.get(name);
+        assertEquals(other.systemPrompt.includes("When to Act Directly vs. Pause Before Editing"), false);
+        assertEquals(other.systemPrompt.includes("Finishing vs. Staying Interactive"), false);
+        assertEquals(other.systemPrompt.includes("Exploratory Artifacts"), false);
+        assertEquals(other.systemPrompt.includes("noRepoChanges: true"), false);
+    }
 });
 
 test("plan execution personas receive validation continuation and pair ceremony", async () => {

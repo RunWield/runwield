@@ -259,7 +259,8 @@ copy of your host conversation.
 
 ## Connect, Core's Claude backend, and ACP
 
-- **Connect:** Claude Code owns the conversation and every worker/model call. Core governs durable workflow truth.
+- **Connect:** Claude Code owns the conversation and every worker/model call. The Claude Code and
+  [Codex](connect-codex.md) plugins use the same MCP server and Core workflow coordinator.
 - **Core's Claude CLI execution backend:** RunWield owns the Session and dispatches work through Claude CLI. This is
   not Connect. See [Providers and models](providers.md).
 - **ACP:** an external client connects to a RunWield-owned Session. Core still runs the Agent turns. See

@@ -25,7 +25,9 @@ When an idea from Ideator is ready to build, send the build request through the 
 
 ## Quick fixes
 
-Engineer makes the change directly. RunWield then runs your project's verification command (`verification_command` in
+Engineer makes clear, bounded changes directly. For diagnosed bugs, upstream fixes, or trade-offs, Engineer pauses after
+confirming the root cause to share the issue, impact, and proposed fix before editing. RunWield then runs your project's
+verification command (`verification_command` in
 [settings](settings.md)). If the checks fail, a fresh Engineer Session fixes them and the checks run again, up to three
 times. Quick fixes have no Plan, no AI review, and no separate worktree. With
 [Generate Manual QA checklist](settings.md#manual-qa-checklist) on, RunWield suggests manual checks in the Session
