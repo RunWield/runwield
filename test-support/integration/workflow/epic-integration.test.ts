@@ -172,9 +172,10 @@ test("CORE-EPIC-1: saves scenario results at the Epic head with every claim sour
     const head = await git(tree.path, ["rev-parse", "HEAD"]);
     setExactProjectCustomSetting("codereview", "none", root);
     setExactProjectCustomSetting("test_results_path", "wrong-results.xml", root);
+    // Give the filesystem clock time to advance past the command's start timestamp before writing the report.
     await workflowValidationCommand.save(
         root,
-        `test -f child-a.txt && test -f child-b.txt && printf '%s\n' '<testsuite><testcase name="EPIC-1: combined" /><testcase name="A-1: delivered" /></testsuite>' > gate-results.xml`,
+        `test -f child-a.txt && test -f child-b.txt && sleep 0.1 && printf '%s\n' '<testsuite><testcase name="EPIC-1: combined" /><testcase name="A-1: delivered" /></testsuite>' > gate-results.xml`,
     );
     let reviewerRequest = "";
     const result = await runEpicIntegrationGate({
