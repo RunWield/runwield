@@ -18,6 +18,7 @@ export interface SegmentRolloverRequest {
     transcriptCwd?: string;
     continuation: SegmentHandoffPayload;
     lineageGroupKey?: string | null;
+    sessionName?: string;
 }
 
 /** Successor identity and continuation, safe to return over SSH. */
@@ -68,6 +69,7 @@ export async function rollSessionTranscriptSegment(options: SegmentRolloverOptio
         );
     const manager = await createRootSessionManager("new", transcriptCwd, directory);
     const transcriptPath = await resolveCreatedRootSessionPath(transcriptCwd, manager, directory);
+    if (options.sessionName) manager.appendSessionInfo(options.sessionName);
     const piSessionId = manager.getSessionId();
     const segmentId = crypto.randomUUID();
     const lineageGroupKey = options.lineageGroupKey ?? predecessor.lineageGroupKey ?? predecessor.segmentId;

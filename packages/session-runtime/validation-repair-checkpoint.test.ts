@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { getModelRuntime } from "@runwield/pi-ai/models";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
@@ -40,6 +41,163 @@ async function fixture(t: TestContext) {
     const save = (hostResume?: ValidationHostResume, signal?: AbortSignal) =>
         runValidationAttempt({ ...ref, hostResume, runtime: { kind: "host", signal } });
     return { project, plan, plans, writer, ref, save };
+}
+
+async function managedExecutionFixture(t: TestContext) {
+    const root = await mkdtemp(join(tmpdir(), "runwield-ci-handoff-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { plans } = openPlanStore(await projects.open(root));
+    workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
+    const faux = fauxProvider({ provider: `ci-handoff-${crypto.randomUUID()}`, tokensPerSecond: 0 });
+    const models = await getModelRuntime();
+    models.registerNativeProvider(faux.provider);
+    await models.setRuntimeApiKey(faux.provider.name, "fixture-key");
+    const settings = getSettingsManager(root);
+    settings.setDefaultModelAndProvider(faux.provider.name, faux.getModel().id);
+    await settings.flush();
+    await workflowValidationCommand.save(
+        root,
+        "if [ ! -f check-ran ]; then touch check-ran; echo 'compilation failed'; exit 1; fi",
+        "exact-project",
+    );
+    const store = openLocalFileSessionStore();
+    const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+    t.after(async () => {
+        await runtime.closeAllSessions();
+        store.close();
+    });
+    const { sessionId } = await runtime.createSession({ cwd: root, agentName: "planner" });
+    const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+    assert(managed);
+    runtime.setInteractionAdapter(sessionId, {
+        supportsInteraction: () => true,
+        requestInteraction(request) {
+            assert.equal(request.type, "plan_review");
+            return { outcome: "accepted", _meta: { approved: true, approvalAction: "run" } };
+        },
+    });
+    return {
+        runtime,
+        sessionId,
+        faux,
+        store,
+        plan: () => plans.get("feature"),
+        segmentKinds: () => store.listSessionTranscriptSegments(managed.runwieldSessionId).map(({ kind }) => kind),
+    };
+}
+
+const submitPlan = () =>
+    fauxAssistantMessage(fauxToolCall("write_plan", { name: "feature", body: "# Feature", mode: "review" }));
+const finishImplementation = () => fauxAssistantMessage(fauxToolCall("task_completed", { message: "Implemented." }));
+
+for (const finishInFollowUp of [false, true]) {
+    test(`CORE-VAL-9: a failed CI after task_completed in a managed execution segment starts the repair segment automatically (${finishInFollowUp ? "follow-up" : "approval"} turn)`, async (t) => {
+        const { runtime, sessionId, faux, plan, segmentKinds } = await managedExecutionFixture(t);
+        let repairPrompt = "";
+        const finishRepair: FauxResponseFactory = (context) => {
+            repairPrompt = JSON.stringify(context.messages);
+            const progress = runtime.getSessionSnapshot(sessionId)?.workflowContext?.validationProgress;
+            assert.equal(progress?.stage, "engineer_repair");
+            assert.equal(progress.outcome, "running");
+            assert.equal(progress.checks.ci, "failed");
+            return fauxAssistantMessage(fauxToolCall("task_completed", { message: "Repaired the failed check." }));
+        };
+        const review = () => fauxAssistantMessage("Reviewer stopped without a verdict.");
+        if (finishInFollowUp) {
+            faux.setResponses([submitPlan, () => fauxAssistantMessage("I need more input before I finish.")]);
+            assert.equal((await runtime.promptUserTurn(sessionId, { initialRequest: "Prepare the change." })).ok, true);
+            assert.deepEqual(segmentKinds(), ["planning", "execution"]);
+            faux.setResponses([finishImplementation, finishRepair, review]);
+        } else {
+            faux.setResponses([submitPlan, finishImplementation, finishRepair, review]);
+        }
+        let checkFailed = false;
+        let concurrentShell: ReturnType<typeof runtime.runLocalShellCommand> | undefined;
+        const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+            if (event.type === "tool_end" && event.toolCallId.startsWith("validation-ci-") && event.isError) {
+                checkFailed = true;
+            }
+            if (checkFailed && !concurrentShell && event.type === "busy_changed" && !event.busy) {
+                // Start a user shell operation in the gap after the failed check's operation settles.
+                concurrentShell = runtime.runLocalShellCommand(sessionId, { command: "sleep 0.3", persist: false });
+            }
+        });
+        try {
+            const result = await runtime.promptUserTurn(sessionId, {
+                initialRequest: finishInFollowUp ? "Please finish." : "Prepare the change.",
+            });
+            assert.equal(result.ok, true, JSON.stringify(result));
+            assert(concurrentShell, "Expected a shell operation during the handoff");
+        } finally {
+            unsubscribe();
+            await concurrentShell;
+        }
+        assert.deepEqual(segmentKinds(), ["planning", "execution", "validation_repair"]);
+        assert.match(repairPrompt, /compilation failed/);
+        assert.equal((await plan()).validationCounts?.ciRuns, 2);
+    });
+}
+
+for (const blocked of [false, true]) {
+    const scenario = blocked
+        ? "CORE-VAL-11: a repair handoff that fails twice pauses with an explanation and Resume repair"
+        : "CORE-VAL-10: a repair handoff that fails once retries and starts the repair";
+    test(scenario, async (t) => {
+        const { runtime, sessionId, faux, store, plan, segmentKinds } = await managedExecutionFixture(t);
+        const append = store.appendSessionTranscriptSegment.bind(store);
+        const generations: (string | undefined)[] = [];
+        const fault = "Could not write the repair transcript.";
+        t.mock.method(store, "appendSessionTranscriptSegment", async (options: Parameters<typeof append>[0]) => {
+            if (options.kind === "validation_repair") {
+                generations.push(readValidationCheckpoint(await plan())?.repair?.generation);
+                if (generations.length <= (blocked ? 2 : 1)) throw new Error(fault);
+            }
+            return await append(options);
+        });
+        const statuses: string[] = [];
+        t.after(
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === "system_status") statuses.push(event.message);
+            }),
+        );
+        faux.setResponses([
+            submitPlan,
+            finishImplementation,
+            () => fauxAssistantMessage("How should I fix the check?"),
+        ]);
+        const result = await runtime.promptUserTurn(sessionId, { initialRequest: "Prepare the change." });
+        assert.equal(result.ok, true);
+        assert.equal(result.restoreDraft, false);
+        assert.equal(generations.length, 2);
+        assert(generations[0]);
+        assert.equal(generations[1], generations[0]);
+        const repairStatuses = statuses.filter((message) => message.includes("Resume repair"));
+        if (blocked) {
+            assert.equal(repairStatuses.length, 1);
+            assert(repairStatuses[0].includes(fault));
+            assert(!statuses.some((message) => message.includes("could not send that message")));
+            const saved = await plan();
+            assert.equal(readValidationCheckpoint(saved)?.repair?.dispatched, undefined);
+            assert.equal(saved.validationCounts?.ciRepairs ?? 0, 0);
+            assert.deepEqual(segmentKinds(), ["planning", "execution"]);
+            const paused = runtime.getSessionSnapshot(sessionId)?.workflowContext;
+            assert.equal(paused?.validationProgress?.outcome, "paused");
+            assert.equal(paused?.validationProgress.stage, "engineer_repair");
+            assert(
+                paused.progressFacts?.some(
+                    (fact) => fact.kind === "validation_checkpoint" && fact.state === "awaiting_repair",
+                ),
+            );
+            assert.equal(paused.canRecover, true);
+            // The sidebar's Resume repair action calls runValidation with the saved Plan.
+            await runtime.runValidation(sessionId, { planName: saved.name });
+            assert.deepEqual(generations, [generations[0], generations[0], generations[0]]);
+        } else {
+            assert.deepEqual(repairStatuses, []);
+        }
+        assert.deepEqual(segmentKinds(), ["planning", "execution", "validation_repair"]);
+        assert.equal((await plan()).validationCounts?.ciRepairs, 1);
+    });
 }
 
 async function rejectedReview({ save }: Pick<Awaited<ReturnType<typeof fixture>>, "save">) {

@@ -24,7 +24,10 @@ import {
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { getModelRuntime } from "@runwield/pi-ai/models";
+import { createInteractiveSessionRuntime } from "./services.ts";
+import { getSettingsManager, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
@@ -74,6 +77,74 @@ async function withSavedSession(run: (fixture: SavedSession) => Promise<void>) {
         await rm(dir, { recursive: true });
     }
 }
+
+test("CORE-TUI-NAME-1: the Session Name survives execution and repair rollovers", async () => {
+    await withSavedSession(async ({ root, store, session }) => {
+        const faux = fauxProvider({ provider: "segment-name", tokensPerSecond: 0 });
+        const models = await getModelRuntime();
+        models.registerNativeProvider(faux.provider);
+        await models.setRuntimeApiKey("segment-name", "fixture-key");
+        const settings = getSettingsManager(root);
+        settings.setDefaultModelAndProvider("segment-name", faux.getModel().id);
+        await settings.flush();
+        const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+        try {
+            const resumed = await runtime.resumeSession({ cwd: root, sessionId: session.runwieldSessionId });
+            assert(resumed);
+            const id = resumed.sessionId;
+            const name = "Saved repair Session";
+            faux.setResponses([
+                fauxAssistantMessage(fauxToolCall("set_session_name", { name })),
+                fauxAssistantMessage("Session named."),
+            ]);
+            assert(
+                (
+                    await runtime.promptUserTurn(id, {
+                        initialRequest: `Name this Session ${name}.`,
+                        agentName: "guide",
+                        toolNames: ["set_session_name"],
+                    })
+                ).ok,
+            );
+            assertEquals(runtime.getSessionSnapshot(id)?.name, name);
+            for (const kind of ["execution", "validation_repair"] as const) {
+                const successor = await runtime.rollManagedSessionSegment(id, { kind, continuation: { test: kind } });
+                assertEquals(runtime.getSessionSnapshot(id)?.name, name);
+                assertEquals(SessionManager.open(successor.transcriptPath).getSessionName(), name);
+            }
+            await runtime.closeSession(id);
+            const reopened = await runtime.resumeSession({ cwd: root, sessionId: session.runwieldSessionId });
+            assert(reopened);
+            assertEquals(runtime.getSessionSnapshot(reopened.sessionId)?.name, name);
+        } finally {
+            await runtime.closeAllSessions();
+        }
+    });
+});
+
+test("CORE-TUI-NAME-2: resuming a Session whose name is only in an earlier segment shows that name", async () => {
+    await withSavedSession(async ({ root, store, session, segment }) => {
+        const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+        try {
+            const { sessionId } = runtime.adoptManagedSession({ session });
+            const successor = await runtime.rollManagedSessionSegment(sessionId, {
+                kind: "execution",
+                continuation: { test: "older unnamed successor" },
+            });
+            await runtime.closeSession(sessionId);
+            // A Session from before rollover copied names has only the predecessor's entry.
+            SessionManager.open(segment.transcriptPath).appendSessionInfo("  Original   Session ");
+            assert(!SessionManager.open(successor.transcriptPath).getSessionName());
+            const resumed = await runtime.resumeSession({ cwd: root, sessionId: session.runwieldSessionId });
+            assert(resumed);
+            assertEquals(runtime.getSessionSnapshot(resumed.sessionId)?.name, "Original Session");
+            const adopted = runtime.adoptManagedSession({ session });
+            assertEquals(runtime.getSessionSnapshot(adopted.sessionId)?.name, "Original Session");
+        } finally {
+            await runtime.closeAllSessions();
+        }
+    });
+});
 
 test("delivery report updates replay under the original card identity", async () => {
     await withSavedSession(async ({ root, store, session, segment }) => {
@@ -165,7 +236,6 @@ test("missing Session artifact storage warns without pausing confirmed delivery"
                 transcriptPath: segment.transcriptPath,
                 // The transcript can still accept progress, but the artifact store cannot locate this segment.
                 currentSegmentId: "missing",
-                name: null,
                 activeAgent: null,
                 workflowContext: null,
             },

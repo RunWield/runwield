@@ -16,6 +16,7 @@ import { summarizeProjectedEntries } from "../session-transcript-projection.ts";
 import { parseRemoteSessionTranscript } from "../persistence/session-jsonl.ts";
 import type { RemoteSessionControl } from "../remote/control-client.ts";
 import { normalizeThinkingLevel } from "./support.ts";
+import { readSessionDisplayName } from "../session-name.ts";
 
 interface RemoteChannel {
     operation: string;
@@ -43,7 +44,6 @@ export class RemoteSessionPersistence {
             transcriptPath: "",
             currentSegmentId: segmentId,
             planAssociations: summary.planAssociations,
-            name: summary.name,
             activeAgent: summary.activeAgent,
             model: summary.model,
             provider: summary.provider,
@@ -78,6 +78,7 @@ export class RemoteSessionPersistence {
         this.#channels.set(session.id, channel);
         try {
             if (name) channel.manager.appendSessionInfo(name);
+            session.setSessionName(name || null);
             const metadata = this.#metadata(sessionId, channel, this.records(session));
             session.setRootSessionManager(channel.manager);
             session.setManagedMetadata(metadata);
@@ -148,7 +149,9 @@ export class RemoteSessionPersistence {
             await this.restoreWorkflowForOperation(session, metadata);
             this.refreshMetadata(session, metadata.remoteRecords);
             // Replay the saved history without adding predecessor entries to this execution's Pi tree.
-            return (await this.read(sessionId)).entries;
+            const { entries } = await this.read(sessionId);
+            session.setSessionName(readSessionDisplayName([summarizeProjectedEntries(entries).name]));
+            return entries;
         } catch (error) {
             await this.discard(session.id).catch(() => {});
             throw error;

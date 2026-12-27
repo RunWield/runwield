@@ -1,3 +1,4 @@
+import { readSessionDisplayName } from "../session-name.ts";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
@@ -151,7 +152,7 @@ export class RuntimeAgentSettings {
     }
 
     async renameSession(sessionId: string, name: string) {
-        const normalizedName = String(name || "").trim();
+        const normalizedName = readSessionDisplayName([name]);
         if (!normalizedName) return { ok: false, error: "invalid_name" };
         const pendingCreation = this.lifecycle.getPendingProject(sessionId);
         const pendingSession = this.services.sessionHost.getSession(sessionId);
@@ -168,6 +169,7 @@ export class RuntimeAgentSettings {
             "rename",
             (session) => {
                 session.getRootSessionManager()?.appendSessionInfo?.(normalizedName);
+                session.setSessionName(normalizedName);
                 this.events.emitSessionEvent(session.id, {
                     type: RuntimeEventTypes.SESSION_RENAMED,
                     name: normalizedName,

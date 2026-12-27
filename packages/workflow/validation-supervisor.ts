@@ -1402,6 +1402,16 @@ async function runSteps(
                         },
                         trigger === "human" ? [] : [trigger === "ci" ? "ciRepairs" : "aiRepairs"],
                     );
+                    if (session) {
+                        const failedCheck =
+                            trigger === "ci" ? "ci" : trigger === "review" ? "semanticReview" : "humanReview";
+                        emitProgress(
+                            { session, triageMeta: planTriage(attempt.plan) },
+                            "Validation Repair Engineer is working on the saved failure.",
+                            "info",
+                            { outcome: "running", stage: "engineer_repair", checks: { [failedCheck]: "failed" } },
+                        );
+                    }
                     if (trigger !== "human") {
                         await observe({
                             event: "validation_repair_started",

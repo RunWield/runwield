@@ -127,8 +127,7 @@ export class RuntimeEvents {
     emitSessionEvent(sessionId: string, event: RuntimeEventDraft) {
         const sessionName =
             event.type === RuntimeEventTypes.ATTENTION_REQUESTED && !("sessionName" in event)
-                ? this.services.sessionHost.getSession(sessionId)?.getRootSessionManager()?.getSessionName?.() ||
-                  undefined
+                ? (this.services.sessionHost.getSession(sessionId)?.getSessionName() ?? undefined)
                 : undefined;
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (

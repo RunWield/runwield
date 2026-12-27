@@ -23,6 +23,7 @@ export type {
     UserPromptResult,
 } from "./contract.ts";
 export { SessionTurnInProgressError } from "./turn-in-progress.ts";
+export { readSessionDisplayName } from "./session-name.ts";
 
 /** Create a Session runtime with its default local storage and execution services. */
 export const createSessionRuntime: (options?: SessionRuntimeOptions) => SessionRuntime = createInteractiveRuntime;
