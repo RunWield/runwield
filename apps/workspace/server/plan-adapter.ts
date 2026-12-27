@@ -281,14 +281,14 @@ export async function applyWorkspaceLifecycleAction(
 }
 
 export async function loadBoard(cwd: string) {
-    return loadProjectWorkspaceBoard(openWorkspaceProject(cwd));
+    return await loadProjectWorkspaceBoard(openWorkspaceProject(cwd));
 }
 
 export async function loadRegisteredProjectBoard(
     projectId: string,
     registry: Pick<OwnerProjects, "requireActiveRoot">,
 ) {
-    return loadProjectWorkspaceBoard(openRegisteredWorkspaceProject(projectId, registry));
+    return await loadProjectWorkspaceBoard(openRegisteredWorkspaceProject(projectId, registry));
 }
 
 export async function loadRegisteredPlanSummaryCatalog(

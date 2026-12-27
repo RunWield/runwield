@@ -8,6 +8,7 @@ export interface PlanReviewDraft {
     version: 1;
     basePlanFingerprint: string;
     originalPlan?: string;
+    draftId?: string;
     annotations: Annotation[];
     codeAnnotations: CodeAnnotation[];
     globalAttachments: ImageAttachment[];
@@ -100,6 +101,25 @@ export function parsePlanReviewDraft(raw: string, basePlan: string, allowOlderBa
     } catch {
         return null;
     }
+}
+
+export function readDesktopReviewDrafts(raw: string, basePlan: string) {
+    const saved: PlanReviewDraft | PlanReviewDraft[] = JSON.parse(raw);
+    const drafts = Array.isArray(saved) ? saved : [saved];
+    return drafts.flatMap((value) => {
+        const draft = parsePlanReviewDraft(JSON.stringify(value), basePlan, true);
+        return draft ? [{ ...draft, originalPlan: draft.originalPlan ?? basePlan, draftId: draft.draftId ?? draft.updatedAt }] : [];
+    });
+}
+
+export function storeDesktopReviewDraft(key: string, basePlan: string, draftId: string, draft?: PlanReviewDraft) {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const drafts = readDesktopReviewDrafts(storage.getItem(key) ?? "[]", basePlan)
+        .filter((saved) => saved.originalPlan !== basePlan || saved.draftId !== draftId);
+    if (draft) drafts.unshift({ ...draft, originalPlan: basePlan, draftId });
+    if (drafts.length) storage.setItem(key, JSON.stringify(drafts));
+    else storage.removeItem(key);
 }
 
 export function planReviewDraftDescription(draft: PlanReviewDraft): string {

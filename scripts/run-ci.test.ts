@@ -74,7 +74,9 @@ test("CI in the same checkout waits until the previous suite finishes reading th
             join(root, "package.json"),
             JSON.stringify({
                 scripts: {
-                    ...Object.fromEntries(STATIC_CHECK_TASKS.map((name) => [name, `${executable} -e 'void 0'`])),
+                    ...Object.fromEntries(
+                        ["desktop:setup", ...STATIC_CHECK_TASKS].map((name) => [name, `${executable} -e 'void 0'`]),
+                    ),
                     "workspace:build": `${executable} run fixture.ts build`,
                     "test:all:suite": `${executable} run fixture.ts test`,
                 },

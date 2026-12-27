@@ -1286,7 +1286,7 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                             equal(request._meta?.planId, plan.id);
                             await rejects(plans.lock(plan.id, "Another Session during review"), PlanInUse);
                             if (rounds === 0) assertEquals(await openRegistry(project).checkouts(), []);
-                            if (++rounds === 2 && entry === "Workspace chat")
+                            if (++rounds === 2 && conversationTurn)
                                 return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
                             equal(rounds, 1);
                             return {
@@ -1324,7 +1324,7 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                         await plans.approve(plan.id, approvalHash(plan.body));
                         await runtime.reviewSavedPlan(sessionId, plan.id);
                     } else if (conversationTurn) {
-                        const result = await runtime.continuePlanReviewConversation(sessionId, plan.name, "planner");
+                        const result = await runtime.continuePlanReviewConversation(sessionId, { projectId: project.id, planId: plan.id }, "planner");
                         equal(result.outcome, "saved");
                     } else {
                         await runLoadPlanCommand([plan.id], {
@@ -1351,7 +1351,7 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                     equal((await plans.get(plan.id)).body, body);
                     assert(await projectGit.worktree(project, plan.id));
                     equal(await fsReadFile(join(projectRoot, "source.txt"), "utf8"), "Unrelated caller edits\n");
-                    if (entry === "Workspace chat") {
+                    if (conversationTurn) {
                         equal(rounds, 2);
                         equal((await plans.get(plan.id)).state.approvedHash, approvalHash(body));
                         await plans.unlock(await plans.lock(plan.id, "Another Session after approval"));

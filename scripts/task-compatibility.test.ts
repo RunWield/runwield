@@ -111,11 +111,6 @@ test("original compound task names preserve argument boundaries and prerequisite
             last: { path: "scripts/run-tests.ts", args: ["--fail-fast", "a directory/test.ts"] },
         },
         {
-            task: "test:bun",
-            args: ["a directory/example.test.ts"],
-            last: { path: "scripts/run-bun-tests.ts", args: ["a directory/example.test.ts"] },
-        },
-        {
             task: "workspace:build",
             args: ["--mode", "test mode"],
             last: {
@@ -214,7 +209,7 @@ test("original compound task names preserve argument boundaries and prerequisite
                 .split("\n")
                 .map((line) => JSON.parse(line));
             deepStrictEqual(calls.at(-1), entry.last, entry.task);
-            if (["test", "test:all", "test:bun"].includes(entry.task)) {
+            if (entry.task === "test" || entry.task === "test:all") {
                 const paths = calls.map((call) => call.path);
                 const setup = paths.indexOf("scripts/desktop-setup.ts");
                 const build = paths.indexOf("scripts/desktop-build.ts");

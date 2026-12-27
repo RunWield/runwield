@@ -13,6 +13,7 @@ import { applyUserModelSelection, listUserModelOptions } from "@runwield/session
 import { createAcpCommandHost } from "./commands.ts";
 import { executeSessionCommand, supportedSessionCommands, parseSessionCommand } from "./workspace-commands.ts";
 import { projects as savedProjects } from "@runwield/projects";
+import { readSessionName } from "@runwield/owner-coordination/session-continuation";
 import { resolve } from "node:path";
 
 interface LocalAcpServerOptions {
@@ -68,13 +69,17 @@ export function startRunWieldAcpServer(
                                 all: true,
                                 catalog: false,
                             });
-                            return sessions.map((session) => ({
-                                sessionId: session.runwieldSessionId,
-                                cwd: requestedCwd ?? project.currentRoot,
-                                title: session.displayName,
-                                updatedAt: session.headerTimestamp ?? session.lastCatalogedAt,
-                                _meta: { runwield: { kind: "saved", persistedSessionId: session.runwieldSessionId } },
-                            }));
+                            const rows = [];
+                            for (const session of sessions) {
+                                rows.push({
+                                    sessionId: session.runwieldSessionId,
+                                    cwd: requestedCwd ?? project.currentRoot,
+                                    title: session.displayName || (await readSessionName(session.transcriptPath)) || null,
+                                    updatedAt: session.headerTimestamp ?? session.lastCatalogedAt,
+                                    _meta: { runwield: { kind: "saved", persistedSessionId: session.runwieldSessionId } },
+                                });
+                            }
+                            return rows;
                         }),
                     )
                 ).flat();

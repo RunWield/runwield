@@ -298,37 +298,52 @@ export async function withReviewWriter<T>(
             retained = true;
         });
     } finally {
-        // A confirmed takeover may already have replaced this writer.
-        if (!retained)
-            await plans.unlock(writer).catch((error: Error) => {
-                if (error.message !== "Plan lock lost") throw error;
-            });
+        if (!retained) await releaseReviewWriter(plans, writer);
     }
 }
 
-export function withSequenceWriters<T>(
+async function releaseReviewWriter(plans: Plans, writer: PlanWriter) {
+    // A confirmed takeover may already have replaced this writer.
+    await plans.unlock(writer).catch((error: Error) => {
+        if (error.message !== "Plan lock lost") throw error;
+    });
+}
+
+export async function withSequenceWriters<T>(
     plans: Plans,
     children: Plan[],
     primary: PlanWriter,
     owner: string,
     confirm: (planName: string, currentOwner: string) => Promise<boolean>,
-    operation: (writers: Map<string, PlanWriter>) => Promise<T>,
+    operation: (writers: Map<string, PlanWriter>, include: (members: Plan[]) => Promise<void>) => Promise<T>,
 ): Promise<T> {
     const writers = new Map([[primary.id, primary]]);
-    const sorted = children.filter(({ id }) => id !== primary.id).sort((a, b) => a.id.localeCompare(b.id));
-    function acquire(index: number): Promise<T> {
-        const child = sorted[index];
-        if (!child) return operation(writers);
-        return withReviewWriter(plans, child, owner, confirm, (writer) => {
-            writers.set(writer.id, writer);
-            return acquire(index + 1);
-        });
+    async function include(members: Plan[]) {
+        for (const member of [...members].sort((a, b) => a.id.localeCompare(b.id))) {
+            if (writers.has(member.id)) continue;
+            const writer = await plans.lock(member.id, owner, (currentOwner) => confirm(member.name, currentOwner));
+            writers.set(member.id, writer);
+        }
     }
-    return acquire(0);
+    try {
+        await include(children);
+        return await operation(writers, include);
+    } finally {
+        await Promise.all([...writers.values()].filter(({ id }) => id !== primary.id)
+            .map((writer) => releaseReviewWriter(plans, writer)));
+    }
 }
 
-export async function checkPlanReviewWriters(plans: Plans, writers: ReadonlyMap<string, PlanWriter>) {
-    for (const writer of writers.values()) await plans.checkWriter(writer);
+export async function checkPlanReviewWriters(
+    plans: Plans,
+    writers: ReadonlyMap<string, PlanWriter>,
+    memberIds: readonly string[],
+) {
+    for (const id of memberIds) {
+        const writer = writers.get(id);
+        if (!writer) throw new ReviewChanged();
+        await plans.checkWriter(writer);
+    }
 }
 
 export async function saveReviewDecision(

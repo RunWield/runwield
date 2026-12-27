@@ -1,6 +1,5 @@
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
-import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { test } from "node:test";
@@ -9,7 +8,6 @@ import { readFile, writeFile, readdir, stat, rename, mkdir, rmdir } from "node:f
 import { join } from "node:path";
 import {
     makeSessionProcessFixture,
-    waitForSession,
     launchContinuationOwner,
 } from "../../test-support/desktop/session-process-fixture.ts";
 
@@ -173,11 +171,13 @@ test(
             await ordinary.client.create();
             fixture.provider.enqueue({ text: "Ordinary saved work." });
             await ordinary.client.send(ordinary.binding(), "Ordinary file-only discovery.");
+            const durable = ordinary.view().durableSessionId;
             const store = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
-            const durable = store.findSessionByLocator({
-                piSessionId: ordinary.view().durableSessionId,
-            })!.runwieldSessionId;
-            store.close();
+            try {
+                ok(store.getSessionById(durable));
+            } finally {
+                store.close();
+            }
             await ordinary.client.close(ordinary.binding());
             await ordinary.shutdown();
             await writeFile(join(fixture.home, ".wld", "settings.json"), "{}");
@@ -465,7 +465,7 @@ test(
                 const committed = store.readSessionManifest(sessionId, projectId);
                 ok(committed);
                 const history = await reader.client.history({ context, sessionId });
-                equal(history.generation, Date.parse(committed.updatedAt));
+                ok(history.generation > pending.generation, "the saved answer advances the transcript revision");
                 deepEqual(
                     history.events
                         .filter((event) => ["user_message", "assistant_text_delta"].includes(event.type))

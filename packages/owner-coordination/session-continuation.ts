@@ -167,21 +167,6 @@ function requireReceipt<T>(receipt: T | null): T {
     return receipt;
 }
 
-function browserTimelineProjection(projection: BrowserTimelineProjection) {
-    if (!projection.ok) return projection;
-    return {
-        ...projection,
-        events: Array.isArray(projection.events)
-            ? projection.events.map((event) => {
-                  if (!event || typeof event !== "object") return event;
-                  const { _meta, ...safeEvent } = event;
-                  return safeEvent;
-              })
-            : projection.events,
-        segments: Array.isArray(projection.segments) ? projection.segments : [],
-    };
-}
-
 function safePlanReviewReference(request: RuntimeInteractionRequest) {
     const meta = request._meta && typeof request._meta === "object" ? request._meta : {};
     const triageMeta = meta.triageMeta;
@@ -374,46 +359,42 @@ function compactSessionName(value: string) {
 }
 
 async function readSessionListInfo(transcriptPath: string) {
-    try {
-        const stat = await fsStat(transcriptPath);
-        const cached = sessionListInfoCache.get(transcriptPath);
-        if (
-            cached &&
-            cached.size === stat.size &&
-            cached.mtime === stat.mtime?.getTime() &&
-            cached.ctime === stat.ctime?.getTime()
-        )
-            return cached.info;
-        const entries = [];
-        const transcript = await fs.readFile(transcriptPath, "utf8");
-        for (const line of transcript.split("\n")) {
-            if (!line.trim()) continue;
-            try {
-                const entry = JSON.parse(line);
-                entries.push(entry);
-            } catch {
-                // The saved Session list can still show names from complete records during an append.
-            }
+    const stat = await fsStat(transcriptPath);
+    const cached = sessionListInfoCache.get(transcriptPath);
+    if (
+        cached &&
+        cached.size === stat.size &&
+        cached.mtime === stat.mtime?.getTime() &&
+        cached.ctime === stat.ctime?.getTime()
+    )
+        return cached.info;
+    const entries = [];
+    const transcript = await fs.readFile(transcriptPath, "utf8");
+    for (const line of transcript.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+            const entry = JSON.parse(line);
+            entries.push(entry);
+        } catch {
+            // The saved Session list can still show names from complete records during an append.
         }
-        const name = summarizeProjectedEntries(entries).name;
-        const info = {
-            name: typeof name === "string" ? compactSessionName(name) : "",
-            firstMessage: compactSessionName(summarizeResumableTranscript(entries).firstMessage || "").slice(0, 100),
-        };
-        sessionListInfoCache.set(transcriptPath, {
-            size: stat.size,
-            mtime: stat.mtime?.getTime(),
-            ctime: stat.ctime?.getTime(),
-            info,
-        });
-        if (sessionListInfoCache.size > 512) {
-            const oldest = sessionListInfoCache.keys().next().value;
-            if (oldest) sessionListInfoCache.delete(oldest);
-        }
-        return info;
-    } catch {
-        return { name: "", firstMessage: "" };
     }
+    const name = summarizeProjectedEntries(entries).name;
+    const info = {
+        name: typeof name === "string" ? compactSessionName(name) : "",
+        firstMessage: compactSessionName(summarizeResumableTranscript(entries).firstMessage || "").slice(0, 100),
+    };
+    sessionListInfoCache.set(transcriptPath, {
+        size: stat.size,
+        mtime: stat.mtime?.getTime(),
+        ctime: stat.ctime?.getTime(),
+        info,
+    });
+    if (sessionListInfoCache.size > 512) {
+        const oldest = sessionListInfoCache.keys().next().value;
+        if (oldest) sessionListInfoCache.delete(oldest);
+    }
+    return info;
 }
 
 export async function readSessionName(transcriptPath: string) {
@@ -426,6 +407,12 @@ async function readSessionDisplayName(paths: string[]) {
     const savedName = infos.findLast((info) => info.name)?.name || "";
     const name = savedName && !/^untitled(?: session)?$/i.test(savedName) ? savedName : "";
     return name || infos.find((info) => info.firstMessage)?.firstMessage || "";
+}
+
+async function savedHistoryGeneration(manifest: NonNullable<ReturnType<OwnerCoordinationStore["readSessionManifest"]>>) {
+    // Pi appends transcript entries without replacing the manifest.
+    const segments = await Promise.all(manifest.segments.map(({ transcriptPath }) => fsStat(transcriptPath)));
+    return Math.max(...segments.map(({ mtimeMs }) => Math.floor(mtimeMs)));
 }
 
 export interface WorkspaceInteractionFields {
@@ -498,6 +485,10 @@ export interface WorkspaceSteeringRequest {
     images: ImageAttachment[];
 }
 
+interface WorkspaceSteeringSubmission extends WorkspaceSteeringRequest {
+    runwieldSessionId: string;
+}
+
 type OperationSnapshotListener = (snapshot: ReturnType<SessionContinuationService["getOperation"]>) => void;
 
 export type WorkspaceLiveSelection = Pick<LiveSessionTarget, "operationId" | "runtimeSessionId">;
@@ -506,8 +497,6 @@ interface OperationOptions {
     operationId: string;
     selection?: WorkspaceLiveSelection;
 }
-
-type BrowserTimelineProjection = Awaited<ReturnType<typeof projectAggregateTranscript>>;
 
 export interface SessionCommandCatalog {
     list(): { name: string; description: string }[];
@@ -1197,7 +1186,7 @@ export class SessionContinuationService {
         };
     }
 
-    async listSessions(projectId: string, options: SessionListOptions = {}) {
+    listSessions(projectId: string, options: SessionListOptions = {}) {
         return listSavedSessions(this.store, projectId, options);
     }
 
@@ -1216,6 +1205,7 @@ export class SessionContinuationService {
         }
         const manifest = this.store.readSessionManifest(runwieldSessionId, session.projectId);
         if (!manifest) throw new Error("Saved Session history is unavailable.");
+        const generation = await savedHistoryGeneration(manifest);
         const projection = await projectAggregateTranscript({
             cwd: session.transcriptCwd,
             runwieldSessionId,
@@ -1235,7 +1225,7 @@ export class SessionContinuationService {
         return {
             artifacts: this.store.listSessionArtifacts(runwieldSessionId, session.projectId),
             ...projection,
-            generation: Date.parse(manifest.updatedAt),
+            generation,
         };
     }
 
@@ -1372,6 +1362,30 @@ export class SessionContinuationService {
         });
     }
 
+    async submitSteering(options: WorkspaceSteeringSubmission) {
+        this.requireSavedSession(options.projectId, options.runwieldSessionId);
+        const receipt = this.store.createOrGetOperationReceipt({
+            kind: "continuation",
+            projectId: options.projectId,
+            runwieldSessionId: options.runwieldSessionId,
+            requestId: options.requestId,
+            requestHash: stableHash({ kind: "steering", text: options.text, images: options.images }),
+        });
+        if (!receipt.wasCreated) {
+            if (receipt.status === "completed") return { ok: true, queued: true };
+            if (receipt.status === "failed") return { ok: false, queued: false };
+            throw new Error("Session outcome is unknown. Refresh before retrying. Your draft is retained.");
+        }
+        // Leave an unknown receipt if dispatch throws: the owner may have received the message.
+        const result = await this.steerOperation(options);
+        const queued = Boolean(result.ok && result.queued);
+        this.store.updateOperationReceipt(receipt.operationId, {
+            status: queued ? "completed" : "failed",
+            resultBody: { ok: queued, queued },
+        });
+        return result;
+    }
+
     steerOperation(options: WorkspaceSteeringRequest) {
         return Promise.try<SteerSessionResult | LiveSessionCommandResult>(() => {
             const operation = this.operations.get(options.operationId);
@@ -1468,6 +1482,7 @@ export class SessionContinuationService {
                     defaultValue: request.defaultValue,
                     placeholder: request.placeholder,
                     allowEmpty: request.allowEmpty === true,
+                    ...(request.otherOptionValue && { otherOptionValue: request.otherOptionValue }),
                     ...(planReview && { planReview, reviewUrl }),
                     ...(codeReview && { codeReview, reviewUrl }),
                     ...(artifactReview && { artifactReview, reviewUrl }),
@@ -1486,7 +1501,7 @@ export class SessionContinuationService {
             : undefined;
     }
 
-    resolveSubmission(options: SubmissionLookup) {
+    async resolveSubmission(options: SubmissionLookup) {
         const receipt = this.store.readOperationReceiptByRequest({
             projectId: options.projectId,
             runwieldSessionId: options.runwieldSessionId || undefined,
@@ -1510,7 +1525,7 @@ export class SessionContinuationService {
             operationId: receipt?.operationId || pending?.operationId || null,
             outcome: receipt?.status || null,
             generation: receipt?.runwieldSessionId
-                ? this.historyRevision(receipt.runwieldSessionId, options.projectId)
+                ? await this.historyRevision(receipt.runwieldSessionId, options.projectId)
                 : null,
         };
     }
@@ -2111,8 +2126,10 @@ export class SessionContinuationService {
                 if (display && (display.stateRevision !== version.stateRevision ||
                     !(planReview.sequenceDocuments ?? [planReview]).some((member) => member.planId === display.memberId)))
                     throw new Error("The displayed Plan revision changed. Reload the review. Your draft was kept.");
-                if (display && planReview.sequenceDocuments && response._meta?.approved === true) {
-                    const decision: ReviewDecisionInput = response._meta;
+                const decision: ReviewDecisionInput | undefined = response._meta;
+                if (display && !planReview.sequenceDocuments && decision?.documents !== undefined)
+                    throw new Error("The displayed Plan is not a Sequence.");
+                if (display && planReview.sequenceDocuments && decision?.approved === true) {
                     const documents = decision.documents;
                     if (documents?.length !== planReview.sequenceDocuments.length ||
                         planReview.sequenceDocuments.some(({ planId }, index) => documents[index]?.planId !== planId))
@@ -2138,7 +2155,7 @@ export class SessionContinuationService {
                 if (display && response._meta) {
                     const check = this.getRuntimeInteraction(options.operationId, options.interactionId)?._meta?.checkPlanReviewWriters;
                     if (!check) throw new Error("Plan review writer is unavailable.");
-                    await check();
+                    await check(latest.documents.map(({ plan }) => plan.id));
                     response._meta.reviewStateRevision = display.stateRevision;
                 }
             }
@@ -2986,7 +3003,7 @@ export class SessionContinuationService {
 
     historyRevision(sessionId: string, projectId: string) {
         const manifest = this.store.readSessionManifest(sessionId, projectId);
-        return manifest ? Date.parse(manifest.updatedAt) : null;
+        return manifest ? savedHistoryGeneration(manifest) : null;
     }
     retainedTaskOwner(projectId: string, runwieldSessionId: string) {
         this.requireSavedSession(projectId, runwieldSessionId);
@@ -3038,7 +3055,7 @@ export class SessionContinuationService {
               : null;
         return {
             state: operation ? "active" : "idle",
-            generation: this.historyRevision(runwieldSessionId, projectId),
+            generation: await this.historyRevision(runwieldSessionId, projectId),
             operation,
         };
     }

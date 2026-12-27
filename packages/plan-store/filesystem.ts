@@ -1,3 +1,4 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 import type { Project } from "@runwield/projects";
 import { createHash } from "node:crypto";
@@ -33,6 +34,19 @@ type Metadata = PlanMetadata | Omit<WorkRecord, "body">;
 
 function currentPlanMetadata({ initialSettings, settings, ...metadata }: PlanMetadata) {
     return { ...metadata, settings: settings ?? initialSettings ?? {} };
+}
+
+const planStatuses = new Set<string>(Object.values(PlanStatuses));
+
+function checkPlanMetadata(metadata: PlanMetadata) {
+    if (
+        !["change", "epic", "sequence"].includes(metadata.type) ||
+        !planStatuses.has(metadata.state?.status) ||
+        typeof metadata.state.validation?.status !== "string" ||
+        typeof metadata.state.publication?.status !== "string" ||
+        !Array.isArray(metadata.dependencies) ||
+        metadata.dependencies.some((id) => typeof id !== "string")
+    ) throw new Error("Invalid Plan metadata");
 }
 
 const BODY_FILE = "body.md";
@@ -161,14 +175,8 @@ async function readSummary(root: string, { entry, path }: ListedFile): Promise<P
             body = await readFile(bodyPath, "utf8");
         }
         const metadata = readMetadata(saved, entry, body);
-        if (
-            metadata.kind !== "plan" ||
-            metadata.id !== entry.id ||
-            !["change", "epic", "sequence"].includes(metadata.type) ||
-            typeof metadata.state?.status !== "string" ||
-            !metadata.state.status
-        )
-            throw new Error("Invalid Plan metadata");
+        if (metadata.kind !== "plan" || metadata.id !== entry.id) throw new Error("Invalid Plan metadata");
+        checkPlanMetadata(metadata);
         const title = typeof metadata.title === "string" && metadata.title.trim();
         return planSummary(entry, currentPlanMetadata(metadata), title || entry.name);
     } catch {
@@ -280,6 +288,7 @@ export function filesystemStorage(
                 const { id, name, parentId, archived } = entry;
                 if (!archived) delete metadata.archivedAt;
                 if (metadata.kind !== "plan") return { ...metadata, id, name, archived, body };
+                checkPlanMetadata(metadata);
                 const { title: savedTitle, ...plan } = currentPlanMetadata(metadata);
                 if (refreshTitle && !archived && !saved.pendingEdit) {
                     const title = planTitle(body, name);

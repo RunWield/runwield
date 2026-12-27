@@ -177,7 +177,7 @@ export interface RuntimeInteractionRequestMetadata {
     changed?: boolean;
     triageMeta?: TriageMeta;
     displayedVersion?: PlanReviewVersion;
-    checkPlanReviewWriters?(): Promise<void>;
+    checkPlanReviewWriters?(memberIds: readonly string[]): Promise<void>;
     refreshPlanReview?(): Promise<import("./plan-review.ts").PlanReviewRequest>;
     reviewConversation?: ReviewConversation;
     agentLabel?: string;

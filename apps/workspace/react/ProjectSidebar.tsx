@@ -7,7 +7,6 @@ import type {
     WorkspaceSavedSession,
 } from "@runwield/acp/workspace-contract";
 import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
-import { RunWieldConfirmationDialog } from "@runwield/design-system/components/react/RunWieldConfirmationDialog";
 import { SavedSessionRows } from "../components/SavedSessionRows.tsx";
 
 export interface ProjectSessionListProps {
@@ -40,8 +39,6 @@ export function ProjectSessionList({
     const [error, setError] = useState("");
     const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
     const [acting, setActing] = useState<string[]>([]);
-    const [confirmArchive, setConfirmArchive] = useState<WorkspaceSavedSession | null>(null);
-    const archiveButton = useRef<HTMLButtonElement | null>(null);
     const sequence = useRef(0);
     const busy = useRef(new Set<string>());
     async function load(nextCursor?: string, append = false) {
@@ -81,7 +78,7 @@ export function ProjectSessionList({
             sequence.current++;
         };
     }, [project.projectId, project.enabled, project.healthStatus, archived, refreshKey]);
-    async function changeArchive(row: WorkspaceSavedSession, stopConfirmed = false) {
+    async function changeArchive(row: WorkspaceSavedSession) {
         if (!context || busy.current.has(row.sessionId)) return;
         busy.current.add(row.sessionId);
         setActing([...busy.current]);
@@ -89,24 +86,7 @@ export function ProjectSessionList({
         try {
             const request = { context, sessionId: row.sessionId };
             if (row.archivedAt) await client.unarchive(request);
-            else {
-                if (!stopConfirmed && (await client.snapshot(request)).state === "active") {
-                    setConfirmArchive(row);
-                    return;
-                }
-                try {
-                    await client.archive(request, stopConfirmed);
-                } catch (caught) {
-                    if (
-                        !(caught instanceof Error) ||
-                        !/busy.*confirm|confirm.*stop|stop.*confirm/i.test(caught.message)
-                    )
-                        throw caught;
-                    if (stopConfirmed) throw caught;
-                    setConfirmArchive(row);
-                    return;
-                }
-            }
+            else await client.archive(request);
             onChanged();
         } catch (caught) {
             setActionErrors((old) => ({
@@ -124,21 +104,6 @@ export function ProjectSessionList({
             aria-label={`${project.displayName || project.rootLabel} ${archived ? "archived" : "recent"} Sessions`}
             aria-busy={pending}
         >
-            {confirmArchive && (
-                <RunWieldConfirmationDialog
-                    returnFocus={archiveButton}
-                    title="Stop work and archive Session?"
-                    continueLabel="Stop and archive"
-                    quitLabel="Cancel"
-                    detail={`Stop current work and archive “${confirmArchive.title}”? The transcript and Plan associations stay intact.`}
-                    onQuit={() => setConfirmArchive(null)}
-                    onContinue={() => {
-                        const row = confirmArchive;
-                        setConfirmArchive(null);
-                        void changeArchive(row, true);
-                    }}
-                />
-            )}
             {!project.enabled ? (
                 <p className="muted">
                     Project unavailable <RunWieldButton onClick={onRefreshProjects || onChanged}>Retry</RunWieldButton>
@@ -155,8 +120,7 @@ export function ProjectSessionList({
                         }))}
                         selectedId={view?.project === context?.canonicalRoot ? view?.durableSessionId : ""}
                         onOpen={(id) => onOpen(project.projectId, id)}
-                        onArchive={(id, button) => {
-                            archiveButton.current = button || null;
+                        onArchive={(id) => {
                             const row = rows.find((item) => item.sessionId === id);
                             if (row) void changeArchive(row);
                         }}

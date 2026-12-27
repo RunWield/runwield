@@ -115,13 +115,14 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
                         ]);
                         if (next.kind === "turn") {
                             const payload = feedbackEvent.payload as PlanReviewEventPayload;
-                            if (payload.outcome === "conversation" && payload.planName) {
+                            if (payload.outcome === "conversation") {
+                                if (!payload.reviewTarget) throw new Error("The Plan review has no saved identity.");
                                 workflowEvents(args.hostedSession).settle(feedbackEvent);
                                 const { rearmPlanReviewConversation } =
                                     await import("@runwield/session-runtime/services");
                                 const outcome = await rearmPlanReviewConversation(
                                     args.hostedSession,
-                                    payload.planName,
+                                    payload.reviewTarget,
                                     args.agentName,
                                 );
                                 const accepted = workflowEvents(args.hostedSession).publish({

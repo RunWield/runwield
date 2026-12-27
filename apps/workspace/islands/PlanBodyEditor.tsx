@@ -19,7 +19,7 @@ export interface PlanBodyEditorPlan
     extends Pick<SavedDocument, "planId">, Partial<Pick<SavedDocument, "body" | "bodyHash" | "revision">> {
     documentUrl?: string;
     saveBody?: (input: PlanBodySaveInput) => Promise<SavePlanBodyResponse>;
-    onSaved?: (response: SavePlanBodyResponse) => void;
+    onSaved?: (saved: Pick<SavedDocument, "body" | "revision" | "bodyHash">) => void;
     resolveLocalLink?: WorkspacePlanDocumentProps["resolveLocalLink"];
     resolveImage?: WorkspacePlanDocumentProps["resolveImage"];
     fragment?: string;
@@ -177,13 +177,12 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
         return () => removeEventListener("beforeunload", handler);
     }, [canEdit, dirty]);
 
-    useEffect(() => {
-        if (!canEdit || !dirty) return;
-        localStorage.setItem(
-            draftKey,
-            serializeDraft({ body, baseBodyHash: expectedBodyHash, baseRevision: expectedRevision }),
-        );
-    }, [body, canEdit, dirty, draftKey, expectedBodyHash, expectedRevision]);
+    function updateBody(markdown: string) {
+        setBody(markdown);
+        if (markdown !== savedBody || saving) {
+            localStorage.setItem(draftKey, serializeDraft({ body: markdown, baseBodyHash: expectedBodyHash, baseRevision: expectedRevision }));
+        }
+    }
 
     function startEdit() {
         if (!canEdit) return;
@@ -224,6 +223,7 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
         setMessage("");
         try {
             const input = { body, expectedBodyHash, expectedRevision };
+            localStorage.setItem(draftKey, serializeDraft({ body, baseBodyHash: expectedBodyHash, baseRevision: expectedRevision }));
             const payload = await (plan.saveBody ? plan.saveBody(input) : saveBrowserPlanBody(plan, input));
             const nextHash = payload.bodyHash || payload.plan?.bodyHash || payload.revision || "";
             const nextRevision = payload.revision || payload.plan?.revision || expectedRevision;
@@ -234,11 +234,20 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
             setExpectedBodyHash(nextHash);
             setSavedBody(nextBody);
             setBody(nextBody);
-            localStorage.removeItem(draftKey);
-            setDraft(null);
+            let remaining = readDraft(draftKey);
+            if (remaining?.baseBodyHash === input.expectedBodyHash && remaining.baseRevision === input.expectedRevision) {
+                if (remaining.body === input.body) {
+                    localStorage.removeItem(draftKey);
+                    remaining = null;
+                } else {
+                    remaining = { ...remaining, baseBodyHash: nextHash, baseRevision: nextRevision };
+                    localStorage.setItem(draftKey, serializeDraft(remaining));
+                }
+            }
+            setDraft(remaining);
             setMode("read");
             setMessage("Plan body saved.");
-            plan.onSaved?.(payload);
+            plan.onSaved?.({ body: nextBody, revision: nextRevision, bodyHash: nextHash });
         } catch (error) {
             setMessage(`${error instanceof Error ? error.message : "Unable to save Plan body."} Your local draft was kept.`);
         } finally {
@@ -258,7 +267,7 @@ export function PlanBodyEditor({ plan, initialEdit = false }: PlanBodyEditorProp
                 markdown={mode === "edit" ? body : savedBody}
                 documentId={`${plan.planId}:${bodyHash || "initial"}`}
                 editorHandleRef={editorHandleRef}
-                onMarkdownChange={setBody}
+                onMarkdownChange={updateBody}
                 resolveLocalLink={plan.resolveLocalLink}
                 resolveImage={plan.resolveImage}
                 fragment={plan.fragment}

@@ -33,14 +33,14 @@ const planReviewRuntimeOwners = new WeakMap<import("./host.ts").HostedSession, S
 /** Continue a Plan review using the runtime that owns the live Session. */
 export async function rearmPlanReviewConversation(
     session: import("./host.ts").HostedSession,
-    planName: string,
+    target: import("@runwield/workflow/events").PlanReviewTarget,
     planningAgentName: string,
 ): Promise<import("@runwield/workflow/events").PlanReviewEventPayload> {
-    if (session.planReviewConversations.canceled) return { outcome: "canceled", planName };
+    if (session.planReviewConversations.canceled) return { outcome: "canceled" };
     try {
         const runtime = planReviewRuntimeOwners.get(session);
         if (!runtime) throw new Error("The Plan review has no owning Session runtime.");
-        return await runtime.continuePlanReviewConversation(session.id, planName, planningAgentName);
+        return await runtime.continuePlanReviewConversation(session.id, target, planningAgentName);
     } catch (error) {
         session.planReviewConversations.failActive(error instanceof Error ? error.message : String(error));
         throw error;
@@ -233,8 +233,8 @@ export class SessionRuntime implements SessionRuntimeContract {
         return this.#workflows.reopenPlanReview(sessionId, this);
     }
     /** Resume the review conversation with the agent responsible for the Plan. */
-    continuePlanReviewConversation(sessionId: string, planName: string, planningAgentName: string) {
-        return this.#workflows.continuePlanReviewConversation(sessionId, this, planName, planningAgentName);
+    continuePlanReviewConversation(sessionId: string, target: import("@runwield/workflow/events").PlanReviewTarget, planningAgentName: string) {
+        return this.#workflows.continuePlanReviewConversation(sessionId, this, target, planningAgentName);
     }
     /** Apply a selected lifecycle action to a Plan in the Session. */
     runPlanAction(...args: Parameters<RuntimeWorkflows["runPlanAction"]>) {

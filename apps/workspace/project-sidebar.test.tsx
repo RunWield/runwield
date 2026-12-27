@@ -187,7 +187,7 @@ test(
     },
 );
 
-test("busy archive uses an accessible confirmation and restores focus after decline", { timeout: 60000 }, async () => {
+test("archiving a busy Session leaves its question available in the open conversation", { timeout: 60000 }, async () => {
     const fixture = await makeSessionProcessFixture();
     let desktop: Awaited<ReturnType<typeof launchDesktop>> | undefined;
     try {
@@ -209,25 +209,22 @@ test("busy archive uses an accessible confirmation and restores focus after decl
         await sidebar.getByRole("button", { name: "Archive Project", exact: true }).click();
         await sidebar.getByRole("button", { name: "Busy archive conversation", exact: true }).click();
         await page.getByText("Saved before archive.", { exact: true }).waitFor();
-        fixture.provider.enqueue({ question: { type: "text", prompt: "Keep this pending answer" } });
+        fixture.provider.enqueue(
+            { question: { type: "text", prompt: "Keep this pending answer" } },
+            { text: "Answered after archive." },
+        );
         await page.getByLabel("Message", { exact: true }).fill("Ask before archive.");
         await page.getByRole("button", { name: "Send", exact: true }).click();
         await page.getByRole("heading", { name: "Keep this pending answer", exact: true }).waitFor();
         const archive = sidebar.getByRole("button", { name: "Archive Busy archive conversation", exact: true });
         await archive.click();
-        const dialog = page.getByRole("dialog", { name: "Stop work and archive Session?", exact: true });
-        await dialog.waitFor();
-        await dialog.getByRole("button", { name: "Cancel", exact: true }).waitFor({ timeout: 2000 });
-        await page.keyboard.press("Escape");
-        await dialog.waitFor({ state: "hidden" });
-        await page.waitForFunction(
-            () => document.activeElement?.getAttribute("aria-label") === "Archive Busy archive conversation",
-        );
-        await page.getByRole("heading", { name: "Keep this pending answer", exact: true }).waitFor();
-        await archive.click();
-        await dialog.getByRole("button", { name: "Stop and archive", exact: true }).click();
         await archive.waitFor({ state: "hidden" });
         equal(fixture.provider.requests.length, 2);
+        await page.getByRole("heading", { name: "Keep this pending answer", exact: true }).waitFor();
+        await page.getByRole("textbox", { name: "Answer", exact: true }).fill("Continue after archive.");
+        await page.getByRole("button", { name: "Submit answer", exact: true }).click();
+        await page.getByText("Answered after archive.", { exact: true }).waitFor();
+        equal(fixture.provider.requests.length, 3);
         deepEqual(desktop.errors, []);
     } finally {
         try {

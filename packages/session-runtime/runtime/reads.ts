@@ -540,10 +540,15 @@ export class RuntimeReads {
             const managed = session.getManagedMetadata();
             const manager = session.getRootSessionManager();
             let entries = manager ? getRootSessionBranchEntries(manager) : [];
+            let agentName = managed?.activeAgent || "";
+            let model = { provider: managed?.provider || "", model: managed?.model || "" };
             if (managed && !manager) {
                 const projected = await this.readSavedSessionProjection(sessionId);
                 if (!projected.ok) return { ok: false, error: projected.error, message: projected.message };
                 entries = projected.entries;
+                const saved = projected.projection.snapshot;
+                agentName = saved.activeAgent || agentName;
+                model = { provider: saved.provider || model.provider, model: saved.model || model.model };
             }
             const info = buildProjectedSessionInfo(entries, {
                 sessionId,
@@ -551,11 +556,9 @@ export class RuntimeReads {
                 transcriptPath: managed?.transcriptPath,
             });
             return buildSessionContextReport({
-                agentName: managed?.activeAgent || "",
-                agentDisplayName: managed?.activeAgent
-                    ? agentRegistry.displayName(managed.activeAgent, session.cwd)
-                    : "",
-                model: { provider: managed?.provider || "", model: managed?.model || "" },
+                agentName,
+                agentDisplayName: agentName ? agentRegistry.displayName(agentName, session.cwd) : "",
+                model,
                 projection: buildProjectedSessionContextProjection(entries),
                 contextUsage: null,
                 activeMessageTokens:

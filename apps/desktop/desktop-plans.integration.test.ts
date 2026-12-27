@@ -2,7 +2,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openPlanStore, planBodyHash } from "@runwield/plan-store";
+import { openPlanStore, planBodyHash, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { makeSessionProcessFixture } from "../../test-support/desktop/session-process-fixture.ts";
 import { git } from "../../test-support/git-test-fixture.ts";
@@ -48,15 +48,31 @@ test("WS-PLAN-3 Review Plan opens an idle draft without a model turn", scenarioT
         const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
         await writeFile(join(fixture.project, "local-diagram.png"), Buffer.from(png, "base64"));
         const plan = await store.plans.write({ name: "idle-draft", body: "# An idle draft\n\nThe saved scope is visible.\n\n![Local diagram](local-diagram.png)\n" });
-        const { page, errors } = await launch();
+        const { page, errors, runtimePid } = await launch();
         const failedRequests: string[] = [];
         page.on("response", (response) => {
             if (response.status() >= 400) failedRequests.push(`${response.status()} ${response.url()}`);
         });
-        await page.getByRole("button", { name: "Open idle-draft details" }).click();
+        const openPlan = page.getByRole("button", { name: "Open idle-draft details" });
+        await openPlan.click();
+        await page.getByText("The saved scope is visible.", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Back to Plans" }).click();
+        const reopenedScope = "The scope changed while the board was open.";
+        const reopened = await store.plans.write({ id: plan.id, body: plan.body.replace("The saved scope is visible.", reopenedScope), expectedHash: planBodyHash(plan.body) });
+        await openPlan.click();
+        await page.getByText(reopenedScope, { exact: true }).waitFor({ timeout: 5000 });
+        await page.getByText(`Revision ${planRevision(reopened).slice(0, 12)}`, { exact: true }).waitFor();
+        process.kill(runtimePid, "SIGKILL");
+        const restart = page.getByRole("button", { name: "Restart runtime", exact: true });
+        await restart.waitFor();
+        const currentScope = "The scope changed while the runtime was disconnected.";
+        const current = await store.plans.write({ id: plan.id, body: reopened.body.replace(reopenedScope, currentScope), expectedHash: planBodyHash(reopened.body) });
+        await restart.click();
+        await page.getByText(currentScope, { exact: true }).waitFor({ timeout: 5000 });
+        await page.getByText(`Revision ${planRevision(current).slice(0, 12)}`, { exact: true }).waitFor();
         await page.getByRole("button", { name: "Review Plan", exact: true }).click();
         const review = page.getByRole("region", { name: "Plan Review window" });
-        await review.getByText("The saved scope is visible.", { exact: true }).waitFor();
+        await review.getByText(currentScope, { exact: true }).waitFor();
         const diagram = review.getByRole("img", { name: "Local diagram", exact: true });
         await diagram.waitFor();
         equal(await diagram.getAttribute("src"), `data:image/png;base64,${png}`);
@@ -71,7 +87,7 @@ test("WS-PLAN-3 Review Plan opens an idle draft without a model turn", scenarioT
         const session = await page.getByLabel("Saved Session ID").inputValue();
         await page.getByLabel("Message", { exact: true }).fill("/plan-review");
         await page.getByRole("button", { name: "Send", exact: true }).click();
-        await review.getByText("The saved scope is visible.", { exact: true }).waitFor({ timeout: 5000 });
+        await review.getByText(currentScope, { exact: true }).waitFor({ timeout: 5000 });
         await review.getByRole("button", { name: "Back", exact: true }).click();
         equal(await page.getByLabel("Saved Session ID").inputValue(), session);
         deepEqual(fixture.provider.requests, []);
@@ -87,7 +103,7 @@ test("desktop Plan review stays in the same window", scenarioTimeout, async () =
         const { page, application } = desktop;
         await page.getByRole("button", { name: "Open same-window details" }).click();
         const foreignRequest = await page.evaluate(async (planId) => {
-            const { runwieldPlans } = window as typeof window & { runwieldPlans: { detail(input: { projectId: string; planId: string }): Promise<never> } };
+            const { runwieldPlans } = globalThis as typeof globalThis & { runwieldPlans: { detail(input: { projectId: string; planId: string }): Promise<never> } };
             try {
                 await runwieldPlans.detail({ projectId: "foreign-project", planId });
                 return "forwarded";
@@ -159,6 +175,8 @@ test("WS-DESKTOP-7 Plan Home saves the displayed revision and retains a stale dr
             if (type === "change") {
                 const reading = page.locator(".desktop-plan-home .rw-plannotator-scroll-area");
                 equal(await reading.evaluate((element) => (element.scrollTop = 400, element.scrollTop)), 400);
+                await page.waitForFunction((revision) => Object.entries(localStorage).some(([key, value]) =>
+                    key.startsWith("runwield:plan-position:") && key.endsWith(`:${revision}`) && value === "400"), planRevision(updated));
                 await page.getByRole("button", { name: "Back to Plans" }).click();
                 await page.getByRole("button", { name: "Open change-body details" }).click();
                 await page.waitForFunction(() => document.querySelector(".desktop-plan-home .rw-plannotator-scroll-area")?.scrollTop === 400);
@@ -201,6 +219,77 @@ test("WS-DESKTOP-7 Plan Home saves the displayed revision and retains a stale dr
     });
 });
 
+test("WS-DESKTOP-7: a body save reply preserves text typed while the save is pending", scenarioTimeout, async () => {
+    await withPlans(async ({ store, launch }) => {
+        const plan = await store.plans.write({ name: "delayed-save", body: "# Saved scope\n" });
+        const { page, runtimeWorkerPid } = await launch();
+        ok(runtimeWorkerPid, "the ACP worker must be running");
+        await page.getByRole("button", { name: "Open delayed-save details" }).click();
+        await page.getByRole("button", { name: "Edit", exact: true }).click();
+        const editor = page.locator(".workspace-plan-document [contenteditable=true]").first();
+        await editor.fill("First explicit save.");
+        process.kill(runtimeWorkerPid, "SIGSTOP");
+        try {
+            // Confirm the worker has stopped before sending a save request.
+            const deadline = performance.now() + 5000;
+            const statusCommand = ["ps", "-p", String(runtimeWorkerPid), "-o", "stat="];
+            for (;;) {
+                const status = Bun.spawnSync(statusCommand);
+                const state = status.stdout.toString().trim();
+                ok(status.success && state, `Could not read ACP worker ${runtimeWorkerPid} state: ${status.stderr.toString().trim()}`);
+                if (state.startsWith("T")) break;
+                ok(performance.now() < deadline, `ACP worker ${runtimeWorkerPid} did not stop (last state: ${state}).`);
+                await Bun.sleep(25);
+            }
+            await page.getByRole("button", { name: "Save", exact: true }).click();
+            await page.getByLabel("Saving", { exact: true }).waitFor();
+            await editor.fill("Typed after Save.");
+            equal((await store.plans.getById(plan.id)).body, plan.body, "the save must still be pending");
+        } finally {
+            process.kill(runtimeWorkerPid, "SIGCONT");
+        }
+        const restore = page.getByRole("button", { name: "Restore draft", exact: true });
+        await restore.waitFor({ timeout: 5000 });
+        ok((await store.plans.getById(plan.id)).body.includes("First explicit save."));
+        await restore.click();
+        ok((await editor.textContent())?.includes("Typed after Save."));
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await page.getByRole("button", { name: "Edit", exact: true }).waitFor();
+        ok((await store.plans.getById(plan.id)).body.includes("Typed after Save."));
+    });
+});
+
+test("R2-12: review edits survive Back with an unfinished draft notice open", scenarioTimeout, async () => {
+    await withPlans(async ({ fixture, store, launch }) => {
+        const plan = await store.plans.write({ name: "two-review-drafts", body: "# Saved review scope\n" });
+        const { page } = await launch();
+        await page.getByRole("button", { name: "Open two-review-drafts details" }).click();
+        const open = page.getByRole("button", { name: /^(Open Plan Review|Review Plan)$/ });
+        const review = page.getByRole("region", { name: "Plan Review window" });
+        const edit = async (text: string) => {
+            await review.getByRole("button", { name: "Edit", exact: true }).click();
+            await review.locator("[contenteditable=true]").first().fill(text);
+            await review.getByRole("button", { name: "Save", exact: true }).click();
+        };
+        const back = review.getByRole("button", { name: "Back", exact: true });
+        const restore = review.getByRole("button", { name: "Restore draft", exact: true });
+        await open.click();
+        await edit("First unsent review edit.");
+        await back.click();
+        await open.click();
+        await restore.waitFor();
+        await edit("Second unsent review edit.");
+        await back.click();
+        await open.click();
+        await restore.first().click();
+        await review.getByText("Second unsent review edit.", { exact: true }).first().waitFor({ timeout: 5000 });
+        await restore.click();
+        await review.getByText("First unsent review edit.", { exact: true }).first().waitFor({ timeout: 5000 });
+        equal((await store.plans.getById(plan.id)).body, plan.body);
+        deepEqual(fixture.provider.requests, []);
+    });
+});
+
 test("Plan Review keeps the earlier draft separate after refresh and does not send it on disconnect", scenarioTimeout, async () => {
     await withPlans(async ({ fixture, store, launch }) => {
         const base = "# Earlier Plan\n\nThe original body.\n";
@@ -214,7 +303,7 @@ test("Plan Review keeps the earlier draft separate after refresh and does not se
         await editor.fill("Unsent review text.");
         await review.getByRole("button", { name: "Save", exact: true }).click();
         await review.getByRole("button", { name: "Back", exact: true }).click();
-        await page.getByRole("button", { name: "Review Plan", exact: true }).click();
+        await page.getByRole("button", { name: /^(Open Plan Review|Review Plan)$/ }).click();
         await review.getByRole("button", { name: "Restore draft", exact: true }).click();
         await review.getByText("Unsent review text.", { exact: true }).first().waitFor();
         const newer = "# Newer Plan\n\nThe current saved body.\n";
@@ -229,6 +318,14 @@ test("Plan Review keeps the earlier draft separate after refresh and does not se
         await review.getByText(/^# Earlier Plan/).waitFor();
         await review.getByText("Unsent review text.", { exact: true }).waitFor();
         equal(await review.getByRole("button", { name: "Restore draft", exact: true }).count(), 0);
+        await review.getByRole("button", { name: "Edit", exact: true }).click();
+        await editor.fill("Unsent edit of the current revision.");
+        await review.getByRole("button", { name: "Save", exact: true }).click();
+        await review.getByRole("button", { name: "Back", exact: true }).click();
+        await page.getByRole("button", { name: /^(Open Plan Review|Review Plan)$/ }).click();
+        await review.getByRole("button", { name: "Restore draft", exact: true }).click({ timeout: 5000 });
+        await review.getByText("Unsent edit of the current revision.", { exact: true }).first().waitFor();
+        await review.getByText("View earlier draft", { exact: true }).click();
         process.kill(runtimePid, "SIGKILL");
         await review.getByText(/Runtime interrupted/).waitFor();
         await review.getByText("Unsent review text.", { exact: true }).waitFor();
@@ -243,7 +340,7 @@ test("Plan Review keeps the earlier draft separate after refresh and does not se
     });
 });
 
-test("WS-PLAN-3: an Agent's review reopens in its Session and shows the next discussion reply", scenarioTimeout, async () => {
+test("An Agent's review reopens in its Session and shows the next discussion reply", scenarioTimeout, async () => {
     await withPlans(async ({ fixture, store, launch }) => {
         const { page, application, errors } = await launch();
         await page.getByRole("button", { name: "+ New Session", exact: true }).click();
@@ -296,13 +393,13 @@ test("Sequence review keeps the selected child and reading position when reopene
         const scroll = review.getByRole("tabpanel", { name: "1. Long child", exact: true }).locator(".rw-plannotator-scroll-area");
         const viewport = await scroll.evaluate((element) => {
             element.scrollTop = 900;
-            return { bottom: element.getBoundingClientRect().bottom, windowHeight: window.innerHeight, top: element.scrollTop };
+            return { bottom: element.getBoundingClientRect().bottom, windowHeight: globalThis.innerHeight, top: element.scrollTop };
         });
         ok(viewport.bottom <= viewport.windowHeight, JSON.stringify(viewport));
         equal(viewport.top, 900);
         await page.waitForFunction(() => Object.entries(localStorage).some(([key, value]) => key.startsWith("runwield:review-position:") && value === "900"));
         await review.getByRole("button", { name: "Back", exact: true }).click();
-        await open.click();
+        await page.getByRole("button", { name: /^(Open Plan Review|Review Plan)$/ }).click();
         equal(await child.getAttribute("aria-selected"), "true");
         await scroll.waitFor();
         equal(await scroll.evaluate((element) => element.scrollTop), 900);

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
@@ -172,10 +172,13 @@ test(
                 typeof active.operation?.operationId === "string" &&
                     active.operation.operationId.startsWith("background:"),
             );
-            ok(active.generation !== null);
-            equal(active.operation.eventsAfterGeneration, active.generation);
+            const sessionId = runtime.view().durableSessionId;
+            const pending = await runtime.client.history({ context, sessionId });
+            ok(!pending.events.some((event) => event.delta === "Background result continued."));
             fixture.provider.release();
             await runtime.wait((view) => view.phase === "idle");
+            const saved = await runtime.client.history({ context, sessionId });
+            equal(saved.events.filter((event) => event.delta === "Background result continued.").length, 1);
             unobserve();
             equal(mostCopies, 1);
             fixture.provider.enqueue(
@@ -278,7 +281,7 @@ test(
     },
 );
 
-test("busy archive refuses until explicit confirmation and preserves saved identity", { timeout: 60000 }, async () => {
+test("archive preserves saved identity without stopping a running turn", { timeout: 60000 }, async () => {
     const fixture = await makeSessionProcessFixture();
     try {
         const runtime = fixture.launch(true);
@@ -288,23 +291,19 @@ test("busy archive refuses until explicit confirmation and preserves saved ident
         await runtime.client.create();
         fixture.provider.enqueue({ text: "Saved before archive." });
         await runtime.client.send(runtime.binding(), "Establish committed history.");
-        fixture.provider.enqueue({ text: "Interrupted archive work.", hold: true });
+        fixture.provider.enqueue({ text: "Work continues after archive.", hold: true });
         const turn = runtime.client.send(runtime.binding(), "Archive this busy conversation.");
         await waitForSession(() => fixture.provider.requests.length === 2);
         await runtime.wait((view) => Boolean(view.durableSessionId));
         const sessionId = runtime.view().durableSessionId;
-        await rejects(runtime.client.archive({ context, sessionId }), (error: Error) => {
-            ok(/busy.*Confirm/.test(error.message), error.message);
-            ok("data" in error && JSON.stringify(error.data).includes("session_busy_confirmation_required"));
-            ok(!JSON.stringify(error).includes("fixture-key"));
-            return true;
-        });
-        equal((await runtime.client.history({ context, sessionId })).archivedAt, null);
-        await runtime.client.archive({ context, sessionId }, true);
+        await runtime.client.archive({ context, sessionId });
+        equal((await runtime.client.snapshot({ context, sessionId })).state, "active");
+        fixture.provider.release();
         await turn;
         const archived = await runtime.client.history({ context, sessionId });
         ok(archived.archivedAt);
         equal(archived.sessionId, sessionId);
+        ok(archived.events.some((event) => event.delta === "Work continues after archive."));
         equal((await runtime.client.listSessions({ context })).sessions.length, 0);
         await runtime.client.unarchive({ context, sessionId });
         equal((await runtime.client.history({ context, sessionId })).archivedAt, null);
@@ -334,15 +333,33 @@ test(
             await runtime.client.send(runtime.binding(), "Canonical initial prompt.");
             const sessionId = runtime.view().durableSessionId;
             const initial = await runtime.client.snapshot({ context, sessionId });
-            const chunks = ["bounded-output:" + "x".repeat(2 * 1024 * 1024 + 1024)];
+            const tail = " END_OF_OVERSIZED_OUTPUT ";
+            const chunks = ["bounded-output:" + "x".repeat(2 * 1024 * 1024 + 1024) + tail];
             fixture.provider.enqueue({ chunks, hold: true });
             const turn = runtime.client.send(runtime.binding(), "One prompt despite overlapping snapshots.");
             await waitForSession(() => fixture.provider.requests.length === 2);
-            let gap = await runtime.client.snapshot({ context, sessionId, cursor: initial.cursor });
+            // The generation can change before the oversized output reaches the observation buffer.
+            const request = { context, sessionId, cursor: initial.cursor };
             const deadline = Date.now() + 10000;
-            while (!gap.gap && Date.now() < deadline) {
+            let gap;
+            while (true) {
+                gap = await runtime.client.snapshot(request);
+                const events = gap.operation?.events;
+                if (
+                    Array.isArray(events) &&
+                    events.some(
+                        (event) =>
+                            event &&
+                            typeof event === "object" &&
+                            !Array.isArray(event) &&
+                            typeof event.delta === "string" &&
+                            event.delta.endsWith(tail) &&
+                            !event.delta.includes("bounded-output:"),
+                    )
+                )
+                    break;
+                ok(Date.now() < deadline, "observation must retain the tail of the oversized output");
                 await new Promise((resolve) => setTimeout(resolve, 20));
-                gap = await runtime.client.snapshot({ context, sessionId, cursor: initial.cursor });
             }
             ok(gap.gap, "the real operation must exceed the observation bound");
             ok(Array.isArray(gap.operation?.events) && gap.operation.events.length <= 500);
@@ -900,7 +917,7 @@ test(
 );
 
 test(
-    "unsettled canonical evidence survives drain retries and dispose leaves the connection open",
+    "missing saved Session evidence keeps drain unsettled and dispose leaves the connection open",
     { timeout: 60000 },
     async () => {
         const fixture = await makeSessionProcessFixture();
@@ -914,33 +931,19 @@ test(
             await runtime.client.send(runtime.binding(), "Preserve this work.");
             const sessionId = runtime.view().durableSessionId;
             await runtime.client.close(runtime.binding());
-            const storeModule = fileURLToPath(import.meta.resolve("@runwield/owner-coordination"));
-            const damaged = spawnSync(
-                fixture.bunExecutable,
-                [
-                    "-e",
-                    `
-            import { openOwnerCoordinationStore } from ${JSON.stringify(storeModule)};
-            const store = openOwnerCoordinationStore();
-            store.markSessionReconcileRequired({runwieldSessionId: ${JSON.stringify(sessionId)}, projectId: ${JSON.stringify(registration.project.projectId)}}, {reason: "test-interrupted-checkpoint"});
-            store.close();
-        `,
-                ],
-                { cwd: fixture.project, env: fixture.env, encoding: "utf8" },
-            );
-            equal(damaged.status, 0, damaged.stderr);
-            equal((await runtime.client.drain()).status, "unsettled");
-            equal(
-                (await runtime.client.drain()).status,
-                "unsettled",
-                "a second empty Runtime snapshot is not settlement evidence",
-            );
-            await rejects(runtime.client.dispose(), /not settled/);
-            equal(
-                (await runtime.client.listProjects()).projects.length,
-                1,
-                "failed disposal must retain the live connection for recovery",
-            );
+            const sessions = join(fixture.home, ".wld", "projects", registration.project.projectId, "sessions");
+            const backup = `${sessions}.saved`;
+            await rename(sessions, backup);
+            try {
+                const expected = { status: "unsettled", sessions: [{ sessionId, state: "unknown", generation: null }] };
+                deepEqual(await runtime.client.drain(), expected);
+                deepEqual(await runtime.client.drain(), expected, "a second drain must retain the missing Session");
+                await rejects(runtime.client.dispose(), /not settled/);
+                equal((await runtime.client.listProjects()).projects.length, 1, "failed disposal keeps ACP open");
+            } finally {
+                await rename(backup, sessions);
+            }
+            equal((await runtime.client.drain()).status, "settled");
         } finally {
             await fixture.cleanup();
         }

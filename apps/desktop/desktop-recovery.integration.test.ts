@@ -239,15 +239,18 @@ test(
                     .click();
             });
             const composer = await reopened;
-            await composer.waitForFunction(
-                () =>
-                    new Promise<boolean>((resolve) => {
-                        const stop = (globalThis as DesktopWindow).runwieldSession.observe((next) => {
-                            resolve(next.bindings?.length === 2 && next.durableSessionId === "");
-                            queueMicrotask(() => stop());
-                        });
-                    }),
-            );
+            await composer.waitForFunction(() => {
+                const session = (globalThis as DesktopWindow).runwieldSession;
+                if (!session) return false;
+                // Playwright treats the Promise itself as truthy, so resolve only for the new composer.
+                return new Promise<true>((resolve) => {
+                    const stop = session.observe((next) => {
+                        if (next.bindings?.length !== 2 || next.durableSessionId !== "") return;
+                        resolve(true);
+                        queueMicrotask(() => stop());
+                    });
+                });
+            });
             await composer.getByText("Ready", { exact: true }).waitFor();
             const newView = await view(composer);
             equal(newView.bindings?.length, 2, "native New Session recreates a view before creating its composer");

@@ -313,7 +313,12 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
         },
     });
     void output.readable.pipeTo(Writable.toWeb(child.stdin)).catch(() => {});
+    const runtimeExit = new AbortController();
+    child.once("exit", (_code, signal) => {
+        if (signal) runtimeExit.abort();
+    });
     const client = new AcpWorkspaceSessionClient({
+        runtimeExit: runtimeExit.signal,
         connectionId: `process-${child.pid}`,
         workspaceAdmission,
         project,

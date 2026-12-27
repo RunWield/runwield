@@ -82,26 +82,29 @@ interface PlanHomePayload {
 
 interface PlanHomeDesktopHost {
     workspaceKey: string;
-    readDocument(): Promise<WorkspacePlanDocument | undefined>;
+    refreshDocument(): void;
     saveBody: PlanBodyEditorPlan["saveBody"];
     onReturn(): void;
-    onSaved?(): void;
+    onSaved: PlanBodyEditorPlan["onSaved"];
     actions: ReactNode;
 }
 
 export function PlanHomeSurface({ payload, presentation = "standalone", desktop }: { payload: PlanHomePayload; presentation?: string; desktop?: PlanHomeDesktopHost }) {
-    const [document, setDocument] = useState(payload.packageDocument || null);
+    const [browserDocument, setDocument] = useState(payload.packageDocument || null);
+    const document = desktop ? payload.packageDocument : browserDocument;
     const [fragment, setFragment] = useState("");
     const [linkedFile, setLinkedFile] = useState(null);
     const [documentError, setDocumentError] = useState("");
     const [documentLoading, setDocumentLoading] = useState(false);
     async function selectDocument(name) {
+        if (desktop) {
+            desktop.refreshDocument();
+            return;
+        }
         setDocumentLoading(true);
         setDocumentError("");
         try {
-            setDocument(desktop
-                ? await desktop.readDocument()
-                : await ownerFetch(`${payload.documentUrl}/${encodeURIComponent(name)}`));
+            setDocument(await ownerFetch(`${payload.documentUrl}/${encodeURIComponent(name)}`));
         } catch (error) {
             setDocumentError(error.message);
         } finally {
@@ -321,8 +324,8 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
                                 documentUrl: desktop ? undefined : `${payload.documentUrl}/${encodeURIComponent(document.resource)}`,
                                 saveBody: desktop?.saveBody,
                                 onSaved: (next) => {
-                                    setDocument((prior) => ({ ...prior, ...next }));
-                                    desktop?.onSaved?.();
+                                    if (desktop) desktop.onSaved?.(next);
+                                    else setDocument((prior) => ({ ...prior, ...next }));
                                 },
                                 resolveImage: desktop ? () => ({ kind: "unavailable", title: "Image unavailable in Plan Home" }) : undefined,
                                 resolveLocalLink: desktop ? () => ({ kind: "unavailable", title: "File preview unavailable in Plan Home" }) : (target) => ({

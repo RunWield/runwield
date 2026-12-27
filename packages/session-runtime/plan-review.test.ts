@@ -1,9 +1,9 @@
-import { deepEqual, equal, rejects } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { workflowEvents, type PlanReviewEventPayload } from "@runwield/workflow/events";
 import { reviewLoadedPlanDirectly } from "./direct-plan-review.ts";
 import { HostedSession } from "./hosted-session.ts";
@@ -335,6 +335,44 @@ test("joint Sequence approval shows each Git target and Run dispatches the first
     }
 });
 
+test("a refreshed Agent review can approve a Sequence child added during the previous round", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "sequence-review-refresh-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const { plans } = openPlanStore(await projects.open(cwd));
+    const sequence = await plans.write({ name: "sequence", type: "sequence", body: "# Sequence" });
+    const first = await plans.write({ name: "first", parentId: sequence.id, body: "First change" });
+    let addedId: string | undefined;
+    const session = new HostedSession({
+        id: "sequence-review-refresh",
+        cwd,
+        interactionAdapter: {
+            async requestInteraction(request) {
+                equal(request.type, "plan_review");
+                const ids = request._meta?.sequenceDocuments?.map(({ planId }) => planId);
+                if (!addedId) {
+                    deepEqual(ids, [sequence.id, first.id]);
+                    addedId = (await plans.write({ name: "second", parentId: sequence.id, body: "Second change" })).id;
+                    return { outcome: "selected", _meta: { planReviewChanged: true } };
+                }
+                deepEqual(ids, [sequence.id, first.id, addedId]);
+                ok(ids && request._meta?.checkPlanReviewWriters);
+                await request._meta.checkPlanReviewWriters(ids);
+                return { outcome: "accepted", _meta: {
+                    approved: true, approvalAction: "save", documentRevision: request._meta?.displayedVersion?.documentRevision,
+                } };
+            },
+        },
+    });
+    try {
+        const result = await submitPlanForReview({ toolCallId: "review", hostedSession: session, edits: { id: sequence.id } });
+        equal(result.details?.outcome, "saved");
+        ok(addedId);
+        for (const id of [sequence.id, first.id, addedId]) equal((await plans.getById(id)).state.status, "approved");
+    } finally {
+        await session.dispose();
+    }
+});
+
 test("submitting an incidental existing draft does not claim a new Plan's checkout", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "review-checkout-owner-"));
     try {
@@ -381,6 +419,69 @@ test("submitting an incidental existing draft does not claim a new Plan's checko
         await rm(cwd, { recursive: true, force: true });
     }
 });
+
+for (const confirm of [false, true]) {
+    test(`WS-PLAN-3: direct Sequence review preserves the Session when ${confirm ? "the draft changes during takeover" : "child takeover is declined"}`, async (t) => {
+        const cwd = await mkdtemp(join(tmpdir(), "sequence-review-takeover-"));
+        t.after(() => rm(cwd, { recursive: true, force: true }));
+        const project = await projects.open(cwd);
+        const { plans } = openPlanStore(project);
+        const previous = await plans.write({ name: "previous", body: "Previous draft" });
+        const previousWriter = await plans.lock(previous.id, "Current Session");
+        const sequence = await plans.write({ name: "sequence", type: "sequence", body: "Displayed draft" });
+        const child = await plans.write({ name: "child", parentId: sequence.id, body: "Child scope" });
+        const childWriter = await plans.lock(child.id, "Other Session");
+        let title = "Previous draft";
+        let agent = "Previous agent";
+        let reviewOpened = false;
+        const review = reviewLoadedPlanDirectly({
+            projectRoot: cwd,
+            plan: sequence,
+            agentName: "planner",
+            ...(confirm && { expectedDraftRevision: planRevision(sequence) }),
+            uiAPI: {
+                appendSystemMessage() {},
+                async promptSelect(prompt) {
+                    ok(prompt.includes(child.name) && prompt.includes(childWriter.owner));
+                    if (!confirm) return "cancel";
+                    await writeFile(join(project.path, "plans", sequence.name, "body.md"), "Changed draft");
+                    return "confirm";
+                },
+            },
+            session: {
+                leaveDraft: () => plans.unlock(previousWriter),
+                activateForPlan(nextTitle) {
+                    title = nextTitle;
+                    return Promise.resolve();
+                },
+                switchAgent(nextAgent) {
+                    agent = nextAgent;
+                    return Promise.resolve();
+                },
+                reviewPlan() {
+                    reviewOpened = true;
+                    return Promise.resolve({ approved: true, canceled: false, approvalAction: "save" });
+                },
+                executePlan: () => Promise.reject(new Error("Unexpected execution")),
+                runPlanningAgent: () => Promise.reject(new Error("Unexpected planning turn")),
+                runSlicerAgent: () => Promise.reject(new Error("Unexpected Slicer turn")),
+            },
+        });
+        if (confirm) {
+            await rejects(review, /The saved draft changed/);
+            equal((await plans.get(sequence.id)).body, "Changed draft");
+            await plans.unlock(await plans.lock(child.id, "New Session"));
+        } else {
+            equal((await review).reviewUnanswered, true);
+            await plans.checkWriter(childWriter);
+        }
+        equal(reviewOpened, false);
+        equal(title, "Previous draft");
+        equal(agent, "Previous agent");
+        await plans.checkWriter(previousWriter);
+        await plans.unlock(await plans.lock(sequence.id, "New Session"));
+    });
+}
 
 for (const type of ["change", "sequence"] as const) {
     test(`Direct review saves a blocked ${type} without starting execution`, async (t) => {

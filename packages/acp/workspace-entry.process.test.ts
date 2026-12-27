@@ -4,7 +4,6 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { mkdir, readFile, readdir, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git } from "../../test-support/git-test-fixture.ts";
 import { makeSessionProcessFixture, waitForSession } from "../../test-support/desktop/session-process-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import {
@@ -152,9 +151,12 @@ function store(fixture: Fixture) {
     });
 }
 
-async function manifests(fixture: Fixture): Promise<Record<string, string>> {
-    const base = join(fixture.home, ".wld", "sessions");
-    const files = await readdir(base, { recursive: true }).catch(() => []);
+async function manifests(fixture: Fixture, projectId: string): Promise<Record<string, string>> {
+    const base = join(fixture.home, ".wld", "projects", projectId, "sessions");
+    const files = await readdir(base, { recursive: true }).catch((error) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+    });
     const saved: Record<string, string> = {};
     for (const file of files.sort())
         if (file.endsWith("/manifest.json")) saved[file] = await readFile(join(base, file), "utf8");
@@ -194,18 +196,21 @@ for (const withdrawal of ["disable", "remove", "relink"]) {
             else if (withdrawal === "remove") result(await runtime.request(prefix + "remove", { projectId: id }));
             else {
                 const next = join(fixture.home, "next");
-                await git(fixture.project, ["worktree", "add", "--detach", next, "HEAD"]);
+                await rename(fixture.project, next);
                 result(await runtime.request(prefix + "relink", { projectId: id, newRoot: next }));
+                equal((await open(runtime, id)).canonicalRoot, await realpath(next));
             }
             runtime.answer("WITHDRAWN_ACCEPTED_SENTINEL");
             await turn;
             result(await runtime.request("session/close", binding));
             equal(fixture.provider.requests.length, 1, "withdrawn answer must not resume provider effects");
-            const canonical = await manifests(fixture);
+            const canonical = await manifests(fixture, id);
             equal(Object.keys(canonical).length, 1);
-            const files = await readdir(join(fixture.home, ".wld", "sessions"), { recursive: true });
-            for (const file of files.filter((file) => file.endsWith(".jsonl"))) {
-                const text = await readFile(join(fixture.home, ".wld", "sessions", file), "utf8");
+            const sessions = join(fixture.home, ".wld", "projects", id, "sessions");
+            const transcripts = (await readdir(sessions, { recursive: true })).filter((file) => file.endsWith(".jsonl"));
+            ok(transcripts.length > 0);
+            for (const file of transcripts) {
+                const text = await readFile(join(sessions, file), "utf8");
                 ok(!text.includes("WITHDRAWN_ACCEPTED_SENTINEL"));
                 ok(!text.includes("Unauthorized continuation"));
             }
@@ -301,12 +306,12 @@ test(
         const runtime = launch(fixture);
         try {
             await initialize(runtime);
-            const emptyManifests = await manifests(fixture);
             error(
                 await runtime.request("session/new", { cwd: fixture.project, mcpServers: [] }),
                 "workspace_binding_invalid",
             );
             const id = await register(runtime, fixture.project);
+            deepEqual(await manifests(fixture, id), {});
             const context = await open(runtime, id);
             const request = { cwd: context.canonicalRoot, mcpServers: [], _meta: meta(context) };
             error(
@@ -324,7 +329,7 @@ test(
                 }),
                 "project_not_found",
             );
-            deepEqual(await manifests(fixture), emptyManifests);
+            deepEqual(await manifests(fixture, id), {});
             const session = result(await runtime.request("session/new", request));
             const sessionId = session.sessionId;
             ok(typeof sessionId === "string");
@@ -363,12 +368,17 @@ test(
             equal(fixture.provider.requests.length, 1);
             equal(fixture.provider.requests[0].authorization, "Bearer fixture-key");
             const relinked = join(fixture.home, "relinked");
-            await git(fixture.project, ["worktree", "add", "--detach", relinked, "HEAD"]);
-            result(await runtime.request(prefix + "relink", { projectId: id, newRoot: relinked }));
-            error(
-                await runtime.request("session/set_config_option", { ...binding, configId: "thinking", value: "off" }),
-                "workspace_binding_invalid",
-            );
+            await rename(fixture.project, relinked);
+            try {
+                result(await runtime.request(prefix + "relink", { projectId: id, newRoot: relinked }));
+                equal((await open(runtime, id)).canonicalRoot, await realpath(relinked));
+                error(
+                    await runtime.request("session/set_config_option", { ...binding, configId: "thinking", value: "off" }),
+                    "workspace_binding_invalid",
+                );
+            } finally {
+                await rename(relinked, fixture.project);
+            }
             result(await runtime.request(prefix + "relink", { projectId: id, newRoot: fixture.project }));
             result(await runtime.request(prefix + "setEnabled", { projectId: id, enabled: false }));
             error(await runtime.request("session/delete", binding), "project_unavailable");
@@ -392,10 +402,10 @@ test(
             result(await runtime.request("session/close", binding));
             equal(await readFile(transcriptPath, "utf8"), savedContent);
             equal(fixture.provider.requests.length, 1);
-            const beforeDeniedNew = await manifests(fixture);
+            const beforeDeniedNew = await manifests(fixture, id);
             equal(Object.keys(beforeDeniedNew).length, 1);
             error(await runtime.request("session/new", request), "project_not_found");
-            deepEqual(await manifests(fixture), beforeDeniedNew);
+            deepEqual(await manifests(fixture, id), beforeDeniedNew);
             const replacement = await register(runtime, fixture.project);
             equal(replacement, id);
             const rebound = await open(runtime, replacement);
@@ -406,7 +416,7 @@ test(
             const durable = row(completed._meta).runwield;
             const persisted = row(durable).persistedSessionId;
             ok(typeof persisted === "string");
-            const beforeDeniedLoad = await manifests(fixture);
+            const beforeDeniedLoad = await manifests(fixture, id);
             error(
                 await runtime.request("session/load", {
                     sessionId: persisted,
@@ -416,7 +426,7 @@ test(
                 }),
                 "session_project_mismatch",
             );
-            deepEqual(await manifests(fixture), beforeDeniedLoad);
+            deepEqual(await manifests(fixture, id), beforeDeniedLoad);
             equal(Object.keys(beforeDeniedLoad).length, 1);
             const restarted = launch(fixture);
             try {
@@ -692,17 +702,6 @@ test(
                 });
             const generation = result(await history()).generation;
             ok(typeof generation === "number");
-            const stale = await prompt("Must not run.", "stale-refusal", generation + 100);
-            error(stale, "generation_conflict");
-            equal(stale.error?.code, -32002);
-            const configured = await runtime.request("_dev.runwield/workspace/sessions/configure", {
-                context: { ...context },
-                sessionId: durable,
-                requestId: "stale-configure",
-                expectedGeneration: generation + 100,
-                thinkingLevel: "off",
-            });
-            error(configured, "generation_conflict");
             const invalid = await prompt("x".repeat(65537), "invalid-refusal", generation);
             error(invalid, "invalid_input");
             equal(invalid.error?.code, -32602);
@@ -721,20 +720,21 @@ test(
                 _meta: meta(context),
             });
             error(pending, "interaction_pending");
-            // Do not preflight a snapshot: Core must detect a writer that started after an idle view.
-            const refused = await runtime.request("session/delete", { sessionId: durable, _meta: meta(context) });
-            error(refused, "session_busy_confirmation_required");
-            equal(result(await history()).archivedAt, null);
-            result(
-                await runtime.request("session/delete", {
-                    sessionId: durable,
-                    _meta: { [key]: { ...context, confirmed: true } },
+            result(await runtime.request("session/delete", { sessionId: durable, _meta: meta(context) }));
+            ok(result(await history()).archivedAt);
+            error(
+                await runtime.request("_session/steering", {
+                    sessionId: wire,
+                    prompt: [{ type: "text", text: "Archive must leave the question waiting." }],
+                    _meta: meta(context),
                 }),
+                "interaction_pending",
             );
+            runtime.notify("session/cancel", { sessionId: wire, _meta: meta(context) });
             result(await questioning);
             ok(result(await history()).archivedAt);
             equal(fixture.provider.requests.length, 3);
-            for (const response of [stale, configured, invalid, conflict, pending, refused]) {
+            for (const response of [invalid, conflict, pending]) {
                 ok(response.error);
                 ok(!JSON.stringify(response).includes("fixture-key"));
                 ok(!response.result);

@@ -54,11 +54,12 @@ export function rethrowWorkspaceError<T>(error: T): never {
             "session_not_running",
             /^(?:No running turn to stop\.|No retained work to stop\.|The turn has finished\. Send your message as a follow-up\.)$/,
         ],
-        ["session_busy_confirmation_required", /^This Session is busy\. Confirm to stop its work and archive it\.$/],
         ["session_busy", /^(?:This Session is still busy\.|Session is busy in another owner\.)/],
         ["generation_conflict", /^(?:Continuation|Configuration) requires the exact committed generation\.$/],
         ["configuration_refresh_required", /^Configuration outcome requires refresh; it was not replayed\.$/],
         ["configuration_invalid", /^Selected thinking level is not supported\.$/],
+        ["configuration_unavailable", /^Settings are not available for this running agent\.$/],
+        ["session_outcome_unknown", /^Session outcome is unknown\. Refresh before retrying\. Your draft is retained\.$/],
         [
             "workspace_binding_invalid",
             /^(?:Unknown wire Session ID\.|Snapshot durable identity does not match\.|Snapshot binding does not match\.)$/,
@@ -234,14 +235,13 @@ export class WorkspaceSessionConnection {
         const cursor = request.cursor ? decode(request.cursor) : null;
         if (cursor && (cursor.sessionId !== request.sessionId || cursor.projectId !== context.projectId))
             throw new Error("History cursor belongs to another Session.");
-        const revision = service.historyRevision(request.sessionId, context.projectId);
-        if (cursor && cursor.generation !== revision) throw new Error("History generation changed. Reload history.");
         const result = await service.readVerifiedTimeline(request.sessionId, {
             projectId: context.projectId,
             latest: !cursor,
             beforeEventId: cursor ? required(String(cursor.eventId)) : undefined,
             limit: bounded(request.limit, 200, 200),
         });
+        if (cursor && cursor.generation !== result.generation) throw new Error("History generation changed. Reload history.");
         if (!("ok" in result) || !result.ok)
             throw new Error("message" in result ? result.message : "Committed history is unavailable.");
         const snapshot = parseWorkspaceRequest(JSON.stringify(result.snapshot));
@@ -711,8 +711,11 @@ export class WorkspaceSessionConnection {
                         try {
                             this.projects.admitContext(binding.context, binding.durableId || undefined);
                         } catch {
-                            await service.cancelOperation({ operationId: accepted.operationId });
-                            response = { outcome: "canceled" };
+                            const current = service.getOperation(accepted.operationId);
+                            if (current.status === "running") {
+                                await service.cancelOperation({ operationId: accepted.operationId, selection: current.selection });
+                            }
+                            return;
                         }
                         await service.answerInteraction({
                             projectId: binding.context.projectId,
@@ -825,14 +828,6 @@ export class WorkspaceSessionConnection {
         };
         const durableId = bound?.durableId || required(request.sessionId!);
         this.projects.admitContext(context, durableId);
-        const live = await this.continuationOwner().liveSession(context.projectId, durableId);
-        if (live.operation) {
-            if (!meta.confirmed) throw new Error("This Session is busy. Confirm to stop its work and archive it.");
-            await this.continuationOwner().cancelOperation({
-                operationId: live.operation.operationId,
-                selection: live.operation.selection,
-            });
-        }
         await this.continuationOwner().archiveSession({
             projectId: context.projectId,
             runwieldSessionId: durableId,
@@ -852,8 +847,9 @@ export class WorkspaceSessionConnection {
             throw new RequestError(-32002, "Answer the pending question before steering.", {
                 code: "interaction_pending",
             });
-        const result = await this.continuationOwner().steerOperation({
+        const result = await this.continuationOwner().submitSteering({
             projectId: binding.context.projectId,
+            runwieldSessionId: binding.durableId,
             operationId: live.operation.operationId,
             selection: live.operation.selection,
             requestId: required(meta.requestId),

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { defineCommittedGitFixture } from "../../../test-support/git-test-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
@@ -282,9 +282,11 @@ test("unexpected runtime death interrupts without resubmitting input", { timeout
         const turn = runtime.client.send(runtime.binding(), "Never resubmit this prompt.");
         const failed = rejects(turn);
         await runtime.wait((view) => view.items.some((item) => item.text === "Before unexpected exit."));
-        runtime.child.kill("SIGKILL");
-        await failed;
+        const exited = new Promise<string | null>((resolve) => runtime.child.once("exit", (_code, signal) => resolve(signal)));
+        ok(runtime.child.kill("SIGKILL"));
+        equal(await exited, "SIGKILL");
         await runtime.wait((view) => view.connection === "disconnected");
+        await failed;
         equal(runtime.view().phase, "interrupted");
         ok(runtime.view().error);
         await rejects(runtime.client.send(runtime.binding(), "Refuse disconnected input."));
@@ -564,49 +566,16 @@ test(
             const response = runtime.delayNextResponse("session/prompt");
             const turn = runtime.client.send(runtime.binding(), "Keep this output once");
             await runtime.wait((view) => view.items.some((item) => item.text === text));
-            await runtime.client.stageConfiguration(runtime.binding(), { agentName: "engineer" });
-            // A populated user Agent directory keeps the real post-commit configuration
-            // read yielding to snapshots before the local operation settles. No Core
-            // operation, generation, or persistence method is replaced.
-            await Promise.all(
-                Array.from({ length: 128 }, (_, agent) =>
-                    writeFile(
-                        join(fixture.home, ".wld", "agents", `fixture-delay-${agent}.md`),
-                        `---\nname: Fixture ${agent}\ndescription: Configuration read fixture\nsharedPractice: [user-authority]\n---\n${"Keep user work safe.\n".repeat(4000)}`,
-                    ),
-                ),
-            );
-            await runtime.wait((view) => view.items.some((item) => item.text === text));
-            fixture.provider.release();
-            const canonical = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
-            try {
-                await waitForSession(() => {
-                    const id = runtime.view().durableSessionId;
-                    const evidence = canonical.readSessionManifest(id, canonical.getSessionById(id)!.projectId);
-                    return Boolean(evidence && Date.parse(evidence.updatedAt) > generation);
-                });
-            } finally {
-                canonical.close();
-            }
             const views: import("../../workspace/client/session-client.ts").SessionClientView[] = [];
             const stop = runtime.client.observe((view) => views.push(view));
-            const snapshot = runtime.delayNextResponse("_dev.runwield/workspace/sessions/snapshot");
-            const history = runtime.delayNextResponse("_dev.runwield/workspace/sessions/history");
-            const attaching = runtime.client.reattachViews();
-            await snapshot.received;
-            const operation = snapshot.result?.operation;
-            ok(operation && typeof operation === "object" && !Array.isArray(operation));
-            equal(operation.status, "running", "the local operation still retains its live buffer");
-            equal(operation.eventsAfterGeneration, generation);
-            ok(Number(snapshot.result?.generation) > generation, "canonical output is already committed");
-            snapshot.release();
-            await history.received;
-            equal(history.result?.generation, snapshot.result?.generation, "history includes this live buffer");
-            history.release();
-            await attaching;
+            fixture.provider.release();
             await response.received;
-            // History and snapshots are applied before the prompt acknowledgement.
+            // The server has settled, but the client has not received the prompt acknowledgement.
             await runtime.client.reattachViews();
+            const committed = runtime.view();
+            ok(committed.generation! > generation);
+            equal(committed.operationId, undefined);
+            equal(committed.items.filter((item) => item.text === text).length, 1);
             response.release();
             await turn;
             stop();

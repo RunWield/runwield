@@ -14,7 +14,7 @@ interface Reply {
 }
 
 test(
-    "idle TUI and ACP owners continue the same durable Session and enforce writer exclusion",
+    "TUI and ACP executions share saved history and keep live control scoped to the selected execution",
     { timeout: 60000 },
     async () => {
         const fixture = await makeSessionProcessFixture();
@@ -108,7 +108,7 @@ test(
             equal(await command("thinking"), "configured");
             equal(await command("configuration"), "configured");
 
-            fixture.provider.enqueue({ text: "TUI held writer.", hold: true });
+            fixture.provider.enqueue({ text: "TUI held execution.", hold: true });
             const held = command("prompt", undefined, "TUI exact durable continuation.");
             await waitForSession(() => fixture.provider.requests.length === 6);
             await desktop.wait((view) => view.phase === "streaming");
@@ -116,10 +116,11 @@ test(
                 desktop.client.configure({
                     context,
                     sessionId: durable,
-                    requestId: "contended",
+                    requestId: "remote-settings",
                     expectedGeneration: (await desktop.client.history({ context, sessionId: durable })).generation,
                     thinkingLevel: "off",
                 }),
+                /Settings are not available for this running agent/,
             );
             fixture.provider.release();
             equal(await held, "completed");
@@ -214,7 +215,7 @@ test(
                                 image && typeof image === "object" && "base64" in image && image.base64 === png.base64,
                         ),
                 ),
-                "the image in the sealed segment remains visible",
+                "the image in the predecessor segment remains visible",
             );
             equal(await command("close"), "closed");
         } finally {

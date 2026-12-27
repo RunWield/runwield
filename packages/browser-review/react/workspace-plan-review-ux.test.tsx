@@ -73,6 +73,31 @@ test("excluded direct edits cannot be saved by a chat turn and approval still fo
     }, questionPlan);
 });
 
+test("Desktop discussion keeps an excluded edit separate when the Planner revises the body", async () => {
+    const decisions = [];
+    const revised = `${questionPlan}\nThe Planner added a rollout step.\n`;
+    await withReview(async ({ container, button, openChat, fill, confirm }) => {
+        await act(() => container.querySelector('[role="checkbox"]').click());
+        await openChat();
+        await act(() => button("Exclude direct edits").click());
+        await fill(container.querySelector('textarea[aria-label="Message Planner"]'), "Add a rollout step.");
+        await act(() => button("Send to Planner").click());
+        assertEquals(decisions[0].plan, questionPlan);
+        assertStringIncludes(container.textContent, "The Planner added a rollout step.");
+        assertStringIncludes(container.textContent, "View earlier draft");
+        confirm(true);
+        await act(() => button("Approve & Run").click());
+        assertEquals(decisions.length, 2);
+        assertStringIncludes(decisions[1].plan, "The Planner added a rollout step.");
+    }, questionPlan, { desktopReview: {
+        submit: (decision) => {
+            decisions.push(decision);
+            return Promise.resolve({ status: "accepted", next: { review: { plan: revised }, interactionId: "next" } });
+        },
+        finish: () => {},
+    } });
+});
+
 function withRecommendedAnswer(markdown: string) {
     return markdown.replace(
         /`{3}wld-question[^]*?`{3}/,

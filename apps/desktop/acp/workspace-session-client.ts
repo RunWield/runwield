@@ -12,6 +12,7 @@ import type {
     WorkspaceSessionListRequest,
     WorkspaceSessionListResult,
     WorkspaceConfigureRequest,
+    WorkspaceConfigureResult,
     WorkspaceSessionRequest,
     WorkspaceJsonRecord,
 } from "@runwield/acp/workspace-contract";
@@ -57,6 +58,7 @@ export interface AcpWorkspaceSessionOptions {
     connectionId: string;
     project: string;
     workspaceAdmission?: boolean;
+    runtimeExit?: AbortSignal;
     input: ReadableStream<Uint8Array>;
     output: WritableStream<Uint8Array>;
 }
@@ -311,7 +313,11 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
         });
         this.connection = app.connect(ndJsonStream(options.output, options.input));
         this.initialized = this.initialize();
+        const runtimeExited = () => this.connection.close(new Error("The runtime exited."));
+        if (options.runtimeExit?.aborted) runtimeExited();
+        else options.runtimeExit?.addEventListener("abort", runtimeExited, { once: true });
         void this.connection.closed.then(() => {
+            options.runtimeExit?.removeEventListener("abort", runtimeExited);
             this.emptyView.connection = "disconnected";
             for (const state of this.bindings.values()) {
                 state.epoch++;
@@ -517,8 +523,19 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
     async configure(request: WorkspaceConfigureRequest): Promise<void> {
         await this.ready();
         if (this.draining) throw new Error("Session connection is draining.");
-        await this.connection.agent.request("_dev.runwield/workspace/sessions/configure", request);
-        await this.refreshRequest(request);
+        const result = await this.connection.agent.request<WorkspaceConfigureResult>(
+            "_dev.runwield/workspace/sessions/configure",
+            request,
+        );
+        if (result.status !== "staged") {
+            await this.refreshRequest(request);
+            return;
+        }
+        for (const state of this.bindings.values()) {
+            if (state.context?.projectId === request.context.projectId && state.view.durableSessionId === request.sessionId)
+                state.view.pendingConfiguration = result.pendingConfiguration ? { ...result.pendingConfiguration } : null;
+        }
+        this.emit();
     }
     async unarchive(request: WorkspaceSessionRequest): Promise<void> {
         await this.ready();
@@ -556,15 +573,15 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
         state.view.queued = structuredClone(state.queuedDrafts);
         this.emit();
     }
-    private async refreshHistory(state: SessionState): Promise<void> {
-        const read = this.readHistory(state);
+    private async refreshHistory(state: SessionState, throughGeneration?: number): Promise<void> {
+        const read = this.readHistory(state, throughGeneration);
         state.historyRead = read;
         await read;
         // A newer read can supersede this one. Callers that are about to prepare
         // input still need its admitted generation before choosing metadata.
         if (state.historyRead !== read) await state.historyRead;
     }
-    private async readHistory(state: SessionState): Promise<void> {
+    private async readHistory(state: SessionState, throughGeneration?: number): Promise<void> {
         if (!state.context || !state.view.durableSessionId) return;
         const epoch = state.epoch;
         const version = ++state.readVersion;
@@ -574,7 +591,8 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
             !this.current(state, epoch) ||
             version !== state.readVersion ||
             durableId !== state.view.durableSessionId ||
-            history.generation < (state.view.generation ?? 0)
+            history.generation < (state.view.generation ?? 0) ||
+            (throughGeneration !== undefined && history.generation > throughGeneration)
         )
             return;
         state.view.generation = history.generation;
@@ -675,7 +693,9 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
         if (snapshot.sessionId) state.view.durableSessionId = snapshot.sessionId;
         if (typeof operation?.runwieldSessionId === "string") state.view.durableSessionId = operation.runwieldSessionId;
         if ((forceHistory || changed || snapshot.gap) && snapshot.generation !== null) {
-            await this.refreshHistory(state);
+            // A held turn can already have appended part of its history. Keep its live
+            // output until an idle snapshot confirms that the entire turn has settled.
+            await this.refreshHistory(state, snapshot.state === "active" ? snapshot.generation : undefined);
         }
         // History can advance while this snapshot is in flight. Never move evidence backward.
         if (!this.current(state, epoch)) return;

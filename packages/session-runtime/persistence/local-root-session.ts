@@ -85,6 +85,7 @@ export interface RootSessionCatalogStore extends Pick<
     | "listProjectRootEvidence"
     | "requireSessionProjectRoot"
     | "findSessionByLocator"
+    | "getSessionById"
     | "listSessionTranscriptSegments"
     | "ensureSessionCatalogRecord"
 > {
@@ -401,7 +402,9 @@ export async function classifyRootSessionLocator(
         return { kind: "managed", project: { projectId: project.projectId, cwd: realCwd } };
     }
     if (!options.sessionPath && options.sessionId) {
-        const cataloged = store.findSessionByLocator({ projectId: project.projectId, piSessionId: options.sessionId });
+        const cataloged =
+            store.getSessionById(options.sessionId, project.projectId) ??
+            store.findSessionByLocator({ projectId: project.projectId, piSessionId: options.sessionId });
         if (!cataloged) return { kind: "blocked", reason: "session_path_required" };
         return { kind: "managed", session: cataloged, project: { projectId: project.projectId, cwd: realCwd } };
     }

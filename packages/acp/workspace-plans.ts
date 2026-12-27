@@ -298,24 +298,32 @@ function readDecision(value: WorkspaceJson | undefined) {
     const { approved, approvalAction, conversationTurn, documents } = decision;
     if ((approved !== undefined && typeof approved !== "boolean") ||
         (conversationTurn !== undefined && typeof conversationTurn !== "boolean") ||
-        (approved === true && (conversationTurn === true || (approvalAction !== "save" && approvalAction !== "run" && approvalAction !== "decompose"))) ||
+        (conversationTurn === true && approved !== undefined) ||
+        (approved === true && approvalAction !== "save" && approvalAction !== "run" && approvalAction !== "decompose") ||
         (approved !== true && approvalAction !== undefined))
         return refuse("invalid_params", "Invalid Plan review decision.");
-    for (const key of ["feedback", "plan", "deviationReason"]) validateDecisionText(decision[key]);
+    const feedback = validateDecisionText(decision.feedback);
+    validateDecisionText(decision.deviationReason);
+    if (decision.plan !== undefined) required(decision.plan, MAX_BODY_BYTES);
+    let hasMemberFeedback = false;
     if (documents !== undefined) {
         if (!Array.isArray(documents) || documents.length > 100) return refuse("invalid_params", "Invalid review member decisions.");
         for (const item of documents) {
             const member = exact(item, ["planId", "plan", "feedback"]);
             required(member.planId);
-            for (const key of ["plan", "feedback"]) validateDecisionText(member[key]);
+            if (member.plan !== undefined) required(member.plan, MAX_BODY_BYTES);
+            if (validateDecisionText(member.feedback)?.trim()) hasMemberFeedback = true;
         }
     }
+    if (approved === undefined && !feedback?.trim() && !hasMemberFeedback)
+        return refuse("invalid_params", "A Plan review needs an approval, a decline, or feedback.");
     return decision;
 }
 
 function validateDecisionText(value: WorkspaceJson | undefined) {
     if (value !== undefined && (typeof value !== "string" || value.includes("\0") || Buffer.byteLength(value) > MAX_BODY_BYTES))
         return refuse("invalid_params", "Invalid Plan review text.");
+    return value;
 }
 
 async function readReferencedPlanFile(root: string, markdown: string, requestedPath: string, resourceKind?: "image") {

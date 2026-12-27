@@ -344,9 +344,15 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const { executionResetPending: _pending, holdReason: _reason, ...next } = state;
             return { ...next, status: PlanStatuses.IN_PROGRESS, heldFromStatus: null };
         }
-        case "revise_plan":
+        case "revise_plan": {
             assertPlanningWrite(state);
-            return { ...initialState(), deviations: state.deviations };
+            const { deviations, execution, executionId, progress } = state;
+            return {
+                ...initialState(), deviations, progress,
+                ...(execution !== undefined && { execution }),
+                ...(executionId !== undefined && { executionId }),
+            };
+        }
         case "return_to_planning": {
             if (
                 state.status === PlanStatuses.IMPLEMENTED &&

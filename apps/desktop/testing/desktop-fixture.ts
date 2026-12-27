@@ -44,23 +44,17 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
         .on("data", (text: string) => {
             diagnostics = (diagnostics + text).slice(-32000);
         });
-    const sourceChildren = () => {
+    const sourceProcesses = () => {
         const rows = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
             .split("\n")
             .map((line) => {
                 const [pid, parent] = line.trim().split(/\s+/);
                 return { pid: Number(pid), parent: Number(parent), command: line };
             });
-        const owned = new Set(
-            rows
-                .filter(
-                    (row) =>
-                        row.parent === mainProcess.pid &&
-                        row.command.includes(fixture.sourceCliPath) &&
-                        row.command.trim().endsWith(" acp"),
-                )
-                .map((row) => row.pid),
-        );
+        const acp = rows.filter((row) => row.command.includes(fixture.sourceCliPath) && row.command.trim().endsWith(" acp"));
+        const owned = new Set(acp.filter((row) => row.parent === mainProcess.pid).map((row) => row.pid));
+        const [runtimePid] = owned;
+        const runtimeWorkerPid = acp.find((row) => row.parent === runtimePid)?.pid;
         // Include real Background Task subprocesses before their owner can die and reparent them.
         let changed = true;
         while (changed) {
@@ -71,13 +65,13 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
                     changed = true;
                 }
         }
-        return [...owned];
+        return { runtimePid, runtimeWorkerPid, owned };
     };
     const knownChildren = new Set<number>();
     const orphanCandidates = orphanCandidatesByHome.get(fixture.home) || new Set<number>();
     orphanCandidatesByHome.set(fixture.home, orphanCandidates);
     const trackChildren = () => {
-        for (const pid of sourceChildren()) knownChildren.add(pid);
+        for (const pid of sourceProcesses().owned) knownChildren.add(pid);
     };
     const tracker = setInterval(trackChildren, 100);
     mainProcess.once("exit", () => clearInterval(tracker));
@@ -166,7 +160,7 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
             await page.getByText("No Session open", { exact: true }).waitFor();
         }
         trackChildren();
-        const [runtimePid] = sourceChildren();
+        const { runtimePid, runtimeWorkerPid } = sourceProcesses();
         if (!runtimePid) throw new Error(`No source ACP child of Electron PID ${mainProcess.pid}. ${diagnostics}`);
         const secondLaunch = async () => {
             const child = spawn(executablePath, args, { cwd: desktopRoot, env, stdio: "ignore" });
@@ -186,7 +180,7 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
             if (closed) return;
             closed = true;
             clearInterval(tracker);
-            const children = sourceChildren();
+            const children = sourceProcesses().owned;
             const exited = new Promise<void>((resolve) => mainProcess.once("exit", () => resolve()));
             mainProcess.kill("SIGKILL");
             await exited;
@@ -215,6 +209,7 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
             application,
             page,
             runtimePid,
+            runtimeWorkerPid,
             errors,
             diagnostics: () => diagnostics,
             close,

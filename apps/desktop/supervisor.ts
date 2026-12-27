@@ -178,7 +178,12 @@ export async function startDesktopSupervisor({
         runtime.stderr.setEncoding("utf8").on("data", (chunk: string) => process.stderr.write(chunk));
         runtime.on("error", (error) => console.error(`Runtime launch failed: ${error.message}`));
         const exited = new Promise<void>((resolveExit) => runtime.once("close", () => resolveExit()));
+        const runtimeExit = new AbortController();
+        runtime.once("exit", (_code, signal) => {
+            if (signal) runtimeExit.abort();
+        });
         const client = new AcpWorkspaceSessionClient({
+            runtimeExit: runtimeExit.signal,
             connectionId: randomUUID(),
             project,
             workspaceAdmission: true,
@@ -617,7 +622,7 @@ export async function startDesktopSupervisor({
         });
     }
     for (const operation of WORKSPACE_PLAN_OPERATIONS) {
-        ipcMain.handle(`${PLAN_CHANNEL}${operation}`, async (event, payload: DesktopPlanEnvelope) => {
+        ipcMain.handle(`${PLAN_CHANNEL}${operation}`, (event, payload: DesktopPlanEnvelope) => {
             trusted(event);
             validatePlanRequest(operation, payload, view.connectionId);
             if (view.connection !== "ready" || shutdown || recovering || restart)

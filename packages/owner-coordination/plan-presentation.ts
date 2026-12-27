@@ -1,4 +1,4 @@
-import type { PlanReadAvailability, WorkspacePlanMetadata, WorkspaceTicketReference, WorkspacePlanDocument, WorkspacePlanDependency, WorkspacePlanDiagnostic } from "./plan-presentation-contract.ts";
+import type { PlanReadAvailability, WorkspacePlanMetadata, WorkspacePlanDocument, WorkspacePlanDependency, WorkspacePlanDiagnostic } from "./plan-presentation-contract.ts";
 export type { PlanReadAvailability, WorkspacePlanMetadata, WorkspaceTicketReference, WorkspacePlanDocument, WorkspacePlanDependency, WorkspacePlanDiagnostic } from "./plan-presentation-contract.ts";
 import { createHash } from "node:crypto";
 import {

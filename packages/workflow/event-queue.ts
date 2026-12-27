@@ -34,6 +34,11 @@ export interface PlanDecompositionApproval {
     };
 }
 
+export interface PlanReviewTarget {
+    projectId: string;
+    planId: string;
+}
+
 /** Reports the planning outcome and any review feedback needed to continue. */
 export interface PlanReviewEventPayload {
     outcome:
@@ -46,6 +51,7 @@ export interface PlanReviewEventPayload {
         | "repair_required"
         | "no_call";
     planName?: string;
+    reviewTarget?: PlanReviewTarget;
     approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
     executionBlocker?: string;

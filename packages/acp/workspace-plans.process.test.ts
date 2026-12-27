@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { makeSessionProcessFixture } from "../../test-support/desktop/session-process-fixture.ts";
 import { approvalHash, openPlanStore, planBodyHash, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
-import type { PlanReviewDestination, PlanReviewResult } from "../../apps/workspace/client/plan-client.ts";
 
 const scenarioTimeout = { timeout: 40000 };
 
@@ -25,11 +24,11 @@ test("ACP-WORKSPACE-1 Plan decisions apply once to the displayed review", scenar
         const saved = await plans.write({ name: "desktop-review", body: "# Displayed review\n\n[Source](desktop-reference.md)\n" });
         const request = { context, planId: saved.id, requestId: "open", expectedRevision: planRevision(saved) };
         await rejects(runtime.client.planRequest("openDraftReview", { ...request, expectedRevision: "0".repeat(64) }), /saved draft changed/i);
-        const opened: PlanReviewDestination = await runtime.client.planRequest("openDraftReview", request);
+        const opened = await runtime.client.planRequest("openDraftReview", request);
         ok(opened.kind === "review", JSON.stringify(opened));
         const { sessionId, operationId, planId, interactionId } = opened;
         const address = { context, sessionId, operationId, planId, interactionId };
-        const displayed: PlanReviewResult = await runtime.client.planRequest("readReview", address);
+        const displayed = await runtime.client.planRequest("readReview", address);
         equal(displayed.review.plan, saved.body);
         deepEqual(fixture.provider.requests, []);
         const displayedDecision = {
@@ -47,6 +46,17 @@ test("ACP-WORKSPACE-1 Plan decisions apply once to the displayed review", scenar
         await rejects(runtime.client.planRequest("readReviewResource", { ...resource, memberId: "different-plan" }), /does not match/);
         const method = "_dev.runwield/workspace/plans/decideReview";
         await rejects(runtime.client.planRequest("decideReview", { ...displayedDecision, decision: { approved: "true" } }), /Invalid Plan review decision/);
+        for (const malformed of [
+            {},
+            { conversationTurn: true },
+            { conversationTurn: true, approved: false, feedback: "Discuss the scope." },
+            { plan: "# No decision" },
+            { approved: true, approvalAction: "save", plan: "" },
+        ]) {
+            await rejects(runtime.client.planRequest("decideReview", { ...displayedDecision, decision: malformed }),
+                { data: { code: "invalid_params" } });
+        }
+        equal((await runtime.client.planRequest("readReview", address)).interactionId, interactionId);
         await rejects(runtime.client.planRequest("decideReview", { ...displayedDecision, stateRevision: "0".repeat(64) }));
         await git(project.root, ["branch", "delivery-target"]);
         await mkdir(join(project.root, ".wld"), { recursive: true });
@@ -54,7 +64,7 @@ test("ACP-WORKSPACE-1 Plan decisions apply once to the displayed review", scenar
         await rejects(runtime.client.planRequest("decideReview", displayedDecision), /displayed Plan revision changed/);
         equal((await plans.getById(planId)).body, saved.body);
         equal((await plans.getById(planId)).state.status, "draft");
-        const fresh: PlanReviewResult = await runtime.client.planRequest("refreshReview", address);
+        const fresh = await runtime.client.planRequest("refreshReview", address);
         ok(fresh.interactionId !== interactionId);
         await rejects(runtime.client.planRequest("decideReview", displayedDecision), {
             message: "This Plan review is no longer waiting. Reopen the review to try again.",
@@ -67,6 +77,7 @@ test("ACP-WORKSPACE-1 Plan decisions apply once to the displayed review", scenar
         await gate.received;
         try {
             const resolved = await runtime.client.planRequest("resolveDecision", { ...current, requestId: decision.requestId });
+            equal(resolved.status, "accepted", "the read-only lookup must recover acceptance before any retry");
             const retry = await runtime.client.planRequest("decideReview", decision);
             equal(retry.status, resolved.status);
             await rejects(runtime.client.planRequest("decideReview", { ...decision, decision: { ...decision.decision, plan: "# Different\n" } }), /reused with different input/i);
@@ -116,6 +127,15 @@ test("WS-DESKTOP-6 board and Plan Home read saved work without starting it", sce
         await writeFile(join(folder, "unimported.md"), "# Outside the Store\n");
         const broken = await plans.write({ name: "unreadable", body: "# Unreadable\n" });
         await writeFile(join(project.path, "plans", broken.name, `${broken.id}.json`), "{");
+        const incomplete = await plans.write({ name: "incomplete-state", body: "# Incomplete state\n" });
+        const { validation: _validation, ...state } = incomplete.state;
+        await writeFile(join(project.path, "plans", incomplete.name, `${incomplete.id}.json`), JSON.stringify({ ...incomplete, state }));
+        const invalidStatuses: (typeof incomplete)[] = [];
+        for (const [name, status] of [["unknown-status", "unknown"], ["empty-status", ""]]) {
+            const invalid = await plans.write({ name, body: "# Invalid status\n" });
+            await writeFile(join(project.path, "plans", name, `${invalid.id}.json`), JSON.stringify({ ...invalid, state: { ...invalid.state, status } }));
+            invalidStatuses.push(invalid);
+        }
         const parent = await plans.write({ name: "family", body: "# Family\n", type: "epic" });
         const first = await plans.write({ name: "z-child", body: "# First\n", parentId: parent.id, settings: { order: 1 } });
         const second = await plans.write({ name: "a-child", body: "# Second\n", parentId: parent.id, settings: { order: 2 } });
@@ -132,7 +152,11 @@ test("WS-DESKTOP-6 board and Plan Home read saved work without starting it", sce
             ok(cards.some(({ planId }) => planId === imported.id));
             ok(cards.some(({ planId, planName }) => planId === parent.id && planName === "renamed-family"));
             ok(!cards.some(({ planName }) => planName === "unimported"));
-            ok(active.diagnostics.some(({ name }) => name === broken.name));
+            for (const malformed of [broken, incomplete, ...invalidStatuses]) {
+                ok(active.diagnostics.some(({ name, planId }) => name === malformed.name && planId === malformed.id),
+                    `Expected a named warning for ${malformed.name}`);
+                ok(!cards.some(({ planId }) => planId === malformed.id));
+            }
             for (const view of ["closed", "onHold"] as const) {
                 const result = await runtime.client.planRequest("board", { context, view });
                 ok(result.board.columns.every(({ cards }) => cards.length === 0));
@@ -150,8 +174,9 @@ test("WS-DESKTOP-6 board and Plan Home read saved work without starting it", sce
         deepEqual(await runtime.client.listProjects(), registryBefore);
         deepEqual(fixture.provider.requests, []);
 
-        for (const mixed of [false, true]) {
-            const sequence = await plans.write({ name: mixed ? "mixed" : "verified", type: "sequence", body: "# Sequence\n" });
+        for (const state of ["verified", "mixed", "malformed", "missing-body"]) {
+            const mixed = state === "mixed";
+            const sequence = await plans.write({ name: state, type: "sequence", body: "# Sequence\n" });
             const children = await Promise.all(["first", "last"].map((name) => plans.write({ name, body: name, parentId: sequence.id })));
             const parentWriter = await plans.lock(sequence.id, "Review Session");
             await plans.approve(sequence.id, approvalHash(sequence.body), parentWriter);
@@ -171,6 +196,20 @@ test("WS-DESKTOP-6 board and Plan Home read saved work without starting it", sce
                 await plans.unlock(writer);
             }
             await plans.unlock(parentWriter);
+            if (state === "malformed" || state === "missing-body") {
+                const child = await plans.getById(children[0].id);
+                const folder = join(project.path, "plans", sequence.name, "children", child.name);
+                if (state === "malformed") {
+                    const { validation: _validation, ...incompleteState } = child.state;
+                    await writeFile(join(folder, `${child.id}.json`), JSON.stringify({ ...child, state: incompleteState }));
+                } else {
+                    await rename(join(folder, "body.md"), join(folder, "body.missing"));
+                }
+                const result = await runtime.client.planRequest("board", { context, view: "active" });
+                ok(result.diagnostics.some(({ planId }) => planId === child.id));
+                equal((await plans.getById(sequence.id)).state.status, "approved");
+                continue;
+            }
             const result = await runtime.client.planRequest("board", { context, view: mixed ? "active" : "closed" });
             const card = result.board.columns.flatMap(({ cards }) => cards).find(({ planId }) => planId === sequence.id);
             equal(card?.status, mixed ? "approved" : "verified");
@@ -213,7 +252,63 @@ test("A lost Plan body save reply resolves once without replaying a write", scen
     }
 });
 
-test("A Planner can save quietly and submit a typed review in its Session", scenarioTimeout, async () => {
+test("R2-10: discussions leave an idle draft open for review and approval", scenarioTimeout, async () => {
+    const fixture = await makeSessionProcessFixture();
+    try {
+        const runtime = fixture.launch(true);
+        const linked = await runtime.client.registerProject({ root: fixture.project });
+        ok(linked.status === "ok");
+        const { context } = await runtime.client.readProject({ projectId: linked.project.projectId });
+        const project = await projects.byId(context.projectId);
+        ok(project);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "idle-discussion", body: "# Saved scope\n" });
+        const opened = await runtime.client.planRequest("openDraftReview", {
+            context, planId: plan.id, requestId: "open-discussion", expectedRevision: planRevision(plan),
+        });
+        ok(opened.kind === "review");
+        const address = { context, sessionId: opened.sessionId, planId: plan.id, operationId: opened.operationId,
+            interactionId: opened.interactionId };
+        let displayed = await runtime.client.planRequest("readReview", address);
+        for (const reply of ["Keep the first part.", "Keep the second part too."]) {
+            fixture.provider.enqueue({ text: reply });
+            const requestId = `discuss-${displayed.interactionId}`;
+            equal((await runtime.client.planRequest("decideReview", { ...address, requestId, memberId: plan.id,
+                stateRevision: displayed.stateRevision, documentRevision: displayed.review.documentRevision,
+                decision: { conversationTurn: true, feedback: "What scope should we keep?" },
+            })).status, "accepted");
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    displayed = await runtime.client.planRequest("refreshReview", { ...address, afterRequestId: requestId });
+                    break;
+                } catch (error) {
+                    if (attempt === 100 || !(error instanceof Error) || !error.message.includes("Waiting for the next Plan review.")) throw error;
+                    await Bun.sleep(25);
+                }
+            }
+            equal(displayed.discussionReply, reply);
+            equal(displayed.planId, plan.id);
+            equal(displayed.operationId, address.operationId);
+            ok(displayed.interactionId !== address.interactionId);
+            equal(displayed.review.plan, plan.body);
+            address.interactionId = displayed.interactionId;
+        }
+        equal((await runtime.client.planRequest("decideReview", { ...address, requestId: "approve-discussed", memberId: plan.id,
+            stateRevision: displayed.stateRevision, documentRevision: displayed.review.documentRevision,
+            decision: { approved: true, approvalAction: "save" },
+        })).status, "accepted");
+        let approved = await plans.getById(plan.id);
+        for (let i = 0; i < 100 && approved.state.status === "draft"; i++) {
+            await Bun.sleep(25);
+            approved = await plans.getById(plan.id);
+        }
+        equal(approved.state.status, "approved");
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("R2-11: a Planner can save quietly and continue a typed review of a same-named child", scenarioTimeout, async () => {
     const fixture = await makeSessionProcessFixture();
     try {
         const runtime = fixture.launch(true);
@@ -231,7 +326,11 @@ test("A Planner can save quietly and submit a typed review in its Session", scen
         await runtime.client.stageConfiguration(runtime.binding(), { agentName: planner.name });
         fixture.provider.enqueue({ writePlan: { name: "quiet-plan", body: "# Quiet draft\n" } }, { text: "Draft saved quietly." });
         await runtime.client.send(runtime.binding(), "Save a draft without asking for review.");
-        const quiet = await plans.get("quiet-plan");
+        const draft = await plans.get("quiet-plan");
+        const family = await plans.write({ name: "first-family", type: "epic", body: "# Family\n" });
+        const otherFamily = await plans.write({ name: "second-family", type: "epic", body: "# Other family\n" });
+        const other = await plans.write({ name: "first", parentId: otherFamily.id, body: "# Other draft\n" });
+        const quiet = await plans.write({ id: draft.id, name: "first", parentId: family.id });
         equal(runtime.view().planReview, undefined);
         equal(quiet.state.status, "draft");
         fixture.provider.enqueue({ writePlan: { id: quiet.id, mode: "review" } }, { text: "The scope is unchanged." }, { text: "Review finished." });
@@ -265,6 +364,7 @@ test("A Planner can save quietly and submit a typed review in its Session", scen
         equal(approved.status, "accepted");
         await turn;
         equal((await plans.getById(quiet.id)).state.status, "approved");
+        equal((await plans.getById(other.id)).state.status, "draft");
     } finally {
         await fixture.cleanup();
     }
@@ -301,6 +401,10 @@ test("ACP-WORKSPACE-1: Sequence approval checks every displayed member before sa
         await rejects(runtime.client.planRequest("decideReview", { ...decision, sessionId: "other-session" }), /Saved Session does not belong to this Project/);
         await rejects(runtime.client.planRequest("decideReview", { ...decision,
             decision: { ...decision.decision, documents: decision.decision.documents.slice(0, 1) } }), /do not match/);
+        await rejects(runtime.client.planRequest("decideReview", { ...decision, decision: { ...decision.decision,
+            documents: decision.decision.documents.map((document) => ({ ...document, plan: " \n" })),
+        } }), { data: { code: "invalid_params" } });
+        const added = await plans.write({ name: "added-member", body: "# Added during review\n", parentId: parent.id });
         await writeFile(join(project.path, "plans", parent.name, "children", child.name, "body.md"), "# External change\n");
         await rejects(runtime.client.planRequest("decideReview", decision), /displayed Plan revision changed/);
         equal((await plans.getById(parent.id)).body, parent.body);
@@ -308,15 +412,38 @@ test("ACP-WORKSPACE-1: Sequence approval checks every displayed member before sa
         equal((await plans.getById(child.id)).body, "# External change\n");
         equal((await plans.getById(child.id)).state.status, "draft");
         const refreshed = await runtime.client.planRequest("refreshReview", address);
-        const competitor = await plans.lock(child.id, "Competing Session", async () => true);
+        const revisedMembers = refreshed.review.sequenceDocuments;
+        ok(revisedMembers);
+        deepEqual(new Set(revisedMembers.map(({ planId }) => planId)), new Set([parent.id, child.id, added.id]));
+        const fresh = { ...decision, interactionId: refreshed.interactionId, stateRevision: refreshed.stateRevision,
+            documentRevision: refreshed.review.documentRevision, requestId: "approve-refreshed-sequence",
+            decision: { ...decision.decision, documents: revisedMembers.map(({ planId }) => ({ planId })) },
+        };
+        const accepted = await runtime.client.planRequest("decideReview", fresh);
+        equal(accepted.status, "accepted");
+        for (let i = 0; i < 100 && (await plans.getById(added.id)).state.status === "draft"; i++) await Bun.sleep(25);
+        for (const plan of [parent, child, added]) equal((await plans.getById(plan.id)).state.status, "approved");
+
+        // Reopen a separate draft to verify that losing a displayed member's writer refuses the decision.
+        const lockedParent = await plans.write({ name: "writer-review", type: "sequence", body: "# Writer review\n" });
+        const lockedChild = await plans.write({ name: "writer-member", body: "# Writer member\n", parentId: lockedParent.id });
+        const locked = await runtime.client.planRequest("openDraftReview", {
+            context, planId: lockedParent.id, requestId: "open-writer-review", expectedRevision: planRevision(lockedParent),
+        });
+        ok(locked.kind === "review");
+        const lockedAddress = { context, planId: lockedParent.id, sessionId: locked.sessionId,
+            operationId: locked.operationId, interactionId: locked.interactionId };
+        const shown = await runtime.client.planRequest("readReview", lockedAddress);
+        const competitor = await plans.lock(lockedChild.id, "Competing Session", () => Promise.resolve(true));
         try {
-            await rejects(runtime.client.planRequest("decideReview", { ...decision, interactionId: refreshed.interactionId,
-                stateRevision: refreshed.stateRevision, documentRevision: refreshed.review.documentRevision }), /Another Session/);
+            await rejects(runtime.client.planRequest("decideReview", { ...lockedAddress, requestId: "approve-writer-review", memberId: lockedChild.id,
+                stateRevision: shown.stateRevision, documentRevision: shown.review.documentRevision,
+                decision: { approved: true, approvalAction: "save", documents: [lockedParent, lockedChild].map(({ id }) => ({ planId: id })) } }), /Another Session/);
         } finally {
             await plans.unlock(competitor);
         }
-        equal((await plans.getById(parent.id)).state.status, "draft");
-        equal((await plans.getById(child.id)).state.status, "draft");
+        equal((await plans.getById(lockedParent.id)).state.status, "draft");
+        equal((await plans.getById(lockedChild.id)).state.status, "draft");
         deepEqual(fixture.provider.requests, []);
     } finally {
         await fixture.cleanup();

@@ -75,6 +75,10 @@ export function hasPlanEdits({ name, body, type, parentId, dependencies, setting
     );
 }
 
+function checkNonemptyBody(body?: string) {
+    if (body !== undefined && !body.trim()) throw new Error("Write a nonempty Markdown body.");
+}
+
 function checkBodyHash(body: string, expectedHash?: string) {
     if (expectedHash !== planBodyHash(body))
         throw new Error("The Plan changed or the hash is missing. Use read_plan and pass its hash as expectedHash.");
@@ -160,11 +164,18 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         // The catalog lock stabilizes membership. Verified children cannot return to an open status.
         return storage.runExclusive("catalog", () =>
             storage.runExclusive(plan.id, async () => {
-                const currentEntries = await storage.listPlanSummaries(false);
+                const currentEntries = await list("plan");
                 const parent = currentEntries.find(({ id }) => id === plan.id);
-                if (!parent || parent.type !== "sequence") return plan;
+                if (!parent) return plan;
                 const current = await readPlan(parent);
-                if ((await storage.writer(plan.id)) || !allChildrenVerified(currentEntries, plan.id)) return current;
+                const children = currentEntries.filter(({ parentId }) => parentId === plan.id);
+                if (current.type !== "sequence" || !children.length || (await storage.writer(plan.id))) return current;
+                const verified = await Promise.all(children.map(async (entry) => {
+                    // Unreadable children are reported by the catalog and cannot establish completion.
+                    const child = await readPlan(entry).catch(() => null);
+                    return child?.state.status === PlanStatuses.VERIFIED;
+                }));
+                if (!verified.every(Boolean)) return current;
                 const state = completeSequence(current.state, current.body, new Date().toISOString());
                 if (state === current.state) return current;
                 const next = { ...current, state };
@@ -224,7 +235,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
 
     async function write(input: WritePlan, writer?: PlanWriter, planningCwd?: string): Promise<Plan> {
         const { id, name, body, expectedHash, dependencies, settings } = input;
-        if (body !== undefined && !body.trim()) throw new Error("Write a nonempty Markdown body.");
+        checkNonemptyBody(body);
         if (id === undefined) {
             if (writer || expectedHash !== undefined) throw new Error("Specify the saved Plan ID.");
             if (!name?.trim() || body === undefined) throw new Error("Give a new Plan a name and Markdown body.");
@@ -440,11 +451,12 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return next;
         });
     }
-    function saveReview({ documents, approved, deviationReason }: PlanReviewDecision) {
+    async function saveReview({ documents, approved, deviationReason }: PlanReviewDecision) {
+        for (const { body } of documents) checkNonemptyBody(body);
         const ids = documents.map(({ writer }) => writer.id);
         const primaryId = ids[0];
         if (!primaryId || new Set(ids).size !== ids.length) throw new Error("A review needs distinct Plan IDs.");
-        return storage.runExclusive("catalog", () =>
+        return await storage.runExclusive("catalog", () =>
             withPlanLocks(storage, ids, async () => {
                 const entries = await list("plan");
                 const current = await Promise.all(

@@ -300,11 +300,15 @@ export class RuntimeWorkflows {
     async continuePlanReviewConversation(
         sessionId: string,
         runtime: import("../session-runtime.ts").SessionRuntime,
-        planName: string,
+        target: import("@runwield/workflow/events").PlanReviewTarget,
         planningAgentName: string,
     ): Promise<import("@runwield/workflow/events").PlanReviewEventPayload> {
         const session = this.services.sessionHost.requireSession(sessionId);
-        const plan = await savedPlans(session.cwd).get(planName);
+        const root = runtime.getSessionProjectRoot(sessionId);
+        const project = root && projects.inspect(root);
+        if (!project || project.id !== target.projectId) throw new Error("The Plan review belongs to a different Project.");
+        const plan = await openPlanStore(project).plans.getById(target.planId);
+        const planName = plan.name;
         if (plan.archived) throw new Error("Restore the Plan before opening review.");
         const result = await reopenSavedPlanReview(runtime, session, {
             planName,
@@ -423,6 +427,7 @@ export class RuntimeWorkflows {
         if (isManagedOperationFailure(reviewed)) throw new Error(reviewed.error);
         let outcome = reviewed;
         const conversationTurn = outcome.outcome === "conversation";
+        const reviewTarget = outcome.reviewTarget;
         if (outcome.outcome === "feedback" || conversationTurn) {
             outcome = await this.runPlanningAgent(sessionId, {
                 agentName,
@@ -445,7 +450,8 @@ export class RuntimeWorkflows {
                     {},
                     async () => {
                         const { rearmPlanReviewConversation } = await import("../session-runtime.ts");
-                        return await rearmPlanReviewConversation(session, plan.name, agentName);
+                        if (!reviewTarget) throw new Error("The Plan review has no saved identity.");
+                        return await rearmPlanReviewConversation(session, reviewTarget, agentName);
                     },
                     false,
                 );

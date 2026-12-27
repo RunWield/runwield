@@ -189,6 +189,11 @@ test("a Sequence reply checks all revisions and writers and holds every lock thr
             { writer: childWriter, expectedRevision: planRevision(child), body: "Edited child" },
         ];
 
+        await expect(plans.saveReview({ approved: true, documents: [documents[0], { ...documents[1], body: " \n" }] }))
+            .rejects.toThrow("Write a nonempty Markdown body.");
+        expect(await plans.getById(parent.id)).toEqual(parent);
+        expect(await plans.getById(child.id)).toEqual(child);
+
         const newWriter = await plans.lock(child.id, "Other Session", () => Promise.resolve(true));
         await expect(plans.saveReview({ documents })).rejects.toThrow("Plan lock lost");
         expect((await plans.get(parent.id)).body).toBe(parent.body);

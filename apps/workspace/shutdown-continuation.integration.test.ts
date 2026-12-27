@@ -116,12 +116,18 @@ test("Workspace shutdown settles an accepted continuation before closing its sto
         async ({ homeDir, projectRoot, setModelResponseFactory }) => {
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
             const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
+            let enterTurn = () => {};
+            const entered = new Promise<void>((resolve) => {
+                enterTurn = resolve;
+            });
             let releaseTurn = () => {};
             const held = new Promise<void>((resolve) => {
                 releaseTurn = resolve;
             });
             try {
-                setModelResponseFactory(async (context) => {
+                setModelResponseFactory(async (context, options) => {
+                    options?.signal?.addEventListener("abort", releaseTurn, { once: true });
+                    enterTurn();
                     await held;
                     return fixture.recordedModelResponse("Turn settled before shutdown.")(context);
                 });
@@ -131,9 +137,8 @@ test("Workspace shutdown settles an accepted continuation before closing its sto
                     requestId: "shutdown-during-turn",
                     text: "Continue before shutdown.",
                 });
-                const closing = service.close();
-                releaseTurn();
-                await closing;
+                await entered;
+                await service.close();
                 assertEquals(service.store.getOperationReceipt(started.operationId)?.status, "completed");
             } finally {
                 releaseTurn();

@@ -24,13 +24,16 @@ describe("Plan lifecycle", () => {
             execution,
             executionId: "first",
         });
-        const implemented = transition(started, { type: "implement", commit: "code" });
+        const progressed = transition(started, { type: "progress", description: "Completed the first step." });
+        const implemented = transition(progressed, { type: "implement", commit: "code" });
         const checked = transition(implemented, { type: "validation", outcome: { status: "passed" } });
         const draft = transition(checked, { type: "return_to_planning" });
         expect(draft.approvedHash).toBeNull();
         expect(draft.validation.status).toBe("pending");
         const revised = body + "Updated scope.";
-        const approved = transition(draft, { type: "approve", body: revised, reviewedHash: approvalHash(revised) });
+        const edited = transition(draft, { type: "revise_plan" });
+        expect(edited.progress).toBe(progressed.progress);
+        const approved = transition(edited, { type: "approve", body: revised, reviewedHash: approvalHash(revised) });
         const resumed = transition(approved, { type: "start", body: revised, dependencies: [], executionId: "second" });
         expect(resumed.executionId).toBe("first");
         expect(resumed.execution).toEqual(implemented.execution);

@@ -57,7 +57,9 @@ import {
     parsePlanReviewDraft,
     planReviewDraftDescription,
     planReviewDraftKey,
+    readDesktopReviewDrafts,
     serializePlanReviewDraft,
+    storeDesktopReviewDraft,
 } from "./plan-review-draft.ts";
 import { buildRunWieldDirectEditPanel } from "./plan-review-direct-edits.ts";
 import { buildPlanReviewFeedback } from "./plan-review-feedback.ts";
@@ -265,6 +267,7 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                     revisedPlan: document.plan,
                     previousPlan: document.previousPlan,
                     changed: document.changed,
+                    sent: options.sent?.find(({ planId }) => planId === document.planId),
                 });
             }
         },
@@ -425,7 +428,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const [recoveryRequest, setRecoveryRequest] = useState(null);
     const reviewRecoveryPending = recoveryRequest?.reloadReview === true;
     const staleReviewError = isStaleReviewError(error);
-    const [pendingReviewDraft, setPendingReviewDraft] = useState(null);
+    const [pendingReviewDrafts, setPendingReviewDrafts] = useState([]);
+    const activeDesktopDraftId = useRef(null);
+    const [earlierReviewDrafts, setEarlierReviewDrafts] = useState([]);
     const [reviewDraftReady, setReviewDraftReady] = useState(false);
     const [reviewDraftStorageError, setReviewDraftStorageError] = useState("");
     const [conversationMessages, setConversationMessages] = useState([]);
@@ -459,8 +464,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     const gridEnabled = useConfigValue("gridEnabled");
     const editorDirty = draftPlan !== plan;
     const directlyEditedPlan = draftPlan === reviewBasePlan ? null : draftPlan;
-    const latestPlan = useRef({ reviewBasePlan, draftPlan });
-    latestPlan.current = { reviewBasePlan, draftPlan };
+    const latestPlan = useRef(null);
+    latestPlan.current = { reviewBasePlan, draftPlan, annotations, codeAnnotations, globalAttachments, questionAnswers, sentAnswers };
     const directEditPanel = useMemo(
         () => buildRunWieldDirectEditPanel(reviewBasePlan, directlyEditedPlan ?? reviewBasePlan),
         [directlyEditedPlan, reviewBasePlan],
@@ -646,7 +651,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                         (executionAgent === trustedPolicy.executionAgent &&
                             collaborationRecommendation === trustedPolicy.collaborationRecommendation))
                 ) {
-                    globalThis.localStorage?.removeItem(reviewDraftKey);
+                    removeReviewDraft(reviewBasePlan);
                 } else {
                     const draft = createPlanReviewDraft({
                         basePlan: reviewBasePlan,
@@ -659,14 +664,20 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                             ? buildPlanReviewExecutionPolicyPayload(executionPolicy)
                             : undefined,
                     });
-                    if (initialPayload.desktopReview) draft.originalPlan = reviewBasePlan;
-                    globalThis.localStorage?.setItem(reviewDraftKey, serializePlanReviewDraft(draft));
+                    if (initialPayload.desktopReview) {
+                        activeDesktopDraftId.current ??= crypto.randomUUID();
+                        storeDesktopReviewDraft(reviewDraftKey, reviewBasePlan, activeDesktopDraftId.current, draft);
+                    } else {
+                        globalThis.localStorage?.setItem(reviewDraftKey, serializePlanReviewDraft(draft));
+                    }
                 }
                 if (reportError) setReviewDraftStorageError("");
+                return true;
             } catch {
                 if (reportError) {
                     setReviewDraftStorageError("This review draft could not be saved in the browser.");
                 }
+                return false;
             }
         },
         [
@@ -683,22 +694,34 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         ],
     );
 
+    function loadDesktopDrafts(basePlan) {
+        const raw = globalThis.localStorage?.getItem(reviewDraftKey);
+        const drafts = raw ? readDesktopReviewDrafts(raw, basePlan) : [];
+        setPendingReviewDrafts(drafts.filter(({ originalPlan, draftId }) =>
+            originalPlan === basePlan && draftId !== activeDesktopDraftId.current));
+        setEarlierReviewDrafts(drafts.filter(({ originalPlan }) => originalPlan !== basePlan));
+    }
+
     useEffect(() => {
         setReviewDraftReady(false);
+        activeDesktopDraftId.current = null;
         try {
+            if (initialPayload.desktopReview) {
+                loadDesktopDrafts(submittedPlan);
+                return;
+            }
             const raw = globalThis.localStorage?.getItem(reviewDraftKey);
-            const recovered = raw ? parsePlanReviewDraft(raw, submittedPlan, Boolean(initialPayload.desktopReview)) : null;
+            const recovered = raw ? parsePlanReviewDraft(raw, submittedPlan) : null;
             if (raw && !recovered) globalThis.localStorage?.removeItem(reviewDraftKey);
-            const olderDraft = recovered?.originalPlan !== undefined && recovered.originalPlan !== submittedPlan;
-            setQuestionAnswers(olderDraft ? [] : recovered?.questionAnswers ?? []);
+            setQuestionAnswers(recovered?.questionAnswers ?? []);
             const hasSavedNotes =
                 recovered &&
                 (recovered.annotations.length > 0 ||
                     recovered.codeAnnotations.length > 0 ||
                     recovered.globalAttachments.length > 0 ||
                     recovered.editedPlan !== null ||
-                    recovered.executionPolicy || olderDraft);
-            setPendingReviewDraft(hasSavedNotes ? recovered : null);
+                    recovered.executionPolicy);
+            setPendingReviewDrafts(hasSavedNotes ? [recovered] : []);
         } catch {
             setReviewDraftStorageError("This review draft could not be read from the browser.");
         } finally {
@@ -706,21 +729,24 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         }
     }, [reviewDraftKey]);
 
+    // Unresolved desktop drafts and the current working draft have separate storage entries.
+    const canPersistDraft = reviewDraftReady && submitted === null &&
+        (initialPayload.desktopReview || pendingReviewDrafts.length === 0);
     const persistOnLeave = useRef(null);
     useEffect(() => {
-        persistOnLeave.current = initialPayload.desktopReview && reviewDraftReady && !pendingReviewDraft && submitted === null
+        persistOnLeave.current = initialPayload.desktopReview && canPersistDraft
             ? persistReviewDraftLocally : null;
-    }, [initialPayload.desktopReview, reviewDraftReady, pendingReviewDraft, submitted, persistReviewDraftLocally]);
+    }, [initialPayload.desktopReview, canPersistDraft, persistReviewDraftLocally]);
     useEffect(() => () => persistOnLeave.current?.(false), []);
 
     useEffect(() => {
-        if (!reviewDraftReady || pendingReviewDraft || submitted !== null) return;
+        if (!canPersistDraft) return;
         const timer = setTimeout(() => persistReviewDraftLocally(), 500);
         return () => clearTimeout(timer);
-    }, [pendingReviewDraft, persistReviewDraftLocally, reviewDraftReady, submitted]);
+    }, [canPersistDraft, persistReviewDraftLocally]);
 
     useEffect(() => {
-        if (!reviewDraftReady || pendingReviewDraft || submitted !== null) return;
+        if (!canPersistDraft) return;
         const persistBeforeClose = () => persistReviewDraftLocally(false);
         globalThis.addEventListener?.("pagehide", persistBeforeClose);
         document.addEventListener?.("astro:before-preparation", persistBeforeClose);
@@ -728,7 +754,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             globalThis.removeEventListener?.("pagehide", persistBeforeClose);
             document.removeEventListener?.("astro:before-preparation", persistBeforeClose);
         };
-    }, [pendingReviewDraft, persistReviewDraftLocally, reviewDraftReady, submitted]);
+    }, [canPersistDraft, persistReviewDraftLocally]);
 
     async function submitApprove(approvalAction, confirmed = false) {
         if (reviewRecoveryPending || turnInFlight.current || submitting !== null || plannerWorking || reviewGroup?.busy)
@@ -916,11 +942,12 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 if (reviewGroup && next.review.sequenceDocuments) {
                     if (next.discussionReply) upsertPlannerReply(agentMessageId, next.discussionReply);
                     reviewGroup.revise(next.review.sequenceDocuments, { priorPlan, interactionId: next.interactionId,
-                        documentRevision: next.review.documentRevision });
+                        documentRevision: next.review.documentRevision, sent });
                 } else {
                     applyPlannerRevision({ priorPlan, revisedPlan: next.review.plan, previousPlan: next.review.previousPlan,
                         changed: next.review.changed, interactionId: next.interactionId, reply: next.discussionReply,
-                        agentMessageId, documentRevision: next.review.documentRevision, frontmatter: next.review.frontmatter });
+                        agentMessageId, documentRevision: next.review.documentRevision, frontmatter: next.review.frontmatter,
+                        sent: sent[0] });
                 }
                 return;
             }
@@ -1081,16 +1108,53 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         setPreviousPlan(options.previousPlan ?? null);
         setChangedSinceApproval(options.changed === true);
         if (changed) {
+            const desktop = Boolean(initialPayload.desktopReview);
+            if (desktop) separateDesktopDraft(basePlan, options.revisedPlan, options.sent);
             setReviewBasePlan(options.revisedPlan);
-            // Keep excluded edits and new drafts made while the Agent was working.
-            if (options.refreshRequired || latestPlan.current.draftPlan === basePlan) setPlan(options.revisedPlan);
-            if (latestPlan.current.draftPlan === basePlan) setDraftPlan(options.revisedPlan);
+            const replaceDraft = desktop || latestPlan.current.draftPlan === basePlan;
+            if (replaceDraft || options.refreshRequired) setPlan(options.revisedPlan);
+            if (replaceDraft) setDraftPlan(options.revisedPlan);
             setEditorMode("view");
             setIsPlanDiffActive(options.previousPlan !== undefined);
         } else if (options.previousPlan === undefined) {
             setIsPlanDiffActive(false);
         }
         sentDirectEditPlan.current = null;
+    }
+
+    function separateDesktopDraft(basePlan, nextPlan, sent) {
+        const latest = latestPlan.current;
+        const remaining = {
+            basePlan,
+            annotations: latest.annotations.filter((item) => !sent?.annotations.some(({ id }) => id === item.id)),
+            codeAnnotations: latest.codeAnnotations.filter((item) => !sent?.codeAnnotations.some(({ id }) => id === item.id)),
+            globalAttachments: latest.globalAttachments.filter((item) => !sent?.globalAttachments.some(({ path }) => path === item.path)),
+            questionAnswers: latest.questionAnswers.filter((item) =>
+                ![...latest.sentAnswers, ...(sent?.questionAnswers ?? [])].some(({ id, value }) => id === item.id && value === item.value)),
+            editedPlan: latest.draftPlan !== basePlan && latest.draftPlan !== sent?.plan ? latest.draftPlan : null,
+        };
+        const { editedPlan, annotations, codeAnnotations, globalAttachments, questionAnswers } = remaining;
+        const draft = editedPlan !== null || annotations.length || codeAnnotations.length || globalAttachments.length || questionAnswers.length
+            ? createPlanReviewDraft(remaining) : undefined;
+        const draftId = activeDesktopDraftId.current ?? crypto.randomUUID();
+        activeDesktopDraftId.current = null;
+        try {
+            storeDesktopReviewDraft(reviewDraftKey, basePlan, draftId, draft);
+            loadDesktopDrafts(nextPlan);
+        } catch {
+            setReviewDraftStorageError("This review draft could not be saved in the browser.");
+            setEarlierReviewDrafts((drafts) => [
+                ...(draft ? [{ ...draft, originalPlan: basePlan, draftId }] : []),
+                ...pendingReviewDrafts,
+                ...drafts,
+            ]);
+            setPendingReviewDrafts([]);
+        }
+        setAnnotations([]);
+        setCodeAnnotations([]);
+        setGlobalAttachments([]);
+        setQuestionAnswers([]);
+        setSentAnswers([]);
     }
 
     function upsertPlannerReply(messageId, body) {
@@ -1275,7 +1339,14 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             ...answers.filter((answer) => !sent.questionAnswers.some((item) => item.id === answer.id)),
             ...sent.questionAnswers,
         ]);
-        if (sent.plan !== reviewBasePlan) {
+        if (initialPayload.desktopReview) {
+            // Discussion sends suggestions without changing the saved body.
+            if (sent.plan !== reviewBasePlan && latestPlan.current.draftPlan === sent.plan) {
+                setPlan(reviewBasePlan);
+                setDraftPlan(reviewBasePlan);
+                setEditorMode("view");
+            }
+        } else if (sent.plan !== reviewBasePlan) {
             sentDirectEditPlan.current = sent.plan;
             setReviewBasePlan(sent.plan);
             setPlan(sent.plan);
@@ -1283,48 +1354,72 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         }
     }
 
-    const draftFromOlderRevision = initialPayload.desktopReview && pendingReviewDraft?.originalPlan !== undefined &&
-        pendingReviewDraft.originalPlan !== reviewBasePlan;
-
-    function restoreReviewDraft() {
-        if (!pendingReviewDraft || draftFromOlderRevision) return;
+    function restoreReviewDraft(pendingReviewDraft) {
+        if (initialPayload.desktopReview) {
+            if (!persistReviewDraftLocally()) return;
+            const previousId = activeDesktopDraftId.current;
+            activeDesktopDraftId.current = pendingReviewDraft.draftId;
+            try {
+                loadDesktopDrafts(reviewBasePlan);
+            } catch {
+                activeDesktopDraftId.current = previousId;
+                setReviewDraftStorageError("This review draft could not be read from the browser.");
+                return;
+            }
+            setSentAnswers([]);
+            setEditorMode("view");
+        } else {
+            setPendingReviewDrafts([]);
+        }
         setQuestionAnswers(pendingReviewDraft.questionAnswers ?? []);
         setAnnotations(pendingReviewDraft.annotations);
         setCodeAnnotations(pendingReviewDraft.codeAnnotations);
         setGlobalAttachments(pendingReviewDraft.globalAttachments);
-        if (pendingReviewDraft.executionPolicy) {
+        if (initialPayload.desktopReview || pendingReviewDraft.executionPolicy) {
             setExecutionPolicy((current) => ({
-                ...current,
+                ...(initialPayload.desktopReview ? trustedPolicy : current),
                 ...pendingReviewDraft.executionPolicy,
             }));
         }
-        if (pendingReviewDraft.editedPlan !== null) {
-            setPlan(pendingReviewDraft.editedPlan);
-            setDraftPlan(pendingReviewDraft.editedPlan);
+        if (initialPayload.desktopReview || pendingReviewDraft.editedPlan !== null) {
+            const restoredPlan = pendingReviewDraft.editedPlan ?? reviewBasePlan;
+            setPlan(restoredPlan);
+            setDraftPlan(restoredPlan);
         }
-        setPendingReviewDraft(null);
         setReviewDraftStorageError("");
     }
 
-    function discardReviewDraft() {
-        setQuestionAnswers([]);
-        try {
-            globalThis.localStorage?.removeItem(reviewDraftKey);
-        } catch {
-            // The in-memory review can continue even when browser storage is unavailable.
+    function removeReviewDraft(basePlan, draftId = activeDesktopDraftId.current) {
+        if (initialPayload.desktopReview) {
+            if (draftId) storeDesktopReviewDraft(reviewDraftKey, basePlan, draftId);
+        } else globalThis.localStorage?.removeItem(reviewDraftKey);
+    }
+
+    function discardReviewDraft(draft) {
+        if (!initialPayload.desktopReview) {
+            setQuestionAnswers([]);
+            clearReviewDraft();
+            return;
         }
-        setPendingReviewDraft(null);
-        setReviewDraftStorageError("");
+        try {
+            removeReviewDraft(draft.originalPlan, draft.draftId);
+            const keep = (saved) => saved.draftId !== draft.draftId || saved.originalPlan !== draft.originalPlan;
+            setPendingReviewDrafts((drafts) => drafts.filter(keep));
+            setEarlierReviewDrafts((drafts) => drafts.filter(keep));
+            setReviewDraftStorageError("");
+        } catch {
+            setReviewDraftStorageError("This review draft could not be discarded in the browser.");
+        }
     }
 
     function clearReviewDraft() {
         persistOnLeave.current = null;
         try {
-            globalThis.localStorage?.removeItem(reviewDraftKey);
+            removeReviewDraft(reviewBasePlan);
         } catch {
             // Submission succeeded; a storage cleanup failure must not change the decision.
         }
-        setPendingReviewDraft(null);
+        setPendingReviewDrafts([]);
         setReviewDraftStorageError("");
     }
 
@@ -1357,6 +1452,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             clear: clearSent,
             hasReplyOnly: () => replyOnlySinceRevision,
             complete: (outcome) => {
+                if (initialPayload.desktopReview) clearReviewDraft();
                 setPreviousPlan(null);
                 setIsPlanDiffActive(false);
                 setSubmitted(outcome);
@@ -1500,42 +1596,47 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                             ) : null}
                         </section>
                     )}
-                    {pendingReviewDraft && (
-                        <section
-                            className="rw-plan-review-notice rw-plan-review-draft-notice"
-                            aria-labelledby="rw-plan-review-draft-title"
-                        >
+                    {earlierReviewDrafts.map((draft) => (
+                        <section key={draft.draftId} className="rw-plan-review-notice rw-plan-review-draft-notice"
+                            aria-label="Earlier review draft">
                             <div>
-                                <strong id="rw-plan-review-draft-title">Unfinished review found</strong>
-                                {draftFromOlderRevision ? <>
-                                    <p>The saved Plan changed. The draft below is separate from the current review.</p>
-                                    <details>
-                                        <summary>View earlier draft</summary>
-                                        <h4>Original Plan</h4>
-                                        <pre>{pendingReviewDraft.originalPlan}</pre>
-                                        {pendingReviewDraft.editedPlan !== null && <>
-                                            <h4>Proposed edits</h4>
-                                            <pre>{pendingReviewDraft.editedPlan}</pre>
-                                        </>}
-                                        {pendingReviewDraft.annotations.map((annotation) => <p key={annotation.id}>
-                                            {annotation.originalText}{annotation.text ? ` — ${annotation.text}` : ""}
-                                        </p>)}
-                                    </details>
-                                </> : <p>
-                                    Restore {planReviewDraftDescription(pendingReviewDraft)} from this browser, or
-                                    discard it and start fresh.
-                                </p>}
+                                <strong>Earlier review draft</strong>
+                                <p>The saved Plan changed. The draft below is separate from the current review.</p>
+                                <details>
+                                    <summary>View earlier draft</summary>
+                                    <h4>Original Plan</h4>
+                                    <pre>{draft.originalPlan}</pre>
+                                    {draft.editedPlan !== null && <>
+                                        <h4>Proposed edits</h4>
+                                        <pre>{draft.editedPlan}</pre>
+                                    </>}
+                                    {draft.annotations.map((annotation) => <p key={annotation.id}>
+                                        {annotation.originalText}{annotation.text ? ` — ${annotation.text}` : ""}
+                                    </p>)}
+                                </details>
                             </div>
                             <div className="rw-plan-review-draft-actions">
-                                {!draftFromOlderRevision && <Button size="xs" type="button" onClick={restoreReviewDraft}>
-                                    Restore draft
-                                </Button>}
-                                <Button size="xs" type="button" variant="ghost" onClick={discardReviewDraft}>
-                                    Discard
+                                <Button size="xs" type="button" variant="ghost" onClick={() => discardReviewDraft(draft)}>
+                                    Discard earlier draft
                                 </Button>
                             </div>
                         </section>
-                    )}
+                    ))}
+                    {pendingReviewDrafts.map((draft) => (
+                        <section key={draft.draftId ?? draft.updatedAt} className="rw-plan-review-notice rw-plan-review-draft-notice" aria-label="Unfinished review found">
+                            <div>
+                                <strong>Unfinished review found</strong>
+                                <p>Restore {planReviewDraftDescription(draft)} from this browser, or discard this draft.</p>
+                                {pendingReviewDrafts.length > 1 && (
+                                    <time dateTime={draft.updatedAt}>{new Date(draft.updatedAt).toLocaleTimeString()}</time>
+                                )}
+                            </div>
+                            <div className="rw-plan-review-draft-actions">
+                                <Button size="xs" type="button" onClick={() => restoreReviewDraft(draft)}>Restore draft</Button>
+                                <Button size="xs" type="button" variant="ghost" onClick={() => discardReviewDraft(draft)}>Discard</Button>
+                            </div>
+                        </section>
+                    ))}
                     {reviewDraftStorageError && (
                         <p className="rw-review-error" role="alert">
                             {reviewDraftStorageError}

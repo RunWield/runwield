@@ -127,7 +127,7 @@ export async function submitPlanForReview({
             const children = await sequenceChildren(plans, plan);
             if (plan.type === "sequence" && !children.length)
                 return textResult(`Write the child Plans before reviewing "${plan.name}".`);
-            return withSequenceWriters(plans, children, writer, writerOwner, confirm, async (writers) => {
+            return withSequenceWriters(plans, children, writer, writerOwner, confirm, async (writers, include) => {
                 capability?.assertLive();
                 signal?.throwIfAborted();
                 for (const document of [plan, ...children]) {
@@ -164,11 +164,12 @@ export async function submitPlanForReview({
                 let approvalAction: string | undefined;
                 let text: string;
 
+                let snapshot = await capturePlanReview(plans, plan.id, project);
                 while (true) {
-                    let snapshot = await capturePlanReview(plans, plan.id, project);
                     const reviewed = await requestRecoverablePlanReview({
                         requestReview: async () => {
                             snapshot = await capturePlanReview(plans, plan.id, project);
+                            await include(snapshot.documents.map(({ plan }) => plan));
                             const review = reviewRequest(snapshot, agentName, project.root, meta);
                             return decodePlanReview(
                                 await request({
@@ -177,14 +178,9 @@ export async function submitPlanForReview({
                                     prompt: `Review plan "${plan.name}"`,
                                     _meta: {
                                         ...review,
-                                        checkPlanReviewWriters: () => checkPlanReviewWriters(plans, writers),
-                                    refreshPlanReview: async () =>
-                                            reviewRequest(
-                                                await capturePlanReview(plans, plan.id, project),
-                                                agentName,
-                                                project.root,
-                                                meta,
-                                            ),
+                                        checkPlanReviewWriters: (memberIds) => checkPlanReviewWriters(plans, writers, memberIds),
+                                        refreshPlanReview: async () =>
+                                            reviewRequest(await capturePlanReview(plans, plan.id, project), agentName, project.root, meta),
                                         onSurfaceReady: (surface) => {
                                             const reviewUrl = typeof surface === "string" ? surface : surface.url;
                                             onUpdate?.(
@@ -223,7 +219,10 @@ export async function submitPlanForReview({
                     try {
                         if (answer.documentRevision && answer.documentRevision !== snapshot.version.documentRevision) {
                             const current = await capturePlanReview(plans, plan.id, project);
-                            if (current.version.documentRevision === answer.documentRevision) snapshot = current;
+                            if (current.version.documentRevision === answer.documentRevision) {
+                                await include(current.documents.map(({ plan }) => plan));
+                                snapshot = current;
+                            }
                         }
                         if (conversationTurn) {
                             if (
@@ -234,6 +233,7 @@ export async function submitPlanForReview({
                             }
                             outcome = {
                                 outcome: "conversation",
+                                reviewTarget: { projectId: project.id, planId: plan.id },
                                 planName: plan.name,
                                 triageMeta: meta,
                                 feedback,

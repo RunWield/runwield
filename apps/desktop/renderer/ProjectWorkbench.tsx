@@ -39,6 +39,8 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, initial
     const desktopCollapsed = useRef(initialNavigation?.collapsed || false);
     const [tab, setTab] = useState("general");
     const [revision, setRevision] = useState(0);
+    const [reviewEpoch, setReviewEpoch] = useState(0);
+    const [restartingRuntime, setRestartingRuntime] = useState(false);
     const panel = useRef<HTMLElement>(null);
     const toggle = useRef<HTMLButtonElement>(null);
     const lastSession = useRef<{ projectId: string; sessionId: string } | null>(null);
@@ -275,11 +277,16 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, initial
                             disabled={pending}
                             onClick={() =>
                                 void action(async () => {
-                                    await workbench.restartRuntime();
-                                    const navigation = await workbench.read();
-                                    selectedProject.current = navigation.selectedProjectId;
-                                    setSelected(navigation.showSession);
-                                    await refresh();
+                                    setRestartingRuntime(true);
+                                    try {
+                                        await workbench.restartRuntime();
+                                        const navigation = await workbench.read();
+                                        selectedProject.current = navigation.selectedProjectId;
+                                        setSelected(navigation.showSession);
+                                        await refresh();
+                                    } finally {
+                                        setRestartingRuntime(false);
+                                    }
                                 })
                             }
                         >
@@ -504,7 +511,8 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, initial
                 </section>
                 {plans && planProject && <PlanWorkbench key={planProject} projectId={planProject}
                     projectLabel={rows.find((row) => row.projectId === planProject)?.displayName || rows.find((row) => row.projectId === planProject)?.rootLabel || "Project"}
-                    plans={plans} projects={projects} ready={view?.connection === "ready"} connectionId={view?.connectionId || ""}
+                    plans={plans} projects={projects} ready={view?.connection === "ready" && !restartingRuntime} connectionId={view?.connectionId || ""}
+                    reviewEpoch={reviewEpoch}
                     openSession={(sessionId) => void navigate(planProject, sessionId)} openReview={(address) => void openReview(address)} />}
                 <div className="project-session" hidden={!selected || Boolean(settings) || Boolean(planProject)}>
                     <SessionClientSurface workbench={workbench} client={sessions} projects={projects}
@@ -522,7 +530,10 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, initial
             </div>
         </div>
         {plans && review && <PlanReviewWorkbench plans={plans} address={review} connected={view?.connection === "ready"}
-            onReturn={() => setReview(null)} onFinish={() => {
+            onReturn={() => {
+                setReview(null);
+                setReviewEpoch((epoch) => epoch + 1);
+            }} onFinish={() => {
                 setReview(null);
                 void navigate(review.projectId, review.sessionId);
             }} />}

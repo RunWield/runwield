@@ -238,7 +238,9 @@ export class WorkspaceProjectConnection {
             if (error instanceof RequestError) throw error;
             if (error instanceof DirectoryConfirmationRequired)
                 return { status: "confirmation_required", confirmation: error.confirmation, message: error.message };
-            if (error instanceof Error && /conflict|already registered/.test(error.message))
+            if (
+                error instanceof Error && /conflict|already registered|belongs to a different Project/.test(error.message)
+            )
                 refuse("project_conflict", "Project root conflicts with an existing registration.");
             return refuse("project_directory_invalid", "Project operation failed. Check the directory and retry.");
         } finally {

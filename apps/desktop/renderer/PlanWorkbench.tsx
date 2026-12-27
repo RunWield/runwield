@@ -22,24 +22,31 @@ interface PlanWorkbenchProps {
     projects: DesktopProjectClient;
     ready: boolean;
     connectionId: string;
+    reviewEpoch: number;
     openSession(sessionId: string): void;
     openReview(address: PlanReviewAddress): void;
+}
+
+interface LoadedPlanDetail {
+    result: PlanDetailResult;
+    version: string;
 }
 
 function errorText(error: Error | string) {
     return error instanceof Error ? error.message : String(error);
 }
 
-export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready, connectionId, openSession, openReview }: PlanWorkbenchProps) {
+export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready, connectionId, reviewEpoch, openSession, openReview }: PlanWorkbenchProps) {
     const [selected, setSelected] = useState("");
     const [view, setView] = useState<WorkspacePlanBoardView>("active");
     const [query, setQuery] = useState("");
     const [board, setBoard] = useState<PlanBoardResult | null>(null);
-    const [detail, setDetail] = useState<PlanDetailResult | null>(null);
+    const [loadedDetail, setLoadedDetail] = useState<LoadedPlanDetail | null>(null);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const [childrenOpen, setChildrenOpen] = useState(false);
     const [reload, setReload] = useState(0);
+    const version = `${connectionId}:${reviewEpoch}:${reload}`;
 
     useEffect(() => {
         if (!ready) return;
@@ -50,7 +57,7 @@ export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready,
                 await projects.readProject?.({ projectId });
                 if (selected) {
                     const next = await plans.detail({ projectId, planId: selected });
-                    if (current) setDetail(next);
+                    if (current) setLoadedDetail({ result: next, version });
                 } else {
                     const next = await plans.board(projectId, view);
                     if (current) setBoard(next);
@@ -64,28 +71,34 @@ export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready,
             }
         })();
         return () => { current = false; };
-    }, [projectId, selected, ready, connectionId, view, reload]);
+    }, [projectId, selected, ready, view, version]);
 
     function choosePlan(planId: string) {
         setError("");
         setChildrenOpen(false);
+        setLoadedDetail(null);
         setSelected(planId);
     }
 
-    if (selected && detail?.plan.planId === selected) {
+    if (selected && loadedDetail?.result.plan.planId === selected) {
+        const { result: detail } = loadedDetail;
+        const refreshing = !ready || loadedDetail.version !== version;
         const plan = detail.plan;
         const target = { projectId, planId: selected };
         const children = "children" in plan ? plan.children : [];
-        const canReview = plan.status === "draft" && !detail.review && plan.capabilities.bodyEditing;
-        async function startReview() {
-            if (detail?.review) {
+        const displayedRevision = plan.packageDocument?.revision;
+        const canReview = displayedRevision && plan.status === "draft" && !detail.review && plan.capabilities.bodyEditing;
+        const startReview = async () => {
+            if (refreshing) return;
+            if (detail.review) {
                 openReview({ projectId, ...detail.review });
                 return;
             }
+            if (!displayedRevision) return;
             setBusy(true);
             setError("");
             try {
-                const opened = await plans.openDraftReview({ ...target, requestId: crypto.randomUUID(), expectedRevision: plan.revision });
+                const opened = await plans.openDraftReview({ ...target, requestId: crypto.randomUUID(), expectedRevision: displayedRevision });
                 if (opened.kind === "review") openReview({ projectId, planId: opened.planId, sessionId: opened.sessionId,
                     operationId: opened.operationId, interactionId: opened.interactionId });
                 else openSession(opened.sessionId);
@@ -94,8 +107,8 @@ export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready,
             } finally {
                 setBusy(false);
             }
-        }
-        async function saveBody(input: PlanBodySaveInput) {
+        };
+        const saveBody = async (input: PlanBodySaveInput) => {
             const requestId = crypto.randomUUID();
             let result;
             try {
@@ -116,22 +129,25 @@ export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready,
                 throw new Error(errors[result.code]);
             }
             return { body: input.body, revision: result.revision, bodyHash: result.bodyHash };
-        }
+        };
         return <div className="desktop-plan-home">
             {error && <p role="alert">{error}</p>}
             <PlanHomeSurface key={selected} payload={{ ...plan, returnLabel: "Back to Plans" }} desktop={{
                 workspaceKey: projectId,
                 onReturn: () => choosePlan(""),
                 saveBody,
-                readDocument: async () => {
-                    const next = await plans.detail(target);
-                    setDetail(next);
-                    return next.plan.packageDocument;
+                refreshDocument: () => setReload((old) => old + 1),
+                onSaved: (saved) => {
+                    const document = plan.packageDocument;
+                    if (document) setLoadedDetail((current) => current === loadedDetail ? {
+                        ...current,
+                        result: { ...detail, plan: { ...plan, revision: saved.revision, packageDocument: { ...document, ...saved } } },
+                    } : current);
+                    setReload((old) => old + 1);
                 },
-                onSaved: () => setReload((old) => old + 1),
                 actions: <div className="desktop-plan-actions">
                     <span>{plan.statusLabel}</span>
-                    {(canReview || detail.review) && <RunWieldButton disabled={!ready || busy} onClick={() => void startReview()}>
+                    {(canReview || detail.review) && <RunWieldButton disabled={refreshing || busy} onClick={() => void startReview()}>
                         {detail.review ? "Open Plan Review" : "Review Plan"}
                     </RunWieldButton>}
                     {plan.parentPlanId && <RunWieldButton onClick={() => choosePlan(plan.parentPlanId)}>{plan.parentPlan || "Open parent Plan"}</RunWieldButton>}
