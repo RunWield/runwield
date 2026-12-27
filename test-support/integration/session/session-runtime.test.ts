@@ -3,7 +3,9 @@ import { makeManagedSessionFixture } from "../session-runtime/testing/managed-se
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { openRegistry, projectGit, projects } from "@runwield/projects";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
+import { captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { ExecutionSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { SessionHost, type AgentHandler } from "@runwield/session-runtime/host";
@@ -891,6 +893,196 @@ for (const agentName of ["planner", "router"] as const) {
         );
     });
 }
+
+for (const { agentName, type, branch, autoMerge } of [
+    { agentName: "architect", type: "epic", branch: "epic/reviewed", autoMerge: false },
+    { agentName: "planner", type: "change", branch: "plan/reviewed", autoMerge: false },
+    { agentName: "planner", type: "change", branch: "plan/reviewed", autoMerge: true },
+] as const) {
+    test(`CORE-PLAN-11: ${agentName} keeps its worktree at review (automatic merge: ${autoMerge})`, async () => {
+        await withRuntimeCommandFixture("review-branch-", async ({ projectRoot, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+            const base = await git(projectRoot, ["rev-parse", "HEAD"]);
+            await workflowExecutionPreferences.update(projectRoot, "project", {
+                key: "autoMergePlansIntoTargetBranch",
+                enabled: autoMerge,
+            });
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const store = openFileSessionStore();
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName });
+                let planningPath = "";
+                let planningHead = "";
+                let reviewOpened = false;
+                runtime.setInteractionAdapter(sessionId, {
+                    supportsInteraction: () => true,
+                    async requestInteraction(request) {
+                        equal(request.type, "plan_review");
+                        const plan = await plans.get("reviewed");
+                        const tree = await projectGit.worktree(project, plan.id);
+                        equal(tree?.path, planningPath);
+                        equal(tree?.branch, branch);
+                        equal(await git(planningPath, ["rev-parse", "HEAD"]), planningHead);
+                        equal(await git(planningPath, ["show", ":notes.txt"]), "staged notes");
+                        equal(await fsReadFile(join(planningPath, "notes.txt"), "utf8"), "unstaged notes");
+                        equal(await git(projectRoot, ["symbolic-ref", "--short", "HEAD"]), "main");
+                        equal(await git(projectRoot, ["rev-parse", "HEAD"]), base);
+                        reviewOpened = true;
+                        return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                    },
+                });
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("write_plan", { name: "reviewed", body: "# Plan", type })),
+                    async () => {
+                        const plan = await plans.get("reviewed");
+                        const tree = await projectGit.worktree(project, plan.id);
+                        assert(tree);
+                        planningPath = tree.path;
+                        match(tree.branch, /^wld\//);
+                        await git(planningPath, ["commit", "--allow-empty", "-m", "Planning checkpoint"]);
+                        planningHead = await git(planningPath, ["rev-parse", "HEAD"]);
+                        await fsWriteFile(join(planningPath, "notes.txt"), "staged notes");
+                        await git(planningPath, ["add", "notes.txt"]);
+                        await fsWriteFile(join(planningPath, "notes.txt"), "unstaged notes");
+                        return fauxAssistantMessage(fauxToolCall("write_plan", { id: plan.id, mode: "review" }));
+                    },
+                ]);
+                equal(
+                    (await runtime.promptUserTurn(sessionId, { initialRequest: "Write and submit the Plan." })).ok,
+                    true,
+                );
+                assert(reviewOpened);
+                await runtime.closeSession(sessionId);
+                if (type === "epic") return;
+
+                const plan = await plans.get("reviewed");
+                const attempt = await (
+                    await openCheckoutWorkflow({ cwd: projectRoot, planId: plan.id, planName: plan.name })
+                ).startOrResume();
+                try {
+                    const { executionCwd, worktreeBranch, writer, executionId } = attempt.state;
+                    assert(executionCwd && writer && executionId);
+                    equal(executionCwd, planningPath);
+                    equal(worktreeBranch, branch);
+                    await attempt.acceptCompletion({});
+                    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                    const approvedHash = approvalHash(plan.body);
+                    await publishValidatedPlan(project, writer, executionId, approvedHash, {
+                        expectedTree: await captureWorktreeTree(executionCwd),
+                    });
+                    const finished = await finishPlanPublication(project, writer, executionId, approvedHash);
+                    const publication = finished.state.publication;
+                    assert(publication.status === "published");
+                    equal(publication.landingBranch, autoMerge ? "main" : branch);
+                    equal(await git(projectRoot, ["show", `${publication.landingBranch}:notes.txt`]), "unstaged notes");
+                    if (!autoMerge) equal(await git(projectRoot, ["rev-parse", "refs/heads/main"]), base);
+                } finally {
+                    await attempt.release();
+                }
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        });
+    });
+}
+
+test("validation retries a repaired Planner worktree whose branch registration is missing", async () => {
+    await withRuntimeCommandFixture(
+        "retry-legacy-planner-",
+        async ({ projectRoot, setModelMessages, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const draft = await plans.write({ name: "retry", body: "# Plan" });
+            const tree = await projectGit.createPlanningCheckout(project, {
+                sessionId: "planning-session",
+                targetBranch: "main",
+                startCommit: await git(projectRoot, ["rev-parse", "HEAD"]),
+                planId: draft.id,
+            });
+            const plan = await plans.approve(draft.id, approvalHash(draft.body));
+            const checkout = await openCheckoutWorkflow({ cwd: projectRoot, planId: plan.id, planName: plan.name });
+            const attempt = await checkout.startOrResume();
+            await fsWriteFile(join(tree.path, "repair.txt"), "broken");
+            await git(tree.path, ["add", "repair.txt"]);
+            await git(tree.path, ["commit", "-m", "Implement Plan"]);
+            await attempt.acceptCompletion({});
+            await attempt.release();
+            const head = await git(tree.path, ["rev-parse", "HEAD"]);
+            await setCustomSetting("codereview", "none", "project", projectRoot);
+            await workflowExecutionPreferences.update(projectRoot, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: false,
+            });
+            await setCustomSetting(
+                "verification_command",
+                [
+                    `test "$(pwd -P)" = ${JSON.stringify(await fsRealpath(tree.path))}`,
+                    `test "$(git branch --show-current)" = ${tree.branch}`,
+                    `test "$(git rev-parse HEAD)" = ${head}`,
+                    'test "$(cat repair.txt)" = repaired',
+                ].join(" && "),
+                "project",
+                projectRoot,
+            );
+            const store = openFileSessionStore();
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                const validate = (id: string) =>
+                    runtime.runValidation(id, { planName: plan.name, triageMeta: { planId: plan.id } });
+                setModelMessages([fauxAssistantMessage(fauxText("CI needs a repair."))]);
+                await validate(sessionId);
+                const failed = await plans.get(plan.id);
+                equal(failed.state.validation.status, "failed");
+                await runtime.closeSession(sessionId);
+
+                await fsWriteFile(join(tree.path, "repair.txt"), "repaired");
+                const registry = openRegistry(project);
+                const entry = await registry.get(plan.id);
+                await fsWriteFile(
+                    join(project.path, "registry.json"),
+                    JSON.stringify({ [plan.id]: { ...entry, branch: undefined } }),
+                );
+                const retry = await runtime.createSession({ cwd: projectRoot });
+                setModelResponseFactories([
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("task_completed", { message: "- The checkout contains the repair." }),
+                        ),
+                    async () => {
+                        equal((await registry.get(plan.id))?.branch, tree.branch);
+                        return fauxAssistantMessage(
+                            fauxToolCall("review_diff", { command: "show", path: "repair.txt" }),
+                        );
+                    },
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                ]);
+                const result = await validate(retry.sessionId);
+                equal(result?.kind, "verified", JSON.stringify(result));
+                const verified = await plans.get(plan.id);
+                equal(verified.state.executionId, failed.state.executionId);
+                assertEquals(verified.state.execution, failed.state.execution);
+                equal(verified.state.validation.status, "passed");
+                equal(verified.validationCounts?.ciRuns, (failed.validationCounts?.ciRuns ?? 0) + 1);
+                const publication = verified.state.publication;
+                assert(publication.status === "published");
+                equal(await git(projectRoot, ["show", `${publication.commit}:repair.txt`]), "repaired");
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
+});
 
 test("CORE-TUI-11: routed Quick Fix writes and validates in the linked launch checkout", async () => {
     await withRuntimeCommandFixture("quick-fix-launch-checkout-", async (fixture) => {

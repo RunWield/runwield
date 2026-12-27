@@ -1,9 +1,10 @@
-import { openPlanStore } from "@runwield/plan-store";
+import { openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
+import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
@@ -140,6 +141,65 @@ test("openSlicerDecomposition reads the persisted Plan and invokes the real Slic
             assertEquals(fixture.hostedSession.getRootAgentName(), "slicer");
         } finally {
             await fixture.hostedSession.dispose();
+        }
+    });
+});
+
+test("Slicer opens after RunWield prepares the Epic branch and children inherit it", async () => {
+    await withRuntimeCommandFixture("workflow-slicer-epic-branch-", async ({ projectRoot, setModelMessages }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await configureFixtureIdentity(projectRoot);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+        const base = await git(projectRoot, ["rev-parse", "HEAD"]);
+        await git(projectRoot, ["switch", "-c", "epic/existing"]);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Existing Epic work"]);
+        const existing = await git(projectRoot, ["rev-parse", "HEAD"]);
+        await git(projectRoot, ["switch", "main"]);
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        for (const [name, settings, branch, expectedHead] of [
+            ["default", {}, "epic/default", base],
+            ["reported", { targetBranch: "epic/reported" }, "epic/reported", base],
+            ["override", { deliveryBranch: "work/override" }, "work/override", base],
+            ["existing", {}, "epic/existing", existing],
+        ] as const) {
+            const epic = await plans.write({ type: "epic", name, body: "# Epic", settings });
+            const writer = await plans.lock(epic.id, "Test approval");
+            await plans.saveReview({
+                approved: true,
+                documents: [
+                    {
+                        writer,
+                        expectedRevision: planRevision(epic),
+                        delivery: {
+                            kind: "git",
+                            target: "targetBranch" in settings ? settings.targetBranch : "main",
+                            merge: "user",
+                        },
+                    },
+                ],
+            });
+            await plans.unlock(writer);
+            setModelMessages([fauxAssistantMessage(fauxText("Continue decomposing the persisted Epic."))]);
+            const fixture = createSessionFixture(projectRoot);
+            try {
+                assertEquals(await openSlicerDecomposition({ planName: name, ...fixture }), {
+                    ok: true,
+                    slicerInvoked: true,
+                });
+                assertEquals(await git(projectRoot, ["rev-parse", `refs/heads/${branch}`]), expectedHead);
+                const result = await executeFinalizeTool(
+                    createSlicerFinalizeTool({ planName: name, cwd: projectRoot }),
+                    {
+                        confirmation: "The user approved this slice.",
+                        children: [childDescriptor(`${name}-child`)],
+                    },
+                );
+                assertEquals(result.details.error, "");
+                assertEquals((await plans.get(`${name}-child`)).settings.targetBranch, branch);
+                assertEquals(await git(projectRoot, ["symbolic-ref", "--short", "HEAD"]), "main");
+            } finally {
+                await fixture.hostedSession.dispose();
+            }
         }
     });
 });

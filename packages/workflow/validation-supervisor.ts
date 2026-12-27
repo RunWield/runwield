@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
 import { openPlanStore, type Plan, type PlanWriter, type ValidationMeasurement } from "@runwield/plan-store";
-import { captureReviewCandidate, diffTrees, type ReviewSnapshot } from "@runwield/projects";
+import { captureReviewCandidate, diffTrees, projectGit, type ReviewSnapshot } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { executionGitWithSignal } from "./publication-receipt.ts";
 import {
@@ -475,6 +475,10 @@ async function runSteps(
         if (location) return location;
         const saved = await getLocation(source(), args);
         await restoreValidationTarget(project.root, saved, () => attempt.assertCurrent(), signal);
+        if (saved.executionMode === "worktree" && saved.missingPlanningBranch) {
+            await attempt.assertCurrent();
+            await projectGit.recoverWorktreeBranch(project, attempt.plan.id, saved.executionCwd, saved.worktreeBranch);
+        }
         return (location = saved);
     };
     const report = (

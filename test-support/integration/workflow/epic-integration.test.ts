@@ -693,6 +693,23 @@ for (const { family, automatic } of [
                 try {
                     const { sessionId } = await runtime.createSession({ cwd: root });
                     let readPublishedCode = false;
+                    const submitChild = family === "epic" && !automatic;
+                    if (submitChild) {
+                        runtime.setInteractionAdapter(sessionId, {
+                            supportsInteraction: () => true,
+                            async requestInteraction(request) {
+                                assert.equal(request.type, "plan_review");
+                                const tree = await projectGit.worktree(project, second.id);
+                                assert.ok(tree);
+                                assert.equal(tree.branch, "plan/second");
+                                assert.equal(
+                                    await git(tree.path, ["rev-parse", "HEAD"]),
+                                    await git(root, ["rev-parse", "epic/family"]),
+                                );
+                                return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                            },
+                        });
+                    }
                     setModelResponseFactories([
                         ...(automatic
                             ? [
@@ -721,7 +738,9 @@ for (const { family, automatic } of [
                             assert.equal(last.isError, false, JSON.stringify(last));
                             assert.match(JSON.stringify(last.content), /Only child A published this\./);
                             readPublishedCode = true;
-                            return fauxAssistantMessage(fauxText("The sibling code is here."));
+                            return submitChild
+                                ? fauxAssistantMessage(fauxToolCall("write_plan", { id: second.id, mode: "review" }))
+                                : fauxAssistantMessage(fauxText("The sibling code is here."));
                         },
                     ]);
                     if (automatic) {
@@ -746,17 +765,23 @@ for (const { family, automatic } of [
                             triageMeta: { planId: second.id, classification: "PLANNED_CHANGE" },
                             initialRequest: "Read the shared file.",
                         });
-                        assert.equal(planned.outcome, "no_call");
+                        assert.equal(planned.outcome, submitChild ? "saved" : "no_call");
                     }
                     assert.equal(readPublishedCode, true);
                     const plannedTree = await projectGit.worktree(project, second.id);
                     assert.ok(plannedTree && plannedTree.path !== author.path && plannedTree.path !== executionCwd);
-                    await plans.approve(second.id, approvalHash(second.body));
+                    if (!submitChild) await plans.approve(second.id, approvalHash(second.body));
                     const next = await (
                         await openCheckoutWorkflow({ cwd: root, planId: second.id, planName: second.name })
                     ).startOrResume();
                     assert.equal(next.state.executionCwd, plannedTree.path);
-                    assert.equal(next.state.worktreeBaseBranch, family === "epic" ? author.branch : "feature/family");
+                    assert.equal(next.state.worktreeBaseBranch, family === "epic" ? "epic/family" : "feature/family");
+                    if (submitChild) {
+                        assert.equal(next.state.worktreeBranch, "plan/second");
+                        const execution = (await plans.get(second.id)).state.execution;
+                        assert.ok(execution?.mode === "worktree");
+                        assert.equal(execution.landingBranch, "epic/family");
+                    }
                     assert.equal((await projectGit.worktree(project, parent.id))?.path, author.path);
                     await next.release();
                 } finally {

@@ -45,6 +45,9 @@ const settings = Type.Object(
             Type.Array(Type.Object({ url: Type.String({ minLength: 1 }) }, { additionalProperties: false })),
         ),
         targetBranch: Type.Optional(Type.String()),
+        deliveryBranch: Type.Optional(
+            Type.String({ description: "For an Epic, set only if the user names a different integration branch." }),
+        ),
         executionAgent: Type.Optional(
             stringLiteralUnion([...PLAN_EXECUTION_AGENTS, ""] as const, {
                 description:

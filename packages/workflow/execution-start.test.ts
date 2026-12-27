@@ -70,6 +70,40 @@ const proceed = { outcome: "selected", value: "proceed" };
 const cancel = { outcome: "selected", value: "cancel" };
 
 describe("execution with the Plan Store", () => {
+    test("reuses a bound Planner checkout with no registered branch and rejects an unrelated branch", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("legacy-planner");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
+        const registry = openRegistry(project);
+        const entry = await registry.get(plan.id);
+        await writeFile(
+            join(project.path, "registry.json"),
+            JSON.stringify({ [plan.id]: { ...entry, branch: undefined } }),
+        );
+        await writeFile(join(tree.path, "source.txt"), "planner notes\n");
+        git(tree.path, "switch", "-c", "unrelated");
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow(
+            `Restore ${tree.branch}`,
+        );
+        expect((await registry.get(plan.id))?.branch).toBeUndefined();
+        expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
+        expect(git(tree.path, "branch", "--show-current")).toBe("unrelated");
+        git(tree.path, "switch", tree.branch);
+        const attempt = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        try {
+            expect(attempt.executionCwd).toBe(tree.path);
+            expect(attempt.worktreeBranch).toBe(tree.branch);
+            expect((await registry.get(plan.id))?.branch).toBe(tree.branch);
+            expect(await readFile(join(tree.path, "source.txt"), "utf8")).toBe("planner notes\n");
+        } finally {
+            await plans.unlock(attempt.writer!);
+        }
+    });
     test("checks dependencies before creating a worktree and preserves the attempt on restart", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const blocker = await approve("dependency");
@@ -89,7 +123,8 @@ describe("execution with the Plan Store", () => {
         expect(first.executionId).toBeTruthy();
         expect(first.worktreeBaseBranch).toBe("main");
         expect(first.baselineTree).toBe(git(cwd, "rev-parse", "HEAD^{tree}"));
-        expect(first.executionCwd).not.toBe(cwd);
+        expect(first.executionCwd).toBe(join(project.path, "worktrees", plan.id));
+        expect(first.worktreeBranch).toBe(`wld/${plan.id}`);
         expect(await readFile(join(first.executionCwd!, "source.txt"), "utf8")).toBe("before\n");
         await writeFile(join(first.executionCwd!, "source.txt"), "after\n");
         await plans.unlock(first.writer!);

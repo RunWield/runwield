@@ -6,7 +6,7 @@ import { isPlanningSetup, type PlanningSetupFile } from "./planning-setup.ts";
 
 export interface Registration {
     worktree?: string;
-    /** The branch the worktree must be on. Entries without it use `wld/<planId>`. */
+    /** If absent, use `wld/<checkoutId>` for bound planning checkouts or `wld/<planId>` for legacy worktrees. */
     branch?: string;
     sessions: string[];
 }
@@ -189,6 +189,28 @@ export function openRegistry(project: Project) {
                 return { ...(worktree && { worktree }), sessions };
             });
         },
+        setWorktreeBranch(planId: string, worktree: string, branch: string) {
+            return update(planId, (previous) => {
+                if (previous?.worktree !== worktree) throw new Error("The Plan's worktree registration changed.");
+                return { ...previous, branch };
+            });
+        },
+        recoverPlanningBranch(checkoutId: string, planId: string) {
+            return update(planId, async (previous, registry) => {
+                const checkout = (await readCheckouts(checkoutFile)).get(checkoutId);
+                const worktree = planningCheckoutWorktree(checkoutId);
+                const branch = planningCheckoutBranch(checkoutId);
+                if (
+                    checkout?.planId !== planId ||
+                    previous?.worktree !== worktree ||
+                    (previous.branch && previous.branch !== branch)
+                )
+                    throw new Error("The Plan's worktree registration changed.");
+                assertUnclaimed(registry, planId, worktree);
+                await validateWorktree(worktree);
+                return previous.branch ? previous : { ...previous, branch };
+            });
+        },
         async linkSession(planId: string, sessionId: string) {
             validateId(sessionId);
             await update(planId, (previous) => {
@@ -289,7 +311,7 @@ export function openRegistry(project: Project) {
                 if (previous?.worktree && previous.worktree !== worktree) return false;
                 assertUnclaimed(registry, planId, worktree);
                 await validateWorktree(worktree);
-                if (previous?.worktree !== worktree || previous.branch !== planningCheckoutBranch(id)) {
+                if (previous?.worktree !== worktree || !previous.branch) {
                     registry.set(planId, {
                         worktree,
                         branch: planningCheckoutBranch(id),
