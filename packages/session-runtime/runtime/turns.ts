@@ -1,5 +1,5 @@
 import { workflowMetrics, type SlashCommandInvocation } from "@runwield/workflow/metrics";
-import { restoreSteering } from "./images.ts";
+import { isPending, submitSteering } from "./steering.ts";
 import type { CancelSessionResult } from "../contract.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { RunawayLoopGuardStoppedError } from "../native-request-guards.ts";
@@ -113,10 +113,9 @@ export class RuntimeTurns {
             const steering = this.steeringResults.get(session.id);
             if (!steering) return;
             steering.unsubscribe();
-            if (steering.queueIndex !== null && steering.queueIndex >= 0) {
-                await this.queues.removeBackgroundSteering(session, steering.target, steering.queueIndex);
-            }
-            if (steering.queueIndex === null || steering.queueIndex >= 0) {
+            if (!steering.entry || isPending(steering.target, steering.entry)) {
+                if (steering.entry)
+                    await this.queues.removeBackgroundSteering(session, steering.target, steering.entry);
                 session.getRootSessionManager()?.appendCustomEntry?.("runwield.background_task_steering", {
                     taskId: steering.receipt.task_id,
                     receiptId: steering.receipt.receiptId,
@@ -167,7 +166,7 @@ export class RuntimeTurns {
     /** A wake has been consumed once it leaves the queue and appears in the transcript. */
     reconcileBackgroundResultConsumption(session: import("../host.ts").HostedSession): void {
         const steering = this.steeringResults.get(session.id);
-        if (!steering || steering.queueIndex === null || steering.queueIndex >= 0) return;
+        if (!steering?.entry || isPending(steering.target, steering.entry)) return;
         const manager = session.getRootSessionManager();
         const entries = (manager?.getEntries?.() || []) as TaskTranscriptEntry[];
         const recorded = entries.some(
@@ -213,36 +212,25 @@ export class RuntimeTurns {
                                 receiptId: result.receiptId,
                                 text,
                             });
-                            const initialLength = steeringTarget.getSteeringMessages().length;
                             const unsubscribe = steeringTarget.subscribe((event) => {
                                 if (event.type === "message_end") {
                                     // Pi saves the message after notifying message_end listeners.
                                     queueMicrotask(() => this.reconcileBackgroundResultConsumption(session));
                                     return;
                                 }
-                                if (event.type !== "queue_update") return;
-                                const steering = this.steeringResults.get(sessionId);
-                                if (!steering || !event.steering) return;
-                                if (steering.queueIndex === null && event.steering.length > steering.queueLength) {
-                                    steering.queueIndex = event.steering.length - 1;
-                                } else if (
-                                    steering.queueIndex !== null &&
-                                    event.steering.length < steering.queueLength
-                                ) {
-                                    steering.queueIndex -= steering.queueLength - event.steering.length;
-                                }
-                                steering.queueLength = event.steering.length;
-                                this.reconcileBackgroundResultConsumption(session);
+                                if (event.type === "queue_update") this.reconcileBackgroundResultConsumption(session);
                             });
-                            this.steeringResults.set(sessionId, {
+                            const steering: RuntimeSteeringResult = {
                                 receipt: result,
                                 text,
                                 target: steeringTarget,
-                                queueIndex: null,
-                                queueLength: initialLength,
                                 unsubscribe,
-                            });
-                            return await restoreSteering(steeringTarget, text);
+                            };
+                            this.steeringResults.set(sessionId, steering);
+                            const entry = await submitSteering(steeringTarget, { text });
+                            if (!entry) return null;
+                            if (entry !== "handled") steering.entry = entry;
+                            return steeringTarget;
                         })().catch(() => null);
                         this.steeringInFlight.set(sessionId, delivery);
                         const target = await delivery;
