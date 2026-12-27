@@ -292,7 +292,7 @@ export async function openClaudeMcpTurn(options: ClaudeMcpTurnOptions): Promise<
         emitHostedSessionRuntimeEvent(options.hostedSession, {
             type: RuntimeEventTypes.TOOL_UPDATE,
             toolCallId: callId,
-            ...describeRuntimeTool(internalName, toolArgs.get(callId)),
+            ...describeRuntimeTool(internalName, toolArgs.get(callId), toolResult.details),
             ...toolResult,
         });
     }
@@ -307,7 +307,7 @@ export async function openClaudeMcpTurn(options: ClaudeMcpTurnOptions): Promise<
         emitHostedSessionRuntimeEvent(options.hostedSession, {
             type: RuntimeEventTypes.TOOL_END,
             toolCallId: callId,
-            ...describeRuntimeTool(internalName, args),
+            ...describeRuntimeTool(internalName, args, toolResult.details),
             ...toolResult,
             isError: result.isError === true,
             durationMs: startedAt === undefined ? null : Math.max(0, Date.now() - startedAt),

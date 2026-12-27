@@ -3,6 +3,7 @@ import {
     hasPlanEdits,
     openPlanStore,
     planBodyHash,
+    planTitle,
     type PlanCleanupReceipt,
     type WritePlan,
 } from "@runwield/plan-store";
@@ -88,7 +89,12 @@ export function createWritePlanTool(
                 !edits.id && agentName === "product-planner"
                     ? await plans.beginProductDraft(edits, undefined, cwd)
                     : await plans.write(edits, writer, cwd);
-            const details = { id: plan.id, name: plan.name, hash: planBodyHash(plan.body) };
+            const details = {
+                id: plan.id,
+                name: plan.name,
+                hash: planBodyHash(plan.body),
+                planTitle: planTitle(plan.body, plan.name),
+            };
             let text = `Saved ${details.name} (${details.id})\nHash ${details.hash}`;
             const claimed = await claimPlanningCheckout(project, cwd, plan.id).catch((error: Error) => {
                 text += "\nThe draft was saved, but its checkout link failed. Retry the save. " + error.message;

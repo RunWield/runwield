@@ -315,12 +315,14 @@ test("chat session startup does not show busy or thinking output before a turn",
                     originalSetRunningTasks?.(tasks);
                 };
                 const originalStartToolExecution = uiAPI.startToolExecution?.bind(uiAPI);
-                uiAPI.startToolExecution = (id, toolName, title) => {
+                uiAPI.startToolExecution = (id, toolName, title, args) => {
                     transientEvents.push(`tool:${toolName}`);
                     return (
-                        originalStartToolExecution?.(id, toolName, title) || {
+                        originalStartToolExecution?.(id, toolName, title, args) || {
+                            headerText: title,
                             bodyText: "",
                             startTime: Date.now(),
+                            setTitle: () => {},
                             setOutput: () => {},
                             endExecution: () => {},
                         }

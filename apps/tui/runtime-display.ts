@@ -3,8 +3,13 @@ import { formatReviewLink } from "./blocks.ts";
 import { deliveryReportMarkdown, sessionArtifactLink } from "./delivery-report-markdown.ts";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { AgentMessageAppender, UiAPI } from "./api.ts";
-import { RuntimeEventTypes, type SessionRuntimeEvent } from "@runwield/session-runtime/events";
+import type { AgentMessageAppender, ToolExecutionBlockApi, UiAPI } from "./api.ts";
+import { isStandaloneWorkflowToolCall } from "@runwield/workflow-presentation/tools";
+import {
+    RuntimeEventTypes,
+    type RuntimeToolIdentity,
+    type SessionRuntimeEvent,
+} from "@runwield/session-runtime/events";
 
 import type { ProjectedRuntimeEvent } from "@runwield/session-runtime/transcript";
 
@@ -62,7 +67,17 @@ function interviewSummary(details: ToolResult["details"]): string {
         .join("\n\n");
 }
 
+function toolBlockTitle(toolName: string, title: string, isPlanReview: boolean): string {
+    if (toolName === "plan_written") return title.replace(/^plan_written\b/, "write_plan");
+    return isPlanReview ? `write_plan · ${title}` : title;
+}
+
 export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
+    const planReviewCalls = new Set<string>();
+    const updateToolTitle = (block: ToolExecutionBlockApi, event: RuntimeToolIdentity) => {
+        const title = toolBlockTitle(event.toolName, event.title, planReviewCalls.has(event.toolCallId));
+        if (title !== block.headerText) block.setTitle(title);
+    };
     const assistantMessages = new Map<string, AgentMessageAppender>();
     const thinkingMessages = new Map<string, ReturnType<NonNullable<UiAPI["appendThinkingStart"]>>>();
     return {
@@ -110,23 +125,20 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
                 case RuntimeEventTypes.TOOL_START: {
                     if (!uiAPI.startToolExecution || HIDDEN_TOOL_BLOCK_NAMES.has(value.toolName)) break;
                     const { toolCallId, toolName, args } = value;
-                    let title = value.title;
-                    if (toolName === "plan_written") title = title.replace(/^plan_written\b/, "write_plan");
-                    if (
-                        toolName === "write_plan" &&
-                        args &&
-                        typeof args === "object" &&
-                        !Array.isArray(args) &&
-                        args.mode === "review"
-                    ) {
-                        title = `write_plan · ${title}`;
-                    }
-                    uiAPI.startToolExecution(toolCallId, toolName, title);
+                    const isPlanReview = toolName === "write_plan" && isStandaloneWorkflowToolCall(toolName, args);
+                    if (isPlanReview) planReviewCalls.add(toolCallId);
+                    uiAPI.startToolExecution(
+                        toolCallId,
+                        toolName,
+                        toolBlockTitle(toolName, value.title, isPlanReview),
+                        args,
+                    );
                     break;
                 }
                 case RuntimeEventTypes.TOOL_UPDATE: {
                     const block = uiAPI.getActiveToolBlock?.(value.toolCallId);
                     if (!block) break;
+                    updateToolTitle(block, value);
                     const details = Array.isArray(value.details) ? null : value.details;
                     const url = value.toolName === "write_plan" && !value._meta?.replay ? details?.reviewUrl : null;
                     if (typeof url === "string" && url) {
@@ -155,12 +167,14 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
                         uiAPI.appendSystemMessage(value.output, false, "Pair checkpoint");
                     }
                     if (block) {
+                        updateToolTitle(block, value);
                         block.setOutput(value.output);
                         for (const image of images) block.appendDisplayImage?.(image.base64, image.mimeType);
                         block.endExecution(value.isError, value.durationMs);
                     } else {
                         for (const image of images) uiAPI.appendImage?.(image.base64, image.mimeType);
                     }
+                    planReviewCalls.delete(value.toolCallId);
                     break;
                 }
                 case RuntimeEventTypes.TURN_END:
@@ -193,6 +207,7 @@ export function createTuiDisplayConsumer(uiAPI: UiAPI, sessionId?: string) {
             }
         },
         dispose() {
+            planReviewCalls.clear();
             for (const appender of thinkingMessages.values()) appender.end();
             thinkingMessages.clear();
             assistantMessages.clear();

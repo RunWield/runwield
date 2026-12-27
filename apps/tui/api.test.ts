@@ -136,6 +136,39 @@ test("createUiApi keeps workflow tools as single custom blocks", () => {
     );
 });
 
+test("CORE-TUI-PLAN-BLOCK-2: write_plan save joins the tool group and review stays standalone", () => {
+    const { tui, messageList } = makeTuiHarness();
+    const ui = createUiApi(null, tui, messageList, new SpinnerBlock());
+    const read = ui.startToolExecution("read", "read_plan", "Read Plan: p", { id: "p" });
+    const save = ui.startToolExecution("save", "write_plan", "Save Plan draft: Draft title", { name: "draft" });
+    const review = ui.startToolExecution("review", "write_plan", "write_plan · Review Plan: Draft title", {
+        mode: "review",
+        id: "p",
+    });
+    try {
+        const groups = messageList.children.filter((child) => child instanceof ToolExecutionGroupBlock);
+        assertEquals(groups.length, 1);
+        assertEquals(
+            groups[0].children.map((child) => child.headerText),
+            ["Read Plan: p", "Save Plan draft: Draft title"],
+        );
+        assertEquals(groups[0].expanded, false);
+        const standalone = messageList.children.filter((child) => child instanceof ToolExecutionBlock);
+        assertEquals(standalone.length, 1);
+        assertEquals(standalone[0].headerText, "write_plan · Review Plan: Draft title");
+        assertEquals(standalone[0].expanded, true);
+        review.setOutput("Review Plan: http://localhost/review\nOne\nTwo\nThree\nFour\nFive\nSix");
+        ui.toggleToolOutputsExpanded();
+        assertEquals(groups[0].expanded, true);
+        assertEquals(standalone[0].expanded, true);
+        const reviewOutput = stripAnsi(standalone[0].render(100).join("\n"));
+        assertEquals(reviewOutput.includes("Six"), true);
+        assertEquals(reviewOutput.includes("ctrl+o"), false);
+    } finally {
+        for (const block of [read, save, review]) block.endExecution(false, null);
+    }
+});
+
 test("createUiApi toggles only visible tool groups", () => {
     const { tui, messageList } = makeTuiHarness();
     let visibleToolBlocks: VisibleToolBlock[] = [];

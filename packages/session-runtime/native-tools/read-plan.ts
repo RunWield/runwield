@@ -1,5 +1,5 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { openPlanStore } from "@runwield/plan-store";
+import { openPlanStore, planTitle } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
 
@@ -13,7 +13,11 @@ export function createReadPlanTool(cwd: string) {
             if (!project) throw new Error("No saved Project for this folder.");
             const { plans } = openPlanStore(project);
             const plan = await plans.getById(id);
-            const details = { ...(await plans.readContext(plan)), body: plan.body };
+            const details = {
+                ...(await plans.readContext(plan)),
+                body: plan.body,
+                planTitle: planTitle(plan.body, plan.name),
+            };
             const dependencies = details.dependencies.map(
                 ({ id, name, status }) => `${name ? `${name} ` : ""}${id} (${status ?? "missing"})`,
             );

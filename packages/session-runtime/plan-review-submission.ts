@@ -4,6 +4,7 @@ import {
     openPlanStore,
     PlanInUse,
     planRevision,
+    planTitle,
     type PlanWriter,
     type WritePlan,
 } from "@runwield/plan-store";
@@ -50,6 +51,7 @@ export {
 interface PlanReviewDetails {
     planName?: string;
     planId?: string;
+    planTitle?: string;
     outcome?: PlanReviewEventPayload["outcome"];
     triageMeta?: TriageMeta;
     feedback?: string;
@@ -219,6 +221,7 @@ export async function submitPlanForReview({
                 const details = {
                     planName: plan.name,
                     planId: plan.id,
+                    planTitle: planTitle(plan.body, plan.name),
                     triageMeta: meta,
                     planPath: `plan:${plan.id}`,
                 };

@@ -266,6 +266,22 @@ clipboard command fails, the TUI reports failure instead of “Copied!”.
   emits no terminal reset. Given a crash while the TUI is active, the launcher restores the terminal and shows the
   recent error output on the shell screen.
 
+**Requirement: Show Plan tool calls by title.** After a read or draft save finishes, the TUI shows the Plan title in
+its tool group. The title comes from the first H1 in the Plan body or, if there is no H1, from the Plan name. Ctrl+O
+expands the group to show the Plan name and ID. Review calls stay separate and expanded. Failed calls and older
+Session results without a title keep their name or ID in the header, if available.
+
+**Acceptance scenarios:**
+
+- CORE-TUI-PLAN-BLOCK-1: Given an Agent reads a Plan whose body starts with `# Show Plan titles`, when `read_plan`
+  finishes, its grouped one-line row reads `Read Plan: Show Plan titles`.
+- CORE-TUI-PLAN-BLOCK-2: Given an Agent saves a Plan draft, the call appears as a one-line row in the tool group
+  with header `Save Plan draft: <title>`. After Ctrl+O, the body shows `Saved <name> (<id>)` and the Hash.
+- CORE-TUI-PLAN-BLOCK-3: Given an Agent submits a Plan for review, the block is standalone and expanded, with
+  header `write_plan · Review Plan: <title>` and the review link in the body.
+- CORE-TUI-PLAN-BLOCK-4: Given a resumed Session with earlier Plan reads and saves, replay shows the same title
+  headers as the live turn.
+
 ### Agent mascots
 
 **Scope and maturity:** Current TUI and Workspace baseline.

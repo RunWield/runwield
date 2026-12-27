@@ -677,9 +677,13 @@ export class ToolExecutionBlock {
     declare outputLineCount: number;
     declare renderCache: BlockRenderCache | null;
 
-    constructor(toolName: string, title: string) {
+    constructor(
+        toolName: string,
+        title: string,
+        readonly alwaysExpanded = false,
+    ) {
         this.previewLineLimit = 6;
-        this.expanded = toolName === "pair_checkpoint";
+        this.expanded = alwaysExpanded || toolName === "pair_checkpoint";
         this.durationStr = "";
         this.bodyText = "";
 
@@ -743,8 +747,13 @@ export class ToolExecutionBlock {
         this.bodyTextComponent.setText(renderedText);
     }
 
+    setTitle(title: string) {
+        this.headerText = normalizeToolHeaderText(title);
+        this.invalidate();
+    }
+
     setExpanded(expanded: boolean) {
-        this.expanded = expanded;
+        this.expanded = this.alwaysExpanded || expanded;
         this.updateBodyText();
     }
 
@@ -863,7 +872,7 @@ export class ToolExecutionBlock {
     private renderFooterContent(innerW: number) {
         // The count is cached because splitting the whole output on every
         // keystroke was the slow part.
-        const canExpand = this.outputLineCount > this.previewLineLimit;
+        const canExpand = !this.alwaysExpanded && this.outputLineCount > this.previewLineLimit;
         const leftText = this.durationStr || (this.showElapsedTime && !this.ended ? this.formatElapsedTime() : "");
         const left = leftText ? theme.fg("dim", leftText) : "";
         const right = canExpand
