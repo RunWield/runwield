@@ -1,4 +1,4 @@
-import { assertContainedPath } from "@runwield/resources/fs";
+import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath, lstat } from "node:fs/promises";
@@ -11,6 +11,18 @@ import { openRegistry, planningCheckoutBranch, planningCheckoutWorktree, type Pl
 async function git(folder: string, ...args: string[]) {
     const result = await promisify(execFile)("git", ["-C", folder, ...args], { windowsHide: true });
     return result.stdout.trim();
+}
+
+async function addWorktree(project: Project, ...args: string[]) {
+    await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
+    // Git can read another worktree's metadata before its creation finishes.
+    const lock = openNativeFileLock(join(project.path, "worktree-add.lock"));
+    try {
+        await lock.lock(true);
+        await git(project.root, "worktree", "add", ...args);
+    } finally {
+        lock.close();
+    }
 }
 
 export async function isSameFilesystemPath(left: string, right: string) {
@@ -138,10 +150,7 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
         ? await branchHead(project.root, branch)
         : (startCommit ?? (await branchHead(project.root, baseBranch)));
     const pendingSetup = await capturePlanningSetup(project.root, start);
-    if (!present) {
-        await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
-        await git(project.root, "worktree", "add", "-b", branch, "--", path, start);
-    }
+    if (!present) await addWorktree(project, "-b", branch, "--", path, start);
     await applyPlanningSetup(path, pendingSetup);
     await openRegistry(project).setWorktree(planId, `worktrees/${planId}`);
     return { id: planId, planId, branch, path, ownedBranch: branch };
@@ -212,10 +221,9 @@ async function openPlanningCheckout(
     const { path, branch, present } = await verifyPlanningCheckout(project, checkout);
     if (!present) {
         if (options?.requireExisting) throw new Error(`The planning checkout at ${path} is unavailable.`);
-        await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
         const existingBranch = await branchHead(project.root, branch).catch(() => "");
-        if (existingBranch) await git(project.root, "worktree", "add", "--", path, branch);
-        else await git(project.root, "worktree", "add", "-b", branch, "--", path, checkout.baseCommit);
+        if (existingBranch) await addWorktree(project, "--", path, branch);
+        else await addWorktree(project, "-b", branch, "--", path, checkout.baseCommit);
     }
     const { pendingSetup, ...ready } = checkout;
     if (pendingSetup) {

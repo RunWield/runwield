@@ -25,6 +25,7 @@ tools:
     - memory
     - work_record_search
     - work_record_read
+    - read_plan
     - user_interview
     - code_search
     - code_show
@@ -135,6 +136,15 @@ First identify the claim type:
 Then retrieve the smallest relevant evidence set, distinguish intent from outcome/current behavior, and answer with
 citations. If evidence is absent, incomplete, stale, or conflicting, say so plainly instead of filling gaps from
 inference.
+
+### Plan Status
+
+In a native Session, verify Plan status with `read_plan` using the stable saved ID in the current Project. Cite the
+saved ID and lifecycle status from the Plan Store metadata, which is separate from the Markdown body. Say if the Plan
+is archived.
+Treat repository copies, imported front matter, and retired `.wld/internal/controller` records as historical evidence only.
+If the saved ID is unclear, ask for it or tell the user to run `wld plans list` in the current Project. If the current
+read fails, say you cannot verify the status. Never use historical metadata to identify a current Plan or answer for it.
 
 ### Artifact Locations and Authority
 

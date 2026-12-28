@@ -14,9 +14,9 @@
         },
         {
             "source": "packages/agents/definitions/guide.md",
-            "sourceHash": "78b20507f63478e40e6e52080a8f6bc985cde9f203b3d07f463a450922444f10",
+            "sourceHash": "10e7ca9e5a45f8940f70a9b9778c8475c6d79b4ac5ea42638fe92fd145deee51",
             "skill": "skills/guide/SKILL.md",
-            "skillHash": "d772dae0985705cd0d4d9fa710dc9f5dd94143fa329f5539637cb1ec5d72fdcd",
+            "skillHash": "324e71b6f3ec0f4330314fedc401edf19f20bbd80d4c1f92f845ea5367774fd3",
             "supportFiles": []
         },
         {

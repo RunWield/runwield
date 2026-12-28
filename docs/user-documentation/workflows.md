@@ -283,8 +283,13 @@ memories belong here first or use `wld import --skip-memories`. For unattended u
 - The import does not read the old internal store or resume Sessions, worktrees or unfinished operations.
   Leave those files in place if you still need to finish work with 0.15.0.
 
-Use `wld plans read <id> --stdout` to check a saved Plan. To copy only active Plans, use `wld plans import`.
-For custom locations use `wld plans import proposals --include-archived` or `wld wr import <file-or-folder>`.
+Use `wld plans list` to find the new saved ID, or `wld plans list --archived` for archived Plans.
+Check the saved status in Workspace or with `/load-plan` for active Plans. You can also give Guide the saved ID
+and ask for the status. `wld plans read <id> --stdout` prints only the saved Markdown body. Old IDs and statuses
+in that output are historical text.
+
+To copy only active Plans, use `wld plans import`. For custom locations use
+`wld plans import proposals --include-archived` or `wld wr import <file-or-folder>`.
 
 Local `wld` and manual SSH use the account that runs the command. Managed `wld remote` keeps Plans and
 Work Records on the laptop and runs Git operations on the remote host.

@@ -113,7 +113,19 @@ test("read_plan displays the saved child and its dependency states", async (t) =
     assert.deepEqual((await read(id)).content, [
         {
             type: "text",
-            text: `step-2 (${id})\nHash: ${second.details?.hash}\nStatus: draft\nParent: ${parentId}\nDependencies: step ${dependencyId} (draft)\n\nSecond`,
+            text: [
+                "Current Plan Store metadata:",
+                `Saved ID: ${id}`,
+                "Name: step-2",
+                "Status: draft",
+                "Placement: active",
+                `Hash: ${second.details?.hash}`,
+                `Parent: ${parentId}`,
+                `Dependencies: step ${dependencyId} (draft)`,
+                "",
+                "Saved Markdown body (verbatim):",
+                "Second",
+            ].join("\n"),
         },
     ]);
 });

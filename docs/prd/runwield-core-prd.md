@@ -556,9 +556,12 @@ asks about the latest text before continuing.
 
 **Scope and maturity:** Current. Users can write and edit Plans without a Git repository.
 
+**Scenario ID prefix:** `CORE-PLAN`.
+
 **Requirement: One current version of each Plan.** The Project’s Plan Store keeps Plans outside the repository.
 Users see the same Plans, edits, and status in every Session and interface, regardless of branch or worktree.
-Agents can read a Plan without opening review.
+The store keeps the saved ID and lifecycle status separate from the Markdown body. Agents can read a Plan
+without opening review.
 
 **Requirement: Plan from committed code.** Before the first Planner or Architect turn in a Git Project, RunWield
 opens a separate planning checkout at the committed tip of the branch where the user started. This includes starting
@@ -603,8 +606,9 @@ trying again. If the edit also affects source files, RunWield preserves independ
 reports conflicts. A different checkout cannot silently take over unfinished work.
 
 **Requirement: Import selected Plans.** Users can import one Markdown file they wrote or received.
-No RunWield metadata is required. Only that file becomes a draft in the selected Project. The original
-stays intact. The saved Plan remains available after the original is moved or deleted. Importing the
+No RunWield metadata is required. Only that file becomes a draft in the selected Project, with a new saved ID.
+The original stays intact. Old IDs and statuses in the Markdown remain part of the body and do not set the
+saved ID or status. The saved Plan remains available after the original is moved or deleted. Importing the
 same path again keeps the existing Plan, edits and decisions.
 
 Users can also import a folder, optionally including archived Plans. Importing an Epic and its children
@@ -620,7 +624,18 @@ no active or archived Plans shows the import reminder once. New Projects can ski
 
 **Requirement: Browse Plans without changing them.** Users can list Plans, read a Plan, or check its progress
 without changing the Plan or Project, importing files, or starting work. A new Project shows an empty list.
-If RunWield can’t read the saved Plans, it explains why.
+If RunWield can’t read the saved Plans, it explains why. For [Guide inquiries](#request-routing) about Plan
+status, Guide reads the current Project’s Plan Store by stable saved ID and cites the saved ID and status.
+Guide identifies archived Plans as archived. If the saved ID is unclear, Guide asks for it or points the user
+to `wld plans list`. If Guide cannot read the saved Plan, it says it cannot verify the status.
+
+**Acceptance (CORE-PLAN-10):** After importing an Epic whose Markdown says `ready_for_work`, a user asks Guide
+about the new saved ID. Guide reports that ID and `draft` without changing the Plan or opening review.
+The import preserves the original Markdown.
+
+**Acceptance (CORE-PLAN-11):** When a user gives only a retired ID with no matching saved Plan in the current
+Project, Guide says it cannot verify the status. Guide does not report a status from the repository, imported
+front matter, or retired workflow records. The lookup creates no Plan or Project.
 
 **Requirement: Generated Plans are easy to read.** Generated Plans are easy to scan, explain important risks,
 and provide precise implementation and verification steps. Users can reorder child Plans without breaking their
