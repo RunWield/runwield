@@ -27,7 +27,7 @@ credentials or local project directories into the service.
 | `RUNWIELD_REMOTE_RETENTION_DAYS`    | unset or `0`                          | Inactivity retention. Set a positive number of days to delete inactive shares. |
 
 Set service variables in the Compose configuration. Writes refresh expiry; reads do not. See the
-[collaboration guide](../../../../docs/user-documentation/collaboration.md#request-limits-rate-limits-and-retention)
+[collaboration guide](../../../../docs/user-documentation/collaboration.md#request-limits-and-retention)
 for the effect on existing shares and local Plans.
 
 ## Reverse proxy and access
