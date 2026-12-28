@@ -2,11 +2,16 @@
 import type { PlanAssociatedSession } from "../plan-session-lookup.ts";
 import type { ManifestPlanAssociation } from "../plan-association.ts";
 import type { SessionExport } from "../session-export.ts";
-import type { CommittedSegmentRollover as RemoteRolloverResult } from "../segment-rollover.ts";
-export type {
-    CommittedSegmentRollover as RemoteRolloverResult,
-    SegmentRolloverRequest as RemoteRolloverOptions,
-} from "../segment-rollover.ts";
+import type { CommittedSegmentRollover as RemoteRolloverResult, SegmentRolloverRequest } from "../segment-rollover.ts";
+export type { CommittedSegmentRollover as RemoteRolloverResult } from "../segment-rollover.ts";
+export interface RemoteRolloverOptions extends SegmentRolloverRequest {
+    successorSegmentId?: string;
+}
+
+export interface RemoteRolloverRecovery {
+    predecessorSegmentId: string;
+    successorSegmentId: string;
+}
 import type {
     LastPlanReviewReference,
     RegisterSessionArtifactOptions,
@@ -67,6 +72,7 @@ export interface RemoteSessionBeginRequest {
     kind: "begin";
     sessionId: string;
     admissionId: string;
+    rollover?: RemoteRolloverRecovery;
 }
 export type RemoteSessionAdmissionRequest = RemoteSessionCreateRequest | RemoteSessionBeginRequest;
 export type RemoteSessionControlRequest =
@@ -108,7 +114,17 @@ export function validateSessionControlRequest(input: RemoteSessionControlRequest
         )
             return;
     } else if (input.kind === "begin") {
-        if (keys === "admissionId,kind,sessionId" && validId(input.sessionId) && validId(input.admissionId)) return;
+        if (!validId(input.sessionId) || !validId(input.admissionId))
+            throw new Error("Invalid Session admission identity");
+        if (keys === "admissionId,kind,sessionId") return;
+        if (
+            keys === "admissionId,kind,rollover,sessionId" &&
+            input.rollover &&
+            Object.keys(input.rollover).sort().join(",") === "predecessorSegmentId,successorSegmentId" &&
+            validId(input.rollover.predecessorSegmentId) &&
+            validId(input.rollover.successorSegmentId)
+        )
+            return;
     } else if (input.kind === "close") {
         if (keys === "kind,operation" && "operation" in input && validId(input.operation)) return;
         if (keys === "admissionId,kind" && "admissionId" in input) return;

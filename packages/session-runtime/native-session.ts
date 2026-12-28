@@ -267,6 +267,9 @@ interface RunRootTurnOptions {
     resumePreviousRequest?: boolean;
     /** Stable identity for the controller-owned task being continued. */
     taskId?: string;
+    prepareDispatch?: () => Promise<void>;
+    recordDispatch?: () => Promise<void>;
+    onDispatch?: () => void;
     disableAutoCompaction?: boolean;
     managedOperationCapability?: ManagedOperationCapability;
 }
@@ -1298,6 +1301,9 @@ export async function runRootTurn({
     dispatchKind = "interactive",
     resumePreviousRequest = false,
     taskId,
+    prepareDispatch,
+    recordDispatch,
+    onDispatch,
     disableAutoCompaction = false,
 }: RunRootTurnOptions): Promise<AgentMessage[]> {
     const targetHostedSession = requireHostedSession(hostedSession, "runRootTurn");
@@ -1379,16 +1385,28 @@ export async function runRootTurn({
         targetHostedSession.metricsHumanInputPending = false;
         const finalRequest = dispatch.userRequest;
         let messages;
+        const trackDispatch = prepareDispatch || recordDispatch || onDispatch;
         if (isExecutionSession(session) && session.kind === "claude-cli") {
-            targetHostedSession.claimGeneratedTaskDispatch();
-            publishTransitionSteeringConsumption(targetHostedSession, transitionSteering);
-            transitionSteeringConsumed = true;
-            const transitionId = targetHostedSession.getAgentTransitionId?.();
-            if (transitionId) targetHostedSession.completeAgentTransition(transitionId);
+            const consumeSteering = () => {
+                targetHostedSession.claimGeneratedTaskDispatch();
+                publishTransitionSteeringConsumption(targetHostedSession, transitionSteering);
+                transitionSteeringConsumed = true;
+                const transitionId = targetHostedSession.getAgentTransitionId?.();
+                if (transitionId) targetHostedSession.completeAgentTransition(transitionId);
+            };
+            if (!trackDispatch) consumeSteering();
             messages = await session.session.runTurn({
                 userRequest: finalRequest,
                 images: effectiveImages,
                 signal,
+                prepareDispatch,
+                ...(trackDispatch && {
+                    recordDispatch: async () => {
+                        onDispatch?.();
+                        consumeSteering();
+                        await recordDispatch?.();
+                    },
+                }),
                 requestId: dispatch.requestId,
                 attemptId: dispatch.attemptId,
                 dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
@@ -1446,6 +1464,13 @@ export async function runRootTurn({
                     hostedSession: targetHostedSession,
                     transitionSteering,
                     requestId: dispatch.requestId,
+                    beforeDispatch:
+                        trackDispatch &&
+                        (async () => {
+                            await prepareDispatch?.();
+                            await recordDispatch?.();
+                            onDispatch?.();
+                        }),
                     onTransitionSteeringConsumed: () => {
                         transitionSteeringConsumed = true;
                     },

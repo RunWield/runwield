@@ -739,9 +739,79 @@ async function runSteps(
         });
     }
 
+    async function markDispatched(
+        repair: NonNullable<ValidationAttemptCheckpoint["repair"]>,
+        pending?: Extract<ValidationHostRequest, { kind: "repair" }>,
+    ) {
+        const saved = checkpoint();
+        const sessionDispatch = session?.runSavedRepairTurn && {
+            sessionDispatchGeneration: repair.generation,
+        };
+        if (saved.repair?.dispatched || saved.pending?.kind === "repair") {
+            if (sessionDispatch) await attempt.save({ repair: { ...repair, ...sessionDispatch } });
+            else if (pending && !saved.pending) await attempt.save({ pending });
+            return;
+        }
+        const { trigger, operationId } = repair;
+        const phase = trigger === "review" ? "semantic" : trigger === "human" ? "delivery" : "mechanical";
+        await attempt.save(
+            {
+                repair: { ...repair, dispatched: true, ...sessionDispatch },
+                pending,
+                extraOperations:
+                    trigger === "ci" && ciRepairs() >= CI_REPAIR_CYCLES ? spend("ci_repair") : saved.extraOperations,
+                deliveryEvidence: [
+                    ...saved.deliveryEvidence,
+                    evidence(
+                        trigger === "ci" ? "ci-repair" : trigger === "review" ? "ai-repair" : "human-revision",
+                        "Started",
+                    ),
+                ],
+            },
+            trigger === "human" ? [] : [trigger === "ci" ? "ciRepairs" : "aiRepairs"],
+        );
+        if (session) {
+            const failedCheck = trigger === "ci" ? "ci" : trigger === "review" ? "semanticReview" : "humanReview";
+            emitProgress(
+                { session, triageMeta: planTriage(attempt.plan) },
+                "Validation Repair Engineer is working on the saved failure.",
+                "info",
+                { outcome: "running", stage: "engineer_repair", checks: { [failedCheck]: "failed" } },
+            );
+        }
+        if (trigger !== "human") {
+            await observe({
+                event: "validation_repair_started",
+                category: "recovery",
+                operationId,
+                phase,
+                outcome: "ongoing",
+            });
+        }
+        await observe({
+            event: "repair_round",
+            category: "recovery",
+            operationId,
+            roundId: operationId,
+            phase,
+            outcome: "ongoing",
+        });
+    }
+
     while (true) {
         await attempt.assertCurrent();
         const saved = checkpoint();
+        const pendingRepair = saved.step === "repair" ? saved.repair : undefined;
+        // A saved prompt can outlive a failed Plan write. Count it before accepting completion or rechecking the work.
+        if (
+            pendingRepair &&
+            pendingRepair.sessionId === session?.segmentSessionId &&
+            pendingRepair.sessionDispatchGeneration !== pendingRepair.generation &&
+            session?.hasSavedRepairDispatch?.(pendingRepair.generation)
+        ) {
+            await markDispatched(pendingRepair);
+            continue;
+        }
         const current =
             saved.step === "record" || saved.publicationRepair || delivered(attempt.plan)
                 ? undefined
@@ -1374,65 +1444,12 @@ async function runSteps(
                 const reportedCompletion =
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
-                const markDispatched = async (pending?: Extract<ValidationHostRequest, { kind: "repair" }>) => {
-                    if (repairInFlight) {
-                        if (pending && !saved.pending) await attempt.save({ pending });
-                        return;
-                    }
-                    if (!sameCandidate(await candidate(execution), expected)) {
+                const prepareDispatch = async () => {
+                    if (!repairInFlight && !sameCandidate(await candidate(execution), expected)) {
                         await recheckChangedCandidate();
                         throw new Error("The work changed before repair started. Run validation on the updated work.");
                     }
-                    const { trigger, operationId } = repair;
-                    await attempt.save(
-                        {
-                            repair: { ...repair, dispatched: true },
-                            pending,
-                            extraOperations:
-                                trigger === "ci" && ciRepairs() >= CI_REPAIR_CYCLES
-                                    ? spend("ci_repair")
-                                    : saved.extraOperations,
-                            deliveryEvidence: [
-                                ...saved.deliveryEvidence,
-                                evidence(
-                                    trigger === "ci"
-                                        ? "ci-repair"
-                                        : trigger === "review"
-                                          ? "ai-repair"
-                                          : "human-revision",
-                                    "Started",
-                                ),
-                            ],
-                        },
-                        trigger === "human" ? [] : [trigger === "ci" ? "ciRepairs" : "aiRepairs"],
-                    );
-                    if (session) {
-                        const failedCheck =
-                            trigger === "ci" ? "ci" : trigger === "review" ? "semanticReview" : "humanReview";
-                        emitProgress(
-                            { session, triageMeta: planTriage(attempt.plan) },
-                            "Validation Repair Engineer is working on the saved failure.",
-                            "info",
-                            { outcome: "running", stage: "engineer_repair", checks: { [failedCheck]: "failed" } },
-                        );
-                    }
-                    if (trigger !== "human") {
-                        await observe({
-                            event: "validation_repair_started",
-                            category: "recovery",
-                            operationId,
-                            phase,
-                            outcome: "ongoing",
-                        });
-                    }
-                    await observe({
-                        event: "repair_round",
-                        category: "recovery",
-                        operationId,
-                        roundId: operationId,
-                        phase,
-                        outcome: "ongoing",
-                    });
+                    await attempt.assertCurrent();
                 };
                 if (!reportedCompletion && session) {
                     const request = {
@@ -1441,7 +1458,12 @@ async function runSteps(
                         repairGeneration: repair.generation,
                     };
                     if (session.runSavedRepairTurn) {
-                        completed = await session.runSavedRepairTurn({ ...request, beforeDispatch: markDispatched });
+                        completed = await session.runSavedRepairTurn({
+                            ...request,
+                            dispatched: repair.sessionDispatchGeneration === repair.generation,
+                            prepareDispatch,
+                            recordDispatch: () => markDispatched(repair),
+                        });
                         if (!completed) {
                             const context = { cwd: request.cwd, repairGeneration: request.repairGeneration };
                             const handoff: ValidationRepairHandoff =
@@ -1456,7 +1478,8 @@ async function runSteps(
                             };
                         }
                     } else {
-                        await markDispatched();
+                        await prepareDispatch();
+                        await markDispatched(repair);
                         completed = await session.runIndependentRepairTurn({
                             ...request,
                             kind: "validation",
@@ -1479,7 +1502,8 @@ async function runSteps(
                               }),
                         cwd: execution.executionCwd,
                     };
-                    await markDispatched(request);
+                    await prepareDispatch();
+                    await markDispatched(repair, request);
                     if (!digest || response?.kind !== "task_completed") return requestResult(request);
                     if (!response.report.trim())
                         throw new ValidationHostRejected("Provide the completed repair report.");
@@ -1582,7 +1606,10 @@ async function runSteps(
                 if (!reportedCompletion && !reintegrationCommitted && session) {
                     const request = { userRequest: prompt, cwd: stage.cwd, repairGeneration: repair.generation };
                     if (session.runSavedRepairTurn) {
-                        completed = await session.runSavedRepairTurn(request);
+                        completed = await session.runSavedRepairTurn({
+                            ...request,
+                            prepareDispatch: () => attempt.assertCurrent(),
+                        });
                         if (!completed)
                             return {
                                 ...result,

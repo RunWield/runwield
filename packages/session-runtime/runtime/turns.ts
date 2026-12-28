@@ -51,7 +51,7 @@ type RuntimeLifecycleDependency = Pick<
 >;
 type RuntimeManagedOperationsDependency = Pick<
     RuntimeManagedOperations,
-    "awaitSettlement" | "currentCapability" | "hasOperation" | "isCurrentContext" | "runManagedOperation"
+    "currentCapability" | "hasOperation" | "runManagedOperation" | "withSettledSession"
 >;
 type RuntimeQueuesDependency = Pick<
     RuntimeQueues,
@@ -348,7 +348,7 @@ export class RuntimeTurns {
         const deferredFirstTurnId = pendingCreation ? crypto.randomUUID() : "";
         let deferredBusyStarted = false;
         if (pendingCreation) {
-            if (namedInvocation.kind !== "ordinary" && !pendingCreation.name) {
+            if (namedInvocation.kind !== "ordinary" && !hostedSession.getSessionName()) {
                 const renamed = await this.settings.renameSession(sessionId, namedInvocation.name);
                 if (!renamed.ok) throw new Error(`Could not name the Session: ${renamed.error}`);
             }
@@ -694,20 +694,31 @@ export class RuntimeTurns {
     }
 
     async rollManagedSessionSegment(sessionId: string, options: SegmentRolloverRequest) {
-        while (this.managedOperations.hasOperation(sessionId)) {
-            const capability = this.managedOperations.currentCapability(sessionId);
-            if (capability && this.managedOperations.isCurrentContext(sessionId, capability)) {
-                throw new Error("Session rollover requires a settled operation");
-            }
-            await this.managedOperations.awaitSettlement(sessionId);
-        }
-        const hostedSession = this.services.sessionHost.getSession(sessionId);
-        if (!hostedSession) throw new Error("SessionRuntime.rollManagedSessionSegment: session not found");
-        const request = { ...options, sessionName: hostedSession.getSessionName() ?? undefined };
-        if (this.services.remotePersistence)
-            return await this.services.remotePersistence.rollover(hostedSession, request);
-        if (!this.services.sessionStore) throw new Error("Session storage is unavailable");
-        return await rollSessionTranscriptSegment({ ...request, hostedSession, store: this.services.sessionStore });
+        return await this.withSegmentRollover(sessionId, (rollover) => rollover(options));
+    }
+
+    async withSegmentRollover<T>(
+        sessionId: string,
+        prepare: (
+            rollover: (options: SegmentRolloverRequest) => ReturnType<typeof rollSessionTranscriptSegment>,
+        ) => Promise<T>,
+    ): Promise<T> {
+        return await this.managedOperations.withSettledSession(sessionId, async () => {
+            const hostedSession = this.services.sessionHost.getSession(sessionId);
+            if (!hostedSession) throw new Error("SessionRuntime.rollManagedSessionSegment: session not found");
+            const remote = this.services.remotePersistence;
+            if (remote) await remote.recoverRollover(hostedSession);
+            return await prepare(async (options) => {
+                const request = { ...options, sessionName: hostedSession.getSessionName() ?? undefined };
+                if (remote) return await remote.rollover(hostedSession, request);
+                if (!this.services.sessionStore) throw new Error("Session storage is unavailable");
+                return await rollSessionTranscriptSegment({
+                    ...request,
+                    hostedSession,
+                    store: this.services.sessionStore,
+                });
+            });
+        });
     }
 
     cancelSession(sessionId: string, intent: "cancel" | "stop" = "cancel"): CancelSessionResult {

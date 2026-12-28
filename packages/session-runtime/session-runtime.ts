@@ -83,7 +83,7 @@ export class SessionRuntime implements SessionRuntimeContract {
         this.#workflows = new RuntimeWorkflows(services);
         this.#turns = new RuntimeTurns(services);
         this.#queues.connect(this.#events, this.#images, this.#managedOperations);
-        this.#reads.connect(this.#events, this.#queues, this.#lifecycle);
+        this.#reads.connect(this.#events, this.#queues);
         this.#managedOperations.connect(
             this.#events,
             this.#queues,

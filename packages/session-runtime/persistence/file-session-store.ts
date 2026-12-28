@@ -476,6 +476,11 @@ class RemoteSessionOwner {
         };
     }
 
+    async awaitRolloverSettlement(): Promise<void> {
+        // A failed rollover can still have committed its successor. Wait before admitting a recovery read.
+        await this.#rollover?.result.catch(() => {});
+    }
+
     close(): void {
         this.#closed = true;
         this.#receipts.clear();

@@ -281,7 +281,9 @@ export interface SavedRepairTurnRequest {
     userRequest: string;
     cwd: string;
     repairGeneration: string;
-    beforeDispatch?(): Promise<void>;
+    dispatched?: boolean;
+    prepareDispatch?(): Promise<void>;
+    recordDispatch?(): Promise<void>;
 }
 
 /** Which reviewer prompt runs: a Plan's discovery or verification round, or the Epic integration gate. */
@@ -577,6 +579,8 @@ export type ValidationSessionPort<
     runIndependentRepairTurn(request: IndependentRepairTurnRequest): Promise<AgentTurnOutcome>;
     /** Stable identity for a Session that can roll to a persisted repair segment. */
     readonly segmentSessionId?: string;
+    /** Whether the matching saved repair segment contains an accepted prompt. */
+    hasSavedRepairDispatch?(repairGeneration: string): boolean;
     /** Return null until the Session has opened the matching repair segment. */
     runSavedRepairTurn?(request: SavedRepairTurnRequest): Promise<AgentTurnOutcome | null>;
     restoreExecutionAgentAfterRepair?(): Promise<void>;
