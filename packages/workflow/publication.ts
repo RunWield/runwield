@@ -1,6 +1,7 @@
-import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { PlanStatuses, type PlanPublication } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { captureWorktreeTree, type Project } from "@runwield/projects";
+import type { HookCommitFold } from "./hook-commit.ts";
 import { executionGit } from "./execution-git.ts";
 import type { ExecutionSetupInteraction } from "./execution-setup.ts";
 import {
@@ -151,8 +152,29 @@ export async function preparePlanPublicationRepair(repair: PlanPublicationRepair
     return await preparePublicationRepair(await writableRepairInput(repair, assertCurrent), repair.evidence);
 }
 
-export async function completePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
-    return await sealPublicationRepair(await writableRepairInput(repair, assertCurrent), repair.evidence);
+export async function completePlanPublicationRepair(
+    repair: PlanPublicationRepair,
+    assertCurrent: () => Promise<void>,
+    fold?: HookCommitFold,
+    beforeFold?: (fold: HookCommitFold) => Promise<void>,
+) {
+    return await sealPublicationRepair(
+        await writableRepairInput(repair, assertCurrent),
+        repair.evidence,
+        fold,
+        beforeFold,
+    );
+}
+
+export function publishedCommitLines(publication: PlanPublication): string | undefined {
+    if (publication.status !== "published") return;
+    return [
+        `Published commit ${publication.commit} on ${publication.landingBranch}.`,
+        ...(publication.hookAdjustments ?? []).map(
+            ({ files, expectedTree, committedTree }) =>
+                `Git hook adjusted ${files.join(", ")}. Expected tree: ${expectedTree}. Committed tree: ${committedTree}.`,
+        ),
+    ].join("\n");
 }
 
 /** Publish the reviewed candidate while retaining the Plan writer. Verification follows recording. */
@@ -183,6 +205,7 @@ export async function publishValidatedPlan(
                     landingBranch: remote?.ref.slice("refs/heads/".length) ?? branch,
                     commit,
                     ...(remote && { remote }),
+                    ...(repair?.hookAdjustments?.length && { hookAdjustments: repair.hookAdjustments }),
                 },
             },
             revision,

@@ -5,6 +5,13 @@ import { dirname, join } from "node:path";
 import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
+import {
+    commitThroughHooks,
+    HookRejected,
+    resumeHookCommitFold,
+    type HookAdjustment,
+    type HookCommitFold,
+} from "./hook-commit.ts";
 import { executionGit } from "./execution-git.ts";
 import { workflowExecutionSetup, type ExecutionSetupInteraction } from "./execution-setup.ts";
 import {
@@ -47,6 +54,7 @@ export class PublicationRepairIncomplete extends Error {}
 export interface PublicationRepairReceipt {
     evidence: PublicationRepairEvidence;
     commit: string;
+    hookAdjustments?: HookAdjustment[];
 }
 
 export class PublicationReintegrationRequired extends Error {
@@ -546,7 +554,12 @@ export async function preparePublicationRepair(input: StagedPublicationInput, re
 }
 
 /** Seal staged resolutions, or accept an existing clean merge commit with the recorded parents. */
-export async function sealPublicationRepair(input: StagedPublicationInput, repair: PublicationRepairEvidence) {
+export async function sealPublicationRepair(
+    input: StagedPublicationInput,
+    repair: PublicationRepairEvidence,
+    fold?: HookCommitFold,
+    beforeFold?: (fold: HookCommitFold) => Promise<void>,
+) {
     await assertRepairConfiguration(input, repair);
     return await withLanding(input, async () => {
         await input.assertCurrent();
@@ -555,12 +568,16 @@ export async function sealPublicationRepair(input: StagedPublicationInput, repai
         const incomplete = new PublicationRepairIncomplete(
             `Finish and stage the conflict resolutions at ${stage.cwd} before reporting completion.`,
         );
+        if (fold) {
+            if (stage.merging) throw new Error(`The pending hook adjustment lost its commit at ${stage.cwd}.`);
+            return await resumeHookCommitFold(stage.cwd, "repair_seal", fold, stage.head, signal);
+        }
         if (await executionGit(stage.cwd, "ls-files", "-u")) throw incomplete;
         const tree = await executionGit(stage.cwd, "write-tree");
         if ((await captureWorktreeTree(stage.cwd)) !== tree) throw incomplete;
         if (!stage.merging) {
             if ((await executionGit(stage.cwd, "rev-parse", "HEAD^{tree}")) !== tree) throw incomplete;
-            return stage.head;
+            return { commit: stage.head };
         }
         await prepareStagingCommit(input, stage.cwd, stage.head, repairParents(repair)[1]);
         if (
@@ -572,17 +589,34 @@ export async function sealPublicationRepair(input: StagedPublicationInput, repai
                 `The staged resolution changed before committing. Its files are preserved at ${stage.cwd}.`,
             );
         await input.assertCurrent();
-        await executionGitWithSignal(stage.cwd, signal, "commit", "--no-edit");
+        const result = await commitThroughHooks(stage.cwd, "repair_seal", tree, ["commit", "--no-edit"], {
+            signal,
+            beforeFold,
+        }).catch(async (error: Error) => {
+            if (error instanceof HookRejected) {
+                const rejected = await readPublicationRepairCheckout(project, planId, repair);
+                if (!rejected.merging)
+                    throw new Error(`The rejected commit changed the merge at ${stage.cwd}.`, { cause: error });
+                // Keep the staged resolution. Leave any hook edits in the working files for the repair turn.
+                if (
+                    (await executionGit(stage.cwd, "ls-files", "-u")) ||
+                    (await executionGit(stage.cwd, "write-tree")) !== tree
+                )
+                    await executionGit(stage.cwd, "read-tree", tree);
+            }
+            throw error;
+        });
         const sealed = await readPublicationRepairCheckout(project, planId, repair);
         if (
             sealed.merging ||
-            (await executionGit(sealed.cwd, "rev-parse", "HEAD^{tree}")) !== tree ||
-            (await captureWorktreeTree(sealed.cwd)) !== tree
+            sealed.head !== result.commit ||
+            (await captureWorktreeTree(sealed.cwd)) !== (result.adjustment?.committedTree ?? tree) ||
+            (await executionGit(sealed.cwd, "status", "--porcelain", "--untracked-files=all"))
         )
             throw new Error(
-                `The publication repair changed while committing. Its files are preserved at ${sealed.cwd}.`,
+                `The sealed publication repair is no longer clean. Its files are preserved at ${sealed.cwd}.`,
             );
-        return sealed.head;
+        return result;
     });
 }
 

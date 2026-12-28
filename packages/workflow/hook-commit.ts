@@ -1,0 +1,178 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HookAdjustment, HookAdjustmentSite } from "@runwield/plan-lifecycle";
+import { captureWorktreeTree } from "@runwield/projects";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { executionGitWithSignal } from "./publication-receipt.ts";
+
+export type { HookAdjustment, HookAdjustmentSite } from "@runwield/plan-lifecycle";
+
+export class HookRejected extends Error {
+    constructor(readonly output: string) {
+        super(output ? `A Git hook rejected the commit.\n${output}` : "A Git hook rejected the commit.");
+    }
+}
+
+interface TraceEvent {
+    event: string;
+    sid: string;
+    child_id: number;
+    child_class?: string;
+    hook_name?: string;
+    code?: number;
+    argv?: string[];
+}
+
+function hookRejectedCommit(trace: string) {
+    // A quiet hook rejection can have the same exit status and output as an ordinary Git failure.
+    const events: TraceEvent[] = trace
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    const sid = events[0]?.sid;
+    const hooks = new Set(
+        events
+            .filter(
+                (event) =>
+                    event.sid === sid &&
+                    event.event === "child_start" &&
+                    event.child_class === "hook" &&
+                    !event.hook_name?.startsWith("post-") &&
+                    (event.hook_name !== "reference-transaction" || event.argv?.[1] === "prepared"),
+            )
+            .map(({ child_id }) => child_id),
+    );
+    return events.some(
+        ({ event, sid: owner, child_id, code }) =>
+            owner === sid && event === "child_exit" && hooks.has(child_id) && code !== undefined && code !== 0,
+    );
+}
+
+const decoder = new TextDecoder();
+
+async function runCommit(cwd: string, args: string[], signal?: AbortSignal) {
+    const directory = await mkdtemp(join(tmpdir(), "runwield-hook-commit-"));
+    const trace = join(directory, "trace.jsonl");
+    try {
+        const result = await captureForegroundProcess("git", {
+            cwd,
+            args,
+            signal,
+            env: { LC_ALL: "C", GIT_TRACE2_EVENT: trace },
+        });
+        if (result.success) return;
+        const output = [decoder.decode(result.stdout).trimEnd(), decoder.decode(result.stderr).trimEnd()]
+            .filter(Boolean)
+            .join("\n");
+        const failure = new Error(output || `git ${args[0]} failed (exit ${result.code}).`);
+        let rejected;
+        try {
+            rejected = hookRejectedCommit(await readFile(trace, "utf8"));
+        } catch (cause) {
+            throw new Error(failure.message, { cause });
+        }
+        if (rejected) throw new HookRejected(output);
+        throw failure;
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+}
+
+export interface HookCommitFold {
+    commit: string;
+    expectedTree: string;
+    tree: string;
+}
+
+interface HookCommitOptions {
+    signal?: AbortSignal;
+    beforeFold?(fold: HookCommitFold): Promise<void>;
+}
+
+interface HookCommitResult {
+    commit: string;
+    adjustment?: HookAdjustment;
+}
+
+async function resultForTree(
+    cwd: string,
+    site: HookAdjustmentSite,
+    commit: string,
+    expectedTree: string,
+    signal?: AbortSignal,
+): Promise<HookCommitResult> {
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    const committedTree = await git("rev-parse", `${commit}^{tree}`);
+    if (committedTree === expectedTree) return { commit };
+    const files = (
+        await git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", expectedTree, committedTree)
+    )
+        .split("\0")
+        .filter(Boolean)
+        .sort();
+    return { commit, adjustment: { site, files, expectedTree, committedTree } };
+}
+
+async function foldCommit(cwd: string, { commit, tree }: HookCommitFold, signal?: AbortSignal) {
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    const original = await captureForegroundProcess("git", { cwd, signal, args: ["cat-file", "commit", commit] });
+    if (!original.success)
+        throw new Error(decoder.decode(original.stderr).trim() || `Could not read commit ${commit}.`);
+    const separator = original.stdout.findIndex((byte, index, bytes) => byte === 10 && bytes[index + 1] === 10);
+    if (separator < 0) throw new Error(`Git returned a commit without a message separator: ${commit}.`);
+    const parents = decoder
+        .decode(original.stdout.subarray(0, separator))
+        .split("\n")
+        .filter((line) => line.startsWith("parent "))
+        .flatMap((line) => ["-p", line.slice("parent ".length)]);
+    const directory = await mkdtemp(join(tmpdir(), "runwield-hook-message-"));
+    let folded;
+    try {
+        const message = join(directory, "message");
+        await writeFile(message, original.stdout.subarray(separator + 2));
+        folded = await git("commit-tree", tree, ...parents, "-F", message);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+    await git("update-ref", "HEAD", folded, commit);
+    return folded;
+}
+
+export async function commitThroughHooks(
+    cwd: string,
+    site: HookAdjustmentSite,
+    expectedTree: string,
+    gitArgs: string[],
+    { signal, beforeFold }: HookCommitOptions = {},
+): Promise<HookCommitResult> {
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    await runCommit(cwd, gitArgs, signal);
+    let commit = await git("rev-parse", "HEAD^{commit}");
+    if (await git("status", "--porcelain", "--untracked-files=all")) {
+        await git("add", "-A");
+        const fold = { commit, expectedTree, tree: await git("write-tree") };
+        await beforeFold?.(fold);
+        commit = await foldCommit(cwd, fold, signal);
+    }
+    return await resultForTree(cwd, site, commit, expectedTree, signal);
+}
+
+/** Resume only the exact tree saved before replacing the hook-produced commit. */
+export async function resumeHookCommitFold(
+    cwd: string,
+    site: HookAdjustmentSite,
+    fold: HookCommitFold,
+    head: string,
+    signal?: AbortSignal,
+): Promise<HookCommitResult> {
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    if ((await git("write-tree")) !== fold.tree || (await captureWorktreeTree(cwd)) !== fold.tree)
+        throw new Error(`The pending hook adjustment changed. Its files are preserved at ${cwd}.`);
+    if (head === fold.commit) {
+        head = await foldCommit(cwd, fold, signal);
+    } else if ((await git("rev-parse", `${head}^{tree}`)) !== fold.tree) {
+        throw new Error(`The pending hook adjustment commit changed. Its files are preserved at ${cwd}.`);
+    }
+    return await resultForTree(cwd, site, head, fold.expectedTree, signal);
+}

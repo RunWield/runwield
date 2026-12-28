@@ -775,6 +775,122 @@ test("validation checks and reviews the files again when a publication commit ho
     assert.equal(git(root, "show", `${delivery.commit}:source.txt`), "formatted");
 });
 
+async function conflictRepairWithHook(t: TestContext, hook: string) {
+    const fixture = await gitValidationFixture(t);
+    const { root, git, plans, plan, workspace, args } = fixture;
+    setExactProjectCustomSetting("codereview", "always", root);
+    await workflowExecutionPreferences.update(root, "project", {
+        key: "autoMergePlansIntoTargetBranch",
+        enabled: true,
+    });
+    await workflowValidationCommand.save(root, "true");
+    await writeFile(join(root, "source.txt"), "landing\n");
+    git(root, "commit", "-qam", "Advance landing");
+    const target = git(root, "rev-parse", "HEAD");
+    const source = git(workspace.path, "rev-parse", "HEAD");
+    const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    const reviewer = request(await advance(), "reviewer");
+    const review = request(
+        await advance({
+            kind: "reviewer",
+            identity: reviewer.identity,
+            outcome: { approved: true },
+            coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+        }),
+        "decision",
+    );
+    const repair = request(
+        await advance({ kind: "decision", identity: review.identity, answer: { outcome: "approved" } }),
+        "repair",
+    );
+    const complete = (task: typeof repair) =>
+        advance({ kind: "task_completed", identity: task.identity, report: "Staged the resolution." });
+    await writeFile(join(repair.cwd, "source.txt"), "resolved\n");
+    git(repair.cwd, "add", "source.txt");
+    const expectedTree = git(repair.cwd, "write-tree");
+    const hooks = join(root, ".git", "hooks");
+    setExactProjectCustomSetting("worktree_setup_command", "true", root);
+    git(root, "config", "core.hooksPath", hooks);
+    await writeFile(join(hooks, "pre-commit"), `#!/bin/sh\nset -eu\n${hook}\n`, { mode: 0o755 });
+    const saved = () => plans.get(plan.id);
+    return { root, git, repair, source, target, expectedTree, advance, complete, saved };
+}
+
+test("a re-staging hook does not block publication of a conflict repair", async (t) => {
+    const { root, git, repair, source, target, expectedTree, complete, saved } = await conflictRepairWithHook(
+        t,
+        "printf 'formatted\\n' > source.txt\ngit add source.txt",
+    );
+    const before = (await saved()).validationCounts;
+    assert.equal(before?.ciRuns, 1);
+    assert.equal(before?.fullReviews, 1);
+    const recorder = request(await complete(repair), "recorder");
+    const delivered = await saved();
+    assert.equal(delivered.state.status, "verified");
+    assert.equal(delivered.validationCounts?.ciRuns, before.ciRuns);
+    assert.equal(delivered.validationCounts?.fullReviews, before.fullReviews);
+    const commit = git(root, "rev-parse", "main");
+    const committedTree = git(root, "rev-parse", "main^{tree}");
+    assert.equal(git(root, "show", "-s", "--format=%P", commit), `${target} ${source}`);
+    assert.equal(git(root, "show", "main:source.txt"), "formatted");
+    assert.deepEqual(delivered.state.publication, {
+        status: "published",
+        landingBranch: "main",
+        commit,
+        hookAdjustments: [{ site: "repair_seal", files: ["source.txt"], expectedTree, committedTree }],
+    });
+    assert.match(
+        recorder.prompt,
+        new RegExp(`Published commit .*\\n[^\\n]*source\\.txt[^\\n]*${expectedTree}[^\\n]*${committedTree}`),
+    );
+});
+
+for (const rejectAgain of [false, true]) {
+    test(`a rejected repair seal ${rejectAgain ? "shares the publication repair limit" : "gives the Engineer the hook output"}`, async (t) => {
+        const { root, git, repair, source, target, expectedTree, advance, complete, saved } =
+            await conflictRepairWithHook(
+                t,
+                `
+            ${rejectAgain ? "" : "test ! -f .wld/rejected || exit 0\nmkdir -p .wld\ntouch .wld/rejected"}
+            printf 'formatter stdout\\n'
+            printf 'lint failed on source.txt\\n' >&2
+            printf 'hook touched the staged file\\n' > source.txt
+            git add source.txt
+            exit 1
+        `,
+            );
+        const first = await complete(repair);
+        assert.equal(first.kind, "paused");
+        assert.match(first.reason ?? "", /lint failed on source\.txt/);
+        const retry = request(await advance(), "repair");
+        assert.equal(retry.cwd, repair.cwd);
+        assert.notEqual(retry.repairGeneration, repair.repairGeneration);
+        assert.match(retry.prompt, /formatter stdout/);
+        assert.match(retry.prompt, /lint failed on source\.txt/);
+        assert.doesNotMatch(retry.prompt, /conflict|remaining resolutions/i);
+        const json = (await saved()).validationCheckpoint;
+        assert.ok(json);
+        const checkpoint: ValidationAttemptCheckpoint = JSON.parse(json);
+        assert.equal(checkpoint.publicationRepair?.unresolvedCompletions, 1);
+        assert.equal(git(retry.cwd, "write-tree"), expectedTree);
+        assert.equal(git(retry.cwd, "rev-parse", "HEAD"), target);
+        assert.equal(git(retry.cwd, "rev-parse", "MERGE_HEAD"), source);
+        await writeFile(join(retry.cwd, "source.txt"), "fixed\n");
+        git(retry.cwd, "add", "source.txt");
+        const result = await complete(retry);
+        if (rejectAgain) {
+            assert.equal(result.kind, "paused");
+            assert.match(result.reason ?? "", /Two publication repairs/);
+            assert.equal((await advance()).reason, result.reason);
+            assert.equal(git(root, "rev-parse", "main"), target);
+        } else {
+            request(result, "recorder");
+            assert.equal((await saved()).state.status, "verified");
+            assert.equal(git(root, "show", "main:source.txt"), "fixed");
+        }
+    });
+}
+
 test("ordinary validation cannot publish a reviewed Epic", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "epic-validation-"));
     t.after(() => rm(root, { recursive: true, force: true }));
