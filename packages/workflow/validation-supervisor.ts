@@ -77,6 +77,7 @@ import {
     PublicationReintegrationRequired,
     PublicationRepairIncomplete,
 } from "./isolated-publication.ts";
+import { HookRejected } from "./hook-commit.ts";
 import { executionGit } from "./execution-git.ts";
 
 type Runtime =
@@ -156,7 +157,7 @@ async function restoreValidationTarget(
 
 const publicationRepairLimit = 2;
 const exhaustedRepairs =
-    "Two publication repairs left conflicts unresolved. The staging checkout is preserved for recovery.";
+    "Two publication repairs did not pass staging checks. The staging checkout is preserved for recovery.";
 
 async function gitCandidate(location: Exclude<Location, { executionMode: "non_git_in_place" }>) {
     return await captureReviewCandidate(location.executionCwd, {
@@ -1524,7 +1525,7 @@ async function runSteps(
                     ...publicationContext,
                 };
                 const stage = await preparePlanPublicationRepair(inputs, () => attempt.assertCurrent());
-                const reintegrationCommitted = Boolean(repair.evidence.previousRepairCommit && !stage.merging);
+                const sealCanResume = !stage.merging && Boolean(repair.fold || repair.evidence.previousRepairCommit);
                 if (session && repair.sessionId !== session.segmentSessionId) {
                     const generation = repair.sessionId ? randomUUID() : repair.generation;
                     repair = { ...repair, sessionId: session.segmentSessionId, generation };
@@ -1534,14 +1535,19 @@ async function runSteps(
                 const prompt = buildValidationRepairPrompt({
                     executionCwd: execution.executionCwd,
                     repairCwd: stage.cwd,
-                    repairsNeeded: unresolved
-                        ? "The previous merge resolution did not pass staging checks. Finish and stage the remaining resolutions."
-                        : "Resolve the Git merge conflicts between the reviewed implementation and the landing branch.",
+                    repairsNeeded:
+                        repair.hookOutput !== undefined
+                            ? `Fix what the Git commit hook rejected.\n\nGit hook output:\n${repair.hookOutput || "(The hook did not produce output.)"}`
+                            : unresolved
+                              ? "The previous merge resolution did not pass staging checks. Finish and stage the remaining resolutions."
+                              : "Resolve the Git merge conflicts between the reviewed implementation and the landing branch.",
                     worktreeBaseBranch: repair.evidence.landingBranch,
                     authorityNote:
                         "Work only in the publication checkout. Preserve the existing merge parents and leave the original execution checkout and landing branch unchanged.",
                     completionInstruction:
-                        "Stage every resolution or commit the merge with its existing parents. Verify your changes, then call task_completed. RunWield will verify and publish the merge.",
+                        repair.hookOutput !== undefined
+                            ? "Stage the fix, verify your changes, then call task_completed. RunWield will retry the commit."
+                            : "Stage every resolution or commit the merge with its existing parents. Verify your changes, then call task_completed. RunWield will verify and publish the merge.",
                 });
                 const active = session?.getActiveWorkflow();
                 if (active)
@@ -1552,7 +1558,9 @@ async function runSteps(
                 // The saved repair segment carries the generation from the handoff.
                 if (active?.validationRepairGeneration !== repair.generation)
                     report(
-                        "Repairing publication conflicts in the saved staging checkout.",
+                        repair.hookOutput !== undefined
+                            ? "Retrying the rejected publication commit in the saved staging checkout."
+                            : "Repairing publication conflicts in the saved staging checkout.",
                         "merge",
                         "merge",
                         "running",
@@ -1569,7 +1577,7 @@ async function runSteps(
                     repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let completed;
                 let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
-                if (!reportedCompletion && !reintegrationCommitted && session) {
+                if (!reportedCompletion && !sealCanResume && session) {
                     const request = { userRequest: prompt, cwd: stage.cwd, repairGeneration: repair.generation };
                     if (session.runSavedRepairTurn) {
                         completed = await session.runSavedRepairTurn(request);
@@ -1594,7 +1602,7 @@ async function runSteps(
                     if (!completed.completed)
                         return pause(completed.blockerText || "The publication repair is still open.");
                     repairReport = completed.report;
-                } else if (!reportedCompletion && !reintegrationCommitted) {
+                } else if (!reportedCompletion && !sealCanResume) {
                     const request = await awaitHost({
                         kind: "repair",
                         identity: { ...identity(), repairGeneration: repair.generation },
@@ -1609,11 +1617,25 @@ async function runSteps(
                     repairReport = response.report;
                 }
                 try {
-                    const commit = await completePlanPublicationRepair(inputs, () => attempt.assertCurrent());
+                    const currentRepair = repair;
+                    const { commit, adjustment } = await completePlanPublicationRepair(
+                        inputs,
+                        () => attempt.assertCurrent(),
+                        repair.fold,
+                        (fold) => attempt.save({ publicationRepair: { ...currentRepair, fold } }),
+                    );
                     await attempt.save({
                         step: "publish",
                         pending: undefined,
-                        publicationRepair: { ...repair, commit },
+                        publicationRepair: {
+                            ...repair,
+                            commit,
+                            fold: undefined,
+                            hookOutput: undefined,
+                            hookAdjustments: adjustment
+                                ? [...(repair.hookAdjustments ?? []), adjustment]
+                                : repair.hookAdjustments,
+                        },
                         repairCompletedOperationId: repair.generation,
                         ...(reportedCompletion && {
                             lastSettledOperationId: repairCompletionId,
@@ -1621,9 +1643,12 @@ async function runSteps(
                         ...(repairReport && { lastRepairReport: repairReport }),
                         ...settled(),
                     });
+                    if (adjustment)
+                        report(`Git hook adjusted: ${adjustment.files.join(", ")}.`, "merge", "merge", "running");
                 } catch (error) {
                     try {
-                        if (!(error instanceof PublicationRepairIncomplete)) throw error;
+                        if (!(error instanceof PublicationRepairIncomplete || error instanceof HookRejected))
+                            throw error;
                         const unresolvedCompletions = unresolved + 1;
                         const stopped = await stop(
                             unresolvedCompletions >= publicationRepairLimit ? exhaustedRepairs : error.message,
@@ -1632,6 +1657,7 @@ async function runSteps(
                                 publicationRepair: {
                                     ...repair,
                                     unresolvedCompletions,
+                                    hookOutput: error instanceof HookRejected ? error.output : undefined,
                                     generation: randomUUID(),
                                 },
                                 ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
@@ -1689,7 +1715,13 @@ async function runSteps(
                         ...publicationContext,
                         expectedTree: saved.tree,
                         expectedHead: saved.head,
-                        repair: repair?.commit ? { evidence: repair.evidence, commit: repair.commit } : undefined,
+                        repair: repair?.commit
+                            ? {
+                                  evidence: repair.evidence,
+                                  commit: repair.commit,
+                                  hookAdjustments: repair.hookAdjustments,
+                              }
+                            : undefined,
                     });
                 } catch (error) {
                     if (error instanceof PublicationCommitChanged) {
@@ -1723,6 +1755,10 @@ async function runSteps(
                         publicationRepair: {
                             evidence: error.evidence,
                             generation: randomUUID(),
+                            hookAdjustments:
+                                error instanceof PublicationReintegrationRequired
+                                    ? saved.publicationRepair?.hookAdjustments
+                                    : undefined,
                         },
                     });
                     break;

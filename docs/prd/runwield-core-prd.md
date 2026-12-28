@@ -1160,6 +1160,14 @@ After delivery, that checkout shows the published work, even if it is another wo
 requires a conflict repair, RunWield continues verification and publication once the repair is accepted.
 If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
 
+**Publish conflict repairs after Git hook edits.** When a successful Git hook changes a staged conflict repair,
+RunWield publishes the adjusted merge with the same parents. The publication receipt records the changed files and
+both trees. RunWield does not run CI or AI review again or change Code Review approval. If the hook rejects the commit,
+RunWield gives the Engineer the hook output and retries in the same staging checkout, within the existing repair limit.
+
+**Target: Accept Git hook adjustments at the other commit sites.** Apply the same rule to implementation checkpoints,
+source seals, staging merges, repair reintegration, and commits from approved worktree setup.
+
 **Prepare staging before a publication commit.** RunWield uses the Project's approved
 [worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
 handoff that can commit. Preparation in the execution checkout does not prepare staging. A retry reuses completed

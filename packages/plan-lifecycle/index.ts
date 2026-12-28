@@ -27,10 +27,26 @@ export {
 
 export type PlanValidation = { status: "pending" } | { status: "passed" } | { status: "failed"; reason: string };
 
+export type HookAdjustmentSite =
+    "implementation_checkpoint" | "source_seal" | "staging_merge" | "repair_reintegration" | "repair_seal" | "setup";
+
+export type HookAdjustment = {
+    site: HookAdjustmentSite;
+    files: string[];
+    expectedTree: string;
+    committedTree: string;
+};
+
 export type PlanPublication =
     | { status: "pending" }
     | { status: "failed"; reason: string }
-    | { status: "published"; landingBranch: string; commit: string; remote?: { name: string; ref: string } }
+    | {
+          status: "published";
+          landingBranch: string;
+          commit: string;
+          remote?: { name: string; ref: string };
+          hookAdjustments?: HookAdjustment[];
+      }
     | { status: "in_place" };
 
 export type PlanCompletion =

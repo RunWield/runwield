@@ -11,6 +11,7 @@ import {
 } from "@runwield/plan-store";
 import { projects, type Project } from "@runwield/projects";
 import type { DeliveryEvidenceEntry } from "./delivery-report.ts";
+import type { HookAdjustment, HookCommitFold } from "./hook-commit.ts";
 import type { PublicationRepairEvidence } from "./isolated-publication.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
 import type { ScenarioEvidence } from "./scenario-evidence.ts";
@@ -59,6 +60,9 @@ interface PublicationRepair {
     evidence: PublicationRepairEvidence;
     sessionId?: string;
     commit?: string;
+    hookAdjustments?: HookAdjustment[];
+    hookOutput?: string;
+    fold?: HookCommitFold;
 }
 
 export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
