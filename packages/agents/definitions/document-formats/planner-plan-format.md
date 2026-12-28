@@ -95,8 +95,8 @@ confirms it. An existing declared value is already confirmed; preserve it unless
 - For each claimed scenario: name the exact existing or planned test and the result it must prove. Follow the
   [engineering practice for test names](../shared-practice/engineering-practice.md#engineering-practice). For a manual
   test, name the test and state what to observe.
-- For browser UI work: the exact headed-browser checks a Frontend Engineer must perform, and the dev-server command and
-  URL if known.
+- For browser UI work: the exact real-browser checks a Frontend Engineer must perform (headless; do not ask for headed),
+  and the dev-server command and URL if known.
 - When existing tests cover code this Plan reshapes: which behavior must still be protected afterwards, and which
   behavior is expected to stop existing. Without that split, a test that no longer compiles gets deleted and the suite
   still passes.

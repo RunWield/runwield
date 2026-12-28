@@ -20,7 +20,7 @@ export function normalizeImplementationReport(message: string): string {
 const DEFAULT_MESSAGE_DESCRIPTION = "Concise summary of the task you completed and what you verified.";
 const FRONTEND_ENGINEER_MESSAGE_DESCRIPTION =
     ENGINEER_MESSAGE_DESCRIPTION +
-    " Include final URL/route, headed-browser checks, relevant viewports/states, diagnostics, and visible evidence; Pair checkpoint acceptance is not verification evidence.";
+    " Include final URL/route, real-browser checks, relevant viewports/states, diagnostics, and visible evidence; Pair checkpoint acceptance is not verification evidence.";
 
 export type BrowserPreflightOutcome = "succeeded" | "failed" | "externally_blocked";
 const DESCRIPTION =
@@ -29,7 +29,7 @@ const DESCRIPTION =
     "For OPERATION work, the Operator must self-verify before calling this tool and no RunWield validation loop runs afterward. " +
     "For QUICK_FIX work, the Engineer must verify before calling this tool; RunWield then runs no-plan Mechanical Validation " +
     "unless `noRepoChanges: true` is passed because no tracked or non-ignored repository files changed. " +
-    "For frontend UI/UX work, include the dev server URL, headed browser checks performed, and visible evidence. " +
+    "For frontend UI/UX work, include the dev server URL, real-browser checks performed, and visible evidence. " +
     "Call when your assigned work is done, and include a concise " +
     "report in the required `message` parameter, following its description for content and format. " +
     "A first eligible call with running Background Tasks rejects and lists them; another call cancels remaining " +
