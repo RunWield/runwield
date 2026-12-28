@@ -1,4 +1,5 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { PANEL_ICON_PATHS } from "../../panel-icon.ts";
 import { RunWieldIconButton } from "./RunWieldIconButton.tsx";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -45,6 +46,8 @@ export interface RunWieldTabsProps {
     value?: string;
     onValueChange?: (value: string) => void;
     keepMounted?: boolean;
+    listTarget?: HTMLElement | null;
+    listClassName?: string;
     label?: string;
     variant?: "default" | "underline";
 }
@@ -130,25 +133,31 @@ export function RunWieldTabs({
     keepMounted = false,
     label = "Review sections",
     variant = "default",
+    listTarget,
+    listClassName,
 }: RunWieldTabsProps) {
+    const list = React.createElement(
+        Tabs.List,
+        {
+            className: classNames([variant === "underline" ? "rw-underline-tabs" : "tabs", listClassName]),
+            "aria-label": label,
+        },
+        tabs.map((tab) =>
+            React.createElement(
+                Tabs.Trigger,
+                {
+                    key: tab.value,
+                    value: tab.value,
+                    className: variant === "underline" ? undefined : "rw-react-tabs-trigger",
+                },
+                tab.label,
+            ),
+        ),
+    );
     return React.createElement(
         Tabs.Root,
         { defaultValue, value, onValueChange, className: "rw-react-tabs" },
-        React.createElement(
-            Tabs.List,
-            { className: variant === "underline" ? "rw-underline-tabs" : "tabs", "aria-label": label },
-            tabs.map((tab) =>
-                React.createElement(
-                    Tabs.Trigger,
-                    {
-                        key: tab.value,
-                        value: tab.value,
-                        className: variant === "underline" ? undefined : "rw-react-tabs-trigger",
-                    },
-                    tab.label,
-                ),
-            ),
-        ),
+        listTarget ? createPortal(list, listTarget) : list,
         tabs.map((tab) =>
             React.createElement(
                 Tabs.Content,

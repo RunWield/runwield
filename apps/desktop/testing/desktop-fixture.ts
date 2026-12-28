@@ -1,4 +1,4 @@
-import { _electron } from "playwright-core";
+import { _electron, type Page } from "playwright-core";
 import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import { desktopBuild, desktopElectron, desktopRoot, requireDesktopArtifacts } from "../../../scripts/desktop-paths.ts";
@@ -51,7 +51,9 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
                 const [pid, parent] = line.trim().split(/\s+/);
                 return { pid: Number(pid), parent: Number(parent), command: line };
             });
-        const acp = rows.filter((row) => row.command.includes(fixture.sourceCliPath) && row.command.trim().endsWith(" acp"));
+        const acp = rows.filter(
+            (row) => row.command.includes(fixture.sourceCliPath) && row.command.trim().endsWith(" acp"),
+        );
         const owned = new Set(acp.filter((row) => row.parent === mainProcess.pid).map((row) => row.pid));
         const [runtimePid] = owned;
         const runtimeWorkerPid = acp.find((row) => row.parent === runtimePid)?.pid;
@@ -134,30 +136,15 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
         page.on("console", (message) => {
             if (message.type() === "error") errors.push(message.text());
         });
-        await page.waitForFunction(() => {
-            const button = document.querySelector<HTMLButtonElement>(".project-entry header button");
-            return button && !button.disabled;
-        });
-        await page.waitForFunction(() =>
-            Boolean(
-                document.querySelector(".session-client") ||
-                [...document.querySelectorAll("button")].some(
-                    (button) =>
-                        !button.closest("[hidden]") &&
-                        ["Link Project", "Open"].includes(button.textContent?.trim() || ""),
-                ),
-            ),
-        );
-        const restored =
-            (await page.getByRole("button", { name: "Session", exact: true }).count()) ||
-            (await page.locator(".project-session:not([hidden]) .session-client").count());
+        await page.locator('.session-surface-detail[data-connection="ready"]').waitFor({ state: "attached" });
+        const restored = await page.locator(".project-session:not([hidden]) .session-surface-detail").count();
         if (!options.entry && !restored) {
             const link = page.getByRole("button", { name: "Link Project", exact: true });
             const open = page.getByRole("button", { name: "Open", exact: true });
             await link.or(open).first().waitFor();
             if (await link.isVisible()) await link.click();
             await open.click();
-            await page.getByText("No Session open", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="empty"]').waitFor();
         }
         trackChildren();
         const { runtimePid, runtimeWorkerPid } = sourceProcesses();
@@ -224,4 +211,19 @@ export async function launchDesktop(fixture: SessionFixture, options: { entry?: 
         }
         throw error;
     }
+}
+
+export async function openComposer(page: Page) {
+    await page.waitForFunction(() => {
+        const message = document.querySelector<HTMLTextAreaElement>("#session-message");
+        if (message && !message.disabled && message.getClientRects().length) return true;
+        const summary = document.querySelector<HTMLButtonElement>(".session-composer-summary:not([disabled])");
+        if (summary?.getClientRects().length) summary.focus();
+        return false;
+    });
+    return page.locator("#session-message");
+}
+
+export async function fillMessage(page: Page, text: string) {
+    await (await openComposer(page)).fill(text);
 }

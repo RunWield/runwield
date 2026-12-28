@@ -4,7 +4,7 @@ import { rm, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeSessionProcessFixture } from "../../test-support/desktop/session-process-fixture.ts";
 import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
-import { launchDesktop } from "../desktop/testing/desktop-fixture.ts";
+import { fillMessage, launchDesktop, openComposer } from "../desktop/testing/desktop-fixture.ts";
 import type { WorkspaceSavedSessionClient } from "./client/session-client.ts";
 import type { DesktopProjectClient } from "./client/project-client.ts";
 const gitProject = defineGitFixture(async (root) => {
@@ -19,7 +19,7 @@ interface SidebarGlobals {
 type SidebarWindow = typeof globalThis & SidebarGlobals;
 
 test(
-    "persistent Project navigation pages independently, preserves selection and restores archived work without a provider",
+    "WS-DESKTOP-13: persistent Project navigation pages independently, preserves selection and restores archived work without a provider",
     { timeout: 90000 },
     async () => {
         const fixture = await makeSessionProcessFixture();
@@ -58,20 +58,30 @@ test(
             await sidebar.getByRole("button", { name: "Project B", exact: true }).click();
             const first = sidebar.getByRole("region", { name: "Project A recent Sessions" });
             const second = sidebar.getByRole("region", { name: "Project B recent Sessions" });
-            await first.locator(".session-list-item").nth(4).waitFor();
-            equal(await first.locator(".session-list-item").count(), 5);
+            await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").nth(4).waitFor();
+            equal(
+                await page.locator("body.theme-runwield .workspace-shell-with-sidebar .workspace-sidebar").count(),
+                1,
+            );
+            equal(await sidebar.locator(".workspace-sidebar-brand img").count(), 1);
+            equal(await sidebar.locator(".workspace-sidebar-folder").count(), 2);
+            equal(await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").count(), 5);
             await first.getByRole("button", { name: "Show more…" }).click();
-            await first.locator(".session-list-item").nth(9).waitFor();
-            equal(await first.locator(".session-list-item").count(), 10);
+            await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").nth(9).waitFor();
+            equal(await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").count(), 10);
             await first.getByRole("button", { name: "Show more…" }).click();
-            await first.locator(".session-list-item").nth(10).waitFor();
-            equal(await first.locator(".session-list-item").count(), 11);
+            await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").nth(10).waitFor();
+            equal(await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").count(), 11);
             await second.getByRole("button", { name: "Retry", exact: true }).waitFor();
             await rename(`${secondRoot}-unavailable`, secondRoot);
             await second.getByRole("button", { name: "Retry", exact: true }).click();
             await second.getByText("No saved Sessions", { exact: true }).waitFor();
-            equal(await first.locator(".session-list-item").count(), 11, "another Project retry must not reset paging");
-            await first.locator(".session-list-item").first().click();
+            equal(
+                await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").count(),
+                11,
+                "another Project retry must not reset paging",
+            );
+            await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").first().click();
             await page
                 .getByRole("region", { name: "Conversation", exact: true })
                 .getByText("Saved answer 11.", { exact: true })
@@ -86,36 +96,36 @@ test(
                 });
             });
             equal(selected, ids[11]);
+            await openComposer(page);
             await page.waitForFunction(() => Boolean(document.querySelector('select[aria-label="Model"] option')));
             equal(
                 await page.getByRole("combobox", { name: "Model", exact: true }).inputValue(),
                 "fixture\u001ffixture",
             );
-            await page.getByLabel("Message", { exact: true }).fill("Draft stays on Project A");
+            await fillMessage(page, "Draft stays on Project A");
             await sidebar.getByRole("button", { name: "Project B settings", exact: true }).click();
-            await page.getByRole("button", { name: "Session", exact: true }).click();
-            equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Draft stays on Project A");
+            await sidebar.getByRole("button", { name: "RunWield", exact: true }).click();
+            equal(await page.locator("#session-message").inputValue(), "Draft stays on Project A");
             await sidebar.getByRole("button", { name: "+ New Session", exact: true }).click();
             await page.waitForFunction(
                 () => (document.querySelector("#session-message") as HTMLTextAreaElement)?.value === "",
             );
-            await page.getByLabel("Message", { exact: true }).fill("Unsent composer in Project A");
-            const retainedComposer = sidebar.getByRole("button", { name: "New Session 2 Idle", exact: true });
+            await fillMessage(page, "Unsent composer in Project A");
+            const retainedComposer = sidebar.getByRole("button", { name: "New Session", exact: true });
             await retainedComposer.waitFor();
-            await first.locator(".session-list-item").first().click();
+            await first.locator(".workspace-sidebar-session-row .workspace-sidebar-session").first().click();
             await page.getByText("Saved answer 11.", { exact: true }).waitFor();
-            equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Draft stays on Project A");
+            equal(await page.locator("#session-message").inputValue(), "Draft stays on Project A");
             await retainedComposer.click();
             await page.waitForFunction(
                 () =>
                     (document.querySelector("#session-message") as HTMLTextAreaElement)?.value ===
                     "Unsent composer in Project A",
             );
-            equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Unsent composer in Project A");
-            const retainedCount = await sidebar.locator(".project-binding").count();
-            equal(retainedCount, 2, "selecting a composer must not create a replacement");
-            await page.getByRole("button", { name: "Close Session", exact: true }).click();
-            await page.getByText("No Session open", { exact: true }).waitFor();
+            equal(await page.locator("#session-message").inputValue(), "Unsent composer in Project A");
+            equal(await sidebar.getByRole("button", { name: "New Session", exact: true }).count(), 1);
+            equal(await sidebar.locator(".project-bindings").count(), 0);
+            equal(await sidebar.getByText("Idle", { exact: true }).count(), 0);
             await sidebar.getByRole("button", { name: "Project A settings", exact: true }).click();
             await page.getByRole("tab", { name: "Archived Sessions", exact: true }).click();
             const archived = page
@@ -126,7 +136,7 @@ test(
                 .getByRole("region", { name: "Conversation", exact: true })
                 .getByText("Saved answer 0.", { exact: true })
                 .waitFor();
-            await page.getByRole("button", { name: "Session context", exact: true }).click();
+            await page.getByRole("button", { name: "Show Session sidebar", exact: true }).click();
             await page
                 .getByRole("complementary", { name: "Session context" })
                 .getByText("Archived", { exact: true })
@@ -151,7 +161,7 @@ test(
                 await sidebar.getByRole("button", { name: "Project A", exact: true }).getAttribute("aria-expanded"),
                 "true",
             );
-            const resizer = sidebar.getByRole("separator", { name: "Sidebar width", exact: true });
+            const resizer = page.getByRole("separator", { name: "Sidebar width", exact: true });
             const previousWidth = Number(await resizer.getAttribute("aria-valuenow"));
             await resizer.focus();
             await page.keyboard.press("ArrowRight");
@@ -187,50 +197,55 @@ test(
     },
 );
 
-test("archiving a busy Session leaves its question available in the open conversation", { timeout: 60000 }, async () => {
-    const fixture = await makeSessionProcessFixture();
-    let desktop: Awaited<ReturnType<typeof launchDesktop>> | undefined;
-    try {
-        const runtime = fixture.launch(true);
-        const registered = await runtime.client.registerProject({
-            root: fixture.project,
-            displayName: "Archive Project",
-        });
-        ok(registered.status === "ok");
-        await runtime.client.openProject({ projectId: registered.project.projectId });
-        await runtime.client.create();
-        fixture.provider.enqueue({ text: "Saved before archive." });
-        await runtime.client.send(runtime.binding(), "Busy archive conversation");
-        await runtime.client.close(runtime.binding());
-        await runtime.shutdown();
-        desktop = await launchDesktop(fixture, { entry: true });
-        const { page } = desktop;
-        const sidebar = page.getByRole("complementary", { name: "Workspace navigation" });
-        await sidebar.getByRole("button", { name: "Archive Project", exact: true }).click();
-        await sidebar.getByRole("button", { name: "Busy archive conversation", exact: true }).click();
-        await page.getByText("Saved before archive.", { exact: true }).waitFor();
-        fixture.provider.enqueue(
-            { question: { type: "text", prompt: "Keep this pending answer" } },
-            { text: "Answered after archive." },
-        );
-        await page.getByLabel("Message", { exact: true }).fill("Ask before archive.");
-        await page.getByRole("button", { name: "Send", exact: true }).click();
-        await page.getByRole("heading", { name: "Keep this pending answer", exact: true }).waitFor();
-        const archive = sidebar.getByRole("button", { name: "Archive Busy archive conversation", exact: true });
-        await archive.click();
-        await archive.waitFor({ state: "hidden" });
-        equal(fixture.provider.requests.length, 2);
-        await page.getByRole("heading", { name: "Keep this pending answer", exact: true }).waitFor();
-        await page.getByRole("textbox", { name: "Answer", exact: true }).fill("Continue after archive.");
-        await page.getByRole("button", { name: "Submit answer", exact: true }).click();
-        await page.getByText("Answered after archive.", { exact: true }).waitFor();
-        equal(fixture.provider.requests.length, 3);
-        deepEqual(desktop.errors, []);
-    } finally {
+test(
+    "archiving a busy Session leaves its question available in the open conversation",
+    { timeout: 60000 },
+    async () => {
+        const fixture = await makeSessionProcessFixture();
+        let desktop: Awaited<ReturnType<typeof launchDesktop>> | undefined;
         try {
-            await desktop?.close();
+            const runtime = fixture.launch(true);
+            const registered = await runtime.client.registerProject({
+                root: fixture.project,
+                displayName: "Archive Project",
+            });
+            ok(registered.status === "ok");
+            await runtime.client.openProject({ projectId: registered.project.projectId });
+            await runtime.client.create();
+            fixture.provider.enqueue({ text: "Saved before archive." });
+            await runtime.client.send(runtime.binding(), "Busy archive conversation");
+            await runtime.client.close(runtime.binding());
+            await runtime.shutdown();
+            desktop = await launchDesktop(fixture, { entry: true });
+            const { page } = desktop;
+            const sidebar = page.getByRole("complementary", { name: "Workspace navigation" });
+            await sidebar.getByRole("button", { name: "Archive Project", exact: true }).click();
+            await sidebar.getByRole("button", { name: "Busy archive conversation", exact: true }).click();
+            await page.getByText("Saved before archive.", { exact: true }).waitFor();
+            fixture.provider.enqueue(
+                { question: { type: "text", prompt: "Keep this pending answer" } },
+                { text: "Answered after archive." },
+            );
+            await fillMessage(page, "Ask before archive.");
+            await page.getByRole("button", { name: "Send", exact: true }).click();
+            await page.getByRole("heading", { name: "Keep this pending answer", exact: true }).waitFor();
+            equal(await sidebar.getByText("Answer needed", { exact: true }).count(), 1);
+            const archive = sidebar.getByRole("button", { name: "Archive Busy archive conversation", exact: true });
+            await archive.click();
+            await archive.waitFor({ state: "hidden" });
+            equal(fixture.provider.requests.length, 2);
+            await page.getByRole("heading", { name: "Keep this pending answer", exact: true }).waitFor();
+            await page.getByRole("textbox", { name: "Answer", exact: true }).fill("Continue after archive.");
+            await page.getByRole("button", { name: "Submit answer", exact: true }).click();
+            await page.getByText("Answered after archive.", { exact: true }).waitFor();
+            equal(fixture.provider.requests.length, 3);
+            deepEqual(desktop.errors, []);
         } finally {
-            await fixture.cleanup();
+            try {
+                await desktop?.close();
+            } finally {
+                await fixture.cleanup();
+            }
         }
-    }
-});
+    },
+);

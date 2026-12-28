@@ -212,6 +212,7 @@ export interface WorkspaceHistoryEvent extends WorkspaceJsonRecord {
 }
 export interface WorkspaceHistoryResult {
     sessionId: string;
+    title?: string;
     generation: number;
     archivedAt: string | null;
     events: WorkspaceHistoryEvent[];

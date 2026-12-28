@@ -1051,7 +1051,11 @@ export function SessionTimeline({
     return (
         <ol className="session-timeline" aria-label="Session timeline">
             {timelineItems.map((item, index) => (
-                <li key={item.key || `${item.kind}:${index}`} className={`session-timeline-item item-${item.kind}`}>
+                <li
+                    key={item.key || `${item.kind}:${index}`}
+                    className={`session-timeline-item item-${item.kind}`}
+                    data-source={item.source}
+                >
                     {item.kind === "busy" ? (
                         <RunWieldThinkingDots
                             label={

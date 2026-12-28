@@ -9,6 +9,10 @@ import "virtual:runwield-theme.css";
 import "@runwield/design-system/fonts.css";
 import "@runwield/design-system/tokens.css";
 import "@runwield/design-system/components.css";
+import "@runwield/browser-review/workspace-styles/navigation.css";
+import "@runwield/browser-review/workspace-styles/session-layout.css";
+import "@runwield/browser-review/workspace-styles/owner-pages.css";
+import "@runwield/browser-review/workspace-styles/settings.css";
 import "@runwield/browser-review/workspace-styles/session-timeline.css";
 
 interface DesktopGlobals {

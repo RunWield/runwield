@@ -210,7 +210,7 @@ export function SessionComposer({
             ref={composerRef}
             data-expanded={expanded}
             onFocusCapture={(event) => {
-                if (!(event.target as HTMLElement).classList.contains("session-composer-summary"))
+                if (!(event.target as HTMLElement).closest(".session-composer-summary, .session-send-button"))
                     setComposerExpanded(true);
             }}
             onBlurCapture={(event) => {

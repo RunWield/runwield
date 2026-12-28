@@ -60,6 +60,7 @@ export interface SessionClientView {
     phase: "empty" | "loading" | "idle" | "streaming" | "awaiting_answer" | "canceling" | "interrupted";
     sessionId: string;
     durableSessionId: string;
+    title?: string;
     items: SessionClientItem[];
     question: SessionClientQuestion | null;
     error: string;

@@ -11,15 +11,20 @@ export interface SavedSessionRow {
 interface SavedSessionRowsProps {
     rows: SavedSessionRow[];
     selectedId?: string;
+    sidebar?: boolean;
     onOpen?: (id: string) => void;
     onArchive: (id: string, button?: HTMLButtonElement) => void;
 }
 /** Shared list presentation. The browser and native host retain their own mutation adapters. */
-export function SavedSessionRows({ rows, selectedId, onOpen, onArchive }: SavedSessionRowsProps) {
+export function SavedSessionRows({ rows, selectedId, sidebar, onOpen, onArchive }: SavedSessionRowsProps) {
     return (
-        <div className="session-card-list">
+        <div className={sidebar ? "workspace-sidebar-sessions" : "session-card-list"}>
             {rows.map((row) => (
-                <div className="session-list-row" key={row.id} aria-busy={row.pending}>
+                <div
+                    className={sidebar ? "workspace-sidebar-session-row" : "session-list-row"}
+                    key={row.id}
+                    aria-busy={row.pending}
+                >
                     {row.href ? (
                         <a
                             className="session-list-item"
@@ -34,8 +39,13 @@ export function SavedSessionRows({ rows, selectedId, onOpen, onArchive }: SavedS
                     ) : (
                         <button
                             type="button"
-                            className="session-list-item"
+                            className={
+                                sidebar
+                                    ? `workspace-sidebar-session${selectedId === row.id ? " active" : ""}`
+                                    : "session-list-item"
+                            }
                             aria-label={row.title}
+                            aria-description={sidebar ? row.state : undefined}
                             onClick={() => onOpen?.(row.id)}
                             aria-current={selectedId === row.id ? "page" : undefined}
                         >
@@ -43,9 +53,11 @@ export function SavedSessionRows({ rows, selectedId, onOpen, onArchive }: SavedS
                                 {row.title}
                             </span>
                             {row.archived && <span className="session-list-status">Archived</span>}
+                            {sidebar && row.state && <small>{row.state}</small>}
                         </button>
                     )}
                     <RunWieldButton
+                        className={sidebar ? "workspace-sidebar-session-archive" : undefined}
                         disabled={row.pending}
                         aria-label={`${row.archived ? "Unarchive" : "Archive"} ${row.title}`}
                         onClick={(event) => onArchive(row.id, event?.currentTarget)}

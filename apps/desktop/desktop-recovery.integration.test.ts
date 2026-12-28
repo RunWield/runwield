@@ -7,7 +7,7 @@ import { DesktopDraftStore } from "./draft-store.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { join } from "node:path";
 import { makeSessionProcessFixture } from "../../test-support/desktop/session-process-fixture.ts";
-import { launchDesktop } from "./testing/desktop-fixture.ts";
+import { fillMessage, launchDesktop } from "./testing/desktop-fixture.ts";
 import type { SessionClientView, WorkspaceSessionClient } from "../workspace/client/session-client.ts";
 import type { DesktopProjectClient } from "../workspace/client/project-client.ts";
 import type { DesktopWorkbenchClient } from "../workspace/client/desktop-workbench.ts";
@@ -57,12 +57,12 @@ test(
             );
             desktop = await launchDesktop(fixture);
             let page = desktop.page;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Keep this history binding even without a draft.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Keep this history binding even without a draft.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Saved binding without unsent drafts.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const first = await view(page);
             const projectId = first.bindings![0].projectId;
             equal(
@@ -90,14 +90,10 @@ test(
                 if (item.accelerator !== "CmdOrCtrl+N") throw new Error("New Session must have its platform shortcut.");
                 item.click();
             });
-            await page.waitForFunction(
-                () => document.querySelector<HTMLInputElement>("#saved-session-id")?.value === "",
-            );
+            await page.locator('.session-surface-detail[data-session-id=""][data-phase="idle"]').waitFor();
             const second = await view(page);
             equal(second.bindings?.length, 2);
-            await page
-                .getByLabel("Message", { exact: true })
-                .fill("Restore this new composer without saving a Session.");
+            await fillMessage(page, "Restore this new composer without saving a Session.");
             await page.evaluate(async (id) => {
                 const preferences = (globalThis as DesktopWindow).runwieldWorkbench;
                 const navigation = await preferences.read();
@@ -154,7 +150,7 @@ test(
             equal(fixture.provider.requests.length, 1);
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Deliberately submitted restored composer.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await page.evaluate(
                 async ({ projectId, sessionId }) => {
                     const desktop = globalThis as DesktopWindow;
@@ -188,11 +184,9 @@ test(
             desktop = await launchDesktop(fixture);
             const { page, application, runtimePid } = desktop;
             const mainPid = application.process().pid;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page
-                .getByLabel("Message", { exact: true })
-                .fill("Do not restart this live operation with its renderer.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Do not restart this live operation with its renderer.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Live output before renderer death.", { exact: true }).waitFor();
             const before = await view(page);
@@ -217,7 +211,7 @@ test(
                     "Do not restart this live operation with its renderer.",
             );
             fixture.provider.release();
-            await next.getByText("Ready", { exact: true }).waitFor();
+            await next.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await next.waitForFunction(
                 () => document.querySelector<HTMLTextAreaElement>("#session-message")?.value === "",
             );
@@ -251,7 +245,7 @@ test(
                     });
                 });
             });
-            await composer.getByText("Ready", { exact: true }).waitFor();
+            await composer.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const newView = await view(composer);
             equal(newView.bindings?.length, 2, "native New Session recreates a view before creating its composer");
             equal(newView.durableSessionId, "");
@@ -277,12 +271,12 @@ test(
         try {
             fixture.provider.enqueue({ text: "Canonical history before uncertain input." });
             desktop = await launchDesktop(fixture);
-            await desktop.page.getByRole("button", { name: "New Session", exact: true }).click();
-            await desktop.page.getByText("Ready", { exact: true }).waitFor();
-            await desktop.page.getByLabel("Message", { exact: true }).fill("Create canonical baseline.");
+            await desktop.page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await desktop.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(desktop.page, "Create canonical baseline.");
             await desktop.page.getByRole("button", { name: "Send", exact: true }).click();
             await desktop.page.getByText("Canonical history before uncertain input.", { exact: true }).waitFor();
-            await desktop.page.getByText("Ready", { exact: true }).waitFor();
+            await desktop.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const saved = await view(desktop.page);
             const projectId = saved.bindings!.find((binding) => binding.sessionId === saved.sessionId)!.projectId;
             await desktop.close();
@@ -331,10 +325,10 @@ test(
             equal(fixture.provider.requests.length, 1, "deliberate Send cannot replay an unknown receipt");
             equal(await page.getByLabel("Message", { exact: true }).inputValue(), composer.text);
             fixture.provider.enqueue({ text: "New deliberate continuation accepted." });
-            await page.getByLabel("Message", { exact: true }).fill("New input after inspecting the saved history.");
+            await fillMessage(page, "New input after inspecting the saved history.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("New deliberate continuation accepted.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(fixture.provider.requests.length, 2);
             deepEqual(fixture.provider.failures, []);
         } finally {
@@ -357,22 +351,22 @@ test(
             fixture.provider.enqueue({ text: "Held operation before runtime loss.", hold: true });
             desktop = await launchDesktop(fixture);
             let { page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Do not automatically repeat this operation.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Do not automatically repeat this operation.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Held operation before runtime loss.", { exact: true }).waitFor();
             const first = await view(page);
-            await page.getByLabel("Message", { exact: true }).fill("Queued input needs deliberate Send after restart.");
+            await fillMessage(page, "Queued input needs deliberate Send after restart.");
             await page.getByRole("button", { name: "Queue", exact: true }).click();
             await page
                 .getByRole("list", { name: "Unsent follow-ups" })
                 .getByText("Queued input needs deliberate Send after restart.", { exact: true })
                 .waitFor();
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const text = "  Exact private composer in another binding\n  ";
-            await page.getByLabel("Message", { exact: true }).fill(text);
+            await fillMessage(page, text);
             const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
             await page.locator('input[type="file"]').setInputFiles({
                 name: "runtime-private.png",
@@ -411,7 +405,7 @@ test(
             ok(bound);
             await page
                 .getByRole("complementary", { name: "Workspace navigation" })
-                .getByTitle(bound.sessionId, { exact: true })
+                .getByRole("button", { name: "Do not automatically repeat this operation.", exact: true })
                 .click();
             await page.getByRole("button", { name: "Send queued message", exact: true }).waitFor();
             await new Promise((resolve) => setTimeout(resolve, 600));
@@ -420,7 +414,7 @@ test(
             fixture.provider.enqueue({ text: "Deliberate restored queue accepted once." });
             await page.getByRole("button", { name: "Send queued message", exact: true }).click();
             await page.getByText("Deliberate restored queue accepted once.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(fixture.provider.requests.length, 2);
             ok(
                 JSON.stringify(fixture.provider.requests[1].messages).includes(
@@ -458,8 +452,8 @@ test("replacement window opens Projects when its selected Project is disabled", 
     try {
         desktop = await launchDesktop(fixture);
         const { page } = desktop;
-        await page.getByRole("button", { name: "New Session", exact: true }).click();
-        await page.getByText("Ready", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+        await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
         const bound = await view(page);
         const projectId = bound.bindings![0].projectId;
         await page.evaluate(
@@ -523,9 +517,9 @@ test("late acceptance leaves newer composer input in the replacement window", { 
         desktop = await launchDesktop(fixture);
         const { page } = desktop;
         fixture.provider.enqueue({ text: "Held until replacement has edited its draft", hold: true });
-        await page.getByRole("button", { name: "New Session", exact: true }).click();
-        await page.getByText("Ready", { exact: true }).waitFor();
-        await page.getByLabel("Message", { exact: true }).fill("Earlier input");
+        await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+        await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+        await fillMessage(page, "Earlier input");
         await page.getByRole("button", { name: "Send", exact: true }).click();
         await page.getByText("Held until replacement has edited its draft", { exact: true }).waitFor();
         const next = await reopenWindow(desktop);
@@ -533,9 +527,9 @@ test("late acceptance leaves newer composer input in the replacement window", { 
         await next.waitForFunction(
             () => document.querySelector<HTMLTextAreaElement>("#session-message")?.value === "Earlier input",
         );
-        await composer.fill("Newer edit");
+        await fillMessage(next, "Newer edit");
         fixture.provider.release();
-        await next.getByText("Ready", { exact: true }).waitFor();
+        await next.locator('.session-surface-detail[data-phase="idle"]').waitFor();
         equal(await composer.inputValue(), "Newer edit");
         equal(await next.getByRole("button", { name: "Send", exact: true }).isEnabled(), true);
         equal(fixture.provider.requests.length, 1);

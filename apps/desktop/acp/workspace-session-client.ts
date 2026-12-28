@@ -613,6 +613,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
             return;
         state.view.generation = history.generation;
         state.view.archivedAt = history.archivedAt;
+        state.view.title = history.title;
         state.view.configuration = history.configuration;
         state.view.items = [];
         state.seenEvents.clear();
@@ -1172,6 +1173,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                 state.view.generation = meta.history.generation;
                 state.view.configuration = meta.history.configuration;
                 state.view.archivedAt = meta.history.archivedAt;
+                state.view.title = meta.history.title;
                 this.applyEvents(state, meta.history.events);
                 state.committedItems = structuredClone(state.view.items);
                 state.committedGeneration = meta.history.generation;

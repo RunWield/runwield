@@ -15,6 +15,8 @@ export interface DesktopEntry {
 }
 
 const pureShared = new Set([
+    "packages/bundled-assets/mascot/mascot.ts",
+    "packages/bundled-assets/mascot/frames.ts",
     "packages/acp/workspace-contract.ts",
     "packages/session-runtime/session-input-contract.ts",
     "packages/tools/registry.ts",

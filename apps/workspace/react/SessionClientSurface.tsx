@@ -17,17 +17,26 @@ import {
 import type { WorkspaceHistoryEvent, WorkspaceConfigurationSelection } from "@runwield/acp/workspace-contract";
 import {
     SessionTimeline,
+    displayAgentName,
     reduceSessionEvents,
     mergeSessionTimelineItems,
     type TimelineItem,
 } from "../components/SessionTimeline.tsx";
+import { WorkflowSidebar } from "./WorkflowSidebar.tsx";
 import { SessionQuestionForm } from "../components/SessionQuestionForm.tsx";
-import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
+import { RunWieldButton, RunWieldTabs } from "@runwield/design-system/components/react/RunWieldPrimitives";
+import { RunWieldMascot } from "@runwield/design-system/components/react/RunWieldMascot";
+import { buildSessionSidebarProjection, sessionSidebarFields } from "@runwield/workflow-presentation/session-sidebar";
 import "@runwield/browser-review/workspace-styles/session-composer.css";
 import "./session-client-surface.css";
 
 interface SessionClientSurfaceProps {
     workbench?: DesktopWorkbenchClient;
+    visible?: boolean;
+    contextOpen?: boolean;
+    contextOverlay?: boolean;
+    contextTabsTarget?: HTMLElement | null;
+    onReviewPlan?(): void;
     reopenPlanReview?(sessionId: string): Promise<void>;
     client: WorkspaceSessionClient;
     projects?: import("../client/project-client.ts").WorkspaceProjectClient;
@@ -49,7 +58,17 @@ const PHASE_LABELS: Record<SessionClientView["phase"], string> = {
 };
 
 /** Shared Session composition; the host supplies operations, not runtime authority. */
-export function SessionClientSurface({ client, projects, workbench, reopenPlanReview }: SessionClientSurfaceProps) {
+export function SessionClientSurface({
+    client,
+    projects,
+    workbench,
+    reopenPlanReview,
+    visible = true,
+    contextOpen = false,
+    contextOverlay = false,
+    contextTabsTarget,
+    onReviewPlan,
+}: SessionClientSurfaceProps) {
     const [view, setView] = useState<SessionClientView | null>(null);
     const persistent = "readDraft" in client ? (client as PersistentSessionClient) : null;
     const [loadedDrafts, setLoadedDrafts] = useState<Set<string>>(new Set());
@@ -68,7 +87,13 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
     const intent = drafts[identity];
     const flushDraft = useRef<() => Promise<void>>(async () => {});
     flushDraft.current = async () => {
-        if (persistent && view?.sessionId && intent && loadedDrafts.has(identity))
+        if (
+            persistent &&
+            view?.sessionId &&
+            intent &&
+            (intent.text.trim() || intent.images.length) &&
+            loadedDrafts.has(identity)
+        )
             await persistent.writeDraft(
                 { connectionId: view.connectionId, project: view.project, sessionId: view.sessionId },
                 intent,
@@ -121,7 +146,7 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
     const [historyEvents, setHistoryEvents] = useState<WorkspaceHistoryEvent[]>([]);
     const [olderCursor, setOlderCursor] = useState<string | null>(null);
     const [historyPending, setHistoryPending] = useState(false);
-    const [contextOpen, setContextOpen] = useState(false);
+    const [latestActivity, setLatestActivity] = useState(false);
     const historyEpoch = useRef(0);
     const historyBinding = useRef("");
     const oldestEventId = useRef("");
@@ -137,7 +162,6 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
     const bindingEpoch = useRef(0);
     const pendingSends = useRef(new Set<string>());
     const pendingQueue = useRef(new Map<string, string>());
-    const [knownId, setKnownId] = useState("");
     const [error, setError] = useState("");
     const [changing, setChanging] = useState(false);
     const [sending, setSending] = useState(false);
@@ -145,14 +169,17 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
 
     const question = useRef<HTMLElement>(null);
     const conversation = useRef<HTMLElement>(null);
+    const composition = useRef<HTMLDivElement>(null);
     const following = useRef(true);
     useLayoutEffect(() => {
         following.current = true;
+        setLatestActivity(false);
     }, [view?.sessionId]);
     useLayoutEffect(() => {
         if (following.current && conversation.current)
             conversation.current.scrollTop = conversation.current.scrollHeight;
-    }, [view?.sessionId, view?.items, view?.question?.requestId, historyEvents]);
+        else if (view?.phase === "streaming" || view?.phase === "awaiting_answer") setLatestActivity(true);
+    }, [view?.sessionId, view?.items, view?.question?.requestId, view?.phase, historyEvents]);
     useEffect(
         () =>
             client.observe((next) => {
@@ -215,7 +242,14 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
             .finally(() => acceptedDuringRead.current.delete(identity));
     }, [persistent, identity, view?.sessionId, loadedDrafts]);
     useEffect(() => {
-        if (!persistent || !view?.sessionId || !intent || !loadedDrafts.has(identity)) return;
+        if (
+            !persistent ||
+            !view?.sessionId ||
+            !intent ||
+            (!intent.text.trim() && !intent.images.length) ||
+            !loadedDrafts.has(identity)
+        )
+            return;
         void persistent
             .writeDraft({ connectionId: view.connectionId, project: view.project, sessionId: view.sessionId }, intent)
             .catch((caught: Error) => {
@@ -223,12 +257,26 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
             });
     }, [persistent, identity, intent, loadedDrafts]);
     useEffect(() => {
-        if (view?.phase === "awaiting_answer") question.current?.querySelector<HTMLElement>("input, textarea")?.focus();
-        else if (view?.phase === "idle") document.getElementById("session-message")?.focus();
-    }, [view?.phase, view?.question?.requestId, loadedDrafts, identity]);
-    useEffect(() => {
-        if (view?.sessionId) setKnownId(view.durableSessionId || "");
-    }, [view?.sessionId, view?.durableSessionId]);
+        if (!visible || contextOverlay) return;
+        if (view?.phase === "awaiting_answer") {
+            if (!composition.current?.querySelector("textarea:focus")) {
+                question.current?.querySelector<HTMLElement>("input, textarea")?.focus();
+            }
+        } else if (view?.phase === "idle" && !view.durableSessionId && (!persistent || loadedDrafts.has(identity))) {
+            composition.current
+                ?.querySelector<HTMLElement>(".session-composer-summary:not([hidden]), textarea:not([hidden])")
+                ?.focus();
+        }
+    }, [
+        visible,
+        contextOverlay,
+        view?.phase,
+        view?.durableSessionId,
+        view?.question?.requestId,
+        persistent,
+        loadedDrafts,
+        identity,
+    ]);
     useEffect(() => {
         const epoch = ++historyEpoch.current;
         const identity = `${view?.connectionId}:${view?.project}:${view?.durableSessionId}`;
@@ -271,7 +319,7 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
             historyEpoch.current++;
         };
     }, [saved, context, view?.durableSessionId, view?.generation]);
-    useEffect(() => {
+    useLayoutEffect(() => {
         const requestId = pendingQueue.current.get(identity);
         if (requestId && view?.queued?.some((item) => item.requestId === requestId)) {
             setDrafts((old) =>
@@ -313,6 +361,29 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
               : view.connection === "incompatible"
                 ? "Protocol not supported"
                 : "Disconnected";
+    function updateComposer(text: string, attachments: DraftImage[]) {
+        if (!intent) return;
+        const emptied = !text.trim() && !attachments.length;
+        if ((draft.trim() || images.length) && emptied && persistent) {
+            void persistent.discardDraft(binding).catch((caught: Error) => {
+                if (mounted.current && previousBinding.current === identity) setError(caught.message);
+            });
+        }
+        const requestId =
+            emptied ||
+            (text.trim() && text !== draft) ||
+            submittedDraftIds.current.has(intent.requestId) ||
+            pendingSends.current.has(intent.requestId) ||
+            pendingQueue.current.get(identity) === intent.requestId
+                ? crypto.randomUUID()
+                : intent.requestId;
+        setDrafts((old) => ({ ...old, [identity]: { text, images: attachments, requestId } }));
+    }
+    function latest() {
+        following.current = true;
+        setLatestActivity(false);
+        if (conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight;
+    }
     async function change(operation: () => Promise<void>) {
         setChanging(true);
         setError("");
@@ -330,7 +401,7 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
         const requestId = intent?.requestId || "";
         pendingSends.current.add(requestId);
         setSending(true);
-        following.current = true;
+        latest();
         setError("");
         const sentDraft = draft;
         const sentImages = images;
@@ -489,338 +560,378 @@ export function SessionClientSurface({ client, projects, workbench, reopenPlanRe
     const items = mergeSessionTimelineItems(committed, remaining);
     const configuration = view.configuration || options?.defaults;
     const modelValue = configuration ? `${configuration.provider}\u001f${configuration.model}` : "";
+    const usage = view.sessionInfo?.contextUsage;
+    const capacity = usage && typeof usage === "object" && !Array.isArray(usage) ? usage : null;
+    const workflowInfo = view.sessionInfo?.workflowContext;
+    const liveWorkflow =
+        workflowInfo && typeof workflowInfo === "object" && !Array.isArray(workflowInfo) ? workflowInfo : null;
+    const sidebar = buildSessionSidebarProjection({
+        activeAgent: configuration?.agentName && displayAgentName(configuration.agentName),
+        activeModel: configuration && `${configuration.provider}/${configuration.model}`,
+        thinkingLevel: configuration?.thinkingLevel,
+        queuedMessages: view.queued?.length,
+        contextUsedTokens: typeof capacity?.tokens === "number" ? capacity.tokens : undefined,
+        contextWindowTokens: typeof capacity?.contextWindow === "number" ? capacity.contextWindow : undefined,
+        contextPercent: typeof capacity?.percent === "number" ? capacity.percent : undefined,
+        systemContextTokens:
+            typeof view.sessionInfo?.systemContextTokens === "number"
+                ? view.sessionInfo.systemContextTokens
+                : undefined,
+        workflowPlan: typeof liveWorkflow?.planName === "string" ? liveWorkflow.planName : undefined,
+        workflowEpic: typeof liveWorkflow?.parentPlan === "string" ? liveWorkflow.parentPlan : undefined,
+        workflowIntent: typeof liveWorkflow?.routingIntent === "string" ? liveWorkflow.routingIntent : undefined,
+        workflowStatus: typeof liveWorkflow?.status === "string" ? liveWorkflow.status : undefined,
+        workflowClassification:
+            typeof liveWorkflow?.classification === "string" ? liveWorkflow.classification : undefined,
+        workflowHasLiveQuestion: Boolean(view.question),
+        workflowHasPlanReview: Boolean(view.planReview),
+    });
+    const fields = [
+        { label: "Agent", value: sidebar.session.agent },
+        { label: "Model", value: sidebar.session.model },
+        { label: "Thinking", value: sidebar.session.thinkingLevel },
+        { label: "Archive state", value: view.archivedAt ? "Archived" : "Active" },
+        ...sessionSidebarFields(sidebar.session).filter(({ label }) => label !== "Session"),
+    ];
     return (
-        <main className="session-client">
-            <header className="session-client-header">
-                <h1>Session</h1>
-                <RunWieldButton onClick={() => setContextOpen(!contextOpen)} aria-expanded={contextOpen}>
-                    Session context
-                </RunWieldButton>
-                <p className="session-client-project" title={view.project}>
-                    <span>Project</span> <code>{view.project}</code>
-                </p>
-                <p className="session-client-status" role="status">
-                    {status}
-                </p>
-            </header>
-            <section className="session-client-controls" aria-label="Session controls">
-                <RunWieldButton
-                    variant="primary"
-                    disabled={!available || (active && !view.bindings) || view.phase === "loading"}
-                    onClick={() => void change(() => client.create())}
-                >
-                    New Session
-                </RunWieldButton>
-                <form
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        void change(() => client.load(knownId));
-                    }}
-                >
-                    <label htmlFor="saved-session-id">Saved Session ID</label>
-                    <input
-                        id="saved-session-id"
-                        value={knownId}
-                        onChange={(event) => setKnownId(event.target.value)}
-                        maxLength={512}
-                        disabled={!available || (active && !view.bindings) || view.phase === "loading"}
-                        autoComplete="off"
-                        spellCheck={false}
-                    />
-                    <RunWieldButton
-                        type="submit"
-                        disabled={
-                            !available || (active && !view.bindings) || !knownId.trim() || view.phase === "loading"
-                        }
-                    >
-                        Load
-                    </RunWieldButton>
-                </form>
-                <RunWieldButton
-                    disabled={!available || !active || view.phase === "loading" || view.phase === "canceling"}
-                    onClick={() => void change(() => client.close(binding))}
-                >
-                    Close Session
-                </RunWieldButton>
-                {persistent && (
-                    <RunWieldButton
-                        disabled={!canCompose || sending || (!draft && !images.length)}
-                        onClick={() =>
-                            void change(async () => {
-                                await persistent.discardDraft(binding);
-                                setDraft("");
-                                setImages([]);
-                                setRequestIdentity(crypto.randomUUID());
-                            })
-                        }
-                    >
-                        Discard draft
-                    </RunWieldButton>
-                )}
-            </section>
-            {contextOpen && (
-                <aside className="session-client-context" aria-label="Session context">
-                    <dl>
-                        <dt>Agent</dt>
-                        <dd>{view.configuration?.agentName || options?.defaults.agentName || "Not selected"}</dd>
-                        <dt>Model</dt>
-                        <dd>
-                            {view.configuration
-                                ? `${view.configuration.provider}/${view.configuration.model}`
-                                : "Project default"}
-                        </dd>
-                        <dt>Thinking</dt>
-                        <dd>{view.configuration?.thinkingLevel || "Default"}</dd>
-                        <dt>Archive state</dt>
-                        <dd>{view.archivedAt ? "Archived" : "Active"}</dd>
-                        <dt>Operation</dt>
-                        <dd>{view.operationId || "None"}</dd>
-                    </dl>
-                </aside>
-            )}
-            {active ? (
-                <dl className="session-client-identity">
-                    <dt>Session</dt>
-                    <dd>
-                        <code>{view.sessionId}</code>
-                    </dd>
-                    {view.durableSessionId !== view.sessionId ? (
-                        <>
-                            <dt>Saved ID</dt>
-                            <dd>
-                                <code>{view.durableSessionId}</code>
-                            </dd>
-                        </>
-                    ) : null}
-                </dl>
-            ) : null}
-            {error || view.error ? (
-                <p className="session-client-error" role="alert">
-                    {view.error || error}
-                </p>
-            ) : null}
-            {optionsError && (
-                <p role="alert">
-                    {optionsError} <RunWieldButton onClick={retryOptions}>Retry options</RunWieldButton>
-                </p>
-            )}
-            <section
-                className="session-client-conversation"
-                ref={conversation}
-                onScroll={(event) => {
-                    const panel = event.currentTarget;
-                    following.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
-                }}
-                aria-label="Conversation"
-                aria-busy={view.phase === "loading"}
-            >
-                {olderCursor && (
-                    <RunWieldButton disabled={historyPending} onClick={() => void older()}>
-                        Load older history
-                    </RunWieldButton>
-                )}
-                {view.recoveryNotice && (
-                    <p role="alert" className="session-client-error">
-                        {view.recoveryNotice}
-                    </p>
-                )}
-                <SessionTimeline
-                    items={items}
-                    emptyMessage={
-                        active
-                            ? "Send a message to start the conversation."
-                            : "Create a Session or load a saved Session."
-                    }
-                />
-                {view.question ? (
+        <section
+            className="session-surface session-surface-detail"
+            data-session-id={view.durableSessionId}
+            data-connection={view.connection}
+            data-phase={view.phase}
+        >
+            <div className={`session-detail-layout${contextOpen ? "" : " session-detail-layout--chat-only"}`}>
+                <main className="session-stream-panel" aria-label="Session stream" inert={contextOverlay}>
                     <section
-                        ref={question}
-                        className="session-client-question"
-                        aria-label="Pending question"
-                        key={view.question.requestId}
+                        className="session-timeline-scroll"
+                        ref={conversation}
+                        onScroll={(event) => {
+                            const panel = event.currentTarget;
+                            following.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
+                            if (following.current) setLatestActivity(false);
+                        }}
+                        aria-label="Conversation"
+                        aria-busy={view.phase === "loading"}
                     >
-                        <SessionQuestionForm
-                            host="embedded"
-                            mode={view.question.mode}
-                            prompt={view.question.prompt}
-                            value={view.question.defaultValue}
-                            sessionId={view.durableSessionId || view.sessionId}
-                            questionId={view.question.interactionId}
-                            placeholder={view.question.placeholder}
-                            allowEmpty={!view.question.required}
-                            allowOther={view.question.allowOther}
-                            otherOptionValue={view.question.otherOptionValue}
-                            options={view.question.choices}
-                            onRawResponse={(fields) =>
-                                client.answer(binding, { ...fields, requestId: view.question!.requestId })
+                        {(!connected || view.phase === "loading" || view.phase === "interrupted") && (
+                            <p className="session-inline-loader" role="status">
+                                {status}
+                            </p>
+                        )}
+                        {latestActivity && (
+                            <div className="session-scroll-offer" role="status">
+                                <span>New activity is available.</span>
+                                <button type="button" onClick={latest}>
+                                    Latest activity
+                                </button>
+                            </div>
+                        )}
+                        {error || view.error ? (
+                            <p className="session-client-error" role="alert">
+                                {view.error || error}
+                            </p>
+                        ) : null}
+                        {optionsError && (
+                            <p role="alert">
+                                {optionsError} <RunWieldButton onClick={retryOptions}>Retry options</RunWieldButton>
+                            </p>
+                        )}
+                        {olderCursor && (
+                            <RunWieldButton disabled={historyPending} onClick={() => void older()}>
+                                Load earlier messages
+                            </RunWieldButton>
+                        )}
+                        {view.recoveryNotice && (
+                            <p role="alert" className="session-client-error">
+                                {view.recoveryNotice}
+                            </p>
+                        )}
+                        <SessionTimeline
+                            items={items}
+                            emptyMessage={
+                                active
+                                    ? "Send a message to start the conversation."
+                                    : "Start a new Session or open a saved Session from the sidebar."
                             }
                         />
-                    </section>
-                ) : null}
-            </section>
-            {Boolean(view.queued?.length) && (
-                <ol className="session-client-queue" aria-label="Unsent follow-ups">
-                    {view.queued!.map((item) => (
-                        <li key={item.requestId}>
-                            <span>{item.text || "Image message"}</span>
-                            <RunWieldButton
-                                onClick={() => {
-                                    if (draft || images.length) {
-                                        setError("Keep or send your current draft before editing a queued message.");
-                                        return;
-                                    }
-                                    if (persistent) {
-                                        void persistent
-                                            .editQueuedDraft(binding, item.requestId)
-                                            .then((composer) => {
-                                                setDrafts((old) => ({ ...old, [identity]: composer }));
-                                            })
-                                            .catch((caught: Error) => setError(caught.message));
-                                        return;
-                                    }
-                                    setDraft(item.text);
-                                    setImages(
-                                        item.images.map((image) => ({
-                                            ...image,
-                                            id: crypto.randomUUID(),
-                                            name: "Queued image",
-                                        })),
-                                    );
-                                    setRequestIdentity(item.requestId);
-                                    saved?.removeQueued(binding, item.requestId);
-                                }}
+                        {view.question ? (
+                            <section
+                                ref={question}
+                                className="session-client-question"
+                                aria-label="Pending question"
+                                key={view.question.requestId}
                             >
-                                Edit
-                            </RunWieldButton>
-                            {item.restored && (
-                                <RunWieldButton
-                                    disabled={!canSubmit || sending}
-                                    onClick={() =>
-                                        void change(async () => {
-                                            await saved?.sendImages(binding, item.text, item.images, item.requestId);
-                                            saved?.removeQueued(binding, item.requestId);
-                                        })
+                                <SessionQuestionForm
+                                    host="embedded"
+                                    mode={view.question.mode}
+                                    prompt={view.question.prompt}
+                                    value={view.question.defaultValue}
+                                    sessionId={view.durableSessionId || view.sessionId}
+                                    questionId={view.question.interactionId}
+                                    placeholder={view.question.placeholder}
+                                    allowEmpty={!view.question.required}
+                                    allowOther={view.question.allowOther}
+                                    otherOptionValue={view.question.otherOptionValue}
+                                    options={view.question.choices}
+                                    onRawResponse={(fields) =>
+                                        client.answer(binding, { ...fields, requestId: view.question!.requestId })
                                     }
+                                />
+                            </section>
+                        ) : null}
+                    </section>
+                    <div className="session-client-dock">
+                        {Boolean(view.queued?.length) && (
+                            <ol className="session-client-queue" aria-label="Unsent follow-ups">
+                                {view.queued!.map((item) => (
+                                    <li key={item.requestId}>
+                                        <span>{item.text || "Image message"}</span>
+                                        <RunWieldButton
+                                            onClick={() => {
+                                                if (draft || images.length) {
+                                                    setError(
+                                                        "Keep or send your current draft before editing a queued message.",
+                                                    );
+                                                    return;
+                                                }
+                                                if (persistent) {
+                                                    void persistent
+                                                        .editQueuedDraft(binding, item.requestId)
+                                                        .then((composer) => {
+                                                            setDrafts((old) => ({ ...old, [identity]: composer }));
+                                                        })
+                                                        .catch((caught: Error) => setError(caught.message));
+                                                    return;
+                                                }
+                                                setDraft(item.text);
+                                                setImages(
+                                                    item.images.map((image) => ({
+                                                        ...image,
+                                                        id: crypto.randomUUID(),
+                                                        name: "Queued image",
+                                                    })),
+                                                );
+                                                setRequestIdentity(item.requestId);
+                                                saved?.removeQueued(binding, item.requestId);
+                                            }}
+                                        >
+                                            Edit
+                                        </RunWieldButton>
+                                        {item.restored && (
+                                            <RunWieldButton
+                                                disabled={!canSubmit || sending}
+                                                onClick={() =>
+                                                    void change(async () => {
+                                                        await saved?.sendImages(
+                                                            binding,
+                                                            item.text,
+                                                            item.images,
+                                                            item.requestId,
+                                                        );
+                                                        saved?.removeQueued(binding, item.requestId);
+                                                    })
+                                                }
+                                            >
+                                                Send queued message
+                                            </RunWieldButton>
+                                        )}
+                                        <RunWieldButton onClick={() => saved?.removeQueued(binding, item.requestId)}>
+                                            Remove queued message
+                                        </RunWieldButton>
+                                    </li>
+                                ))}
+                            </ol>
+                        )}
+                        <div className="session-client-composition" ref={composition}>
+                            <SessionComposer
+                                mascotSlot={
+                                    options?.mascot &&
+                                    configuration?.agentName && <RunWieldMascot agentName={configuration.agentName} />
+                                }
+                                allowImages={Boolean(saved)}
+                                id="session-message"
+                                draft={draft}
+                                disabled={!canCompose || (!saved && sending)}
+                                controlsDisabled={!available || !active}
+                                canSend={
+                                    canSubmit &&
+                                    !pendingSends.current.has(intent?.requestId || "") &&
+                                    Boolean(draft.trim() || images.length)
+                                }
+                                canQueue={canCompose && Boolean(draft.trim() || images.length)}
+                                submitting={sending && !saved}
+                                maxLength={65536}
+                                onDraftChange={(text) => updateComposer(text, images)}
+                                onCommand={(text) => {
+                                    if (
+                                        !saved ||
+                                        options?.commands.some(
+                                            (command) =>
+                                                command.kind === "prompt" &&
+                                                text.trim().split(/\s+/)[0] === `/${command.name}`,
+                                        )
+                                    )
+                                        return false;
+                                    if (images.length) {
+                                        setError("Remove images before running a command.");
+                                        return true;
+                                    }
+                                    const epoch = bindingEpoch.current;
+                                    void change(async () => {
+                                        if (reopenPlanReview && text.trim() === "/plan-review") {
+                                            if (!view.durableSessionId)
+                                                throw new Error("Open a saved Session to reopen its Plan review.");
+                                            await reopenPlanReview(view.durableSessionId);
+                                            if (bindingEpoch.current === epoch) {
+                                                setDraft("");
+                                                setRequestIdentity(crypto.randomUUID());
+                                            }
+                                            return;
+                                        }
+                                        const result = await saved.command(binding, text);
+                                        if (bindingEpoch.current !== epoch && result.action !== "new") return;
+                                        setDraft(
+                                            result.action === "agent" || result.action === "model"
+                                                ? `/${result.action} `
+                                                : "",
+                                        );
+                                        setRequestIdentity(crypto.randomUUID());
+                                    });
+                                    return true;
+                                }}
+                                onSubmit={() => void send()}
+                                onFiles={(files) => void attach(files)}
+                                onPaste={(event) => {
+                                    const files = Array.from(event.clipboardData.files);
+                                    if (files.length) {
+                                        event.preventDefault();
+                                        const text = event.clipboardData.getData("text/plain");
+                                        if (text) setDraft((old) => (old + text).slice(0, 65536));
+                                        void attach(files);
+                                    }
+                                }}
+                                imageAttachments={images}
+                                onRemoveImage={(id) =>
+                                    updateComposer(
+                                        draft,
+                                        images.filter((image) => image.id !== id),
+                                    )
+                                }
+                                agents={options?.agents || []}
+                                models={options?.models || []}
+                                thinkingLevels={options?.thinkingLevels || []}
+                                commands={
+                                    options?.commands.map((command) => ({
+                                        ...command,
+                                        kind: command.kind === "prompt" ? "prompt" : "action",
+                                    })) || []
+                                }
+                                agentValue={configuration?.agentName || ""}
+                                modelValue={modelValue}
+                                thinkingValue={configuration?.thinkingLevel || ""}
+                                agentFallback={
+                                    configuration &&
+                                    !options?.agents.some((agent) => agent.name === configuration.agentName) ? (
+                                        <option value={configuration.agentName}>{configuration.agentName}</option>
+                                    ) : null
+                                }
+                                modelFallback={
+                                    configuration &&
+                                    !options?.models.some(
+                                        (model) =>
+                                            model.provider === configuration.provider &&
+                                            model.id === configuration.model,
+                                    ) ? (
+                                        <option
+                                            value={modelValue}
+                                        >{`${configuration.provider}/${configuration.model}`}</option>
+                                    ) : null
+                                }
+                                thinkingFallback={
+                                    configuration && !options?.thinkingLevels.includes(configuration.thinkingLevel) ? (
+                                        <option value={configuration.thinkingLevel}>
+                                            {configuration.thinkingLevel}
+                                        </option>
+                                    ) : null
+                                }
+                                onAgentChange={(agentName) => configure({ agentName })}
+                                onModelChange={(value) => {
+                                    const [provider, model] = value.split("\u001f");
+                                    return configure({ provider, model });
+                                }}
+                                onThinkingChange={(thinkingLevel) => configure({ thinkingLevel })}
+                                onQueue={saved && working ? queue : undefined}
+                                sendLabel={connected && working && saved ? "Steer" : "Send"}
+                            />
+                            {(working || view.phase === "canceling") && (
+                                <RunWieldButton
+                                    disabled={!available || stopping || view.phase === "canceling"}
+                                    onClick={() => void stop()}
                                 >
-                                    Send queued message
+                                    {stopping || view.phase === "canceling" ? "Stopping…" : "Stop"}
                                 </RunWieldButton>
                             )}
-                            <RunWieldButton onClick={() => saved?.removeQueued(binding, item.requestId)}>
-                                Remove queued message
-                            </RunWieldButton>
-                        </li>
-                    ))}
-                </ol>
-            )}
-            <div className="session-client-composition">
-                <SessionComposer
-                    allowImages={Boolean(saved)}
-                    id="session-message"
-                    draft={draft}
-                    disabled={!canCompose || (!saved && sending)}
-                    controlsDisabled={!available || !active}
-                    canSend={
-                        canSubmit &&
-                        !pendingSends.current.has(intent?.requestId || "") &&
-                        Boolean(draft.trim() || images.length)
-                    }
-                    canQueue={canCompose && Boolean(draft.trim() || images.length)}
-                    submitting={sending && !saved}
-                    alwaysExpanded
-                    maxLength={65536}
-                    onDraftChange={(text) => {
-                        setDraft(text);
-                        setRequestIdentity(crypto.randomUUID());
-                    }}
-                    onCommand={(text) => {
-                        if (
-                            !saved ||
-                            options?.commands.some(
-                                (command) =>
-                                    command.kind === "prompt" && text.trim().split(/\s+/)[0] === `/${command.name}`,
-                            )
-                        )
-                            return false;
-                        if (images.length) {
-                            setError("Remove images before running a command.");
-                            return true;
-                        }
-                        const epoch = bindingEpoch.current;
-                        void change(async () => {
-                            if (reopenPlanReview && text.trim() === "/plan-review") {
-                                if (!view.durableSessionId) throw new Error("Open a saved Session to reopen its Plan review.");
-                                await reopenPlanReview(view.durableSessionId);
-                                if (bindingEpoch.current === epoch) {
-                                    setDraft("");
-                                    setRequestIdentity(crypto.randomUUID());
-                                }
-                                return;
-                            }
-                            const result = await saved.command(binding, text);
-                            if (bindingEpoch.current !== epoch && result.action !== "new") return;
-                            setDraft(
-                                result.action === "agent" || result.action === "model" ? `/${result.action} ` : "",
-                            );
-                            setRequestIdentity(crypto.randomUUID());
-                        });
-                        return true;
-                    }}
-                    onSubmit={() => void send()}
-                    onFiles={(files) => void attach(files)}
-                    onPaste={(event) => {
-                        const files = Array.from(event.clipboardData.files);
-                        if (files.length) {
-                            event.preventDefault();
-                            const text = event.clipboardData.getData("text/plain");
-                            if (text) setDraft((old) => (old + text).slice(0, 65536));
-                            void attach(files);
-                        }
-                    }}
-                    imageAttachments={images}
-                    onRemoveImage={(id) => setImages((old) => old.filter((image) => image.id !== id))}
-                    agents={options?.agents || []}
-                    models={options?.models || []}
-                    thinkingLevels={options?.thinkingLevels || []}
-                    commands={
-                        options?.commands.map((command) => ({
-                            ...command,
-                            kind: command.kind === "prompt" ? "prompt" : "action",
-                        })) || []
-                    }
-                    agentValue={configuration?.agentName || ""}
-                    modelValue={modelValue}
-                    thinkingValue={configuration?.thinkingLevel || ""}
-                    agentFallback={
-                        configuration && !options?.agents.some((agent) => agent.name === configuration.agentName) ? (
-                            <option value={configuration.agentName}>{configuration.agentName}</option>
-                        ) : null
-                    }
-                    modelFallback={
-                        configuration &&
-                        !options?.models.some(
-                            (model) => model.provider === configuration.provider && model.id === configuration.model,
-                        ) ? (
-                            <option value={modelValue}>{`${configuration.provider}/${configuration.model}`}</option>
-                        ) : null
-                    }
-                    thinkingFallback={
-                        configuration && !options?.thinkingLevels.includes(configuration.thinkingLevel) ? (
-                            <option value={configuration.thinkingLevel}>{configuration.thinkingLevel}</option>
-                        ) : null
-                    }
-                    onAgentChange={(agentName) => configure({ agentName })}
-                    onModelChange={(value) => {
-                        const [provider, model] = value.split("\u001f");
-                        return configure({ provider, model });
-                    }}
-                    onThinkingChange={(thinkingLevel) => configure({ thinkingLevel })}
-                    onQueue={saved && working ? queue : undefined}
-                    sendLabel={view.phase === "streaming" && saved ? "Steer" : "Send"}
-                />
-                <RunWieldButton disabled={!available || !working || stopping} onClick={() => void stop()}>
-                    Stop
-                </RunWieldButton>
+                        </div>
+                    </div>
+                </main>
+                <aside
+                    id="session-context-sidebar"
+                    hidden={!contextOpen}
+                    className="session-workflow-sidebar session-context-sidebar"
+                    aria-label="Session context"
+                >
+                    {contextOpen && (
+                        <RunWieldTabs
+                            listTarget={contextTabsTarget}
+                            listClassName="session-context-tabs"
+                            label="Session context"
+                            variant="underline"
+                            defaultValue="session"
+                            tabs={[
+                                {
+                                    value: "session",
+                                    label: "Session",
+                                    children: (
+                                        <dl className="session-context-panel">
+                                            {fields.map(({ label, value }) => (
+                                                <div key={label}>
+                                                    <dt>{label}</dt>
+                                                    <dd>{value}</dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    ),
+                                },
+                                {
+                                    value: "workflow",
+                                    label: "Workflow",
+                                    children: sidebar.workflow.active ? (
+                                        <WorkflowSidebar
+                                            presentation={sidebar.workflow}
+                                            embedded
+                                            title="Workflow"
+                                            afterAction={
+                                                view.planReview &&
+                                                onReviewPlan && (
+                                                    <RunWieldButton onClick={onReviewPlan}>
+                                                        Open Plan Review
+                                                    </RunWieldButton>
+                                                )
+                                            }
+                                        />
+                                    ) : view.planReview && onReviewPlan ? (
+                                        <RunWieldButton onClick={onReviewPlan}>Open Plan Review</RunWieldButton>
+                                    ) : (
+                                        <p className="session-context-empty">
+                                            This Session does not have an active Plan workflow.
+                                        </p>
+                                    ),
+                                },
+                            ]}
+                        />
+                    )}
+                </aside>
             </div>
-        </main>
+        </section>
     );
 }

@@ -7,7 +7,7 @@ import { getOwnerCoordinationDatabasePath, openOwnerCoordinationStore } from "@r
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import type { DesktopProjectClient } from "../workspace/client/project-client.ts";
 import type { SessionClientView, WorkspaceSavedSessionClient } from "../workspace/client/session-client.ts";
-import { launchDesktop } from "./testing/desktop-fixture.ts";
+import { fillMessage, launchDesktop } from "./testing/desktop-fixture.ts";
 
 type Desktop = Awaited<ReturnType<typeof launchDesktop>>;
 type DesktopWindow = typeof globalThis & DesktopGlobals;
@@ -37,13 +37,13 @@ test(
         let desktop: Desktop | undefined;
         try {
             desktop = await launchDesktop(fixture);
-            await desktop.page.getByRole("button", { name: "New Session", exact: true }).click();
-            await desktop.page.getByText("Ready", { exact: true }).waitFor();
+            await desktop.page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await desktop.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             fixture.provider.enqueue({ text: "Saved boundary evidence." });
-            await desktop.page.getByLabel("Message", { exact: true }).fill("Save before boundary checks.");
+            await fillMessage(desktop.page, "Save before boundary checks.");
             await desktop.page.getByRole("button", { name: "Send", exact: true }).click();
             await desktop.page.getByText("Saved boundary evidence.", { exact: true }).waitFor();
-            await desktop.page.getByText("Ready", { exact: true }).waitFor();
+            await desktop.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const before = await readView(desktop);
             const store = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
             try {
@@ -299,11 +299,11 @@ test(
                 returnByValue: true,
             });
             match(automatic.result.value, /Activate a link/);
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Show hostile content safely.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Show hostile content safely.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await page.getByRole("link", { name: "Safe site", exact: true }).waitFor();
             equal(await page.locator("script[data-attack], img[onerror], a[href^='javascript:']").count(), 0);
             equal(await page.evaluate(() => Boolean((globalThis as DesktopWindow).injectionRan)), false);

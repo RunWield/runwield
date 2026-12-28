@@ -14,8 +14,11 @@ import type { SessionProcess } from "../../test-support/desktop/session-process-
 import type { SessionClientView } from "./client/session-client.ts";
 
 /** Only the browser environment is substituted. The client owns a real source CLI process. */
-async function mountSurface(runtime: SessionProcess, saved = false) {
-    const browser = new Window({ url: "http://localhost/session" });
+async function mountSurface(runtime: SessionProcess, saved = false, contextOpen = false) {
+    const browser = new Window({
+        url: "http://localhost/session",
+        settings: { device: { prefersReducedMotion: "reduce" } },
+    });
     const globals = {
         window: browser,
         document: browser.document,
@@ -28,6 +31,8 @@ async function mountSurface(runtime: SessionProcess, saved = false) {
         FileReader: browser.FileReader,
         requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
         Event: browser.Event,
+        matchMedia: browser.matchMedia.bind(browser),
+        getComputedStyle: browser.getComputedStyle.bind(browser),
         SubmitEvent: browser.SubmitEvent,
         IS_REACT_ACT_ENVIRONMENT: true,
     };
@@ -55,7 +60,13 @@ async function mountSurface(runtime: SessionProcess, saved = false) {
         browser.document.body.append(container);
         const root = createRoot(container);
         await act(() =>
-            root.render(<SessionClientSurface client={runtime.client} projects={saved ? runtime.client : undefined} />),
+            root.render(
+                <SessionClientSurface
+                    client={runtime.client}
+                    projects={saved ? runtime.client : undefined}
+                    contextOpen={contextOpen}
+                />,
+            ),
         );
         const button = (label: string) => {
             const element = [...container.querySelectorAll("button")].find(
@@ -125,7 +136,7 @@ async function openSurface(runtime: SessionProcess) {
     const surface = await mountSurface(runtime);
     await surface.wait((view) => view.connection !== "connecting");
     assert.equal(runtime.view().connection, "ready", runtime.stderr());
-    await surface.click("New Session");
+    await act(() => runtime.client.create());
     await surface.wait((view) => view.phase === "idle");
     return surface;
 }
@@ -142,7 +153,10 @@ test("held output is visible while working, and close/load retains the conversat
         await surface.click("Send");
         await surface.wait((view) => view.items.some((item) => item.text === "Visible before completion 482."));
         assert.match(surface.container.textContent, /Visible before completion 482\./);
-        assert.match(surface.container.querySelector('[role="status"]')?.textContent ?? "", /Working/);
+        assert.match(
+            surface.container.querySelector(".session-surface-detail")?.getAttribute("data-phase") ?? "",
+            /streaming/,
+        );
         assert.equal(surface.button("Stop").disabled, false);
         assert.equal(surface.button("Send").disabled, true);
         assert.equal(surface.field("#session-message").disabled, true);
@@ -150,14 +164,20 @@ test("held output is visible while working, and close/load retains the conversat
         assert.ok(fixture.provider.requests[0].raw.includes("Remember cobalt-482."));
         fixture.provider.release();
         await surface.wait((view) => view.phase === "idle");
-        assert.match(surface.container.querySelector('[role="status"]')?.textContent ?? "", /Ready/);
-        assert.equal(surface.button("Stop").disabled, true);
+        assert.match(
+            surface.container.querySelector(".session-surface-detail")?.getAttribute("data-phase") ?? "",
+            /idle/,
+        );
+        assert.ok(
+            ![...surface.container.querySelectorAll("button")].some(
+                (button) => button.textContent === "Stop" && !button.disabled,
+            ),
+        );
         const durable = runtime.view().durableSessionId;
         assert.ok(durable);
-        await surface.click("Close Session");
+        await act(() => runtime.client.close(runtime.binding()));
         await surface.wait((view) => view.phase === "empty");
-        assert.equal(surface.field("#saved-session-id").value, durable);
-        await surface.click("Load");
+        await act(() => runtime.client.load(durable));
         await surface.wait((view) => view.phase === "idle");
         assert.match(surface.container.textContent, /Remember cobalt-482\./);
         assert.match(surface.container.textContent, /Visible before completion 482\./);
@@ -180,8 +200,15 @@ test("Stop settles a held turn and enables the composer again", { timeout: 40000
         await surface.wait((view) => view.items.some((item) => item.text === "Cancelable live output."));
         await surface.click("Stop");
         await surface.wait((view) => view.phase === "idle");
-        assert.match(surface.container.querySelector('[role="status"]')?.textContent ?? "", /Ready/);
-        assert.equal(surface.button("Stop").disabled, true);
+        assert.match(
+            surface.container.querySelector(".session-surface-detail")?.getAttribute("data-phase") ?? "",
+            /idle/,
+        );
+        assert.ok(
+            ![...surface.container.querySelectorAll("button")].some(
+                (button) => button.textContent === "Stop" && !button.disabled,
+            ),
+        );
         assert.equal(surface.field("#session-message").disabled, false);
         assert.match(surface.container.textContent, /Cancelable live output\./);
         assert.equal(fixture.provider.requests.length, 1);
@@ -206,7 +233,10 @@ test(
             await surface.fill("#session-message", "Ask for the release name.");
             await surface.click("Send");
             await surface.wait((view) => view.phase === "awaiting_answer");
-            assert.match(surface.container.textContent, /Answer needed/);
+            assert.equal(
+                surface.container.querySelector(".session-surface-detail")?.getAttribute("data-phase"),
+                "awaiting_answer",
+            );
             assert.match(surface.container.textContent, /Enter the exact release name/);
             assert.equal(surface.button("Stop").disabled, false);
             await surface.fill('[name="answer"]', " \t\n ");
@@ -256,7 +286,13 @@ test(
         const surface = await mountSurface(runtime);
         try {
             await surface.wait((view) => view.connection === "ready");
-            await surface.click("New Session");
+            await act(async () => {
+                try {
+                    await runtime.client.create();
+                } catch (error) {
+                    assert.match(String(error), /provider|model|API key/i);
+                }
+            });
             await surface.wait((view) => Boolean(view.error) || view.phase === "idle");
             if (runtime.view().phase === "idle") {
                 await surface.fill("#session-message", "Needs a configured provider.");
@@ -298,7 +334,11 @@ test(
             assert.match(surface.container.textContent, /Output before runtime loss\./);
             assert.equal(surface.field("#session-message").value, draft);
             assert.equal(surface.button("Send").disabled, true);
-            assert.equal(surface.button("Stop").disabled, true);
+            assert.ok(
+                ![...surface.container.querySelectorAll("button")].some(
+                    (button) => button.textContent === "Stop" && !button.disabled,
+                ),
+            );
             await surface.click("Send");
             assert.equal(fixture.provider.requests.length, 1);
             assert.equal(runtime.view().items.filter((item) => item.kind === "user" && item.text === draft).length, 1);
@@ -318,7 +358,7 @@ test("an image read cannot cross a closed Session binding", { timeout: 40000 }, 
     await runtime.client.openProject({ projectId: registered.project.projectId });
     const surface = await mountSurface(runtime, true);
     try {
-        await surface.click("New Session");
+        await act(() => runtime.client.create());
         await surface.wait((view) => view.phase === "idle");
         let releaseRead = () => {};
         const gate = new Promise<void>((resolve) => {
@@ -341,9 +381,9 @@ test("an image read cannot cross a closed Session binding", { timeout: 40000 }, 
         });
         await act(() => input.dispatchEvent(new surface.browser.Event("change", { bubbles: true })));
         assert.equal(started, true);
-        await surface.click("Close Session");
+        await act(() => runtime.client.close(runtime.binding()));
         await surface.wait((view) => view.phase === "empty");
-        await surface.click("New Session");
+        await act(() => runtime.client.create());
         await surface.wait((view) => view.phase === "idle");
         await surface.fill("#session-message", "New binding draft");
         await act(async () => {
@@ -373,9 +413,9 @@ test("an image read cannot cross a closed Session binding", { timeout: 40000 }, 
         }
         Object.defineProperty(globalThis, "FileReader", { configurable: true, value: FailedReader });
         await act(() => input.dispatchEvent(new surface.browser.Event("change", { bubbles: true })));
-        await surface.click("Close Session");
+        await act(() => runtime.client.close(runtime.binding()));
         await surface.wait((view) => view.phase === "empty");
-        await surface.click("New Session");
+        await act(() => runtime.client.create());
         await surface.wait((view) => view.phase === "idle");
         await act(async () => {
             failRead();
@@ -427,7 +467,7 @@ test(
         const { context } = await runtime.client.openProject({ projectId: registered.project.projectId });
         const surface = await mountSurface(runtime, true);
         try {
-            await surface.click("New Session");
+            await act(() => runtime.client.create());
             await surface.wait((view) => view.phase === "idle");
             fixture.provider.enqueue({ text: "Keep command history.", hold: true });
             await surface.fill("#session-message", "Saved before commands.");
@@ -441,8 +481,15 @@ test(
             assert.equal(surface.button("Stop").disabled, false);
             fixture.provider.release();
             await surface.wait((view) => view.phase === "idle" && Boolean(view.durableSessionId) && !view.operationId);
-            assert.equal(surface.button("Stop").disabled, true, "Core settlement disables Stop");
-            assert.match(surface.container.querySelector('[role="status"]')?.textContent || "", /Ready/);
+            assert.ok(
+                ![...surface.container.querySelectorAll("button")].some(
+                    (button) => button.textContent === "Stop" && !button.disabled,
+                ),
+            );
+            assert.match(
+                surface.container.querySelector(".session-surface-detail")?.getAttribute("data-phase") ?? "",
+                /idle/,
+            );
             const durable = runtime.view().durableSessionId;
             for (const command of ["/agent engineer", "/models fixture/fixture-alt"]) {
                 await surface.fill("#session-message", command);
@@ -628,7 +675,12 @@ test("generation refresh retains paged history and the reader's position", { tim
         const seeded = spawnSync(
             fixture.bunExecutable,
             [
-                fileURLToPath(new URL("../../test-support/integration/session/testing/history-runtime-process.ts", import.meta.url)),
+                fileURLToPath(
+                    new URL(
+                        "../../test-support/integration/session/testing/history-runtime-process.ts",
+                        import.meta.url,
+                    ),
+                ),
                 "seed",
                 registered.project.projectId,
                 "450",
@@ -642,11 +694,11 @@ test("generation refresh retains paged history and the reader's position", { tim
         await surface.waitFor(() => Boolean(surface!.container.textContent?.includes("History message 449.")));
         await surface.waitFor(() =>
             [...surface!.container.querySelectorAll("button")].some(
-                (button) => button.textContent === "Load older history",
+                (button) => button.textContent === "Load earlier messages",
             ),
         );
         assert.doesNotMatch(surface.container.textContent, /History message 300\./);
-        await surface.click("Load older history");
+        await surface.click("Load earlier messages");
         await surface.waitFor(() => Boolean(surface!.container.textContent?.includes("History message 300.")));
         const panel = surface.container.querySelector<HTMLElement>('[aria-label="Conversation"]')!;
         // DOM geometry is a browser boundary; model a reader away from the live edge.
@@ -665,7 +717,7 @@ test("generation refresh retains paged history and the reader's position", { tim
             }),
         );
         await surface.waitFor(
-            () => runtime.view().generation! > generation && !surface!.button("Load older history").disabled,
+            () => runtime.view().generation! > generation && !surface!.button("Load earlier messages").disabled,
         );
         // Wait for the surface's history refresh, not just the client's generation projection.
         await act(async () => {
@@ -673,7 +725,7 @@ test("generation refresh retains paged history and the reader's position", { tim
         });
         assert.match(surface.container.textContent, /History message 300\./);
         assert.equal(panel.scrollTop, 123);
-        await surface.click("Load older history");
+        await surface.click("Load earlier messages");
         await surface.waitFor(() => Boolean(surface!.container.textContent?.includes("History message 100.")));
         assert.equal(surface.container.querySelector('[role="alert"]'), null);
         assert.equal(fixture.provider.requests.length, 0);
@@ -698,7 +750,7 @@ test("parallel composers keep equal drafts isolated when a background send settl
         await surface.fill("#session-message", "Identical text must not clear another draft.");
         await surface.click("Send");
         await surface.wait((view) => view.items.some((item) => item.text === "First binding held."));
-        await surface.click("New Session");
+        await act(() => runtime.client.create());
         await surface.wait((view) => view.phase === "idle" && view.sessionId !== first.sessionId);
         const second = runtime.binding();
         await surface.fill("#session-message", "Identical text must not clear another draft.");
@@ -739,7 +791,7 @@ test("first accepted held turn waits for committed history without a transient e
     });
     observer.observe(surface.container, { subtree: true, childList: true, characterData: true });
     try {
-        await surface.click("New Session");
+        await act(() => runtime.client.create());
         await surface.wait((view) => view.phase === "idle" && Boolean(view.sessionId));
         fixture.provider.enqueue({ text: "First accepted held response.", hold: true });
         await surface.fill("#session-message", "First accepted held prompt.");
