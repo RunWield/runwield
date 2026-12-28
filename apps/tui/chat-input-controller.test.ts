@@ -222,9 +222,17 @@ test("CORE-TUI-PLAN-BLOCK-1: plan tool header updates to the title on tool end",
             await terminal.flush();
             const screen = terminal.getScreenText();
             assertStringIncludes(screen, "Read Plan: Show Plan titles");
-            assertEquals(screen.includes(`${plan.name} (${plan.id})`), false);
+            const savedId = `Saved ID: ${plan.id}`;
+            const savedName = `Name: ${plan.name}`;
+            assertEquals(screen.includes(savedId), false);
+            assertEquals(screen.includes(savedName), false);
+
             terminal.input("\x0f");
-            await waitFor(() => terminal.getScreenText().includes(`${plan.name} (${plan.id})`), "expanded Plan read");
+            await composition.waitForIdle();
+            await terminal.flush();
+            const expandedScreen = terminal.getScreenText();
+            assertStringIncludes(expandedScreen, savedId);
+            assertStringIncludes(expandedScreen, savedName);
         } finally {
             await composition.dispose();
         }
