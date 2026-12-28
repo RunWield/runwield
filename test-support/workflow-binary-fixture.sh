@@ -32,8 +32,8 @@ cymbal)
 case "$*" in
   --help) echo 'Usage: cymbal <command>'; exit 0 ;;
   'index .') exit 0 ;;
-  '--no-federate show FixtureSymbol') echo 'Fixture symbol'; exit 0 ;;
-  '--no-federate outline readme.txt') echo 'Fixture outline'; exit 0 ;;
+  '--no-federate --json show FixtureSymbol') echo 'Fixture symbol'; exit 0 ;;
+  '--no-federate --json outline readme.txt') echo 'Fixture outline'; exit 0 ;;
 esac
 if [ "$1" = "--no-federate" ] && [ "$2" = "hook" ] && [ "$3" = "nudge" ] && [ "$4" = "--format=text" ] && [ "$5" = "--" ]; then
   exit 0
@@ -41,6 +41,17 @@ fi
 ;;
 ketch)
 if [ "$*" = "--help" ]; then echo 'Usage: ketch <command>'; exit 0; fi
+case "$1" in
+  search|scrape|code|docs)
+    case " $* " in
+      *" --json "*)
+        if [ -f ".wld/ketch-$1.json" ]; then
+          case " $* " in *" fixture-ketch-error "*) echo 'Ketch fixture failure' >&2; exit 4 ;; esac
+          cat ".wld/ketch-$1.json"
+          exit $?
+        fi ;;
+    esac ;;
+esac
 ;;
 osascript)
 if [ "$#" -eq 2 ] && [ "$1" = "-e" ] && [ "$2" = 'try

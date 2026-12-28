@@ -1,6 +1,14 @@
 import { Type } from "typebox";
 
+export const WEB_TOOL_NAMESPACE = { name: "web", description: "Search and fetch public web, code, and library docs." };
+const webTool = { codemodeExposure: "conditional", namespace: WEB_TOOL_NAMESPACE } as const;
+const link = { title: Type.Optional(Type.String()), url: Type.String() };
 export const webSearchDefinition = {
+    ...webTool,
+    outputSchema: Type.Object({
+        results: Type.Array(Type.Object({ ...link, content: Type.Optional(Type.String()) }, { title: "WebSearchHit" })),
+        truncated: Type.Boolean(),
+    }),
     name: "web_search",
     label: "Web Search",
     description: "Search the web through RunWield's pinned ketch search backend.",
@@ -19,6 +27,8 @@ export const webSearchDefinition = {
 } as const;
 
 export const webFetchDefinition = {
+    ...webTool,
+    outputSchema: Type.Object({ ...link, markdown: Type.String(), truncated: Type.Boolean() }),
     name: "web_fetch",
     label: "Web Fetch",
     description: "Fetch one URL as Markdown through ketch scrape.",
@@ -30,6 +40,21 @@ export const webFetchDefinition = {
 } as const;
 
 export const webCodeSearchDefinition = {
+    ...webTool,
+    outputSchema: Type.Object({
+        results: Type.Array(
+            Type.Object(
+                {
+                    repo: Type.Optional(Type.String()),
+                    path: Type.Optional(Type.String()),
+                    line: Type.Optional(Type.Union([Type.Number(), Type.String()])),
+                    snippet: Type.Optional(Type.String()),
+                    url: Type.Optional(Type.String()),
+                },
+                { title: "WebCodeHit" },
+            ),
+        ),
+    }),
     name: "web_code_search",
     label: "Web Code Search",
     description: "Search public code repositories through RunWield's pinned ketch code backend.",
@@ -48,6 +73,19 @@ export const webCodeSearchDefinition = {
 } as const;
 
 export const webDocsSearchDefinition = {
+    ...webTool,
+    outputSchema: Type.Object({
+        results: Type.Array(
+            Type.Object(
+                {
+                    library: Type.Optional(Type.String()),
+                    title: Type.Optional(Type.String()),
+                    snippet: Type.Optional(Type.String()),
+                },
+                { title: "WebDocsHit" },
+            ),
+        ),
+    }),
     name: "web_docs_search",
     label: "Web Docs Search",
     description: "Search current library documentation through RunWield's pinned ketch docs backend.",

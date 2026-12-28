@@ -75,13 +75,13 @@ Model, thinking level, and temperature in an Agent file are defaults. [`agents`]
 
 ### Codemode
 
-Bundled Agents running through Pi include `codemode` alongside their ordinary tools in TUI, Workspace, and ACP.
+Bundled Agents can include `codemode` when they run through Pi in TUI, Workspace, and ACP.
 A custom Agent opts in with `tools: [codemode, ...]`. A higher-layer tool list that omits `codemode` disables it;
 it is not protected. Delegated and isolated Agents keep their explicit tool ceilings and do not inherit root MCP
 connections. The Claude CLI backend retains direct tools without advertising codemode. Connect keeps
 its external host's tool loop.
 
-Codemode runs JavaScript in Pi 1.5.0's QuickJS sandbox. It has no filesystem, network, Node APIs, or timers of its own.
+Codemode runs JavaScript in Pi's QuickJS sandbox. It has no filesystem, network, Node APIs, or timers of its own.
 It can only call the Agent's authorized tools. Read-only `read_plan` is callable from scripts on Pi; `write_plan`,
 workflow decisions, and interactive orchestration remain direct calls and cannot be batched inside a script. For example,
 an Agent with `read` can combine two files:
@@ -95,6 +95,13 @@ With `20` and `22` in those files, this emits `42`. Use `ALL_TOOLS`, `searchTool
 `text()` filters what reaches the model; `image()` preserves native image output. `store()` / `load()` retain small JSON
 values on the current Session branch only after successful scripts. Resume keeps them; a branch before the write does
 not. Failure preserves partial output and never rolls back completed tool effects.
+
+When Codemode is active, call authorized `code_*`, `web_*`, and `git_*` tools inside scripts. They return typed
+objects, so `text((await tools.git_status({})).branch)` prints the branch without parsing JSON. The available tools
+list points to `<codemode>`, where the declarations fit within 3,000 estimated tokens by default. Use `api("git")`,
+`api("code")`, or `api("web")` if declarations are not inline. Without Codemode, those same authorized tools are
+available directly and keep their text output. Set `codemode.mode` to `"off"` in
+[settings or a model preset](settings.md#codemode) to use direct calls.
 
 An optional first line sets a deadline and output budget:
 
@@ -138,7 +145,7 @@ See [presentation settings](settings.md#codemode) and [MCP tools](mcp.md).
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read`  | `read`, `grep`, `find`, `ls`, `git_status`, `git_diff`, the code exploration tools (`code_search`, ...), `memory`, `user_interview`, Work Record search, read-only delegation |
 | `write` | `edit`, `write`, `multi_file_edit`, write delegation                                                                                                                          |
-| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown (`.md`) and HTML (`.html`, `.htm`) files only                                                                               |
+| `docs`  | `write_docs`, `edit_docs`: create and edit Markdown (`.md`) and HTML (`.html`, `.htm`) files only                                                                             |
 | `shell` | `bash`, `background_task`                                                                                                                                                     |
 | `web`   | `web_search`, `web_fetch`, `web_code_search`, `web_docs_search`                                                                                                               |
 

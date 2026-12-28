@@ -1,5 +1,5 @@
 /** Native executable fixture for external helpers during Windows qualification. */
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { argv, execPath } from "node:process";
 
@@ -32,25 +32,42 @@ if (args[0] === "--help" && (name === "mnemoteca" || (args.length === 1 && ["cym
     }
 } else if (name === "cymbal") {
     if (args.join(" ") === "index .") accepted = true;
-    else if (args.join(" ") === "--no-federate show FixtureSymbol") {
+    else if (args.join(" ") === "--no-federate --json show FixtureSymbol") {
         console.log("Fixture symbol");
         accepted = true;
-    } else if (args.join(" ") === "--no-federate outline readme.txt") {
+    } else if (args.join(" ") === "--no-federate --json outline readme.txt") {
         console.log("Fixture outline");
         accepted = true;
     } else if (args.slice(0, 5).join(" ") === "--no-federate hook nudge --format=text --") accepted = true;
 }
+if (name === "ketch" && ["search", "scrape", "code", "docs"].includes(args[0]) && args.includes("--json")) {
+    const response = `.wld/ketch-${args[0]}.json`;
+    if (existsSync(response)) {
+        accepted = true;
+        if (args.includes("fixture-ketch-error")) {
+            console.error("Ketch fixture failure");
+            process.exitCode = 4;
+        } else console.log(readFileSync(response, "utf8"));
+    }
+}
+
 if (name === "gh") {
     console.error("golden fixture: gh unavailable");
     process.exitCode = 1;
     accepted = true;
 }
-if (name === "osascript" && args.length === 2 && args[0] === "-e" && args[1] === `try
+if (
+    name === "osascript" &&
+    args.length === 2 &&
+    args[0] === "-e" &&
+    args[1] ===
+        `try
         the clipboard as «class PNGf»
         return "image"
       on error
         return "none"
-      end try`) {
+      end try`
+) {
     console.log("none");
     accepted = true;
 }

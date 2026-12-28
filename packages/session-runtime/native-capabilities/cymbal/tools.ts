@@ -1,5 +1,8 @@
-import { toolRegistry, type CodeBatchOperation } from "@runwield/tools";
+import { resolveToolExposure, toolRegistry, type CodeBatchOperation } from "@runwield/tools";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { JsonValue } from "@runwield/parsing/jsonc";
+import type { TSchema } from "typebox";
+import { Value } from "typebox/value";
 import type { HelperBinaryExec } from "../helper-binary-exec.ts";
 
 const codeBatch = toolRegistry.get("code_batch");
@@ -44,6 +47,7 @@ interface CymbalBatchResponse {
 interface CymbalReadResult {
     text: string;
     isError: boolean;
+    structuredContent?: JsonValue;
 }
 
 function codeBatchTarget(operation: CodeBatchOperation): string {
@@ -145,15 +149,69 @@ function parseNativeBatchResults(
     return results;
 }
 
-function getCodeBatchCymbalArgs(operation: CodeBatchOperation): string[] {
-    return operation.op === "show" ? ["show", operation.target] : ["outline", operation.file];
+// Preserve source lines and locations as text for callers outside Codemode.
+function formatValue(value: JsonValue, indent = ""): string {
+    if (Array.isArray(value)) return value.map((item) => formatValue(item, indent)).join("\n\n");
+    if (value === null || typeof value !== "object") return String(value);
+    return Object.entries(value)
+        .map(([key, child]) => {
+            if (child === null) return "";
+            if (typeof child !== "object") return `${indent}${key}: ${String(child)}`;
+            if (Array.isArray(child) && child.length === 0) return "";
+            return `${indent}${key}:\n${formatValue(child, indent + "  ")}`;
+        })
+        .filter(Boolean)
+        .join("\n");
 }
 
-export function createCymbalTools(host: CymbalToolHost): ToolDefinition[] {
+function formatSingleResult(command: string, value: JsonValue) {
+    if (command === "show" && Value.Check(showDefinition.outputSchema, value))
+        return formatNativeBatchEntry(value, "show");
+    if (command === "outline") {
+        const wrapped = { results: value };
+        if (Value.Check(outlineDefinition.outputSchema, wrapped))
+            return formatNativeBatchEntry(wrapped.results, "outline");
+    }
+    if (command === "search") {
+        const wrapped = { results: value };
+        if (Value.Check(searchDefinition.outputSchema, wrapped)) {
+            return wrapped.results
+                .map((hit) =>
+                    "snippet" in hit
+                        ? `${hit.rel_path || hit.file}:${hit.line}: ${hit.snippet}`
+                        : `${hit.kind} ${hit.name} — ${hit.rel_path || hit.file}:${hit.start_line}`,
+                )
+                .join("\n");
+        }
+    }
+    return formatValue(value);
+}
+
+interface CodeReadDefinition {
+    name: string;
+    codemodeExposure: "conditional";
+    outputSchema: TSchema;
+}
+
+const searchDefinition = toolRegistry.get("code_search").definition;
+const structureDefinition = toolRegistry.get("code_structure").definition;
+const implsDefinition = toolRegistry.get("code_impls").definition;
+const importersDefinition = toolRegistry.get("code_importers").definition;
+const showDefinition = toolRegistry.get("code_show").definition;
+const outlineDefinition = toolRegistry.get("code_outline").definition;
+const refsDefinition = toolRegistry.get("code_refs").definition;
+const impactDefinition = toolRegistry.get("code_impact").definition;
+const traceDefinition = toolRegistry.get("code_trace").definition;
+const investigateDefinition = toolRegistry.get("code_investigate").definition;
+
+export function createCymbalTools(host: CymbalToolHost, { codemodeActive = false } = {}): ToolDefinition[] {
+    function exposed<Definition extends CodeReadDefinition>(definition: Definition) {
+        return { ...definition, exposure: resolveToolExposure(definition, codemodeActive) };
+    }
     async function runCymbal(args: string[], signal?: AbortSignal): Promise<CymbalReadResult> {
         signal?.throwIfAborted();
         try {
-            const result = await host.exec("cymbal", ["--no-federate", ...args], { cwd: host.cwd, signal });
+            const result = await host.exec("cymbal", ["--no-federate", "--json", ...args], { cwd: host.cwd, signal });
             signal?.throwIfAborted();
             if (result.code !== 0) {
                 const errText = result.stderr.trim() || result.stdout.trim();
@@ -169,58 +227,85 @@ export function createCymbalTools(host: CymbalToolHost): ToolDefinition[] {
             };
         }
     }
-    async function runTool<Details>(args: string[], details: Details, signal?: AbortSignal) {
-        const result = await runCymbal(args, signal);
+    async function readSingle(
+        definition: CodeReadDefinition,
+        args: string[],
+        signal?: AbortSignal,
+    ): Promise<CymbalReadResult> {
+        const output = await runCymbal(args, signal);
+        if (output.isError) return output;
+        let decoded: JsonValue;
+        try {
+            decoded = JSON.parse(output.text);
+        } catch {
+            return output;
+        }
+        const results =
+            decoded !== null && typeof decoded === "object" && !Array.isArray(decoded) ? decoded.results : undefined;
+        // Pi's script bridge transports JSON objects. Keep arrays under their results key.
+        const payload = Array.isArray(results) ? { results } : results;
+        if (!Value.Check(definition.outputSchema, payload) || results === undefined) {
+            return { text: `Error: Cymbal returned invalid JSON data for ${args[0]}.`, isError: true };
+        }
+        return { text: formatSingleResult(args[0], results), isError: false, structuredContent: payload };
+    }
+    async function runTool<Details>(
+        definition: CodeReadDefinition,
+        args: string[],
+        details: Details,
+        signal?: AbortSignal,
+    ) {
+        const { text, ...output } = await readSingle(definition, args, signal);
         return {
-            content: [{ type: "text" as const, text: result.text.trim() || "No results found." }],
+            content: [{ type: "text" as const, text: text.trim() || "No results found." }],
             details,
-            isError: result.isError,
+            ...output,
         };
     }
     return [
         defineTool({
-            ...toolRegistry.get("code_search").definition,
+            ...exposed(searchDefinition),
             async execute(_id, params, signal) {
                 const { query } = params;
                 // Cymbal treats hyphens as query syntax in symbol search.
                 if (/^\w+(?:-\w+)+$/.test(query)) {
-                    return await runTool(["search", "--text", "--", query], params, signal);
+                    return await runTool(searchDefinition, ["search", "--text", "--", query], params, signal);
                 }
-                return await runTool(["search", query], params, signal);
+                return await runTool(searchDefinition, ["search", query], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_structure").definition,
+            ...exposed(structureDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["structure"], params, signal);
+                return await runTool(structureDefinition, ["structure"], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_impls").definition,
+            ...exposed(implsDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["impls", params.symbol], params, signal);
+                return await runTool(implsDefinition, ["impls", params.symbol], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_importers").definition,
+            ...exposed(importersDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["importers", params.target], params, signal);
+                return await runTool(importersDefinition, ["importers", params.target], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_show").definition,
+            ...exposed(showDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["show", params.target], params, signal);
+                return await runTool(showDefinition, ["show", params.target], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_outline").definition,
+            ...exposed(outlineDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["outline", params.file], params, signal);
+                return await runTool(outlineDefinition, ["outline", params.file], params, signal);
             },
         }),
         defineTool({
-            ...codeBatch.definition,
+            ...exposed(codeBatch.definition),
             async execute(_id, params, signal) {
                 const validationError = codeBatch.validate(params);
                 if (validationError) {
@@ -236,17 +321,22 @@ export function createCymbalTools(host: CymbalToolHost): ToolDefinition[] {
                     group.push(operation);
                     groups.set(operation.op, group);
                 }
+                let hasTextFallback = false;
                 const results = new Map<CodeBatchOperation["op"], Map<string, CymbalReadResult>>();
                 for (const [op, operations] of groups) {
                     signal?.throwIfAborted();
                     const targets = [...new Set(operations.map(codeBatchTarget))];
                     if (targets.length === 1) {
-                        results.set(
-                            op,
-                            new Map([[targets[0], await runCymbal(getCodeBatchCymbalArgs(operations[0]), signal)]]),
+                        const target = targets[0];
+                        const output = await readSingle(
+                            op === "show" ? showDefinition : outlineDefinition,
+                            [op, target],
+                            signal,
                         );
+                        hasTextFallback ||= !output.isError && output.structuredContent === undefined;
+                        results.set(op, new Map([[target, output]]));
                     } else {
-                        const output = await runCymbal(["--json", op, "--", ...targets], signal);
+                        const output = await runCymbal([op, "--", ...targets], signal);
                         results.set(op, parseNativeBatchResults(output, targets, op));
                     }
                     signal?.throwIfAborted();
@@ -261,31 +351,32 @@ export function createCymbalTools(host: CymbalToolHost): ToolDefinition[] {
                     content: [{ type: "text" as const, text: report.text }],
                     details: report.details,
                     isError: report.isError,
+                    ...(report.isError || hasTextFallback ? {} : { structuredContent: report.structuredContent }),
                 };
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_refs").definition,
+            ...exposed(refsDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["refs", params.symbol], params, signal);
+                return await runTool(refsDefinition, ["refs", params.symbol], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_impact").definition,
+            ...exposed(impactDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["impact", params.symbol], params, signal);
+                return await runTool(impactDefinition, ["impact", params.symbol], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_trace").definition,
+            ...exposed(traceDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["trace", params.symbol], params, signal);
+                return await runTool(traceDefinition, ["trace", params.symbol], params, signal);
             },
         }),
         defineTool({
-            ...toolRegistry.get("code_investigate").definition,
+            ...exposed(investigateDefinition),
             async execute(_id, params, signal) {
-                return await runTool(["investigate", params.symbol], params, signal);
+                return await runTool(investigateDefinition, ["investigate", params.symbol], params, signal);
             },
         }),
     ];

@@ -1043,9 +1043,9 @@ test("ENG-TOOLS-2: buildAgentSession auto-wires Work Record tools with role acce
                     "current",
                     `${label} work_record_read must use accessMode current`,
                 );
-                const activeTools = built.session.getActiveToolNames();
+                const callableTools = built.session.getCallableToolNames();
                 for (const webTool of webTools) {
-                    assert(activeTools.includes(webTool), `${label} must register ${webTool}`);
+                    assert(callableTools.includes(webTool), `${label} must make ${webTool} callable`);
                 }
             }
 

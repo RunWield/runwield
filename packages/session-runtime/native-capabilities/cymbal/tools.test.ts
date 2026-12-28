@@ -2,6 +2,8 @@ import { test } from "node:test";
 import { ok as assert, match as assertMatch } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { JsonValue } from "@runwield/parsing/jsonc";
+import { Value } from "typebox/value";
 import { toolRegistry } from "@runwield/tools";
 import { createCymbalTools, type CymbalToolHost } from "./tools.ts";
 import type { HelperBinaryExecResult } from "../helper-binary-exec.ts";
@@ -54,38 +56,76 @@ async function executeTool(
     tool: ReturnType<ReturnType<typeof setup>["getTool"]>,
     params: Record<string, string | boolean | { op: string; target?: string; file?: string }[]>,
 ) {
-    return await tool.execute("call", params, new AbortController().signal, () => undefined, fakeContext());
+    const result = await tool.execute("call", params, new AbortController().signal, () => undefined, fakeContext());
+    if (toolFailed(result)) assertEquals(result.structuredContent, undefined);
+    return result;
 }
 
 function firstText(result: Awaited<ReturnType<typeof executeTool>>): string {
     return result.content[0]?.type === "text" ? result.content[0].text : "";
 }
 
-test("every Cymbal invocation starts with no-federate", async () => {
-    const { calls, getTool } = setup(() => ({ code: 0, stdout: "ok", stderr: "" }));
+function cymbalJson(results: JsonValue) {
+    return { code: 0, stdout: JSON.stringify({ results }), stderr: "" };
+}
 
-    await executeTool(getTool("code_search"), { query: "Session" });
-    await executeTool(getTool("code_structure"), {});
-    await executeTool(getTool("code_show"), { target: "file.ts" });
+function assertTyped(
+    name: "code_search" | "code_structure" | "code_show" | "code_batch",
+    result: Awaited<ReturnType<typeof executeTool>>,
+) {
+    assert(Value.Check(toolRegistry.get(name).definition.outputSchema, result.structuredContent));
+}
+
+test("every Cymbal invocation starts with no-federate", async () => {
+    const { calls, getTool } = setup((_command, args) =>
+        cymbalJson(
+            args.includes("search")
+                ? []
+                : args.includes("structure")
+                  ? {
+                        repo_root: "/repo",
+                        files: 0,
+                        symbols: 0,
+                        languages: {},
+                        entry_points: null,
+                        top_by_refs: null,
+                        top_by_import_fan: null,
+                        top_packages: null,
+                    }
+                  : { file: "file.ts", lines: [] },
+        ),
+    );
+
+    assertTyped("code_search", await executeTool(getTool("code_search"), { query: "Session" }));
+    assertTyped("code_structure", await executeTool(getTool("code_structure"), {}));
+    assertTyped("code_show", await executeTool(getTool("code_show"), { target: "file.ts" }));
 
     for (const call of calls) {
         assertEquals(call.command, "cymbal");
         assertEquals(call.args[0], "--no-federate");
     }
-    assertEquals(calls[0]?.args, ["--no-federate", "search", "Session"]);
+    assertEquals(calls[0]?.args, ["--no-federate", "--json", "search", "Session"]);
 });
 
 test("code_search finds bare hyphenated command names in source", async () => {
     const match = 'apps/cli/registry.ts:1: const command = "load-plan";';
     const { getTool } = setup((_command, args) =>
         args.includes("--text") && args.at(-1) === "load-plan"
-            ? { code: 0, stdout: match, stderr: "" }
+            ? cymbalJson([
+                  {
+                      file: "/repo/apps/cli/registry.ts",
+                      rel_path: "apps/cli/registry.ts",
+                      line: 1,
+                      snippet: 'const command = "load-plan";',
+                  },
+              ])
             : { code: 1, stdout: "", stderr: "Error: no such column: plan" },
     );
 
     const result = await executeTool(getTool("code_search"), { query: "load-plan" });
 
     assertEquals(firstText(result), match);
+    assertTyped("code_search", result);
     assertEquals(toolFailed(result), false);
 });
 
@@ -104,6 +144,7 @@ test("empty Cymbal output returns no results text", async () => {
     const result = await executeTool(getTool("code_outline"), { file: "src/a.ts" });
 
     assertEquals(firstText(result), "No results found.");
+    assertEquals(result.structuredContent, undefined);
     assertEquals(toolFailed(result), false);
 });
 
@@ -131,11 +172,13 @@ test("code_batch validates operations and limits batch size", async () => {
 
 test("code_batch limits a large first result without hiding later results", async () => {
     const longText = "x".repeat(maxOutputChars + 10);
-    const { getTool } = setup((_command, args) => ({
-        code: 0,
-        stdout: args.includes("big") ? longText : "small",
-        stderr: "",
-    }));
+    const { getTool } = setup((_command, args) =>
+        cymbalJson(
+            args.includes("big")
+                ? { file: "big.ts", lines: [{ line: 1, content: longText }] }
+                : [{ file: "small.ts", name: "small", kind: "function", start_line: 1, end_line: 1 }],
+        ),
+    );
 
     const result = await executeTool(getTool("code_batch"), {
         operations: [
@@ -147,8 +190,9 @@ test("code_batch limits a large first result without hiding later results", asyn
 
     assert(text.startsWith("## 1. show big"));
     assertMatch(text, /Result truncated/);
-    assertMatch(text, /## 2\. outline small.ts\nStatus: success\n\nsmall/);
+    assertMatch(text, /## 2\. outline small.ts\nStatus: success\n\nfunction small/);
     assert(text.length <= maxOutputChars);
+    assertTyped("code_batch", result);
     assertEquals(result.details, {
         operationCount: 2,
         truncated: true,
@@ -203,6 +247,7 @@ test("code_batch groups interleaved reads into one native call per kind and rest
     assertMatch(sections[3], /## 4\. outline b.ts\nStatus: success\n\nNo results found\./);
     assertMatch(sections[4], /## 5\. show Missing\nStatus: error\n\nError: symbol not found: Missing/);
     assertEquals(toolFailed(result), false);
+    assertTyped("code_batch", result);
     assertEquals(result.details, {
         operationCount: 5,
         truncated: false,
@@ -217,7 +262,9 @@ test("code_batch groups interleaved reads into one native call per kind and rest
 });
 
 test("code_batch reads duplicate targets once while retaining every requested section", async () => {
-    const { calls, getTool } = setup(() => ({ code: 0, stdout: "function Alpha() {}", stderr: "" }));
+    const { calls, getTool } = setup(() =>
+        cymbalJson({ file: "a.ts", lines: [{ line: 1, content: "function Alpha() {}" }] }),
+    );
     const result = await executeTool(getTool("code_batch"), {
         operations: [
             { op: "show", target: "Alpha" },
@@ -226,10 +273,11 @@ test("code_batch reads duplicate targets once while retaining every requested se
     });
     assertEquals(
         calls.map((call) => call.args),
-        [["--no-federate", "show", "Alpha"]],
+        [["--no-federate", "--json", "show", "Alpha"]],
     );
     assertMatch(firstText(result), /## 1\. show Alpha/);
     assertMatch(firstText(result), /## 2\. show Alpha/);
+    assertTyped("code_batch", result);
     assertEquals(result.details, {
         operationCount: 2,
         truncated: false,
@@ -273,6 +321,7 @@ test("code_batch keeps ambiguous symbol alternatives visible", async () => {
     });
     assertMatch(firstText(result), /2 matching definitions/);
     assertMatch(firstText(result), /Also: b.ts:5/);
+    assertTyped("code_batch", result);
 });
 
 test("code_batch isolates invalid and missing result entries", async () => {
@@ -297,6 +346,7 @@ test("code_batch isolates invalid and missing result entries", async () => {
     assertMatch(sections[0], /invalid result for this target/);
     assertMatch(sections[1], /omitted this target/);
     assertMatch(sections[2], /function Good\(\)/);
+    assertTyped("code_batch", result);
 });
 
 test("code_batch reports invalid JSON or command failures without per-target retries", async () => {
@@ -347,6 +397,7 @@ test("code_batch bounds every result including large errors and preserves the fi
     assertMatch(sections[0], /Status: success[\s\S]*Result truncated/);
     assertMatch(sections[1], /Status: error[\s\S]*Result truncated/);
     assertMatch(sections[2], /Status: success[\s\S]*final result/);
+    assertTyped("code_batch", result);
     assertEquals(toolFailed(result), false);
 });
 
@@ -379,6 +430,7 @@ test("successful source beginning with Error is not mistaken for a tool failure"
     const result = await executeTool(getTool("code_batch"), { operations: [{ op: "show", target: "A" }] });
     assertEquals(toolFailed(result), false);
     assertMatch(firstText(result), /Status: success/);
+    assertEquals(result.structuredContent, undefined);
 });
 
 test("Cymbal process exceptions mark tool calls as failed", async () => {

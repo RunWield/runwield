@@ -1,4 +1,5 @@
 import type { ExtensionFactory, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { ResolvedCodemodeSettings } from "@runwield/pi-ai/model-presets";
 import { codingAgent } from "@runwield/pi-ai/coding-agent";
 import type { HostedSession } from "./hosted-session.ts";
 import { createPiCapabilityExtensions } from "./native-capability-tools.ts";
@@ -20,13 +21,23 @@ export interface NativePiExtensionOptions {
     mcpExtension?: ExtensionFactory;
     /** Enables the Snip hook when the host permits unrestricted bash and has Snip available. */
     snipEnabled: boolean;
+    codemodeActive?: boolean;
+    codemodeOptions?: ResolvedCodemodeSettings;
 }
 
 /** Supply the built-in factories in the order used to load a native Pi Agent Session. */
 export function createNativePiExtensions(options: NativePiExtensionOptions): ExtensionFactory[] {
+    const { codemodeOptions } = options;
     const extensions = [
-        createRunWieldCodemodeExtension(options.sessionManager),
-        ...createPiCapabilityExtensions(),
+        ...(codemodeOptions?.mode === "off"
+            ? []
+            : [
+                  createRunWieldCodemodeExtension(
+                      options.sessionManager,
+                      codemodeOptions && { mode: codemodeOptions.mode, inlineBudget: codemodeOptions.inlineBudget },
+                  ),
+              ]),
+        ...createPiCapabilityExtensions(options),
         // Replace the leading instructions each turn after a Session switches Agents.
         codingAgent.systemPromptExtension,
         (pi) => reAnchorExtension(pi, options),

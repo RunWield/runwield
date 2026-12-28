@@ -1,4 +1,7 @@
 import { Type } from "typebox";
+import { GIT_TOOL_NAMESPACE } from "./git-status.ts";
+
+const scopes = ["unstaged", "staged", "all", "range"] as const;
 
 export const GIT_DIFF_TOOL_NAME = "git_diff";
 export const DEFAULT_DIFF_CONTEXT_LINES = 3;
@@ -10,28 +13,25 @@ export const MAX_DIFF_PATCH_MAX_BYTES = 64 * 1024;
 const PARAMETERS = Type.Object(
     {
         scope: Type.Optional(
-            Type.Enum(["unstaged", "staged", "all", "range"], {
+            Type.Enum(scopes, {
                 description:
-                    "Diff scope: 'unstaged' (default), 'staged', 'all' (index + worktree vs HEAD, or empty tree on unborn branch), or 'range' (requires target).",
+                    "Default: unstaged. 'all' compares index and worktree with HEAD (empty tree if unborn); 'range' requires target.",
             }),
         ),
         target: Type.Optional(
             Type.String({
                 minLength: 1,
-                description:
-                    "Required only when scope is 'range'. Accepts a commit, ref, 'a..b', or 'a...b'. Rejected for other scopes.",
+                description: "For scope 'range' only: commit, ref, 'a..b', or 'a...b'.",
             }),
         ),
         mode: Type.Optional(
             Type.Enum(["summary", "patch"], {
-                description:
-                    "Output mode: 'summary' (default, compact JSON numstat + name-status) or 'patch' (bounded unified diff).",
+                description: "'summary' (default): file stats. 'patch': paged unified diff.",
             }),
         ),
         paths: Type.Optional(
             Type.Array(Type.String({ minLength: 1 }), {
-                description:
-                    "Optional pathspecs to include. In patch mode, matching paths bypass default generated-file exclusions.",
+                description: "In patch mode, matching paths bypass default generated-file exclusions.",
             }),
         ),
         exclude: Type.Optional(
@@ -68,11 +68,56 @@ const PARAMETERS = Type.Object(
     { additionalProperties: false },
 );
 
+const scopeFields = { scope: Type.Enum(scopes), target: Type.Optional(Type.String()) };
+const nullableNumber = Type.Union([Type.Number(), Type.Null()]);
+const outputSchema = Type.Union([
+    Type.Object({
+        ...scopeFields,
+        mode: Type.Literal("summary"),
+        files: Type.Array(
+            Type.Object(
+                {
+                    path: Type.String(),
+                    status: Type.Enum(["added", "modified", "deleted", "renamed", "copied", "typechange", "unmerged"]),
+                    oldPath: Type.Optional(Type.String()),
+                    added: nullableNumber,
+                    deleted: nullableNumber,
+                    binary: Type.Boolean(),
+                },
+                { title: "GitDiffFile" },
+            ),
+        ),
+        totals: Type.Object({
+            files: Type.Number(),
+            added: Type.Number(),
+            deleted: Type.Number(),
+            binaryFiles: Type.Number(),
+        }),
+    }),
+    Type.Object({
+        ...scopeFields,
+        mode: Type.Literal("patch"),
+        patch: Type.String(),
+        truncated: Type.Boolean(),
+        totalBytes: Type.Number(),
+        offsetBytes: Type.Number(),
+        returnedBytes: Type.Number(),
+        nextOffsetBytes: nullableNumber,
+        skippedGenerated: Type.Array(Type.String()),
+        excluded: Type.Array(Type.String()),
+        omittedFiles: Type.Array(Type.String()),
+        captureTruncated: Type.Boolean(),
+    }),
+]);
+
 export const gitDiffDefinition = {
+    codemodeExposure: "conditional",
+    namespace: GIT_TOOL_NAMESPACE,
+    outputSchema,
     name: GIT_DIFF_TOOL_NAME,
     label: "Git Diff",
     description:
-        "Read-only deterministic Git diff. Use mode 'summary' (default) for compact JSON file stats, or 'patch' for bounded, paged unified diff output that skips common lockfiles/generated artifacts unless overridden. Runs against the Session cwd with deterministic diff flags.",
+        "Inspect a deterministic Git diff in the Session checkout. Patch mode skips common generated files unless requested.",
     promptSnippet:
         "git_diff({ scope?, target?, mode?, paths?, exclude?, includeGenerated?, contextLines?, offsetBytes?, maxBytes? }): Inspect Git diff summary JSON or paged patch.",
     parameters: PARAMETERS,

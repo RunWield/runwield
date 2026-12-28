@@ -368,12 +368,17 @@
             }
         },
         "codemode": {
+            "$ref": "#/$defs/codemodeSettings"
+        }
+    },
+    "$defs": {
+        "codemodeSettings": {
             "type": "object",
-            "description": "Pi-backed codemode presentation; availability follows the Agent tool list.",
+            "description": "Pi-backed Codemode exposure and inline tool declaration budget.",
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["on", "only"],
+                    "enum": ["on", "only", "off"],
                     "default": "on"
                 },
                 "inlineBudget": {
@@ -383,9 +388,7 @@
                 }
             },
             "additionalProperties": true
-        }
-    },
-    "$defs": {
+        },
         "thinkingLevel": {
             "type": "string",
             "enum": ["off", "minimal", "low", "medium", "high", "xhigh"]
@@ -418,6 +421,9 @@
                 "maxModelRequests": {
                     "$ref": "#/$defs/maxModelRequests"
                 },
+                "codemode": {
+                    "$ref": "#/$defs/codemodeSettings"
+                },
                 "temperature": {
                     "type": "number",
                     "minimum": 0,
@@ -437,6 +443,9 @@
             "properties": {
                 "maxModelRequests": {
                     "$ref": "#/$defs/maxModelRequests"
+                },
+                "codemode": {
+                    "$ref": "#/$defs/codemodeSettings"
                 },
                 "agents": {
                     "$ref": "#/$defs/agentOverridesMap"
