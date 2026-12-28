@@ -967,9 +967,11 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
 ### Compatibility and honest availability
 
 **Scope and maturity:** The Core-owned [Compatibility Matrix](../../packages/connect/compatibility.ts) recognizes
-Claude Code and Codex. Claude's tested entries and [host guide](../user-documentation/connect-claude-code.md) retain the
-source and permission limits in [Preview Acceptance](#preview-acceptance). Codex has no tested-version entries yet;
-policy coverage includes Codex `0.164.x` separately from its exact-run ledger. Protocol probes do not qualify a complete desktop or CLI
+Claude Code, Codex, and Antigravity. Claude's tested entries and [host guide](../user-documentation/connect-claude-code.md) retain the
+source and permission limits in [Preview Acceptance](#preview-acceptance). Codex and Antigravity have no tested-version entries yet;
+policy coverage includes Codex `0.164.x` and Antigravity `1.x` separately from their exact-run ledgers. The
+[Antigravity guide](../user-documentation/connect-antigravity.md) records source-level probes and local-only scope
+(Remote Agents cannot run local `stdio` MCP servers). Protocol probes do not qualify a complete desktop or CLI
 workflow. Other hosts and stable support remain targets.
 
 Core checks every evidence-carrying operation before dispatch. Unrecognized hosts reject with `unsupported_host`.

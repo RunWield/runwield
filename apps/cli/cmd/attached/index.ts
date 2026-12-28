@@ -17,15 +17,16 @@ import type { AttachedAdapterManifest } from "./mcp.ts";
  * Exits explicitly: modules loaded with the command registry reset `process.exitCode`.
  */
 
-const USAGE = `Usage: wld attached <${ATTACHED_OPERATIONS.map(({ name }) => name).join("|")}> < input.json\n       wld attached mcp\n       wld attached mcp codex [--adapter-version <version> --adapter-contract <number>]\nstatus input: {"workflowId": "..."} or {} for the latest open workflow`;
+const USAGE = `Usage: wld attached <${ATTACHED_OPERATIONS.map(({ name }) => name).join("|")}> < input.json\n       wld attached mcp\n       wld attached mcp <codex|antigravity> [--adapter-version <version> --adapter-contract <number>]\nstatus input: {"workflowId": "..."} or {} for the latest open workflow`;
 
-type AttachedMcpLaunch = { host: "claude-code" } | { host: "codex"; adapter?: AttachedAdapterManifest };
+type AttachedMcpLaunch = { host: "claude-code" } | { host: "codex" | "antigravity"; adapter?: AttachedAdapterManifest };
 
 /** Package startup metadata is bounded and complete before the MCP server starts. */
 export function parseAttachedMcpArgs(args: string[]): AttachedMcpLaunch | null {
     if (args.length === 0) return { host: "claude-code" };
-    if (args[0] !== "codex") return null;
-    if (args.length === 1) return { host: "codex" };
+    if (args[0] !== "codex" && args[0] !== "antigravity") return null;
+    const host = args[0];
+    if (args.length === 1) return { host };
     if (args.length !== 5) return null;
     let version: string | undefined;
     let adapterContract: number | undefined;
@@ -48,7 +49,7 @@ export function parseAttachedMcpArgs(args: string[]): AttachedMcpLaunch | null {
         } else return null;
     }
     return version !== undefined && adapterContract !== undefined
-        ? { host: "codex", adapter: { version, adapterContract } }
+        ? { host, adapter: { version, adapterContract } }
         : null;
 }
 
@@ -80,6 +81,9 @@ export async function runAttachedCommand(argv: string[]): Promise<void> {
         }
         if (launch.host === "codex") {
             const { runAttachedMcpServer } = await import("./codex/mcp.ts");
+            await runAttachedMcpServer(getCwd(), VERSION, launch.adapter);
+        } else if (launch.host === "antigravity") {
+            const { runAttachedMcpServer } = await import("./antigravity/mcp.ts");
             await runAttachedMcpServer(getCwd(), VERSION, launch.adapter);
         } else {
             const { runAttachedMcpServer } = await import("./claude/mcp.ts");

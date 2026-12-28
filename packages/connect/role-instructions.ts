@@ -125,7 +125,11 @@ function adaptHostText(text: string, hostId: AttachedHostId): string {
         .replaceAll("{{GUIDE_ENTRYPOINT}}", host.guideEntrypoint)
         .replaceAll(
             "{{READ_TOOL}}",
-            hostId === "codex" ? "Codex's file-reading or shell tools" : "Claude Code's Read tool",
+            hostId === "antigravity"
+                ? "Antigravity's read_file tool"
+                : hostId === "codex"
+                  ? "Codex's file-reading or shell tools"
+                  : "Claude Code's Read tool",
         );
 }
 
@@ -164,7 +168,9 @@ export async function resolveAttachedRoleInstructions(
                 : [ENVELOPE_ADDENDUM]),
             DOCUMENT_ACCESS,
             ROLE_ADDENDUM[role],
-            ...(hostId === "codex" && (role === "router" || role === "planner") ? [PLANNING_WORKER_ADDENDUM] : []),
+            ...((hostId === "codex" || hostId === "antigravity") && (role === "router" || role === "planner")
+                ? [PLANNING_WORKER_ADDENDUM]
+                : []),
         ].join("\n\n"),
         hostId,
     );

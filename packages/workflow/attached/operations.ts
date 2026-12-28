@@ -39,6 +39,13 @@ export type CodexRoleDispatch = {
     role: AttachedHostRole;
 } & ({ status: "ready"; model: string; thinkingLevel: string } | { status: "invalid"; diagnostics: string[] });
 
+export type AntigravityRoleDispatch = {
+    host: "antigravity";
+    role: AttachedHostRole;
+} & ({ status: "ready"; model: string } | { status: "invalid"; diagnostics: string[] });
+
+export type AttachedRoleDispatch = CodexRoleDispatch | AntigravityRoleDispatch;
+
 export type AttachedJsonValue = string | number | boolean | null | AttachedJsonValue[] | AttachedJsonObject;
 export type AttachedJsonObject = { [key: string]: AttachedJsonValue };
 
@@ -402,7 +409,7 @@ export type AttachedNextAction = (
           reason: "unsupported_in_preview" | "plan_advanced_in_core" | "sequence_review_finished";
           message?: string;
       }
-) & { dispatch?: CodexRoleDispatch };
+) & { dispatch?: AttachedRoleDispatch };
 
 /** The Plan a workflow submitted. The workflow references the Plan; it does not own it. */
 export interface AttachedPlanReference {
@@ -420,7 +427,7 @@ export interface AttachedRoleInstructions {
     role: AttachedHostRole;
     contractVersion: string;
     text: string;
-    dispatch?: CodexRoleDispatch;
+    dispatch?: AttachedRoleDispatch;
 }
 
 export type AttachedWorkflowClosure =

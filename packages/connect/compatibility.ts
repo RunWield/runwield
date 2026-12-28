@@ -119,15 +119,35 @@ export const CODEX_COMPATIBILITY_MATRIX = {
     testedVersions: codexTestedVersions,
 };
 
+const antigravityTestedVersions: TestedHostVersion[] = [];
+
+/**
+ * Policy coverage is separate from complete live workflow acceptance evidence.
+ * Observed agy 1.5.12 MCP initialize sent clientInfo { name: "antigravity-client", version: "v1.0.0" }.
+ */
+export const ANTIGRAVITY_COMPATIBILITY_MATRIX = {
+    host: "antigravity",
+    matrixVersion: 1,
+    supportedAdapterContracts: [1],
+    oldestTestedVersion: null,
+    qualifiedFamilies: [{ major: 1 }] satisfies QualifiedReleaseFamily[],
+    testedVersions: antigravityTestedVersions,
+};
+
 /** Assess host evidence before Core performs an operation. Unqualified versions remain usable; presentation suppresses routine assessments. */
 export function assessCompatibility(evidence: HostEvidence): CompatibilityAssessment {
     const host = attachedHost(evidence.host);
-    const matrix = evidence.host === "codex" ? CODEX_COMPATIBILITY_MATRIX : CLAUDE_COMPATIBILITY_MATRIX;
+    const matrix =
+        evidence.host === "codex"
+            ? CODEX_COMPATIBILITY_MATRIX
+            : evidence.host === "antigravity"
+              ? ANTIGRAVITY_COMPATIBILITY_MATRIX
+              : CLAUDE_COMPATIBILITY_MATRIX;
     if (!host) {
         return {
             status: "unsupported_host",
             matrixVersion: matrix.matrixVersion,
-            message: `RunWield Connect supports Claude Code and Codex. ${evidence.host} is not a supported External Agent Host.`,
+            message: `RunWield Connect supports Claude Code, Codex, and Antigravity. ${evidence.host} is not a supported External Agent Host.`,
         };
     }
     const required = matrix.supportedAdapterContracts.join(", ");

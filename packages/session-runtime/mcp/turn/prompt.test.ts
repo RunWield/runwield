@@ -10,3 +10,12 @@ test("Claude Code prompt includes tool name mapping", () => {
     assert.ok(prompt.includes("`edit`, `edit_docs` -> `Edit`"));
     assert.ok(prompt.includes("`read`, `view` -> `Read`"));
 });
+
+test("Antigravity prompt includes tool name mapping", () => {
+    const prompt = sessionMcpTurn.promptAppendix({ host: "Antigravity" });
+    assert.ok(prompt.includes("## Tool Name Mapping"));
+    assert.ok(prompt.includes("`bash` -> `run_command`"));
+    assert.ok(prompt.includes("`write`, `write_docs` -> `write_file`"));
+    assert.ok(prompt.includes("`edit`, `edit_docs` -> `edit_file`"));
+    assert.ok(prompt.includes("`read`, `view` -> `read_file`"));
+});

@@ -1,4 +1,7 @@
+import { realpathSync } from "node:fs";
 import { readFile as fsReadFile } from "node:fs/promises";
+import { resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio";
 import {
@@ -16,14 +19,16 @@ import { actionId, compactResult, compactStatus } from "./presentation.ts";
 import process from "node:process";
 import type { AttachedHostId } from "@runwield/connect/hosts";
 
-const mcpClientNames: Record<AttachedHostId, string> = {
-    "claude-code": "claude-code",
+const mcpClientNames: Record<AttachedHostId, readonly string[]> = {
+    "claude-code": ["claude-code"],
     // Observed in the Codex CLI initialize request.
-    codex: "codex-mcp-client",
+    codex: ["codex-mcp-client"],
+    // Observed in the Antigravity CLI (agy 1.5.12) initialize request.
+    antigravity: ["antigravity-client"],
 };
 
 function attachedMcpHost(adapter: AttachedHostId, clientName: string | undefined): string {
-    return clientName === mcpClientNames[adapter] ? adapter : "unsupported-client";
+    return clientName && mcpClientNames[adapter].includes(clientName) ? adapter : "unsupported-client";
 }
 
 export interface AttachedAdapterManifest {
@@ -105,11 +110,39 @@ export async function runAttachedMcpServer(
             })),
         ],
     }));
+    const normalizePath = (value: string): string => {
+        try {
+            return realpathSync(value);
+        } catch {
+            return resolvePath(value);
+        }
+    };
+    const resolveProjectRoot = async (): Promise<string> => {
+        if (hostId !== "antigravity" || !server.getClientCapabilities()?.roots) return projectRoot;
+        try {
+            const { roots } = await server.listRoots();
+            const localRoots: string[] = [];
+            for (const entry of roots) {
+                if (!entry.uri.startsWith("file://")) continue;
+                try {
+                    localRoots.push(fileURLToPath(entry.uri));
+                } catch {
+                    // Skip non-local or malformed file:// URIs instead of discarding later valid roots.
+                }
+            }
+            if (localRoots.length === 0) return projectRoot;
+            const current = normalizePath(projectRoot);
+            return localRoots.some((root) => normalizePath(root) === current) ? projectRoot : localRoots[0];
+        } catch {
+            return projectRoot;
+        }
+    };
     server.setRequestHandler(CallToolRequestSchema, (request) => {
         const task = (async () => {
             const operation = ATTACHED_OPERATIONS.find((entry) => entry.name === request.params.name);
             if (!operation) throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${request.params.name}`);
             const client = server.getClientVersion();
+            const effectiveProjectRoot = await resolveProjectRoot();
             const requestArguments = request.params.arguments ?? {};
             const waitForRevision = operation.name === "status" ? requestArguments.waitForRevision : undefined;
             const timeoutMs = operation.name === "status" ? requestArguments.timeoutMs : undefined;
@@ -169,7 +202,7 @@ export async function runAttachedMcpServer(
             }, progressIntervalMs);
             let coordinated;
             try {
-                coordinated = await runAttachedOperation(operation.name, projectRoot, inputText, {
+                coordinated = await runAttachedOperation(operation.name, effectiveProjectRoot, inputText, {
                     signal: shutdown.signal,
                 });
             } finally {
@@ -203,7 +236,7 @@ export async function runAttachedMcpServer(
                     );
                     const latest = await readStatus(
                         {
-                            projectRoot,
+                            projectRoot: effectiveProjectRoot,
                             workflowId,
                             evidence: argumentsWithEvidence.evidence,
                         },
@@ -227,7 +260,7 @@ export async function runAttachedMcpServer(
             const hostedReview =
                 canHost && coordinated.workflow
                     ? await ensureReviewHosted(
-                          projectRoot,
+                          effectiveProjectRoot,
                           coordinated.workflow,
                           undefined,
                           coordinated.ok ? coordinated.reviewReply : undefined,
@@ -238,7 +271,7 @@ export async function runAttachedMcpServer(
                 canHost && coordinated.workflow?.review?.status === "pending"
                     ? await readStatus(
                           {
-                              projectRoot,
+                              projectRoot: effectiveProjectRoot,
                               workflowId: coordinated.workflow.workflowId,
                               evidence: argumentsWithEvidence.evidence,
                           },

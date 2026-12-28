@@ -49,9 +49,9 @@ async function withHome(body: (root: string, home: string) => Promise<void>) {
     });
 }
 
-async function writeRoles(root: string, roles: AttachedJsonObject) {
+async function writeRoles(root: string, roles: AttachedJsonObject, host: "codex" | "antigravity" = "codex") {
     await mkdir(join(root, ".wld"), { recursive: true });
-    await writeFile(join(root, ".wld/settings.json"), JSON.stringify({ connect: { codex: { roles } } }));
+    await writeFile(join(root, ".wld/settings.json"), JSON.stringify({ connect: { [host]: { roles } } }));
 }
 
 async function readRole(root: string, role: AttachedConversationalRole, host = "codex") {
@@ -63,7 +63,8 @@ async function readRole(root: string, role: AttachedConversationalRole, host = "
             evidence: {
                 ...EVIDENCE,
                 host,
-                hostVersion: host === "codex" ? "0.164.0-alpha.11.1" : EVIDENCE.hostVersion,
+                hostVersion:
+                    host === "codex" ? "0.164.0-alpha.11.1" : host === "antigravity" ? "1.5.12" : EVIDENCE.hostVersion,
             },
         }),
     );
@@ -90,13 +91,13 @@ function assertRole(result: AttachedCarrierResult, role: AttachedConversationalR
     assert(!text.includes("{{"));
 }
 
-for (const host of ["claude-code", "codex"] as const) {
+for (const host of ["claude-code", "codex", "antigravity"] as const) {
     for (const role of ["ideator", "guide"] as const) {
         test(`${host} MCP supports routed and direct ${role} with no conversation authority`, async () => {
             await withHome(async (root) => {
                 const transport = new StdioClientTransport({
                     command: process.execPath,
-                    args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
+                    args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "claude-code" ? [] : [host])),
                     cwd: root,
                     env: Object.fromEntries(
                         Object.entries(process.env).filter(
@@ -106,8 +107,18 @@ for (const host of ["claude-code", "codex"] as const) {
                     stderr: "pipe",
                 });
                 const client = new Client({
-                    name: host === "codex" ? "codex-mcp-client" : "claude-code",
-                    version: host === "codex" ? "0.164.0-alpha.11.1" : EVIDENCE.hostVersion,
+                    name:
+                        host === "codex"
+                            ? "codex-mcp-client"
+                            : host === "antigravity"
+                              ? "antigravity-client"
+                              : "claude-code",
+                    version:
+                        host === "codex"
+                            ? "0.164.0-alpha.11.1"
+                            : host === "antigravity"
+                              ? "1.5.12"
+                              : EVIDENCE.hostVersion,
                 });
                 async function call(
                     name: AttachedOperationName,
@@ -125,7 +136,28 @@ for (const host of ["claude-code", "codex"] as const) {
                     assert.deepEqual(schema.required, ["role"]);
                     assert.equal(schema.additionalProperties, false);
                     assert.equal("evidence" in schema.properties!, false);
-                    assertRole(await call("get_role_instructions", { role }), role);
+                    const direct = await call("get_role_instructions", { role });
+                    assertRole(direct, role);
+                    assert(direct.ok && direct.operation === "get_role_instructions" && direct.instructions);
+                    if (host === "claude-code") {
+                        assert.equal(direct.instructions.dispatch, undefined);
+                    } else if (host === "codex") {
+                        assert.deepEqual(direct.instructions.dispatch, {
+                            host: "codex",
+                            role,
+                            status: "ready",
+                            model: "inherit",
+                            thinkingLevel: "inherit",
+                        });
+                    } else {
+                        assert.deepEqual(direct.instructions.dispatch, {
+                            host: "antigravity",
+                            role,
+                            status: "ready",
+                            model: "inherit",
+                        });
+                        assert(direct.instructions.text.includes("Antigravity's read_file tool"));
+                    }
                     assert.equal(
                         await readdir(locateAttachedWorkflows(root).workflowsDir).catch((error) => {
                             if (error.code === "ENOENT") return null;
@@ -172,7 +204,28 @@ for (const host of ["claude-code", "codex"] as const) {
                         routingIntent: role === "guide" ? "INQUIRY" : "IDEATION",
                         role,
                     });
-                    assertRole(await call("get_role_instructions", { role }), role);
+                    const routed = await call("get_role_instructions", { role });
+                    assertRole(routed, role);
+                    assert(routed.ok && routed.operation === "get_role_instructions" && routed.instructions);
+                    if (host === "claude-code") {
+                        assert.equal(routed.instructions.dispatch, undefined);
+                    } else if (host === "codex") {
+                        assert.deepEqual(routed.instructions.dispatch, {
+                            host: "codex",
+                            role,
+                            status: "ready",
+                            model: "inherit",
+                            thinkingLevel: "inherit",
+                        });
+                    } else {
+                        assert.deepEqual(routed.instructions.dispatch, {
+                            host: "antigravity",
+                            role,
+                            status: "ready",
+                            model: "inherit",
+                        });
+                        assert(routed.instructions.text.includes("Antigravity's read_file tool"));
+                    }
                     assert.deepEqual(await call("triage_report", input), handed);
                     assert.equal(await readRecordBytes(root, ids.workflowId), bytes);
                     for (const forbidden of [
@@ -349,6 +402,52 @@ test("stateless role settings use per-field scopes and refresh without freezing 
     });
 });
 
+test("stateless Antigravity role settings resolve model overrides and diagnose invalid fields without freezing receipts", async () => {
+    await withHome(async (root, home) => {
+        for (const role of ["ideator", "guide"] as const) {
+            const ids = pendingTriage(await runOperation("activate", root, activateInput(`agy-settings-${role}`)));
+            const input = triageReportInput({
+                ...ids,
+                outcome: {
+                    routingIntent: role === "guide" ? "INQUIRY" : "IDEATION",
+                    complexity: "LOW",
+                    summary: "Discuss",
+                },
+            });
+            const handed = await runOperation("triage_report", root, input);
+            const bytes = await readRecordBytes(root, ids.workflowId);
+            await writeRoles(home, { [role]: { model: "personal-agy-model" } }, "antigravity");
+            for (const [fields, model] of [
+                [{}, "personal-agy-model"],
+                [{ model: "pro" }, "pro"],
+                [{ model: "inherit" }, "inherit"],
+            ] as const) {
+                await writeRoles(root, { [role]: fields }, "antigravity");
+                const result = await readRole(root, role, "antigravity");
+                assert(result.ok);
+                assert.deepEqual(result.instructions.dispatch, {
+                    host: "antigravity",
+                    role,
+                    status: "ready",
+                    model,
+                });
+                assert.deepEqual(await runOperation("triage_report", root, input), handed);
+                assert.equal(await readRecordBytes(root, ids.workflowId), bytes);
+            }
+            for (const [badFields, expectedKey] of [
+                [{ model: "" }, `connect.antigravity.roles.${role}.model`],
+                [{ thinkingLevel: "high" }, `connect.antigravity.roles.${role}.thinkingLevel`],
+            ] as const) {
+                await writeRoles(root, { [role]: badFields }, "antigravity");
+                const invalid = await readRole(root, role, "antigravity");
+                assert(invalid.ok && invalid.instructions.dispatch?.status === "invalid");
+                assert.equal(invalid.instructions.dispatch.host, "antigravity");
+                assert(invalid.instructions.dispatch.diagnostics.some((text) => text.includes(expectedKey)));
+            }
+        }
+    });
+});
+
 test("invalid stateless calls are inert with and without existing work", async () => {
     await withHome(async (root) => {
         for (const existing of [false, true]) {
@@ -392,12 +491,12 @@ test("invalid stateless calls are inert with and without existing work", async (
     });
 });
 
-for (const host of ["claude-code", "codex"] as const) {
+for (const host of ["claude-code", "codex", "antigravity"] as const) {
     test(`${host} stateless MCP rejects spoofed host evidence and malformed role calls without writes`, async () => {
         await withHome(async (root) => {
             const transport = new StdioClientTransport({
                 command: process.execPath,
-                args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
+                args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "claude-code" ? [] : [host])),
                 cwd: root,
                 env: Object.fromEntries(
                     Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),

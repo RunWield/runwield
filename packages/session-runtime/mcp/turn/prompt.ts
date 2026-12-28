@@ -25,6 +25,13 @@ const CODEX_TOOL_MAP: ToolMapEntry[] = [
     { rwNames: ["read", "view"], nativeName: "exec_command" },
 ];
 
+const ANTIGRAVITY_TOOL_MAP: ToolMapEntry[] = [
+    { rwNames: ["bash"], nativeName: "run_command" },
+    { rwNames: ["write", "write_docs"], nativeName: "write_file" },
+    { rwNames: ["edit", "edit_docs"], nativeName: "edit_file" },
+    { rwNames: ["read", "view"], nativeName: "read_file" },
+];
+
 /** True when the entry is relevant to the declared tool set. */
 function entryMatchesDeclared(entry: ToolMapEntry, declared: Set<string>): boolean {
     if (entry.rwNames.some((n) => declared.has(n))) return true;
@@ -59,7 +66,7 @@ function buildToolMappingSection(map: ToolMapEntry[], declaredTools?: readonly s
 }
 
 export interface McpTurnPromptOptions {
-    host: "Claude Code" | "Codex";
+    host: "Claude Code" | "Codex" | "Antigravity";
     /** Only the tool names are needed to describe tools exposed on this turn. */
     bridgedTools?: readonly Pick<ToolDefinition, "name">[];
     declaredTools?: readonly string[];
@@ -70,7 +77,8 @@ export function buildPromptAppendix({
     bridgedTools = [],
     declaredTools,
 }: McpTurnPromptOptions): string {
-    const map = hostName === "Codex" ? CODEX_TOOL_MAP : CLAUDE_TOOL_MAP;
+    const map =
+        hostName === "Codex" ? CODEX_TOOL_MAP : hostName === "Antigravity" ? ANTIGRAVITY_TOOL_MAP : CLAUDE_TOOL_MAP;
     const toolMapping = buildToolMappingSection(map, declaredTools);
 
     const eligibleAliases = bridgedTools.map((tool) => advertisedMcpAlias(tool.name));

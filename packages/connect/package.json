@@ -4,6 +4,7 @@
     "type": "module",
     "exports": {
         ".": "./index.ts",
+        "./antigravity-role-settings": "./antigravity-role-settings.ts",
         "./codex-role-settings": "./codex-role-settings.ts",
         "./compatibility": "./compatibility.ts",
         "./hosts": "./hosts.ts",

@@ -18,6 +18,7 @@ export const PUBLIC_DOCS = [
     "user-documentation/quickstart.md",
     "user-documentation/connect-claude-code.md",
     "user-documentation/connect-codex.md",
+    "user-documentation/connect-antigravity.md",
     "user-documentation/workspace.md",
     "user-documentation/usage.md",
     "user-documentation/workflows.md",

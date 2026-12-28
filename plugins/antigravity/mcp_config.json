@@ -1,0 +1,23 @@
+{
+    "mcpServers": {
+        "connect": {
+            "command": "wld",
+            "args": ["attached", "mcp", "antigravity", "--adapter-version", "0.1.0", "--adapter-contract", "1"],
+            "timeoutSeconds": 3600,
+            "tools": {
+                "activate": {
+                    "eager": true
+                },
+                "status": {
+                    "eager": true
+                },
+                "get_instructions": {
+                    "eager": true
+                },
+                "get_role_instructions": {
+                    "eager": true
+                }
+            }
+        }
+    }
+}

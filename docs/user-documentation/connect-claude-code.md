@@ -4,8 +4,8 @@ RunWield Connect brings Ideator and Guide conversations, Plan review, isolated i
 into Claude Code. Claude owns this conversation and every model call. RunWield Core owns the Plan, workflow gates, recovery, and delivery evidence.
 RunWield Workspace is the separate browser product for RunWield Sessions and collaboration.
 
-This is a **FEATURE Preview**, not stable Claude Code support. The separate [Codex adapter](connect-codex.md) is
-available for qualification and does not inherit Claude's tested scope. Other hosts reject with `unsupported_host`
+This is a **FEATURE Preview**, not stable Claude Code support. The separate [Codex](connect-codex.md) and
+[Antigravity](connect-antigravity.md) adapters do not inherit Claude's tested scope. Other hosts reject with `unsupported_host`
 before workflow changes. Current source also adds Ideator and Guide; other Routing Intents remain outside this Preview.
 
 ## Tested scope

@@ -162,25 +162,27 @@ test("CLI get_pending_chat returns the oldest pending Plan review turn", async (
     });
 });
 
-test("Codex MCP launch metadata requires both bounded fields and rejects unknown or repeated flags", () => {
+test("Codex and Antigravity MCP launch metadata require both bounded fields and reject unknown or repeated flags", () => {
     assertEquals(parseAttachedMcpArgs([]), { host: "claude-code" });
-    assertEquals(parseAttachedMcpArgs(["codex"]), { host: "codex" });
-    for (const args of [
-        ["codex", "--adapter-version", "0.1.0", "--adapter-contract", "1"],
-        ["codex", "--adapter-contract", "1", "--adapter-version", "0.1.0"],
-    ])
-        assertEquals(parseAttachedMcpArgs(args), { host: "codex", adapter: { version: "0.1.0", adapterContract: 1 } });
-    for (const args of [
-        ["other"],
-        ["codex", "--adapter-version", "0.1.0"],
-        ["codex", "--adapter-contract", "1"],
-        ["codex", "--adapter-version", "", "--adapter-contract", "1"],
-        ["codex", "--adapter-version", "v".repeat(129), "--adapter-contract", "1"],
-        ["codex", "--adapter-version", "0.1.0", "--adapter-contract", "-1"],
-        ["codex", "--adapter-version", "0.1.0", "--adapter-contract", "1.5"],
-        ["codex", "--adapter-version", "0.1.0", "--adapter-contract", "9007199254740992"],
-        ["codex", "--adapter-version", "0.1.0", "--adapter-version", "0.2.0"],
-        ["codex", "--adapter-version", "0.1.0", "--other", "1"],
-    ])
-        assertEquals(parseAttachedMcpArgs(args), null, JSON.stringify(args));
+    for (const host of ["codex", "antigravity"] as const) {
+        assertEquals(parseAttachedMcpArgs([host]), { host });
+        for (const args of [
+            [host, "--adapter-version", "0.1.0", "--adapter-contract", "1"],
+            [host, "--adapter-contract", "1", "--adapter-version", "0.1.0"],
+        ])
+            assertEquals(parseAttachedMcpArgs(args), { host, adapter: { version: "0.1.0", adapterContract: 1 } });
+        for (const args of [
+            ["other"],
+            [host, "--adapter-version", "0.1.0"],
+            [host, "--adapter-contract", "1"],
+            [host, "--adapter-version", "", "--adapter-contract", "1"],
+            [host, "--adapter-version", "v".repeat(129), "--adapter-contract", "1"],
+            [host, "--adapter-version", "0.1.0", "--adapter-contract", "-1"],
+            [host, "--adapter-version", "0.1.0", "--adapter-contract", "1.5"],
+            [host, "--adapter-version", "0.1.0", "--adapter-contract", "9007199254740992"],
+            [host, "--adapter-version", "0.1.0", "--adapter-version", "0.2.0"],
+            [host, "--adapter-version", "0.1.0", "--other", "1"],
+        ])
+            assertEquals(parseAttachedMcpArgs(args), null, JSON.stringify(args));
+    }
 });

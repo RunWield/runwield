@@ -56,6 +56,7 @@ import { loadReviewFeedbackImagePaths, type ReviewImageDecision } from "./review
 
 import { getHomeDir } from "@runwield/resources/home";
 import { prepareAttachedPlanning, resolvePlanningSelection } from "@runwield/workflow/attached-planning";
+import { resolveAntigravityRoleSettings } from "./antigravity-role-settings.ts";
 import { resolveCodexRoleSettings } from "./codex-role-settings.ts";
 import { readTextPage } from "@runwield/workflow/review";
 import { createHash } from "node:crypto";
@@ -2556,9 +2557,17 @@ async function presentAttachedHost(
         currentAction.kind === "plan"
             ? { ...currentAction, contractVersion: ATTACHED_PLANNER_CONTRACT_VERSION }
             : currentAction;
-    if (host?.id === "codex") {
+    if (host?.id === "codex" || host?.id === "antigravity") {
         const role = roleForAction(nextAction);
-        if (role) nextAction = { ...nextAction, dispatch: resolveCodexRoleSettings(projectRoot, role) };
+        if (role) {
+            nextAction = {
+                ...nextAction,
+                dispatch:
+                    host.id === "codex"
+                        ? resolveCodexRoleSettings(projectRoot, role)
+                        : resolveAntigravityRoleSettings(projectRoot, role),
+            };
+        }
     }
     if (
         host &&
@@ -2688,6 +2697,7 @@ async function runAttachedOperationInput(
                 contractVersion: ATTACHED_CONVERSATION_CONTRACT_VERSION,
                 text: await resolveAttachedRoleInstructions(projectRoot, role, hostId),
                 ...(hostId === "codex" && { dispatch: resolveCodexRoleSettings(projectRoot, role) }),
+                ...(hostId === "antigravity" && { dispatch: resolveAntigravityRoleSettings(projectRoot, role) }),
             },
         };
     }

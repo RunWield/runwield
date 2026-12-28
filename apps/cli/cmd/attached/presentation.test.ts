@@ -20,15 +20,17 @@ interface TextBlock {
     text: string;
 }
 
-for (const host of ["claude-code", "codex"] as const) {
+for (const host of ["claude-code", "codex", "antigravity"] as const) {
     for (const version of host === "codex"
         ? ["0.164.1", "0.165.0", "not-reported"]
-        : ["2.99.0", "3.0.0", "not-reported"]) {
+        : host === "antigravity"
+          ? ["1.5.12", "2.0.0", "not-reported"]
+          : ["2.99.0", "3.0.0", "not-reported"]) {
         test(`${host} ${version} MCP responses stay quiet while preserving assessment evidence`, async () => {
             await withProject(async (root) => {
                 const transport = new StdioClientTransport({
                     command: process.execPath,
-                    args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
+                    args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "claude-code" ? [] : [host])),
                     cwd: root,
                     env: Object.fromEntries(
                         Object.entries(process.env).filter(
@@ -37,7 +39,10 @@ for (const host of ["claude-code", "codex"] as const) {
                     ),
                     stderr: "pipe",
                 });
-                const client = new Client({ name: host === "codex" ? "codex-mcp-client" : host, version });
+                const client = new Client({
+                    name: host === "codex" ? "codex-mcp-client" : host === "antigravity" ? "antigravity-client" : host,
+                    version,
+                });
                 try {
                     await client.connect(transport);
                     const call = async (name: string, args = {}, expectedOk = true) => {
@@ -69,7 +74,7 @@ for (const host of ["claude-code", "codex"] as const) {
                         record.evidence.compatibility?.status,
                         version === "not-reported"
                             ? "version_not_reported"
-                            : ["0.165.0", "3.0.0"].includes(version)
+                            : ["0.165.0", "2.0.0", "3.0.0"].includes(version)
                               ? "untested_newer"
                               : "compatible",
                     );

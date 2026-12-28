@@ -81,25 +81,26 @@ test("inspection bounds the explicit request preview before a Plan exists", asyn
 for (const [origin, caller] of [
     ["claude-code", "codex"],
     ["codex", "claude-code"],
+    ["claude-code", "antigravity"],
+    ["antigravity", "claude-code"],
+    ["codex", "antigravity"],
+    ["antigravity", "codex"],
 ] as const) {
     test(`${caller} continues ${origin}'s workflow with current instructions and preserved origin`, async () => {
         await withProject(async (root) => {
             await setCustomSetting(
                 "connect",
-                { codex: { roles: { planner: { model: "native-planner", thinkingLevel: "max" } } } },
+                {
+                    codex: { roles: { planner: { model: "native-planner", thinkingLevel: "max" } } },
+                    antigravity: { roles: { planner: { model: "pro" } } },
+                },
                 "project",
                 root,
             );
-            const evidence = {
-                ...EVIDENCE,
-                host: origin,
-                hostVersion: origin === "codex" ? "0.164.0-alpha.11.1" : EVIDENCE.hostVersion,
-            };
-            const callerEvidence = {
-                ...EVIDENCE,
-                host: caller,
-                hostVersion: caller === "codex" ? "0.164.0-alpha.11.1" : EVIDENCE.hostVersion,
-            };
+            const versionFor = (host: typeof origin) =>
+                host === "codex" ? "0.164.0-alpha.11.1" : host === "antigravity" ? "1.5.12" : EVIDENCE.hostVersion;
+            const evidence = { ...EVIDENCE, host: origin, hostVersion: versionFor(origin) };
+            const callerEvidence = { ...EVIDENCE, host: caller, hostVersion: versionFor(caller) };
             const activated = await runOperation("activate", root, { ...activateInput(), evidence });
             const triage = pendingTriage(activated);
             const triageInput = { ...triageReportInput(triage), evidence };
@@ -128,11 +129,14 @@ for (const [origin, caller] of [
             equal(status.workflow.revision, planned.workflow.revision);
             equal(compactStatus(status, null).workflow?.originHost, origin);
             const dispatch = status.workflow.nextAction.dispatch;
-            equal(dispatch?.host, caller === "codex" ? "codex" : undefined);
+            equal(dispatch?.host, caller === "codex" ? "codex" : caller === "antigravity" ? "antigravity" : undefined);
             if (caller === "codex") {
-                assert(dispatch?.status === "ready");
+                assert(dispatch?.host === "codex" && dispatch.status === "ready");
                 equal(dispatch.model, "native-planner");
                 equal(dispatch.thinkingLevel, "max");
+            } else if (caller === "antigravity") {
+                assert(dispatch?.host === "antigravity" && dispatch.status === "ready");
+                equal(dispatch.model, "pro");
             }
             equal(JSON.stringify(compactStatus(status, null).workflow?.nextAction.dispatch), JSON.stringify(dispatch));
 
@@ -145,6 +149,9 @@ for (const [origin, caller] of [
             equal(JSON.stringify(fetched.instructions.dispatch), JSON.stringify(dispatch));
             assert(fetched.instructions.text.includes(`RunWield in ${ATTACHED_HOSTS[caller].displayName}`));
             equal(fetched.instructions.text.includes(`RunWield in ${ATTACHED_HOSTS[origin].displayName}`), false);
+            if (caller === "antigravity") {
+                assert(fetched.instructions.text.includes("## Attached planning worker"));
+            }
 
             const replay = await runOperation("triage_report", root, { ...triageInput, evidence: callerEvidence });
             assert(replay.ok && replay.instructions);

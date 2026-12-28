@@ -21,12 +21,13 @@ import process from "node:process";
 for (const host of [
     { id: "claude-code", name: EVIDENCE.host, version: EVIDENCE.hostVersion },
     { id: "codex", name: "codex-mcp-client", version: "0.164.0-alpha.11.1" },
+    { id: "antigravity", name: "antigravity-client", version: "1.5.12" },
 ]) {
     test(`${host.name} repair worker reads full diff through MCP without satisfying independent review coverage`, async () => {
         const fixture = await attachedValidationFixture();
         const transport = new StdioClientTransport({
             command: process.execPath,
-            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])),
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "claude-code" ? [] : [host.id])),
             cwd: fixture.root,
             env: Object.fromEntries(
                 Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),

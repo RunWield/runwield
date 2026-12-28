@@ -1,0 +1,21 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "runwield",
+    "displayName": "RunWield Connect",
+    "version": "0.1.0",
+    "description": "Plan, review, implement, validate, and deliver requests in Antigravity with Ideator, Guide, and RunWield Core workflow gates.",
+    "logo": "assets/logo.svg",
+    "suggestedPrompts": [
+        "/wld add a new feature to this project",
+        "/wld-ideator explore a simpler onboarding flow",
+        "/wld-guide explain how this project's validation works"
+    ],
+    "author": {
+        "name": "RunWield",
+        "url": "https://runwield.dev"
+    },
+    "homepage": "https://runwield.dev",
+    "repository": "https://github.com/runwield/runwield",
+    "license": "MIT",
+    "keywords": ["runwield", "planning", "code-review", "workflows", "ideation", "verification"]
+}

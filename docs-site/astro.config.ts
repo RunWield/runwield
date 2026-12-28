@@ -44,7 +44,16 @@ export default defineConfig({
                             "aria-label": "RunWield.dev (external link)",
                         },
                     },
-                    { label: "Start", items: ["quickstart", "workspace", "connect-claude-code", "connect-codex"] },
+                    {
+                        label: "Start",
+                        items: [
+                            "quickstart",
+                            "workspace",
+                            "connect-claude-code",
+                            "connect-codex",
+                            "connect-antigravity",
+                        ],
+                    },
                     {
                         label: "Use RunWield",
                         items: ["usage", "workflows", "sessions", "collaboration"],

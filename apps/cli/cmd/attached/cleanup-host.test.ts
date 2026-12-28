@@ -14,7 +14,7 @@ function schemaObject(value: AttachedJsonValue | undefined): AttachedJsonObject 
     return value;
 }
 
-for (const host of ["claude", "codex"] as const) {
+for (const host of ["claude", "codex", "antigravity"] as const) {
     test(`${host} MCP advertises cleanup and accepts it with current Planner authority`, async () => {
         await withProject(async (root) => {
             const { planning } = await reachPlanning(root);
@@ -23,7 +23,7 @@ for (const host of ["claude", "codex"] as const) {
             const draft = await openPlanStore(project).plans.write({ name: "obsolete", body: "Unused" });
             const transport = new StdioClientTransport({
                 command: process.execPath,
-                args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
+                args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "claude" ? [] : [host])),
                 cwd: root,
                 env: Object.fromEntries(
                     Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -33,7 +33,9 @@ for (const host of ["claude", "codex"] as const) {
             const client = new Client(
                 host === "claude"
                     ? { name: EVIDENCE.host, version: EVIDENCE.hostVersion }
-                    : { name: "codex-mcp-client", version: "0.164.0-alpha.11.1" },
+                    : host === "codex"
+                      ? { name: "codex-mcp-client", version: "0.164.0-alpha.11.1" }
+                      : { name: "antigravity-client", version: "1.5.12" },
             );
             try {
                 await client.connect(transport);

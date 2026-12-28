@@ -364,6 +364,46 @@
                             }
                         }
                     }
+                },
+                "antigravity": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "roles": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "description": "Each field resolves project, then personal, then inherit. Explicit inherit stops lookup and omits the native subagent model override.",
+                            "properties": {
+                                "router": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "ideator": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "guide": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "planner": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "engineer": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "frontend-engineer": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "reviewer": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "reviewer-feedback-engineer": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                },
+                                "recorder": {
+                                    "$ref": "#/$defs/antigravityRolePreferences"
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -757,6 +797,19 @@
                     "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
                     "default": "inherit",
                     "description": "Codex-native reasoning effort or inherit. Passed as reasoning_effort; available values depend on the model and client. Model-only overrides can use the selected model default effort."
+                }
+            }
+        },
+        "antigravityRolePreferences": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                    "default": "inherit",
+                    "description": "Antigravity-native invoke_subagent Model value (such as inherit, flash_lite, flash, pro, or an exact model name). Availability is validated by Antigravity; Core provider/model IDs and presets are not consulted."
                 }
             }
         }
