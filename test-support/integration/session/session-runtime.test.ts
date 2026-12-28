@@ -2248,6 +2248,99 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
     });
 }
 
+for (const entry of ["resumed planning", "direct Session"]) {
+    test(`CORE-PRODUCT-HANDOFF-1: Architect starts after Product Review chat revises the agreement (${entry})`, async () => {
+        await withRuntimeCommandFixture(
+            "product-review-chat-handoff-",
+            async ({ projectRoot, setModelResponseFactories }) => {
+                await git(projectRoot, ["init", "-b", "main"]);
+                await configureFixtureIdentity(projectRoot);
+                await git(projectRoot, ["commit", "--allow-empty", "-m", "Initial commit"]);
+                const { plans } = openPlanStore(await projects.open(projectRoot));
+                const draft = await plans.beginProductDraft({
+                    name: "personal-chat",
+                    body: "# Personal chat\n\n## Product Agreement\n\nShow recent messages.",
+                });
+                const revisedBody = `${draft.body.trimEnd()}\n\nKeep drafts after reconnecting.`;
+                const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "product-planner" });
+                let reviews = 0;
+                try {
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: () => true,
+                        async requestInteraction(request) {
+                            equal(request.type, "plan_review");
+                            equal(request._meta?.planId, draft.id);
+                            if (++reviews === 1) {
+                                return {
+                                    outcome: "accepted",
+                                    _meta: {
+                                        approved: false,
+                                        conversationTurn: true,
+                                        feedback: "Keep drafts after reconnecting.",
+                                    },
+                                };
+                            }
+                            equal(reviews, 2);
+                            equal((await plans.get(draft.id)).body, revisedBody);
+                            return {
+                                outcome: "accepted",
+                                _meta: {
+                                    approved: true,
+                                    approvalAction: "product_continue",
+                                    productDestination: "architect",
+                                },
+                            };
+                        },
+                    });
+                    setModelResponseFactories([
+                        () => fauxAssistantMessage(fauxToolCall("write_plan", { id: draft.id, mode: "review" })),
+                        () =>
+                            fauxAssistantMessage(
+                                fauxToolCall("write_plan", {
+                                    id: draft.id,
+                                    body: revisedBody,
+                                    expectedHash: createHash("sha256").update(draft.body).digest("hex"),
+                                    mode: "review",
+                                }),
+                            ),
+                        async ({ messages }) => {
+                            equal(runtime.getRuntimeActiveAgentName(sessionId), "architect");
+                            const accepted = await plans.get(draft.id);
+                            equal(accepted.state.status, "draft");
+                            const revision = accepted.product?.currentAcceptedRevisionId;
+                            assert(revision);
+                            const handoff = JSON.stringify(messages.findLast(({ role }) => role === "user"));
+                            assertStringIncludes(handoff, revision);
+                            assertStringIncludes(handoff, "Keep drafts after reconnecting.");
+                            await rejects(plans.lock(draft.id, "Another Session during Architect turn"), PlanInUse);
+                            return fauxAssistantMessage(fauxText("I will plan the technical work."));
+                        },
+                    ]);
+                    const initialRequest = "Review the Product Agreement.";
+                    if (entry === "resumed planning") {
+                        const result = await runtime.runPlanningAgent(sessionId, {
+                            agentName: "product-planner",
+                            initialRequest,
+                            planName: draft.name,
+                            triageMeta: { planId: draft.id },
+                        });
+                        equal(result.outcome, "no_call");
+                    } else {
+                        const result = await runtime.promptUserTurn(sessionId, { initialRequest });
+                        equal(result.ok, true);
+                    }
+                    equal(reviews, 2);
+                    equal(runtime.getRuntimeActiveAgentName(sessionId), "architect");
+                    equal(await runtime.getLastAssistantText(sessionId), "I will plan the technical work.");
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                }
+            },
+        );
+    });
+}
+
 for (const origin of ["planning", "execution"]) {
     test(`load-plan reopens an implemented Epic child with Planner in its ${origin} worktree`, async () => {
         await withRuntimeCommandFixture("replan-child-", async ({ projectRoot, setModelResponseFactories }) => {

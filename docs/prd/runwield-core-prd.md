@@ -3386,6 +3386,8 @@ Work already running can continue unless RunWield cannot verify the product hist
 
 - A feasibility review finds that a requested feature needs new work. The owner keeps the feature in
   scope and accepts the agreement. The technical Plan still needs separate approval.
+- CORE-PRODUCT-HANDOFF-1: The owner sends feedback in Product Review chat, then accepts the revised
+  agreement and chooses Architect. Architect starts in the same Session with the accepted revision. The Plan stays a draft.
 - The owner chooses Architect, who turns the draft into an Epic. The owner can find the accepted
   agreement on the same Plan and review the Epic before any children start.
 - The owner revises a prototype after acceptance. Product Review reopens, and the earlier acceptance

@@ -445,7 +445,11 @@ export async function submitPlanForReview({
             confirm,
             async (writer, retain) => {
                 const result = await review(writer);
-                if (result.details?.outcome === "feedback" || result.details?.outcome === "conversation")
+                if (
+                    result.details?.outcome === "feedback" ||
+                    result.details?.outcome === "conversation" ||
+                    result.details?.outcome === "product_accepted_continue"
+                )
                     await hostedSession.keepDraftOpen(project, { projectId: project.id, writer, retain });
                 else if (result.terminate && retained?.token === writer.token) await hostedSession.leaveDraft?.();
                 return result;
