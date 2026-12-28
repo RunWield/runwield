@@ -15,7 +15,7 @@ test("read_plan returns a child and its dependency states without writing or cla
     const cwd = await mkdtemp(join(tmpdir(), "read-plan-"));
     const project = await projects.open(cwd);
     const { plans } = openPlanStore(project);
-    const sequence = await plans.write({ name: "delivery", body: "Overview", type: "sequence" });
+    const sequence = await plans.write({ name: "delivery", body: "# Delivery overview", type: "sequence" });
     const draft = await plans.write({ name: "first", body: "Prerequisite" });
     const plan = await plans.write({
         name: "second",
@@ -36,6 +36,9 @@ test("read_plan returns a child and its dependency states without writing or cla
         hash: planBodyHash(plan.body),
         status: "draft",
         parentId: sequence.id,
+        type: "plan",
+        parent: { id: sequence.id, title: "Delivery overview" },
+        children: [],
         dependencies: [
             { id: draft.id, name: draft.name, status: "draft" },
             { id: missing, name: undefined, status: null },
@@ -55,6 +58,76 @@ test("read_plan returns a child and its dependency states without writing or cla
         await plans.unlock(writer);
     }
     await assert.rejects(read(cwd, plan.name), /not found/);
+});
+
+for (const [type, label] of [
+    ["sequence", "Sequence"],
+    ["epic", "Epic"],
+] as const) {
+    test(`CORE-PLAN-READ-1: read_plan lists ${label === "Epic" ? "an" : "a"} ${label}'s children in order with status`, async () => {
+        const cwd = await mkdtemp(join(tmpdir(), "read-plan-children-"));
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const parent = await plans.write({ name: "delivery", type, body: "# Delivery overview" });
+        const second = await plans.write({
+            name: "a-second",
+            body: "# Second task",
+            parentId: parent.id,
+            settings: { order: 2 },
+        });
+        const first = await plans.write({
+            name: "z-first",
+            body: "# First task",
+            parentId: parent.id,
+            settings: { order: 1 },
+        });
+        const unordered = await plans.write({ name: "b-unordered", body: "# Follow-up", parentId: parent.id });
+        const archived = await plans.write({ name: "retired", body: "# Retired", parentId: parent.id });
+        await plans.approve(archived.id, approvalHash(archived.body));
+        await plans.cleanup({ mode: "archive", id: archived.id });
+        await plans.approve(first.id, approvalHash(first.body));
+
+        const result = await read(cwd, parent.id);
+        assert.equal(result.details.type, type);
+        assert.deepEqual(result.details.children, [
+            { id: first.id, name: first.name, title: "First task", status: "approved", order: 1 },
+            { id: second.id, name: second.name, title: "Second task", status: "draft", order: 2 },
+            { id: unordered.id, name: unordered.name, title: "Follow-up", status: "draft", order: undefined },
+        ]);
+        const childrenBlock = [
+            "Children:",
+            `  1. First task (${first.id}) — approved`,
+            `  2. Second task (${second.id}) — draft`,
+            `  3. Follow-up (${unordered.id}) — draft`,
+        ].join("\n");
+        assert.ok(result.content.some((item) => item.type === "text" && item.text.includes(childrenBlock)));
+    });
+}
+
+test("read_plan keeps an unreadable child visible and omits an unreadable parent", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "read-plan-unreadable-"));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "delivery", type: "epic", body: "# Delivery overview" });
+    const child = await plans.write({ name: "first", parentId: parent.id, body: "# First task" });
+    const unreadable = await plans.write({ name: "other", parentId: parent.id, body: "# Other task" });
+    const parentPath = join(project.path, "plans", parent.name);
+    await writeFile(join(parentPath, "children", unreadable.name, `${unreadable.id}.json`), "invalid JSON");
+
+    const container = await read(cwd, parent.id);
+    assert.deepEqual(container.details.children, [
+        { id: child.id, name: child.name, title: "First task", status: "draft", order: undefined },
+        { id: unreadable.id, name: unreadable.name, title: unreadable.name, status: null, order: undefined },
+    ]);
+    assert.ok(
+        container.content.some(
+            (item) => item.type === "text" && item.text.includes(`other (${unreadable.id}) — unknown`),
+        ),
+    );
+
+    await writeFile(join(parentPath, `${parent.id}.json`), "invalid JSON");
+    const leaf = await read(cwd, child.id);
+    assert.equal(leaf.details.parent, null);
+    assert.ok(leaf.content.some((item) => item.type === "text" && item.text.includes("Parent: none")));
 });
 
 test("read_plan reports archive placement separately from lifecycle status", async () => {

@@ -853,13 +853,36 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         );
     }
     async function readContext(plan: Plan) {
+        const type = plan.type === "change" ? "plan" : plan.type;
+        const active =
+            plan.parentId || plan.dependencies.length || type !== "plan" ? await storage.listPlanSummaries(false) : [];
+        const byId = new Map(active.map((entry) => [entry.id, entry]));
+        if ((plan.parentId && !byId.has(plan.parentId)) || plan.dependencies.some((id) => !byId.has(id))) {
+            for (const entry of await storage.listPlanSummaries(true)) {
+                if (!byId.has(entry.id)) byId.set(entry.id, entry);
+            }
+        }
+        const parent = plan.parentId ? byId.get(plan.parentId) : undefined;
+        const children =
+            type === "plan"
+                ? []
+                : active
+                      .filter(({ parentId }) => parentId === plan.id)
+                      .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name))
+                      .map(({ id, name, title, status, order }) => ({ id, name, title, status, order }));
         return {
             id: plan.id,
             name: plan.name,
             hash: planBodyHash(plan.body),
             status: plan.state.status,
             parentId: plan.parentId ?? null,
-            dependencies: await dependencyStates(plan),
+            type,
+            parent: parent && parent.status !== null ? { id: parent.id, title: parent.title } : null,
+            children,
+            dependencies: plan.dependencies.map((id) => {
+                const entry = byId.get(id);
+                return { id, name: entry?.name, status: entry?.status ?? null };
+            }),
         };
     }
     function transitionPlan(plan: Plan, event: PlanEvent) {

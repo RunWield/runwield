@@ -26,8 +26,9 @@ A normal FEATURE flow is:
 Plannotator is the browser Plan review surface. Approve & Run authorizes execution; Approve for Later prepares the Plan
 without starting it. FEATURE review exposes `executionAgent` and `collaborationRecommendation` controls.
 
-Read a saved Plan with `read_plan`. Save a draft quietly with `write_plan` and include verification in the Markdown
-`body`. Put metadata under `settings` and pass the body revision from `read_plan` as `expectedHash` when replacing the
+Read a saved Plan with `read_plan`. On an Epic or Sequence, `read_plan` lists its children.
+Save a draft quietly with `write_plan` and include verification in the Markdown `body`.
+Put metadata under `settings` and pass the body revision from `read_plan` as `expectedHash` when replacing the
 body. Submit with `write_plan` using `mode: "review"`. To review a saved Plan without edits, supply only its selector
 and review mode. If a dependency is incomplete or missing, Approve & Run saves approval and explains why work did not start.
 

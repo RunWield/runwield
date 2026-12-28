@@ -87,6 +87,7 @@ const PLANNING_PRACTICE_CONSUMERS: ReadonlyArray<[string, readonly string[]]> = 
             "architecture-vocabulary",
             "domain-design",
             "planning-pending-changes",
+            "saved-plan-orientation",
         ],
     ],
     [
@@ -97,6 +98,7 @@ const PLANNING_PRACTICE_CONSUMERS: ReadonlyArray<[string, readonly string[]]> = 
             "architecture-vocabulary",
             "domain-design",
             "planning-pending-changes",
+            "saved-plan-orientation",
         ],
     ],
     ["ideator", [...PLANNING_DOC_FRAGMENTS]],
@@ -305,6 +307,17 @@ test("planning personas receive the show-the-work practice", async () => {
     for (const [agentName] of PLANNING_PRACTICE_CONSUMERS) {
         const def = await agentRegistry.get(agentName);
         assertStringIncludes(def.systemPrompt, SHOW_THE_WORK_MARKER, `${agentName} is missing show-the-work`);
+    }
+});
+
+test("CORE-PLAN-RESUME-1: Planner and Architect orient the user before editing a saved Plan", async () => {
+    for (const agentName of PLANNING_DOC_AUTHORS) {
+        const { systemPrompt } = await agentRegistry.get(agentName);
+        assertStringIncludes(
+            systemPrompt,
+            "Do not call `write_plan` or edit any Plan until the user answers.",
+            `${agentName} is missing saved-plan-orientation`,
+        );
     }
 });
 

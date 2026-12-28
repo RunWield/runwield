@@ -113,6 +113,13 @@ export function getDirectPlanReviewEligibility(plan: Plan): DirectPlanReviewElig
     return { eligible: true };
 }
 
+export function resumePlanningRequest(draft: Plan): string {
+    const execution = draft.state.execution;
+    const commit = execution?.mode === "worktree" ? execution.implementationCommit : undefined;
+    const worktree = commit ? ` The execution worktree holds its implementation commit ${commit}.` : "";
+    return `Continue planning the saved Plan ${draft.name} (ID ${draft.id}).${worktree}\n\n${draft.body}`;
+}
+
 export async function reviewLoadedPlanDirectly({
     projectRoot,
     plan: selected,
@@ -181,10 +188,6 @@ export async function reviewLoadedPlanDirectly({
                             ? await plans.advance(writer, { type: "return_to_planning" }, planRevision(selected))
                             : current;
                     await session.activateForPlan?.(planTitle(draft.body, draft.name));
-                    const guidance =
-                        draft.state.execution?.mode === "worktree" && draft.state.execution.implementationCommit
-                            ? "Review the implementation in this worktree and preserve all existing work. "
-                            : "";
                     const acceptedId =
                         draft.product?.phase === "technical" ? draft.product.currentAcceptedRevisionId : undefined;
                     const acceptedEvidence = acceptedId
@@ -206,7 +209,7 @@ export async function reviewLoadedPlanDirectly({
                               feedback: savedHandoff?.feedback,
                               prototypeAnnotations: savedHandoff?.prototypeAnnotations,
                           })
-                        : `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). ${guidance}Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`;
+                        : resumePlanningRequest(draft);
                     onPlanningReady?.();
                     return await session.runPlanningAgent({
                         agentName,

@@ -472,13 +472,19 @@ async function openedDraft(response: Response): Promise<DraftActionResponse> {
     return opened;
 }
 
-test("WS-PLAN-2: Resume planning opens the saved draft with the correct Agent", async () => {
+test("CORE-PLAN-RESUME-1: WS-PLAN-2: Resume planning hands the saved draft to the correct Agent", async () => {
     await withDraftWorkspace(
         async ({ plans, service, store, projectId, act, progress, get, importEpic, setModelResponseFactories }) => {
             const epic = await importEpic();
             const sequence = await plans.write({ name: "sequence-draft", body: "# Sequence draft", type: "sequence" });
-            const change = await plans.write({ name: "change-draft", body: "# Change draft" });
-            const attempts = [epic, sequence, change, change];
+            const readChildren = async () =>
+                Promise.all(
+                    (await plans.list()).filter(({ parentId }) => parentId === epic.id).map(({ id }) => plans.get(id)),
+                );
+            const children = await readChildren();
+            assertEquals(children.length, 6);
+            const [child] = children;
+            const attempts = [epic, sequence, child, child];
             const requests: string[] = [];
             setModelResponseFactories(
                 attempts.map(() => ({ messages }) => {
@@ -486,13 +492,7 @@ test("WS-PLAN-2: Resume planning opens the saved draft with the correct Agent", 
                     return fauxAssistantMessage(fauxText("What would you like to change?"));
                 }),
             );
-            const readChildren = async () =>
-                Promise.all(
-                    (await plans.list()).filter(({ parentId }) => parentId === epic.id).map(({ id }) => plans.get(id)),
-                );
-            const children = await readChildren();
-            assertEquals(children.length, 6);
-            let priorChangeSession: string | undefined;
+            let priorChildSession: string | undefined;
             for (const [index, plan] of attempts.entries()) {
                 const current = await progress(plan);
                 assertEquals(current.plan.status, "draft");
@@ -501,8 +501,8 @@ test("WS-PLAN-2: Resume planning opens the saved draft with the correct Agent", 
                 const requestId = `resume-draft-${index}`;
                 const [opened, retried] = await Promise.all(
                     [
-                        act(plan, "resume_planning", requestId, priorChangeSession),
-                        act(plan, "resume_planning", requestId, priorChangeSession),
+                        act(plan, "resume_planning", requestId, priorChildSession),
+                        act(plan, "resume_planning", requestId, priorChildSession),
                     ].map(async (response) => openedDraft(await response)),
                 );
                 assertEquals(retried, opened);
@@ -525,8 +525,9 @@ test("WS-PLAN-2: Resume planning opens the saved draft with the correct Agent", 
                     timeline.ok && timeline.snapshot.activeAgent,
                     plan.type === "epic" ? "architect" : "planner",
                 );
+                assertStringIncludes(requests[index], `(ID ${plan.id})`);
                 assertStringIncludes(requests[index], JSON.stringify(plan.body).slice(1, -1));
-                assertStringIncludes(requests[index], "ask what the user wants to change before editing");
+                assertEquals(requests[index].includes("ask what the user wants to change"), false);
                 assertEquals(await plans.get(plan.id), plan);
                 if (index === 2) {
                     const restarted = new WorkspaceSessionContinuationService({ store });
@@ -546,7 +547,7 @@ test("WS-PLAN-2: Resume planning opens the saved draft with the correct Agent", 
                         await restarted.close();
                     }
                 }
-                if (index === 2) priorChangeSession = sessionId;
+                if (index === 2) priorChildSession = sessionId;
             }
             assertEquals(requests.length, attempts.length);
             assertEquals(await readChildren(), children);

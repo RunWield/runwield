@@ -2384,8 +2384,12 @@ for (const origin of ["planning", "execution"]) {
             try {
                 const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
                 let sawNotes = false;
+                let handoff = "";
                 setModelResponseFactories([
-                    () => fauxAssistantMessage(fauxToolCall("bash", { command: "cat notes.txt" })),
+                    ({ messages }) => {
+                        handoff = JSON.stringify(messages);
+                        return fauxAssistantMessage(fauxToolCall("bash", { command: "cat notes.txt" }));
+                    },
                     (context) => {
                         sawNotes = JSON.stringify(context.messages).includes("Only in the child worktree");
                         return fauxAssistantMessage(fauxText("What would you like to change?"));
@@ -2428,6 +2432,12 @@ for (const origin of ["planning", "execution"]) {
                 assertEquals(await load(), []);
                 equal(runtime.getEffectiveAgentName(sessionId), "planner");
                 equal(sawNotes, true);
+                assert(
+                    handoff.includes(
+                        `(ID ${child.id}). The execution worktree holds its implementation commit ${commit}.`,
+                    ),
+                );
+                assert(handoff.includes(child.body));
                 await rejects(plans.lock(child.id, "Other Session"), PlanInUse);
                 const draft = await plans.get(child.id);
                 equal(draft.state.status, "draft");

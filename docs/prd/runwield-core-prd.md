@@ -472,9 +472,13 @@ unchanged. Revisions appear in the same review, where users can continue the dis
 Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
 **Requirement: Read, save, and review separately.** Agents use `read_plan` (directly or from `codemode` on Pi) to inspect
-a saved Plan without claiming a writer or changing the Session. They use `write_plan` directly to save a draft quietly.
-Only `write_plan` with `mode: "review"` opens review. It saves supplied changes first, or reviews the existing Plan as
-saved. Cleanup does not open review or start execution.
+a saved Plan without claiming a writer or changing the Session. Native `read_plan` lists an Epic's or Sequence's
+children with their status and order, and names a child's parent. Agents use `write_plan` directly to save a draft
+quietly. Only `write_plan` with `mode: "review"` opens review. It saves supplied changes first, or reviews the existing
+Plan as saved. Cleanup does not open review or start execution.
+
+**Acceptance (CORE-PLAN-READ-1):** An Epic has three children. When the Agent reads the Epic with `read_plan`, it sees
+all active children in order, with their IDs, titles, and statuses. It does not need to open the Plan Store folder.
 
 **Acceptance:** A Sequence has three drafts. Planner deletes the obsolete leaf by ID, then submits group review.
 The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
@@ -518,7 +522,13 @@ keeps the user’s edits and asks them to review the updated Sequence before sta
 Epic back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
 execution, implemented Planned Changes that are not yet published, and started Planned Changes with no recorded
 worktree. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
-their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect.
+their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect. When a user
+resumes or returns to planning, the Agent's first reply explains the Plan before asking what to do next. The Agent waits
+for the user's answer before editing.
+
+**Acceptance (CORE-PLAN-RESUME-1):** A user chooses **Resume planning** for a saved draft child. The Agent's first reply
+summarizes the purpose, status, and place in the Epic, including the parent and the other children's statuses. It points
+out open or stale details, recommends a next step, and asks one focused question without editing the Plan.
 
 **Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
 return, they can continue editing the draft Epic without restarting any child’s work.

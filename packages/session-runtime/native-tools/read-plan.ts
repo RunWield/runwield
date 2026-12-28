@@ -43,16 +43,21 @@ export function createReadPlanTool(cwd: string) {
                     );
                 }
             }
+            const children = details.children.map(
+                ({ id, title, status }, index) => `  ${index + 1}. ${title} (${id}) — ${status ?? "unknown"}`,
+            );
             const text = [
                 "Current Plan Store metadata:",
                 `Saved ID: ${details.id}`,
                 `Name: ${details.name}`,
                 `Status: ${details.status}`,
+                `Type: ${details.type}`,
                 `Placement: ${plan.archived ? "archived" : "active"}`,
                 `Hash: ${details.hash}`,
-                `Parent: ${details.parentId ?? "none"}`,
+                `Parent: ${details.parent ? `${details.parent.title} (${details.parent.id})` : "none"}`,
                 ...productLines,
                 `Dependencies: ${dependencies.join(", ") || "none"}`,
+                ...(details.type === "plan" ? [] : children.length ? ["Children:", ...children] : ["Children: none"]),
                 "",
                 "Saved Markdown body (verbatim):",
                 plan.body,

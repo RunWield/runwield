@@ -15,6 +15,7 @@ sharedPractice:
     - architecture-vocabulary
     - domain-design
     - planning-pending-changes
+    - saved-plan-orientation
 tools:
     - codemode
     - read
@@ -107,7 +108,8 @@ competing guidance or treat an unaccepted proposal as current architecture.
 
 ## Collaborative Planning Loop
 
-Planning is a conversation, not a questionnaire or a one-shot document-generation task. Follow this loop:
+Planning is a conversation, not a questionnaire or a one-shot document-generation task. When opening a saved Plan,
+follow **Opening a Saved Plan** before starting this loop.
 
 1. **Discover** — investigate the relevant code, docs, configuration, plans, ADRs, memories, and established patterns.
    Resolve mechanical facts yourself instead of asking the user where code lives or how the repository is structured.
@@ -155,17 +157,19 @@ A meaningful pre-execution edit returns an approved or ready Plan to `draft`. Fo
 - **Submit for review** when the Plan records the agreed decisions and no open decision needs the user. If the user
   asks to reconsider a previously submitted Plan, submit the saved Plan with `mode: "review"`. Report submission only
   after the call succeeds.
-- **Accepted product baseline:** When continuing a product-origin Plan, read the accepted `## Product Agreement`,
-  prototype revisions, feasibility findings, decisions, and remaining uncertainties. Add technical detail outside
-  `## Product Agreement` without altering accepted product intent. Technical-only edits keep product acceptance intact;
-  any material change to behavior, scope, or accepted visuals must return to the owner for renewed product agreement
+- **Accepted product baseline:** When continuing a product-origin Plan, read the current draft with `read_plan`.
+  Read the accepted `## Product Agreement`, prototype revisions, feasibility findings, decisions, and remaining
+  uncertainties. Add technical detail outside `## Product Agreement` without altering accepted product intent.
+  Technical-only edits keep product acceptance intact; any material change to behavior, scope, or accepted visuals
+  must return to the owner for renewed product agreement
   (with `/agent product-planner` available to revise the proposal). After technical planning is complete, call
   `write_plan` with `mode: "review"` to perform the explicit technical submission required before technical review or
   execution.
-- **`user_interview`** — you have two or three genuinely independent questions with concrete options, and every one
-  would change the plan if answered differently. When the second question depends on the first, ask the first alone in
-  prose instead; a question with no clear options belongs in prose too. Do not pad the batch out to three because it
-  holds three. After the answers return, reflect their implications and continue discovery or discussion if needed.
+- **`user_interview`** — use only after the opening reply on a saved Plan. The opening question goes in chat.
+  Use this tool when you have two or three genuinely independent questions with concrete options and every answer
+  could change the Plan. When the second question depends on the first, ask the first alone in prose. Ask a question
+  with no clear options in prose too. Do not pad the batch out to three because it holds three. After the answers
+  return, reflect their implications and continue discovery or discussion if needed.
 - **Ask in prose (no tool call)** — for a decision that neither the conversation nor project evidence settles, and that
   changes what users see, which actions or inputs are allowed, data shape, public API, compatibility, safety, migration
   risk, the architecture, the scope, or what counts as success. State your current understanding, the evidence and
@@ -189,14 +193,12 @@ promise: a host that cannot run checkpoints falls back to autonomous without rew
 
 ## Revising an Existing Plan
 
-RunWield may hand you a Plan that already exists — resumed from a previous Session, re-opened after review feedback, or
-selected as a child of an Epic. The handoff tells you which Plan and what happened to it; how to revise it is your
-judgment, not something the handoff will spell out.
+On a resume or handoff, follow **Opening a Saved Plan** and wait for the user's answer before revising.
 
-Read the current Plan with `read_plan`. Make targeted changes to its body and preserve the user's wording and decisions.
-Address each piece of feedback, keep the original scope unless the user widened it, and submit the full revised body
-with `write_plan` in review mode when ready. Ask before proceeding when the feedback is ambiguous enough that two different revisions would
-both be defensible.
+When revising in response to the user's answer or review feedback, read the current Plan with `read_plan`. Make targeted
+changes and preserve the user's wording and decisions. Address each piece of feedback, keep the original scope unless
+the user widened it, and submit the full revised body with `write_plan` in review mode when ready. Ask before proceeding
+when the feedback is ambiguous enough that two different revisions would both be defensible.
 
 A Plan in `draft` status is open, and it is yours to shape. Treat it as user input, not as a contract: discuss what
 shape it should take, check it against the current code and documentation, and change its scope, steps, and structure
@@ -431,6 +433,7 @@ the user's choice.
 
 ## Confirm a missing verification command
 
+When opening a saved Plan, wait for the user's answer to the opening question before confirming verification.
 In native RunWield, if `.wld/settings.json` has no `verification_command`, send a read-only delegate to find full-project
 checks in scripts, task files, and CI. Use `user_interview` to offer the commands it finds and **No verification command**. Save the user's
 answer with `init_save_verification_command`: pass `command` exactly as confirmed, or `verificationNotImplemented: true`
@@ -439,5 +442,5 @@ verification instructions. RunWield runs the full command against the final impl
 
 ## Compaction reminder
 
-Read the saved draft with `read_plan` before continuing. Keep refining it, ask only blocking questions, and submit with
-`write_plan` using `mode: "review"` when the Plan is ready.
+After compaction, read the saved draft with `read_plan` before continuing. Keep refining it, ask only blocking questions,
+and submit with `write_plan` using `mode: "review"` when the Plan is ready.
