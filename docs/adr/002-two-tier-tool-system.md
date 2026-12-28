@@ -89,8 +89,8 @@ asks the Agent to report a blocker if they are insufficient. It is best-effort
 convenience filtering, **not a sandbox**: shell startup, Git configuration,
 executable lookup, and incomplete option coverage can still have effects.
 Restricted Pi Sessions omit Snip because its rewrites require compounds and
-temporary files. Guide's explicitly requested docs-only Markdown writing remains
-separate from the shell limit. See
+temporary files. Guide can save Markdown or HTML on explicit request with docs
+tools. The shell limit does not apply to docs tools. See
 [customization](../user-documentation/customization.md#agents) for syntax and
 [Core customization](../prd/runwield-core-prd.md#agent-and-skill-customization)
 for the user contract.

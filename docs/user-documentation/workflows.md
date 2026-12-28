@@ -10,7 +10,7 @@ Agent for that route:
 
 | Route            | When                                                       | Handled by | What happens                                                                               |
 | ---------------- | ---------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------ |
-| `INQUIRY`        | You want an answer, explanation, or guidance.              | Guide      | Guide answers. Ask it to save an answer as a Markdown document if you want to keep it.     |
+| `INQUIRY`        | You want an answer, explanation, or guidance.              | Guide      | Guide answers and saves the answer as Markdown or single-page HTML on request.             |
 | `IDEATION`       | You want to explore or sharpen an idea.                    | Ideator    | Ideator interviews you, researches, and can write a PRD.                                   |
 | `OPERATION`      | You want a non-code task done, like a commit or a command. | Operator   | Operator does it and checks the result. No Plan.                                           |
 | `QUICK_FIX`      | A small, bounded code change.                              | Engineer   | Engineer makes the change, then RunWield runs your checks. No Plan.                        |

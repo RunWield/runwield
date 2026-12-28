@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 
-const markdownPathGuideline =
-    "The path must end with .md; .markdown, .mdx, extensionless, and non-document paths are rejected";
+const docsPathGuideline =
+    "The path must end with .md, .html, or .htm (case-insensitive). Other paths, such as .markdown, .mdx, .xhtml, .html.bak, .ts, and paths without an extension, are rejected.";
 
 // Match the native write tool's schema so the adapter can forward these arguments directly.
 const writeParameters = Type.Object({
@@ -24,12 +24,13 @@ export const writeDocsDefinition = {
     name: "write_docs",
     label: "write_docs",
     description:
-        "Write Markdown documentation to a .md file. Creates the file if it doesn't exist, overwrites if it does, and rejects non-.md paths before mutation.",
-    promptSnippet: "Create or overwrite Markdown .md documentation files",
+        "Create or overwrite a Markdown (.md) or HTML (.html, .htm) document. Rejects all other extensions before writing.",
+    promptSnippet: "Create or overwrite Markdown or HTML documents",
     promptGuidelines: [
-        "Use write_docs only for new Markdown documents or user-approved full rewrites",
-        markdownPathGuideline,
-        "Prefer edit_docs for focused updates to an existing Markdown file",
+        "Use write_docs only for new documents or user-approved full rewrites",
+        "Prefer Markdown unless the user asks for HTML or a one-page explainer or artifact",
+        docsPathGuideline,
+        "Prefer edit_docs for focused updates to an existing document",
     ],
     parameters: writeParameters,
 } as const;
@@ -37,11 +38,12 @@ export const writeDocsDefinition = {
 export const editDocsDefinition = {
     name: "edit_docs",
     label: "edit_docs",
-    description: "Edit a Markdown .md file by replacing one exact text block. Rejects non-.md paths before mutation.",
-    promptSnippet: "Make one precise exact-text replacement in a Markdown .md file",
+    description:
+        "Replace one exact text block in a Markdown (.md) or HTML (.html, .htm) document. Rejects all other extensions before editing.",
+    promptSnippet: "Replace one exact text block in a Markdown or HTML document",
     promptGuidelines: [
-        "Use edit_docs for focused updates to one Markdown file: path, oldText, newText",
-        markdownPathGuideline,
+        "Use edit_docs for focused updates to one document: path, oldText, newText",
+        docsPathGuideline,
         "oldText must match exactly one location, including whitespace and newlines",
     ],
     parameters: singleEditParameters,
