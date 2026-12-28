@@ -35,6 +35,10 @@ export interface ClaudeCliRunOptions {
     userRequest: string;
     /** Reject an oversized native turn before launching Claude CLI. */
     requireContextFit?: boolean;
+    /** Check that the repair is still current before writing its prompt. */
+    prepareDispatch?: () => Promise<void>;
+    /** Record dispatch after the first prompt write succeeds. */
+    recordDispatch?: () => Promise<void>;
     images?: readonly ClaudeCliTurnImage[];
     signal?: AbortSignal;
     requestId?: string;

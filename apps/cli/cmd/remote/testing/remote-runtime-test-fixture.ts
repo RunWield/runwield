@@ -478,7 +478,7 @@ export function assertSmallControlBodies(f: RuntimeFixture) {
             request.kind === "create"
                 ? ["kind", "name", "sessionId", "admissionId"]
                 : request.kind === "begin"
-                  ? ["kind", "sessionId", "admissionId"]
+                  ? ["kind", "sessionId", "admissionId", "rollover"]
                   : request.kind === "close"
                     ? ["kind", "operation", "admissionId"]
                     : ["kind", "sessionId"];

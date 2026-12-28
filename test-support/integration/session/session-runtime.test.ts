@@ -140,7 +140,7 @@ test("SessionRuntime exposes opaque ids and snapshots, never HostedSession objec
     assertEquals("getActiveOnMessage" in runtime.listSessions()[0], false);
 });
 
-test("SessionRuntime snapshots keep Session names current with transcript changes", () => {
+test("SessionRuntime snapshots use the hosted Session Name rather than the Pi segment name", () => {
     const sessionHost = new SessionHost();
     const runtime = makeRuntime({ sessionHost });
     const cwd = runtimeProjectRoot();
@@ -166,7 +166,8 @@ test("SessionRuntime snapshots keep Session names current with transcript change
         toolCalls: 1,
         compactionCount: 0,
     });
-    sessionManager.appendSessionInfo("Renamed Session");
+    session.setSessionName("Renamed Session");
+    sessionManager.appendSessionInfo("Older segment name");
     assertEquals(runtime.getSessionSnapshot(session.id)?.name, "Renamed Session");
 });
 

@@ -134,6 +134,39 @@ test("interactive chat reports its Session status through the active terminal", 
     });
 });
 
+test("CORE-TUI-NAME-3: the sidebar shows a rename on the next render", async () => {
+    await withRuntimeCommandFixture("chat-session-live-rename-", async ({ projectRoot }) => {
+        process.chdir(projectRoot);
+        const seed = createSessionRuntime();
+        const initial = await seed.createSession({ cwd: projectRoot });
+        const savedId = seed.getSessionSnapshot(initial.sessionId)?.managed?.runwieldSessionId;
+        await seed.closeAllSessions();
+        assert(savedId);
+        const terminal = new VirtualTerminal({ columns: 156, rows: 30 });
+        const composition = await createInteractiveTuiComposition(null, {
+            browser: NO_OPEN_BROWSER_PORT,
+            terminal,
+            skipModelWelcome: true,
+            sessionStartMode: "continue",
+            resumeSessionId: savedId,
+        });
+        try {
+            const { runtime, sessionId } = composition;
+            await composition.waitForIdle();
+            assertStringIncludes(terminal.getScreenText(), "Untitled Session");
+            assertEquals(terminal.title, "W.");
+
+            const name = "Repair check results";
+            assert((await runtime.renameSession(sessionId, name)).ok);
+            await composition.waitForIdle();
+            assertStringIncludes(terminal.getScreenText(), name);
+            assertEquals(terminal.title, `W. ${name}`);
+        } finally {
+            await composition.dispose();
+        }
+    });
+});
+
 test("TUI resume preserves the Session thinking choice over the global default", async () => {
     await withRuntimeCommandFixture("chat-session-resume-thinking-", async ({ projectRoot }) => {
         process.chdir(projectRoot);

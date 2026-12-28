@@ -56,7 +56,6 @@ import {
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeQueues } from "./queues.ts";
-import type { RuntimeLifecycle } from "./lifecycle.ts";
 
 interface UnavailableResumeCheckout {
     cwd: null;
@@ -122,19 +121,16 @@ type SessionContextReportResult =
 
 type RuntimeEventsDependency = Pick<RuntimeEvents, "consumePendingReplayEvents" | "emitSessionEvent" | "isBusy">;
 type RuntimeQueuesDependency = Pick<RuntimeQueues, "getQueuedMessages">;
-type RuntimeLifecycleDependency = Pick<RuntimeLifecycle, "getPendingProject">;
 
 export class RuntimeReads {
     private events!: RuntimeEventsDependency;
     private queues!: RuntimeQueuesDependency;
-    private lifecycle!: RuntimeLifecycleDependency;
 
     constructor(private readonly services: RuntimeServices) {}
 
-    connect(events: RuntimeEventsDependency, queues: RuntimeQueuesDependency, lifecycle: RuntimeLifecycleDependency) {
+    connect(events: RuntimeEventsDependency, queues: RuntimeQueuesDependency) {
         this.events = events;
         this.queues = queues;
-        this.lifecycle = lifecycle;
     }
     private activeSessionInfoCache = new WeakMap<
         import("../host.ts").MinimalSessionManagerLike,
@@ -180,7 +176,6 @@ export class RuntimeReads {
         const remote = managed ? this.services.remotePersistence : null;
         const sessionManager = remote ? remote.readableManager(session) : session.getRootSessionManager();
         const activeSessionInfo = sessionManager ? this.getActiveSessionInfo(session, sessionManager) : null;
-        const pendingCreation = this.lifecycle.getPendingProject(sessionId) || null;
         const managedDormant = Boolean(managed && !sessionManager);
         const pendingManagedIntent = session.getPendingManagedTurnIntent?.() || {};
         const pendingAgentName = pendingManagedIntent.agentName || "";
@@ -266,7 +261,6 @@ export class RuntimeReads {
                   ? { displayName: "Reviewer", model: "", provider: "", agentName: agentRegistry.ids.primary.REVIEWER }
                   : null;
         const activeAgentInfo = reviewerInfo || foregroundAgent;
-        const liveSessionName = sessionManager?.getSessionName?.() || "";
         const managedThinkingLevel = managedDormant ? managed?.thinkingLevel || "" : "";
         const artifacts =
             managed && this.services.sessionStore
@@ -284,7 +278,7 @@ export class RuntimeReads {
             id: session.id,
             cwd: session.cwd,
             sessionManagerId,
-            name: liveSessionName || activeSessionInfo?.name || managed?.name || pendingCreation?.name || null,
+            name: session.getSessionName(),
             sessionStats: activeSessionInfo
                 ? {
                       userMessages: activeSessionInfo.userMessages,

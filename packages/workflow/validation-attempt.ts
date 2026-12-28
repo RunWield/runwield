@@ -51,6 +51,7 @@ interface ValidationRepair {
     sessionId?: string;
     baselineTree?: string;
     dispatched?: true;
+    sessionDispatchGeneration?: string;
 }
 
 interface PublicationRepair {

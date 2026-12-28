@@ -441,6 +441,44 @@ test("loading another Plan does not resume the Session's pending validation repa
     );
 });
 
+test("R4-16: two dispatched publication repairs preserve the recovery pause", async () => {
+    await withRuntimeCommandFixture(
+        "exhausted-publication-repair-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            const { project, plans, planId, state, dispose } = await makePublicationOutcomeFixture(projectRoot);
+            await writeFile(join(projectRoot, "feature.txt"), "landing feature\n");
+            await git(projectRoot, ["commit", "-am", "Change the landing branch"]);
+            setExactProjectCustomSetting("verification_command", "true", projectRoot);
+            setExactProjectCustomSetting("codereview", "none", projectRoot);
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "publication-repair");
+            try {
+                const reportUnresolved = () =>
+                    fauxAssistantMessage(fauxToolCall("task_completed", { message: "Checked the staging checkout." }));
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" })),
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                    reportUnresolved,
+                    reportUnresolved,
+                ]);
+                const result = await handle.runtime.runValidation(handle.adoptedSessionId, {
+                    planName: (await plans.get(planId)).name,
+                    executionContext: state,
+                });
+                const checkpoint = readValidationCheckpoint(await plans.get(planId));
+                assert.equal(checkpoint?.publicationRepair?.unresolvedCompletions, 2);
+                assert.equal(result?.kind, "paused", JSON.stringify(result));
+                assert.match(result.reason ?? "", /Two publication repairs left conflicts unresolved/);
+                assert.match(await git(join(project.path, "staging", planId), ["ls-files", "-u"]), /feature.txt/);
+            } finally {
+                await handle.close();
+                await fixture.cleanup();
+                await dispose();
+            }
+        },
+    );
+});
+
 test("publication repair preserves staging through an unresolved report and recovery in a new Session", async () => {
     await withRuntimeCommandFixture(
         "deferred-publication-repair-",

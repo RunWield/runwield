@@ -184,8 +184,16 @@ together; old links fail closed. TUI disposal revokes the reader registration. T
 leaves. Close affects only the linked tab, with manual-close guidance if the browser blocks closure. Known document types
 keep their labels and Work Record notices; other Markdown uses **Document**.
 
-**Requirement: Identify the Session in the terminal title.** Named Sessions use `W. <session title>` with no hyphen.
-Unnamed Sessions use `W.`. Session names are sanitized before display.
+**Requirement: Identify the Session in the terminal title.** The sidebar and terminal title show the same current
+Session Name. Named Sessions use `W. <session title>` with no hyphen. Unnamed Sessions use `W.`. RunWield sanitizes
+Session Names before display.
+
+**Acceptance scenarios:**
+
+- **CORE-TUI-NAME-1** When a named Session starts an execution or repair segment, the sidebar and terminal title keep
+  the same name, including after resume.
+- **CORE-TUI-NAME-2** When I resume a Session whose name is saved only in an earlier segment, the sidebar shows that name.
+- **CORE-TUI-NAME-3** When I rename a live Session, the sidebar and terminal title show the new name without a restart.
 
 **Requirement: Name Sessions when work starts.** When a user chooses to continue work on a saved Plan through
 `/load-plan`, use the Plan's first level-one heading as the Session Name. If there is no level-one heading, use the
@@ -1023,6 +1031,9 @@ CI repairs automatically. The full check after a repair always runs, even after 
 extra repair. If the check still fails after the allowance runs out, RunWield saves the failure and asks before
 another repair. The [Recovery actions](#recovery-actions) apply in a live Session and when reopening the Plan or
 resuming without a Session. A changed candidate must pass a new check. Changing files does not restore allowances.
+If RunWield cannot start a repair, it retries the handoff once. The handoff retry does not count as a CI repair.
+If both attempts fail, RunWield keeps the failed check and work, explains why the repair could not start, and offers
+**Resume repair**.
 
 **Keep validation counts with the implementation.** Plan metadata records completed Verification Command runs,
 CI repairs started, full and short AI reviews accepted, and AI repairs started. Review rounds record the numeric
@@ -1068,6 +1079,12 @@ delivery.
 - **CORE-VAL-6** Retained work keeps its counts through reapproval, publication, archive, restore, and report
   failure. The report matches Plan metadata. An interrupted reset retains the counts; a destructive reset that
   finishes in draft clears them.
+- **CORE-VAL-9** When the Verification Command fails after Engineer reports completion, RunWield starts the repair in
+  a new segment without asking me. The full command runs again after the repair.
+- **CORE-VAL-10** When the repair handoff fails once, RunWield retries it and starts the repair. The retry does not use
+  a CI repair.
+- **CORE-VAL-11** When the repair handoff fails twice, RunWield pauses validation and explains the reason. The TUI
+  does not show a send failure or restore the submitted draft. **Resume repair** starts the saved repair.
 
 #### Manual QA checklist
 

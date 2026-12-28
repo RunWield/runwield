@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { approvalHash } from "@runwield/plan-store";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { parseRemoteSessionTranscript, serializeSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
@@ -12,7 +14,139 @@ import {
     latch,
     within,
     withRemoteRuntimeFixture,
+    withRemoteWorkflowFixture,
 } from "./testing/remote-runtime-test-fixture.ts";
+
+import {
+    deliveryStore,
+    executeDelivery,
+    prepareDelivery,
+    readWorkflowResult,
+} from "./testing/remote-runtime-workflows-fixture.ts";
+
+for (const fault of [
+    "before commit",
+    "lost receipt",
+    "two failed requests",
+    "one refused append",
+    "two refused appends",
+] as const) {
+    test(`${fault.startsWith("two") ? "CORE-VAL-11" : "CORE-VAL-10"}: remote repair recovers after ${fault}`, async () => {
+        await withRemoteWorkflowFixture(async (f) => {
+            await prepareDelivery(f);
+            const { plans } = deliveryStore(f);
+            const draft = await plans.get("remote-delivery");
+            await plans.approve(draft.id, approvalHash(draft.body));
+            await writeFile(
+                join(f.remoteProject, ".wld/settings.json"),
+                JSON.stringify({
+                    verification_command: "echo 'Remote repair fixture failure'; exit 1",
+                    codereview: "none",
+                }),
+            );
+            const client = await f.start();
+            await client.read();
+            await client.send({ kind: "turn", text: "Create the saved Session." });
+            const { savedId } = await client.read();
+            assert(savedId);
+            await executeDelivery(f, client);
+            let failed = 0;
+            const failures = fault.startsWith("two") ? 2 : 1;
+            if (fault === "lost receipt") {
+                f.policy.handle = (request, _path, response) => {
+                    if (request.kind !== "rollover" || !response.ok || failed) return Promise.resolve(response);
+                    failed++;
+                    return Promise.resolve(new Response("Missing repair rollover receipt", { status: 503 }));
+                };
+            } else if (fault.endsWith("append") || fault.endsWith("appends")) {
+                let rolled = false;
+                f.policy.before = (request) => {
+                    if (request.kind === "rollover") rolled = true;
+                    if (
+                        rolled &&
+                        request.kind === "append" &&
+                        failed < failures &&
+                        request.contents.includes('"type":"model_change"')
+                    ) {
+                        failed++;
+                        return Promise.resolve(new Response("Laptop refused the repair model save", { status: 503 }));
+                    }
+                    return Promise.resolve(undefined);
+                };
+            } else {
+                f.policy.before = (request) => {
+                    if (request.kind !== "rollover" || failed >= failures) return Promise.resolve(undefined);
+                    failed++;
+                    return Promise.resolve(new Response("Laptop unavailable for repair rollover", { status: 503 }));
+                };
+            }
+            const repairPrompts: string[] = [];
+            f.setModelResponseFactory((context) => {
+                repairPrompts.push(JSON.stringify(context.messages));
+                return fauxAssistantMessage("I need help with the remote check.");
+            });
+            await client.send({ kind: "workflow-validate" });
+            const result = await readWorkflowResult(client);
+            assertEquals(result.result?.kind, "paused", JSON.stringify(result));
+            assertEquals(failed, failures, JSON.stringify(result));
+            if (failures === 2) {
+                assert(result.result?.reason?.includes("Resume repair"));
+                assertEquals(repairPrompts.length, 0);
+                await client.send({ kind: "workflow-validate" });
+                await readWorkflowResult(client);
+            }
+            assertEquals(repairPrompts.length, 1);
+            assert(repairPrompts[0].includes("Remote repair fixture failure"));
+            assertEquals((await plans.get(draft.id)).validationCounts?.ciRepairs, 1);
+            assertEquals(
+                f.store.listSessionTranscriptSegments(savedId).filter(({ kind }) => kind === "validation_repair")
+                    .length,
+                1,
+            );
+            await client.close();
+            await assertRemoteStorageAbsent(f);
+        });
+    });
+}
+
+test("CORE-TUI-NAME-1: a remote rename during first-message admission survives creation and resume", async () => {
+    await withRemoteRuntimeFixture(async (f) => {
+        f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Ready.")));
+        const client = await f.start();
+        await client.read();
+        const admission = latch();
+        const release = latch();
+        f.policy.before = async (request) => {
+            if (request.kind !== "create") return;
+            admission.release();
+            await release.promise;
+        };
+        try {
+            await client.send({ kind: "rename", text: "Before submit" });
+            assertEquals((await client.read()).name, "Before submit");
+            await client.send({ kind: "turn-start", text: "Hello" });
+            assertEquals((await client.read()).kind, "turn-started");
+            await within(admission.promise);
+            await client.send({ kind: "rename", text: "While saving" });
+            assertEquals((await client.read()).name, "While saving");
+        } finally {
+            release.release();
+        }
+        const created = await client.read();
+        assertEquals(created.ok, true, created.error);
+        assertEquals(created.name, "While saving");
+        assert(created.savedId);
+        await client.close();
+        const resumed = await f.start();
+        await resumed.read();
+        await resumed.send({ kind: "load", sessionId: created.savedId });
+        const loaded = await resumed.read();
+        assertEquals(loaded.ok, true, loaded.error);
+        assertEquals(loaded.name, "While saving");
+        await resumed.close();
+        await assertRemoteStorageAbsent(f);
+    });
+});
 
 test("runtime hydrates a saved transcript with the historical remote identity marker", async () => {
     await withRemoteRuntimeFixture(async (f) => {
@@ -301,12 +435,20 @@ test("remote rollover restores workflow and tutorial metadata and execution owne
         const first = await client.read();
         assertEquals(first.ok, true, first.error);
         assert(first.savedId);
+        const name = "Laptop repair Session";
+        await client.send({ kind: "rename", text: name });
+        assertEquals((await client.read()).name, name);
         await client.send({ kind: "seed-rollover-context" });
         const seeded = await client.read();
         assertEquals(seeded.ok, true, seeded.error);
         await client.send({ kind: "rollover", segmentKind: "semantic_repair" });
         const rolled = await client.read();
         assertEquals(rolled.ok, true, rolled.error);
+        assertEquals(rolled.name, name);
+        const successor = f.store.getCurrentSessionSegment(first.savedId);
+        assert(successor);
+        const entries = parseRemoteSessionTranscript(f.store.readSessionTranscript(successor));
+        assert(entries.some((entry) => entry.type === "session_info" && entry.name === name));
         assertEquals(rolled.workflowContext?.planName, "remote-rollover");
         assertEquals(rolled.tutorialContext?.shownExplanationIds, ["rollover"]);
         await client.send({ kind: "turn", text: "Continue with the saved workflow." });
@@ -320,6 +462,7 @@ test("remote rollover restores workflow and tutorial metadata and execution owne
         await resumed.send({ kind: "load", sessionId: first.savedId });
         const loaded = await resumed.read();
         assertEquals(loaded.ok, true, loaded.error);
+        assertEquals(loaded.name, name);
         assertEquals(loaded.workflowContext?.planName, "remote-rollover");
         assertEquals(loaded.tutorialContext?.shownExplanationIds, ["rollover"]);
         await resumed.send({ kind: "turn", text: "Recover saved execution ownership." });
