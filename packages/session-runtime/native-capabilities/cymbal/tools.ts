@@ -106,21 +106,22 @@ function parseNativeBatchResults(
     output: CymbalReadResult,
     targets: string[],
     op: CodeBatchOperation["op"],
-): Map<string, CymbalReadResult> {
+): Map<string, CymbalReadResult> | undefined {
     if (output.isError) return new Map(targets.map((target) => [target, output]));
-    const results = new Map<string, CymbalReadResult>();
     let response: CymbalBatchResponse;
     try {
         response = JSON.parse(output.text);
-        if (
-            !response ||
-            typeof response !== "object" ||
-            !response.results ||
-            typeof response.results !== "object" ||
-            Array.isArray(response.results)
-        )
-            throw new Error("Missing results map");
     } catch {
+        // Successful plain text has no per-target JSON to decode.
+        return undefined;
+    }
+    if (
+        !response ||
+        typeof response !== "object" ||
+        !response.results ||
+        typeof response.results !== "object" ||
+        Array.isArray(response.results)
+    ) {
         return new Map(
             targets.map((target) => [
                 target,
@@ -131,6 +132,7 @@ function parseNativeBatchResults(
             ]),
         );
     }
+    const results = new Map<string, CymbalReadResult>();
     for (const target of targets) {
         if (!Object.hasOwn(response.results, target)) {
             results.set(target, { text: "Error: Cymbal omitted this target from its batch response.", isError: true });
@@ -337,7 +339,9 @@ export function createCymbalTools(host: CymbalToolHost, { codemodeActive = false
                         results.set(op, new Map([[target, output]]));
                     } else {
                         const output = await runCymbal([op, "--", ...targets], signal);
-                        results.set(op, parseNativeBatchResults(output, targets, op));
+                        const parsed = parseNativeBatchResults(output, targets, op);
+                        hasTextFallback ||= parsed === undefined;
+                        results.set(op, parsed ?? new Map(targets.map((target) => [target, output])));
                     }
                     signal?.throwIfAborted();
                 }

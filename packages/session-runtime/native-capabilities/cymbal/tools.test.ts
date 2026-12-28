@@ -349,9 +349,32 @@ test("code_batch isolates invalid and missing result entries", async () => {
     assertTyped("code_batch", result);
 });
 
-test("code_batch reports invalid JSON or command failures without per-target retries", async () => {
+test("CORE-CODEMODE-4: code_batch preserves successful non-JSON output without a typed result", async () => {
+    for (const mixed of [false, true]) {
+        const { calls, getTool } = setup((_command, args) =>
+            args.includes("show")
+                ? { code: 0, stdout: " \nnot JSON\n ", stderr: "" }
+                : cymbalJson([{ file: "a.ts", name: "outlineSymbol", kind: "function", start_line: 1, end_line: 1 }]),
+        );
+        const result = await executeTool(getTool("code_batch"), {
+            operations: [
+                { op: "show", target: "Alpha" },
+                { op: "show", target: "Beta" },
+                ...(mixed ? [{ op: "outline", file: "a.ts" }] : []),
+            ],
+        });
+        assertEquals(calls.length, mixed ? 2 : 1);
+        assertEquals(toolFailed(result), false);
+        assertEquals(result.structuredContent, undefined);
+        const sections = firstText(result).split("\n\n---\n\n");
+        assertEquals(sections[0], "## 1. show Alpha\nStatus: success\n\nnot JSON");
+        assertEquals(sections[1], "## 2. show Beta\nStatus: success\n\nnot JSON");
+        if (mixed) assertMatch(sections[2], /Status: success\n\nfunction outlineSymbol/);
+    }
+});
+
+test("code_batch reports malformed JSON payloads or command failures without per-target retries", async () => {
     for (const response of [
-        { code: 0, stdout: "not JSON", stderr: "" },
         { code: 0, stdout: "null", stderr: "" },
         { code: 2, stdout: "", stderr: "index unavailable\nUsage: cymbal show" },
     ]) {

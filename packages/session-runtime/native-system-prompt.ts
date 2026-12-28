@@ -325,10 +325,10 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
     }
     finalSystemPrompt = finalSystemPrompt.replace("{{SKILLS}}", skillsBlock);
 
-    // Conditionally include the Image Attachments section only when see_image is available
-    // (i.e. the active model is text-only with a vision fallback configured).
+    // A text-only model can inspect attachments through either tool exposure.
+    const scriptOnlySeeImage = codemodeOnlyToolNames.includes("see_image");
     const imageAttachmentsSection =
-        hasImageAttachmentsPlaceholder && tools.includes("see_image")
+        hasImageAttachmentsPlaceholder && (tools.includes("see_image") || scriptOnlySeeImage)
             ? [
                   "## Image Attachments",
                   "",
@@ -339,7 +339,9 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
                   "[Image attached: attachment:<uuid> <mimeType>]",
                   "```",
                   "",
-                  "If `see_image` is listed in your available tools, use it to inspect these markers. Call `see_image` with",
+                  scriptOnlySeeImage
+                      ? "To inspect a marker, use `await tools.see_image(...)` inside `codemode` with"
+                      : "To inspect a marker, call `see_image` with",
                   '`imageRef: "attachment:<uuid>"` (the full reference from the marker) to get a textual description of the image from the',
                   "configured vision fallback model. You can also pass an optional `question` parameter to ask about a specific aspect of",
                   "the image.",

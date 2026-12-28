@@ -586,19 +586,35 @@ test("CORE-CODEMODE-1: conditional exposure hides code_*, web_*, and git_* from 
                 ok(section.includes(`### \`${name}\``), `${name} is inlined at 3000 tokens`);
             }
 
+            const delegateCallId = crypto.randomUUID();
+            const childReply = "Child inspected the tool list.";
             let childPrompt = "";
             f.setModelResponseFactories([
                 () =>
                     fauxAssistantMessage(
-                        fauxToolCall("delegate_agent", { mode: "read", brief: "Check inherited read tools." }),
+                        fauxToolCall(
+                            "delegate_agent",
+                            { mode: "read", brief: "Check inherited read tools." },
+                            { id: delegateCallId },
+                        ),
                     ),
                 (context) => {
-                    childPrompt = getCurrentSystemPrompt(context.messages);
-                    return fauxAssistantMessage("Child inspected the tool list.");
+                    const requestPrompt = getCurrentSystemPrompt(context.messages);
+                    if (!requestPrompt.includes("You are the Delegated Agent"))
+                        return fauxAssistantMessage("Parent done.");
+                    childPrompt = requestPrompt;
+                    return fauxAssistantMessage(childReply);
                 },
                 () => fauxAssistantMessage("Parent done."),
             ]);
             await session.prompt("Delegate one read-only inspection.");
+            const delegated = session.messages.findLast(
+                (message) => message.role === "toolResult" && message.toolCallId === delegateCallId,
+            );
+            ok(delegated?.role === "toolResult", "parent received the delegate tool result");
+            const delegatedText = delegated.content.find((item) => item.type === "text")?.text;
+            equal(delegated.isError, false, delegatedText ?? "delegate_agent returned an error");
+            equal(delegatedText, childReply);
             const childSection = codemodeSection(childPrompt);
             for (const name of conditionalTools) ok(childSection.includes(`### \`${name}\``), `${name} was inherited`);
         } finally {

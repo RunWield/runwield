@@ -70,7 +70,7 @@ const PARAMETERS = Type.Object(
 
 const scopeFields = { scope: Type.Enum(scopes), target: Type.Optional(Type.String()) };
 const nullableNumber = Type.Union([Type.Number(), Type.Null()]);
-const outputSchema = Type.Union([
+const outputVariants = [
     Type.Object({
         ...scopeFields,
         mode: Type.Literal("summary"),
@@ -108,7 +108,10 @@ const outputSchema = Type.Union([
         omittedFiles: Type.Array(Type.String()),
         captureTruncated: Type.Boolean(),
     }),
-]);
+] as const;
+
+// MCP requires an object at the root even when each branch already is one.
+const outputSchema = Type.Union([...outputVariants], { type: "object" });
 
 export const gitDiffDefinition = {
     codemodeExposure: "conditional",
