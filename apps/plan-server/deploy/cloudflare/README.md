@@ -25,8 +25,11 @@ workerd. For manual checks, use `bun run dev` and use the printed loopback URL a
 ## Deploy and configure
 
 Use an authorized Cloudflare account with Workers enabled. From this directory, authenticate with `bun run wrangler login`,
-then run `bun run deploy`. Use the deployed HTTPS origin as the `planServerUrl` value. Check `/healthz` and `/readyz`
-before sharing a Plan. Keep the Worker name, Durable Object class, and binding stable across upgrades.
+then run `bun run deploy`. The deployed HTTPS origin is `https://plans.runwield.dev` (custom domain route in
+`wrangler.jsonc`; the `workers.dev` URL is disabled while this route exists). Use it as the `planServerUrl` value. Check `/healthz` and `/readyz`
+before sharing a Plan. A freshly deployed custom domain or `workers.dev` URL can return Cloudflare error 1042 for up
+to two minutes while it propagates; wait and retry before treating a failed health check as a deployment problem.
+Keep the Worker name, Durable Object class, and binding stable across upgrades.
 
 | Variable in `wrangler.jsonc`        | Default   | Purpose                                                                       |
 | ----------------------------------- | --------- | ----------------------------------------------------------------------------- |

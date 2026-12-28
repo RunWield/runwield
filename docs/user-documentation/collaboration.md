@@ -148,20 +148,18 @@ that. Treat the files and maintainer URLs like passwords.
 
 ## Secret storage
 
-By default, maintainer secrets are stored in:
+Sharing credentials — the content key and the reviewer and maintainer capabilities — are stored per Plan in the
+RunWield project directory:
 
 ```text
-~/.wld/collaboration-secrets.json
+~/.wld/projects/<project-id>/plan-server/<sha256-of-plan-id>.json
 ```
 
-With `--project-secrets`, RunWield uses the machine-owned project-local file:
-
-```text
-.wld/internal/collaboration-secrets.json
-```
-
-The project-local secret store is covered by the managed `.wld/internal/` ignore rule. Anyone with a maintainer URL can
-import maintainer capability material and then pull, push, or unshare the Shared Space.
+The file has restrictive permissions. Treat its contents, and the maintainer URL built from them, like passwords.
+The share command prints the reviewer and maintainer URLs once. If you lose them, rebuild both URLs from this file:
+it stores the server URL, Shared Space id, content key, and both capabilities. No `wld` command reprints them.
+Anyone with a maintainer URL can import maintainer capability material and then pull, push, or unshare the Shared
+Space.
 
 ## Recovery cases
 
