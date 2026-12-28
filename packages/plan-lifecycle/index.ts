@@ -437,12 +437,20 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const implemented = setStatus(state, PlanStatuses.IMPLEMENTED);
             if (execution?.mode !== "worktree") return implemented;
             if (!event.commit?.trim()) throw new Error("The worktree needs an implementation commit.");
+            const {
+                implementationCommit: previousCommit,
+                implementationHookAdjustment: previousAdjustment,
+                ...baseline
+            } = execution;
             const implementationHookAdjustment =
-                event.hookAdjustment ??
-                (execution.implementationCommit === event.commit ? execution.implementationHookAdjustment : undefined);
+                event.hookAdjustment ?? (previousCommit === event.commit ? previousAdjustment : undefined);
             return {
                 ...implemented,
-                execution: { ...execution, implementationCommit: event.commit, implementationHookAdjustment },
+                execution: {
+                    ...baseline,
+                    implementationCommit: event.commit,
+                    ...(implementationHookAdjustment && { implementationHookAdjustment }),
+                },
             };
         }
         case "progress":

@@ -68,7 +68,7 @@ describe("Plan lifecycle", () => {
         expect(transition(implemented, { type: "begin_execution_reset", executionId: "second" }).execution).toEqual(
             execution,
         );
-        expect(transition(started, { type: "implement", commit: "legacy" }).execution).toEqual({
+        expect(transition(started, { type: "implement", commit: "legacy" }).execution).toStrictEqual({
             ...execution,
             implementationCommit: "legacy",
         });
