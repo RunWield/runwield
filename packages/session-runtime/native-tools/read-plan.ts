@@ -35,8 +35,8 @@ export function createReadPlanTool(cwd: string) {
                     productLines.push("Product Phase: invalid");
                 }
             }
-            if (plan.parentId) {
-                const parent = await plans.readSavedById(plan.parentId).catch(() => null);
+            if (details.parent) {
+                const parent = await plans.readSavedById(details.parent.id).catch(() => null);
                 if (parent?.product?.currentAcceptedRevisionId) {
                     productLines.push(
                         `Parent Product Acceptance: ${parent.id}@${parent.product.currentAcceptedRevisionId}`,

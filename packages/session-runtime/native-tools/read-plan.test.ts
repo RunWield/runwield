@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
@@ -128,6 +128,54 @@ test("read_plan keeps an unreadable child visible and omits an unreadable parent
     const leaf = await read(cwd, child.id);
     assert.equal(leaf.details.parent, null);
     assert.ok(leaf.content.some((item) => item.type === "text" && item.text.includes("Parent: none")));
+});
+
+test("R2-2: readContext and read_plan use the parent summary title for a child without dependencies", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "read-plan-parent-summary-"));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "delivery", type: "epic", body: "# Delivery overview" });
+    const child = await plans.write({ name: "first", parentId: parent.id, body: "# First task" });
+    await writeFile(join(project.path, "plans", parent.name, "body.md"), "# Edited body title");
+
+    const context = await plans.readContext(child);
+    assert.deepEqual(context.parent, { id: parent.id, title: "Delivery overview" });
+    const result = await read(cwd, child.id);
+    assert.deepEqual(result.details.parent, context.parent);
+    assert.ok(
+        result.content.some(
+            (item) => item.type === "text" && item.text.includes(`Parent: Delivery overview (${parent.id})\n`),
+        ),
+    );
+});
+
+test("R2-2: readContext and read_plan omit a parent whose metadata has no state", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "read-plan-parent-state-"));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "delivery", type: "epic", body: "# Delivery overview" });
+    const child = await plans.write({ name: "first", parentId: parent.id, body: "# First task" });
+    const metadataPath = join(project.path, "plans", parent.name, `${parent.id}.json`);
+    const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+    await writeFile(metadataPath, JSON.stringify({ ...metadata, state: undefined }));
+
+    const result = await read(cwd, child.id);
+    assert.equal(result.details.parent, null);
+    assert.ok(result.content.some((item) => item.type === "text" && item.text.includes("Parent: none\n")));
+    assert.equal((await plans.readContext(child)).parent, null);
+});
+
+test("R1-1: read_plan omits a parent whose metadata is valid but whose body is missing", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "read-plan-parent-body-"));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const parent = await plans.write({ name: "delivery", type: "epic", body: "# Delivery overview" });
+    const child = await plans.write({ name: "first", parentId: parent.id, body: "# First task" });
+    await unlink(join(project.path, "plans", parent.name, "body.md"));
+
+    const result = await read(cwd, child.id);
+    assert.equal(result.details.parent, null);
+    assert.ok(result.content.some((item) => item.type === "text" && item.text.includes("Parent: none\n")));
 });
 
 test("read_plan reports archive placement separately from lifecycle status", async () => {

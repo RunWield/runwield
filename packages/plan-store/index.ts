@@ -862,7 +862,9 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 if (!byId.has(entry.id)) byId.set(entry.id, entry);
             }
         }
-        const parent = plan.parentId ? byId.get(plan.parentId) : undefined;
+        let parent = plan.parentId ? byId.get(plan.parentId) : undefined;
+        // A valid summary does not guarantee the parent body can be opened.
+        if (parent && (parent.status === null || !(await readPlan(parent).catch(() => null)))) parent = undefined;
         const children =
             type === "plan"
                 ? []
@@ -877,7 +879,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             status: plan.state.status,
             parentId: plan.parentId ?? null,
             type,
-            parent: parent && parent.status !== null ? { id: parent.id, title: parent.title } : null,
+            parent: parent ? { id: parent.id, title: parent.title } : null,
             children,
             dependencies: plan.dependencies.map((id) => {
                 const entry = byId.get(id);
