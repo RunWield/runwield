@@ -834,6 +834,11 @@ publication unless I choose to abandon it. A Project without Git completes verif
 retry limits, internal errors, canceled turns, and pauses preserve my work and the next step. If I abandon the
 workflow, RunWield keeps unmerged work unless I authorize deletion or cleanup can finish without losing it.
 
+**Repair rejected publication commits where they ran.** RunWield sends a rejected source seal to CI repair in the
+execution checkout. After the fix, RunWield runs validation and review again. For a rejected staging merge,
+reintegration, or conflict-repair seal, the Engineer gets the Git hook output in the saved staging checkout.
+RunWield preserves the merge parents and retries publication within the existing repair limit.
+
 **Open saved progress and continue the same work.** I can open a Plan by ID and see its saved execution,
 validation, and publication status without changing the Plan or checking a remote. I can read the Plan
 from another client or [take over the work](#one-writer-per-plan). A missing worktree can pause execution
@@ -1125,6 +1130,8 @@ Review offers **Auto**, and Code Review's `none` setting appears as **Never**.
 
 #### Delivery and publication
 
+**Scenario ID prefix:** `CORE-PUB`.
+
 **Deliver validated work and confirm where it landed.** RunWield reports which commit it validated, which
 branch received it, and whether publication finished. I can check whether the validated commit reached the
 chosen branch. Until then, I can see that validation passed and delivery is pending. After confirmation,
@@ -1160,13 +1167,13 @@ After delivery, that checkout shows the published work, even if it is another wo
 requires a conflict repair, RunWield continues verification and publication once the repair is accepted.
 If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
 
-**Publish conflict repairs after Git hook edits.** When a successful Git hook changes a staged conflict repair,
-RunWield publishes the adjusted merge with the same parents. The publication receipt records the changed files and
-both trees. RunWield does not run CI or AI review again or change Code Review approval. If the hook rejects the commit,
-RunWield gives the Engineer the hook output and retries in the same staging checkout, within the existing repair limit.
+**Publish after successful Git hook edits.** This rule covers source seals, clean staging merges, repair
+reintegration, and conflict-repair seals. RunWield publishes the adjusted commit with the same parents and
+records the changed files and both trees in the publication receipt. If a hook leaves edits unstaged, RunWield
+adds them to the same commit without running the hooks again. RunWield does not repeat CI or AI review or
+ask for new Code Review approval for a recorded Hook Adjustment.
 
-**Target: Accept Git hook adjustments at the other commit sites.** Apply the same rule to implementation checkpoints,
-source seals, staging merges, repair reintegration, and commits from approved worktree setup.
+**Target: Accept Git hook adjustments at implementation checkpoints and approved worktree setup.**
 
 **Prepare staging before a publication commit.** RunWield uses the Project's approved
 [worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
@@ -1200,6 +1207,12 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
   with its original merge parents. I do not need to resolve or stage the files again.
 - **CORE-PUB-12** When publication can fast-forward, confirm delivery, or publish an existing commit, RunWield
   does not run staging setup or ask for a setup command.
+- **CORE-PUB-13** When a commit hook reformats and re-stages files during publication, RunWield publishes the commit,
+  records the adjusted files, and does not run validation again.
+- **CORE-PUB-14** When a commit hook leaves unstaged edits, RunWield adds them to the same commit with the same parents
+  and does not run the hooks again.
+- **CORE-PUB-15** When a commit hook rejects a publication commit, RunWield sends the hook output to repair in the
+  checkout where the hook ran. RunWield does not report a merge conflict for a hook rejection.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in
@@ -1394,12 +1407,11 @@ candidate before it can use that checkpoint.
 If the same worktree checkpoint later records only RunWield's own Git ignore update, the saved review remains valid
 when its original tree and the exact update can be verified.
 
-**Acceptance: Retry an interrupted Git checkpoint.** If a Git hook rejects a reviewed candidate, its pending receipt
-keeps its original target. After repairing and reviewing changed files, the owner can record a separate candidate
-in the same validation run. A checked retry of an older pending receipt retains its original target and verifies the
-committed files against the accepted review, including after a Git hook changes the files. If the hook commits changed
-files, the original receipt stays rejected. The owner can review those files as a separate candidate in the same
-validation run, and later recovery leaves the rejected receipt intact.
+**Acceptance: Retry an interrupted Git checkpoint.** A pending receipt keeps its original target. On retry,
+RunWield checks the committed files against the accepted review and any recorded Hook Adjustment. If a publication
+hook commits adjusted files, RunWield records the adjustment and keeps the original review approval. If the source
+seal hook rejects the commit, the pending receipt retains its target and RunWield sends the work to CI repair.
+RunWield checks and reviews the repair as a new candidate in the same validation run.
 
 **Requirement: Bind saved human approval to the current candidate.**
 

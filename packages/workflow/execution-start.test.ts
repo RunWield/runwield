@@ -14,6 +14,7 @@ import { finishPlanPublication, publishValidatedPlan, verifyPublication } from "
 import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
+import type { StagingMerge } from "./validation-attempt.ts";
 
 const directories: string[] = [];
 
@@ -1295,4 +1296,102 @@ exec git "$@"
         expect(git(remote, "rev-parse", "main")).toBe(external);
         expect(git(cwd, "rev-parse", "refs/remotes/upstream/main")).toBe(external);
     });
+});
+
+for (const interruptFold of [true, false]) {
+    test(`CORE-PUB-14: staging ${interruptFold ? "resumes an interrupted fold" : "reuses an adjusted merge after failed delivery"}`, async () => {
+        const { cwd, project } = await fixture(true);
+        const base = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-qc", "source");
+        await writeFile(join(cwd, "source.txt"), "reviewed\n");
+        git(cwd, "commit", "-qam", "Source");
+        const sourceCommit = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-q", "main");
+        git(cwd, "commit", "--allow-empty", "-qm", "Advance landing");
+        const target = git(cwd, "rev-parse", "HEAD");
+        const planId = crypto.randomUUID();
+        const stage = join(project.path, "staging", planId);
+        setExactProjectCustomSetting("worktree_setup_command", "true", cwd);
+        const hooks = join(cwd, ".git", "hooks");
+        git(cwd, "config", "core.hooksPath", hooks);
+        await writeFile(
+            join(hooks, "pre-merge-commit"),
+            `#!/bin/sh
+set -eu
+printf '.hook-counter\n' >> "$(git rev-parse --git-common-dir)/info/exclude"
+printf '1\n' >> .hook-counter
+printf 'formatted\n' > source.txt
+`,
+            { mode: 0o755 },
+        );
+        const saved: { merge?: StagingMerge } = {};
+        let stop = interruptFold;
+        const publish = () =>
+            publishExecutionWorktreeIsolated({
+                project,
+                planId,
+                sourceCommit,
+                landingBranch: "main",
+                stagingMerge: saved.merge,
+                onStagingMerge(merge) {
+                    saved.merge = merge;
+                    if (merge.fold && stop) return Promise.reject(new Error("Interrupted after saving the fold"));
+                    return Promise.resolve();
+                },
+                async assertCurrent() {},
+            });
+        if (!interruptFold) await writeFile(join(cwd, "source.txt"), "blocking landing edit\n");
+        await expect(publish()).rejects.toThrow(interruptFold ? "Could not integrate" : "has local edits");
+        expect(git(cwd, "rev-parse", "main")).toBe(target);
+        if (interruptFold) {
+            expect(saved.merge?.fold?.site).toBe("staging_merge");
+            expect(git(stage, "status", "--porcelain")).toContain("source.txt");
+            stop = false;
+        } else {
+            const original = saved.merge?.commit;
+            expect(saved.merge?.adjustment?.site).toBe("staging_merge");
+            await writeFile(join(cwd, "source.txt"), "before\n");
+            const impostor = git(
+                stage,
+                "commit-tree",
+                `${base}^{tree}`,
+                "-p",
+                target,
+                "-p",
+                sourceCommit,
+                "-m",
+                "Unexplained rewrite",
+            );
+            git(stage, "checkout", "--detach", impostor);
+            await expect(publish()).rejects.toThrow("reviewed source changed");
+            expect(git(cwd, "rev-parse", "main")).toBe(target);
+            expect(original).toBeDefined();
+            git(stage, "checkout", "--detach", original!);
+        }
+        const landed = await publish();
+        expect(saved.merge?.fold).toBeUndefined();
+        expect(saved.merge?.adjustment).toEqual({
+            site: "staging_merge",
+            files: ["source.txt"],
+            expectedTree: git(cwd, "rev-parse", `${sourceCommit}^{tree}`),
+            committedTree: git(cwd, "rev-parse", "main^{tree}"),
+        });
+        expect(landed).toBe(git(cwd, "rev-parse", "main"));
+        expect(git(cwd, "show", "-s", "--format=%P", landed)).toBe(`${target} ${sourceCommit}`);
+        expect(git(cwd, "show", "main:source.txt")).toBe("formatted");
+        expect(await readFile(join(stage, ".hook-counter"), "utf8")).toBe("1\n");
+    });
+}
+
+test("publication creates hook-running commits only through the shared hook module", async () => {
+    for (const file of ["publication.ts", "isolated-publication.ts"]) {
+        const source = await Bun.file(new URL(file, import.meta.url)).text();
+        expect(source).not.toContain("--no-verify");
+        expect(source).not.toMatch(
+            /\b(?:executionGit(?:WithSignal)?|(?:capture|spawn)ForegroundProcess)\s*\([^;]*?["']commit["']/s,
+        );
+        for (const [, command] of source.matchAll(/\bexecutionGit(?:WithSignal)?\s*\(([^;]*?["']merge["'][^;]*)/gs)) {
+            expect(command).toMatch(/["']merge["'],\s*["']--ff-only["']/);
+        }
+    }
 });

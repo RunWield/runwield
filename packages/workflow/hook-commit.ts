@@ -79,7 +79,25 @@ async function runCommit(cwd: string, args: string[], signal?: AbortSignal) {
     }
 }
 
+export async function mergeTree(cwd: string, ours: string, theirs: string, signal?: AbortSignal) {
+    const result = await captureForegroundProcess("git", {
+        cwd,
+        signal,
+        args: ["merge-tree", "--write-tree", "--no-messages", ours, theirs],
+    });
+    signal?.throwIfAborted();
+    const output = decoder.decode(result.stdout).trim();
+    const treeId = /^[0-9a-f]{40}$/;
+    if (result.success && treeId.test(output)) return output;
+    // A conflict outputs a tree followed by unmerged index entries. Other failures can also exit 1.
+    if (result.code === 1 && treeId.test(output.split("\n", 1)[0])) return undefined;
+    throw new Error(
+        decoder.decode(result.stderr).trim() || `Git could not compute the merge tree for ${ours} and ${theirs}.`,
+    );
+}
+
 export interface HookCommitFold {
+    site: HookAdjustmentSite;
     commit: string;
     expectedTree: string;
     tree: string;
@@ -142,26 +160,36 @@ async function foldCommit(cwd: string, { commit, tree }: HookCommitFold, signal?
 export async function commitThroughHooks(
     cwd: string,
     site: HookAdjustmentSite,
-    expectedTree: string,
+    expectedTree: string | undefined,
     gitArgs: string[],
     { signal, beforeFold }: HookCommitOptions = {},
 ): Promise<HookCommitResult> {
     const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
     await runCommit(cwd, gitArgs, signal);
     let commit = await git("rev-parse", "HEAD^{commit}");
+    expectedTree ??= await git("rev-parse", `${commit}^{tree}`);
     if (await git("status", "--porcelain", "--untracked-files=all")) {
         await git("add", "-A");
-        const fold = { commit, expectedTree, tree: await git("write-tree") };
+        const fold = { site, commit, expectedTree, tree: await git("write-tree") };
         await beforeFold?.(fold);
         commit = await foldCommit(cwd, fold, signal);
     }
     return await resultForTree(cwd, site, commit, expectedTree, signal);
 }
 
+export async function hookFoldMatchesHead(cwd: string, fold: HookCommitFold, head: string, signal?: AbortSignal) {
+    if (head === fold.commit) return true;
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    // The ref update can succeed before the caller saves the result of the fold.
+    return (
+        (await git("rev-parse", `${head}^{tree}`)) === fold.tree &&
+        (await git("show", "-s", "--format=%P", head)) === (await git("show", "-s", "--format=%P", fold.commit))
+    );
+}
+
 /** Resume only the exact tree saved before replacing the hook-produced commit. */
 export async function resumeHookCommitFold(
     cwd: string,
-    site: HookAdjustmentSite,
     fold: HookCommitFold,
     head: string,
     signal?: AbortSignal,
@@ -169,10 +197,8 @@ export async function resumeHookCommitFold(
     const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
     if ((await git("write-tree")) !== fold.tree || (await captureWorktreeTree(cwd)) !== fold.tree)
         throw new Error(`The pending hook adjustment changed. Its files are preserved at ${cwd}.`);
-    if (head === fold.commit) {
-        head = await foldCommit(cwd, fold, signal);
-    } else if ((await git("rev-parse", `${head}^{tree}`)) !== fold.tree) {
+    if (!(await hookFoldMatchesHead(cwd, fold, head, signal)))
         throw new Error(`The pending hook adjustment commit changed. Its files are preserved at ${cwd}.`);
-    }
-    return await resultForTree(cwd, site, head, fold.expectedTree, signal);
+    if (head === fold.commit) head = await foldCommit(cwd, fold, signal);
+    return await resultForTree(cwd, fold.site, head, fold.expectedTree, signal);
 }

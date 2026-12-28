@@ -4,7 +4,7 @@ status: accepted
 
 # Accept Git hook adjustments without revalidation
 
-The conflict-repair seal applies this decision today. The other commit sites described below remain target behavior.
+All publication commits apply this decision. Implementation checkpoints and approved worktree setup remain target behavior.
 
 ## Context and Constraints
 

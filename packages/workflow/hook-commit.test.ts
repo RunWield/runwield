@@ -3,7 +3,13 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
-import { commitThroughHooks, HookRejected, resumeHookCommitFold, type HookCommitFold } from "./hook-commit.ts";
+import {
+    commitThroughHooks,
+    HookRejected,
+    mergeTree,
+    resumeHookCommitFold,
+    type HookCommitFold,
+} from "./hook-commit.ts";
 
 const repository = defineCommittedGitFixture({ "source.txt": "original\n", ".gitignore": "ignored-*\n" });
 
@@ -107,27 +113,53 @@ test("an unchanged hook commit returns no adjustment", async (t) => {
     assert.equal(await readFile(join(cwd, "ignored-proof"), "utf8"), "");
 });
 
-test("the fold refuses to replace a moved HEAD and can retry without re-running the hook", async (t) => {
-    const { cwd, hook } = await fixture(t);
-    const original = await git(cwd, ["rev-parse", "HEAD"]);
-    const expectedTree = await git(cwd, ["write-tree"]);
-    await hook("pre-commit", `printf '1\\n' >> ignored-counter; printf 'hook edit\\n' > source.txt`);
-    const saved: { fold?: HookCommitFold } = {};
-    await assert.rejects(
-        commitThroughHooks(cwd, "repair_seal", expectedTree, ["commit", "--allow-empty", "-m", "Seal"], {
-            async beforeFold(fold) {
-                saved.fold = fold;
-                await git(cwd, ["update-ref", "HEAD", original, fold.commit]);
-            },
-        }),
-        /cannot lock ref 'HEAD'/,
-    );
-    assert.equal(await git(cwd, ["rev-parse", "HEAD"]), original);
-    assert.equal(await git(cwd, ["show", ":source.txt"]), "hook edit");
-    assert.ok(saved.fold);
-    await git(cwd, ["update-ref", "HEAD", saved.fold.commit, original]);
-    const resumed = await resumeHookCommitFold(cwd, "repair_seal", saved.fold, saved.fold.commit);
-    assert.equal(await git(cwd, ["show", `${resumed.commit}:source.txt`]), "hook edit");
-    assert.deepEqual(await resumeHookCommitFold(cwd, "repair_seal", saved.fold, resumed.commit), resumed);
-    assert.equal(await readFile(join(cwd, "ignored-counter"), "utf8"), "1\n");
+for (const site of ["repair_seal", "repair_reintegration", "source_seal", "staging_merge"] as const) {
+    test(`CORE-PUB-14: the ${site} fold refuses to replace a moved HEAD and resumes without running the hook`, async (t) => {
+        const { cwd, hook } = await fixture(t);
+        const original = await git(cwd, ["rev-parse", "HEAD"]);
+        const expectedTree = await git(cwd, ["write-tree"]);
+        await hook("pre-commit", `printf '1\\n' >> ignored-counter; printf 'hook edit\\n' > source.txt`);
+        const saved: { fold?: HookCommitFold } = {};
+        await assert.rejects(
+            commitThroughHooks(cwd, site, expectedTree, ["commit", "--allow-empty", "-m", "Seal"], {
+                async beforeFold(fold) {
+                    saved.fold = fold;
+                    await git(cwd, ["update-ref", "HEAD", original, fold.commit]);
+                },
+            }),
+            /cannot lock ref 'HEAD'/,
+        );
+        assert.equal(await git(cwd, ["rev-parse", "HEAD"]), original);
+        assert.equal(await git(cwd, ["show", ":source.txt"]), "hook edit");
+        assert.ok(saved.fold);
+        await git(cwd, ["update-ref", "HEAD", saved.fold.commit, original]);
+        const resumed = await resumeHookCommitFold(cwd, saved.fold, saved.fold.commit);
+        assert.equal(resumed.adjustment?.site, site);
+        assert.equal(await git(cwd, ["show", `${resumed.commit}:source.txt`]), "hook edit");
+        assert.deepEqual(await resumeHookCommitFold(cwd, saved.fold, resumed.commit), resumed);
+        assert.equal(await readFile(join(cwd, "ignored-counter"), "utf8"), "1\n");
+    });
+}
+
+test("mergeTree returns the clean merge tree, handles fast-forwards, and distinguishes conflicts", async (t) => {
+    const { cwd } = await fixture(t);
+    const base = await git(cwd, ["rev-parse", "HEAD"]);
+    await git(cwd, ["switch", "-c", "source"]);
+    await writeFile(join(cwd, "source.txt"), "source change\n");
+    await git(cwd, ["commit", "-am", "Source"]);
+    const source = await git(cwd, ["rev-parse", "HEAD"]);
+    assert.equal(await mergeTree(cwd, base, source), await git(cwd, ["rev-parse", `${source}^{tree}`]));
+    await git(cwd, ["switch", "main"]);
+    await writeFile(join(cwd, "landing.txt"), "landing change\n");
+    await git(cwd, ["add", "landing.txt"]);
+    await git(cwd, ["commit", "-m", "Landing"]);
+    const landing = await git(cwd, ["rev-parse", "HEAD"]);
+    const baseline = await mergeTree(cwd, landing, source);
+    await git(cwd, ["merge", "--no-commit", "source"]);
+    assert.equal(baseline, await git(cwd, ["write-tree"]));
+    await git(cwd, ["merge", "--abort"]);
+    await writeFile(join(cwd, "source.txt"), "conflicting landing change\n");
+    await git(cwd, ["commit", "-am", "Conflict"]);
+    assert.equal(await mergeTree(cwd, "HEAD", source), undefined);
+    await assert.rejects(mergeTree(cwd, "HEAD", "nonexistent"), /nonexistent/);
 });

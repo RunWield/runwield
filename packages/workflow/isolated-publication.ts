@@ -8,6 +8,7 @@ import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/reso
 import {
     commitThroughHooks,
     HookRejected,
+    mergeTree,
     resumeHookCommitFold,
     type HookAdjustment,
     type HookCommitFold,
@@ -21,6 +22,8 @@ import {
     verifyRemotePublication,
 } from "./publication-receipt.ts";
 import { readRemoteTip, type PublicationRemote } from "./publication-target.ts";
+
+import type { StagingMerge } from "./validation-attempt.ts";
 
 interface PublicationTarget {
     project: Project;
@@ -49,6 +52,16 @@ export class PublicationConflict extends Error {
     }
 }
 
+export class PublicationHookRejected extends HookRejected {
+    constructor(
+        readonly evidence: PublicationRepairEvidence,
+        readonly cwd: string,
+        output: string,
+    ) {
+        super(output);
+    }
+}
+
 export class PublicationRepairIncomplete extends Error {}
 
 export interface PublicationRepairReceipt {
@@ -66,6 +79,8 @@ export class PublicationReintegrationRequired extends Error {
 export interface StagedPublicationInput extends PublicationTarget {
     sourceCommit: string;
     repair?: PublicationRepairReceipt;
+    stagingMerge?: StagingMerge;
+    onStagingMerge?(merge: StagingMerge): Promise<void>;
     setupInteraction?: ExecutionSetupInteraction;
     assertCurrent(): Promise<void>;
 }
@@ -520,12 +535,29 @@ export async function inspectPublicationRepair(destination: PublicationTarget, r
     return await readPublicationRepairCheckout(destination.project, destination.planId, repair);
 }
 
+async function restoreMergeIndex(cwd: string, tree: string) {
+    // Leave hook edits in the working files for the repair turn.
+    if ((await executionGit(cwd, "ls-files", "-u")) || (await executionGit(cwd, "write-tree")) !== tree)
+        await executionGit(cwd, "read-tree", tree);
+}
+
 /** Start the recorded reintegration, or reopen the merge that a previous call started. */
-export async function preparePublicationRepair(input: StagedPublicationInput, repair: PublicationRepairEvidence) {
+export async function preparePublicationRepair(
+    input: StagedPublicationInput,
+    repair: PublicationRepairEvidence,
+    fold?: HookCommitFold,
+    beforeFold?: (fold: HookCommitFold) => Promise<void>,
+) {
     await assertRepairConfiguration(input, repair);
     const { project, planId, signal } = input;
     const cwd = stagingPath(project, planId);
-    if (
+    let result;
+    if (fold?.site === "repair_reintegration") {
+        await input.assertCurrent();
+        const stage = await readPublicationRepairCheckout(project, planId, repair);
+        if (stage.merging) throw new Error(`The pending hook adjustment lost its commit at ${cwd}.`);
+        result = await resumeHookCommitFold(cwd, fold, stage.head, signal);
+    } else if (
         repair.previousRepairCommit &&
         (await stagingExists(project, planId)) &&
         (await executionGit(cwd, "rev-parse", "--abbrev-ref", "HEAD")) === "HEAD" &&
@@ -536,21 +568,39 @@ export async function preparePublicationRepair(input: StagedPublicationInput, re
     ) {
         if (!(await gitContains(cwd, repair.targetHead, repair.previousRepairCommit)))
             await prepareStagingCommit(input, cwd, repair.previousRepairCommit);
+        const expectedTree = await mergeTree(cwd, repair.previousRepairCommit, repair.targetHead, signal);
         await input.assertCurrent();
         try {
-            await executionGitWithSignal(cwd, signal, "merge", "--no-ff", "--no-edit", "--", repair.targetHead);
+            result = await commitThroughHooks(
+                cwd,
+                "repair_reintegration",
+                expectedTree,
+                ["merge", "--no-ff", "--no-edit", "--", repair.targetHead],
+                { signal, beforeFold },
+            );
         } catch (error) {
-            if (
-                signal?.aborted ||
-                (await mergeSource(cwd)) !== repair.targetHead ||
-                !(await executionGit(cwd, "ls-files", "-u"))
-            )
+            if (signal?.aborted) throw error;
+            if (error instanceof HookRejected) {
+                const stage = await readPublicationRepairCheckout(project, planId, repair);
+                if (!stage.merging)
+                    throw new Error(`The rejected commit changed the merge at ${cwd}.`, { cause: error });
+                if (expectedTree) await restoreMergeIndex(cwd, expectedTree);
+                throw error;
+            }
+            if ((await mergeSource(cwd)) !== repair.targetHead || !(await executionGit(cwd, "ls-files", "-u")))
                 throw error;
         }
     }
     const stage = await readPublicationRepairCheckout(project, planId, repair);
+    if (
+        result &&
+        (stage.head !== result.commit ||
+            stage.merging ||
+            (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all")))
+    )
+        throw new Error(`The publication reintegration is no longer clean. Its files are preserved at ${cwd}.`);
     if (stage.merging) await prepareStagingCommit(input, stage.cwd, stage.head, repairParents(repair)[1]);
-    return stage;
+    return { ...stage, adjustment: result?.adjustment };
 }
 
 /** Seal staged resolutions, or accept an existing clean merge commit with the recorded parents. */
@@ -570,7 +620,7 @@ export async function sealPublicationRepair(
         );
         if (fold) {
             if (stage.merging) throw new Error(`The pending hook adjustment lost its commit at ${stage.cwd}.`);
-            return await resumeHookCommitFold(stage.cwd, "repair_seal", fold, stage.head, signal);
+            return await resumeHookCommitFold(stage.cwd, fold, stage.head, signal);
         }
         if (await executionGit(stage.cwd, "ls-files", "-u")) throw incomplete;
         const tree = await executionGit(stage.cwd, "write-tree");
@@ -598,11 +648,7 @@ export async function sealPublicationRepair(
                 if (!rejected.merging)
                     throw new Error(`The rejected commit changed the merge at ${stage.cwd}.`, { cause: error });
                 // Keep the staged resolution. Leave any hook edits in the working files for the repair turn.
-                if (
-                    (await executionGit(stage.cwd, "ls-files", "-u")) ||
-                    (await executionGit(stage.cwd, "write-tree")) !== tree
-                )
-                    await executionGit(stage.cwd, "read-tree", tree);
+                await restoreMergeIndex(stage.cwd, tree);
             }
             throw error;
         });
@@ -620,24 +666,111 @@ export async function sealPublicationRepair(
     });
 }
 
+async function repairEvidence(input: StagedPublicationInput, landing: Landing): Promise<PublicationRepairEvidence> {
+    await input.assertCurrent();
+    return {
+        landingBranch: input.landingBranch,
+        targetHead: landing.targetHead,
+        sourceCommit: input.sourceCommit,
+        createRemote: landing.createRemote,
+        remote: input.remote,
+        remoteConfiguration: await remoteConfiguration(input.project, input.remote),
+    };
+}
+
 async function reportConflict(input: StagedPublicationInput, landing: Landing, stage: string) {
     if (
-        (await mergeSource(stage)) !== input.sourceCommit ||
-        (await executionGit(stage, "rev-parse", "HEAD")) !== landing.targetHead
+        (await mergeSource(stage)) === input.sourceCommit &&
+        (await executionGit(stage, "rev-parse", "HEAD")) === landing.targetHead &&
+        (await executionGit(stage, "ls-files", "-u"))
     )
-        return;
-    await input.assertCurrent();
-    throw new PublicationConflict(
-        {
-            landingBranch: input.landingBranch,
-            targetHead: landing.targetHead,
-            sourceCommit: input.sourceCommit,
-            createRemote: landing.createRemote,
-            remote: input.remote,
-            remoteConfiguration: await remoteConfiguration(input.project, input.remote),
-        },
-        stage,
-    );
+        throw new PublicationConflict(await repairEvidence(input, landing), stage);
+}
+
+async function stageSource(input: StagedPublicationInput, landing: Landing, stage: string) {
+    const { targetHead } = landing;
+    const { sourceCommit, signal, stagingMerge, onStagingMerge } = input;
+    const preserved = `The publication checkout is preserved at ${stage}.`;
+    const merge = { targetHead, sourceCommit };
+    const saved =
+        stagingMerge?.targetHead === targetHead && stagingMerge.sourceCommit === sourceCommit
+            ? stagingMerge
+            : undefined;
+    if (stagingMerge && !saved) throw new Error(`The landing branch or reviewed source changed. ${preserved}`);
+    if ((await executionGit(stage, "rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD")
+        throw new Error(`The publication checkout is no longer detached. ${preserved}`);
+    let commit = await executionGit(stage, "rev-parse", "HEAD");
+    let result;
+    let expectedTree;
+    if (saved?.fold) {
+        result = await resumeHookCommitFold(stage, saved.fold, commit, signal);
+        commit = result.commit;
+    }
+    await reportConflict(input, landing, stage);
+    if (
+        (await mergeSource(stage)) !== undefined ||
+        (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
+    )
+        throw new Error(`The publication checkout has unfinished changes. ${preserved}`);
+    if (commit === targetHead && !saved) {
+        const needsCommit = await mergeNeedsCommit(stage, targetHead, sourceCommit, signal);
+        if (needsCommit) {
+            await prepareStagingCommit(input, stage, targetHead);
+            expectedTree = await mergeTree(stage, targetHead, sourceCommit, signal);
+        }
+        await input.assertCurrent();
+        try {
+            if (needsCommit) {
+                result = await commitThroughHooks(
+                    stage,
+                    "staging_merge",
+                    expectedTree,
+                    ["merge", "--no-edit", "--", sourceCommit],
+                    {
+                        signal,
+                        beforeFold: onStagingMerge && ((fold) => onStagingMerge({ ...merge, fold })),
+                    },
+                );
+                commit = result.commit;
+            } else {
+                await executionGitWithSignal(stage, signal, "merge", "--ff-only", "--no-edit", "--", sourceCommit);
+                commit = await executionGit(stage, "rev-parse", "HEAD");
+            }
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            if (
+                error instanceof HookRejected &&
+                (await executionGit(stage, "rev-parse", "HEAD")) === targetHead &&
+                (await mergeSource(stage)) === sourceCommit
+            ) {
+                if (expectedTree) await restoreMergeIndex(stage, expectedTree);
+                throw new PublicationHookRejected(await repairEvidence(input, landing), stage, error.output);
+            }
+            await reportConflict(input, landing, stage);
+            throw new Error(`Could not integrate the Plan. ${preserved}`, { cause: error });
+        }
+    }
+    if (!saved && !result && commit === sourceCommit && (await gitContains(stage, targetHead, commit))) return commit;
+    if (
+        (saved?.commit && !saved.fold && commit !== saved.commit) ||
+        (await executionGit(stage, "show", "-s", "--format=%P", commit)) !== `${targetHead} ${sourceCommit}`
+    )
+        throw new Error(`The landing branch or reviewed source changed. ${preserved}`);
+    expectedTree =
+        result?.adjustment?.committedTree ??
+        saved?.adjustment?.committedTree ??
+        saved?.fold?.tree ??
+        expectedTree ??
+        (result ? undefined : await mergeTree(stage, targetHead, sourceCommit, signal));
+    if (
+        (expectedTree
+            ? (await executionGit(stage, "rev-parse", `${commit}^{tree}`)) !== expectedTree
+            : !result && !saved?.commit) ||
+        (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
+    )
+        throw new Error(`The staging merge tree changed. ${preserved}`);
+    if (result) await onStagingMerge?.({ ...merge, ...result });
+    return commit;
 }
 
 /** Stage the source in the Plan's own checkout, then confirm the landing branch contains the result. */
@@ -684,8 +817,17 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
                 }
             }
         }
+        const stagedCommit = input.stagingMerge?.commit;
+        if (
+            !repair &&
+            input.stagingMerge?.sourceCommit === sourceCommit &&
+            stagedCommit &&
+            !createRemote &&
+            (await gitContains(project.root, stagedCommit, targetHead))
+        )
+            return stagedCommit;
         const exists = await stagingExists(project, planId);
-        if (!repair && (await gitContains(project.root, sourceCommit, targetHead))) {
+        if (!repair && !input.stagingMerge && (await gitContains(project.root, sourceCommit, targetHead))) {
             if (remote && createRemote) {
                 await publishRemote(input, remote, targetHead, "");
                 return targetHead;
@@ -700,39 +842,7 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             await mkdir(dirname(stage), { recursive: true, mode: 0o700 });
             await executionGitWithSignal(project.root, signal, "worktree", "add", "--detach", "--", stage, targetHead);
         }
-        if (!repair) {
-            await reportConflict(input, landing, stage);
-            if (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
-                throw new Error(
-                    `The publication checkout has unfinished changes at ${stage}. Resolve or preserve the changes before retrying.`,
-                );
-        }
-        let commit = await executionGit(stage, "rev-parse", "HEAD");
-        if (commit === targetHead) {
-            if (await mergeNeedsCommit(stage, targetHead, sourceCommit, signal))
-                await prepareStagingCommit(input, stage, targetHead);
-            await input.assertCurrent();
-            try {
-                await executionGitWithSignal(stage, signal, "merge", "--no-edit", "--", sourceCommit);
-            } catch (error) {
-                if (signal?.aborted) throw error;
-                await reportConflict(input, landing, stage);
-                throw new Error(`Could not integrate the Plan. The publication checkout is preserved at ${stage}.`, {
-                    cause: error,
-                });
-            }
-            commit = await executionGit(stage, "rev-parse", "HEAD");
-        }
-        const expectedParents = `${targetHead} ${sourceCommit}`;
-        const candidateMatches = repair
-            ? commit === repair.commit && (await gitContains(stage, targetHead, commit))
-            : commit === sourceCommit
-              ? await gitContains(stage, targetHead, commit)
-              : (await executionGit(stage, "show", "-s", "--format=%P", commit)) === expectedParents;
-        if (!candidateMatches)
-            throw new Error(
-                `The landing branch or reviewed source changed. The publication checkout is preserved at ${stage}.`,
-            );
+        const commit = repair ? repair.commit : await stageSource(input, landing, stage);
         if (repair) await assertRepairConfiguration(input, repair.evidence);
         if (remote) {
             await publishRemote(input, remote, commit, createRemote ? "" : targetHead);

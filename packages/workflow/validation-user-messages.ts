@@ -257,7 +257,7 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                 case "lifecycle_staging":
                     return `Publishing ${request.planName} is paused because RunWield could not save the Plan's completed validation, even after retrying. Your checked changes and review decision are saved. Report this RunWield error before retrying publication; reloading the Plan alone will not fix it.`;
                 case "candidate_sealing":
-                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. Fix the Git hook or commit error reported in the console, then load this Plan and run validation again.`;
+                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. Check the Git commit error in the console, then load this Plan and run validation again.`;
                 case "git_publication":
                     return `RunWield could not finish adding ${request.planName} to its target branch. The validated commits are safe on the source branch. Load this Plan and run validation again to resume publication.`;
                 default: {

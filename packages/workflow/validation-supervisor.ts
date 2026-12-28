@@ -37,6 +37,7 @@ import {
     type ActiveExecutionWorkflow,
 } from "./state.ts";
 import {
+    expectedSealedSourceTree,
     readValidationCheckpoint,
     readValidationPlan,
     ValidationAttempt,
@@ -69,15 +70,15 @@ import {
     finishPlanPublication,
     inspectPlanPublicationRepair,
     preparePlanPublicationRepair,
-    PublicationCommitChanged,
     publishValidatedPlan,
 } from "./publication.ts";
 import {
     PublicationConflict,
+    PublicationHookRejected,
     PublicationReintegrationRequired,
     PublicationRepairIncomplete,
 } from "./isolated-publication.ts";
-import { HookRejected } from "./hook-commit.ts";
+import { hookFoldMatchesHead, HookRejected, type HookAdjustment } from "./hook-commit.ts";
 import { executionGit } from "./execution-git.ts";
 
 type Runtime =
@@ -227,12 +228,13 @@ async function expandRequest(
                   prompt: recorderPrompt(source.plan),
               }
             : undefined;
-    if (request.kind === "repair" && checkpoint.publicationRepair && checkpoint.tree) {
+    const sealedTree = expectedSealedSourceTree(checkpoint);
+    if (request.kind === "repair" && checkpoint.publicationRepair && sealedTree) {
         const { evidence } = checkpoint.publicationRepair;
         const stage = await inspectPlanPublicationRepair({
             ...source,
             evidence,
-            expectedTree: checkpoint.tree,
+            expectedTree: sealedTree,
         });
         return { ...request, cwd: stage.cwd };
     }
@@ -299,16 +301,17 @@ export async function readValidationHostRepairDiff(
     ref: ValidationPlanReference & { identity: ValidationRepairIdentity },
 ) {
     const source = await readValidationPlan(ref);
-    const request = readValidationCheckpoint(source.plan)?.pending;
+    const checkpoint = readValidationCheckpoint(source.plan);
+    const request = checkpoint?.pending;
     if (request?.kind !== "repair" || !sameHostIdentity(request.identity, ref.identity))
         throw new ValidationHostRejected();
-    const checkpoint = readValidationCheckpoint(source.plan);
-    if (checkpoint?.publicationRepair && checkpoint.tree) {
+    const sealedTree = checkpoint && expectedSealedSourceTree(checkpoint);
+    if (checkpoint?.publicationRepair && sealedTree) {
         const { evidence } = checkpoint.publicationRepair;
         const stage = await inspectPlanPublicationRepair({
             ...source,
             evidence,
-            expectedTree: checkpoint.tree,
+            expectedTree: sealedTree,
         });
         return await executionGit(stage.cwd, "diff", "--no-ext-diff", "--no-textconv", evidence.targetHead, "--");
     }
@@ -499,6 +502,10 @@ async function runSteps(
                 checks: { [check]: status },
             },
         );
+    };
+
+    const reportHookAdjustment = (adjustment?: HookAdjustment) => {
+        if (adjustment) report(`Git hook adjusted: ${adjustment.files.join(", ")}.`, "merge", "merge", "running");
     };
 
     const checkpoint = () => attempt.checkpoint;
@@ -735,6 +742,8 @@ async function runSteps(
             afterHumanRepair: undefined,
             reviewRepairTree: undefined,
             codeReview: undefined,
+            sealedSource: undefined,
+            stagingMerge: undefined,
             ciFailure: undefined,
             extraOperations: undefined,
         });
@@ -748,7 +757,25 @@ async function runSteps(
                 ? undefined
                 : await candidate(await getExecution());
         const repairInFlight = saved.repair?.dispatched || saved.pending?.kind === "repair";
-        const expected = saved.step === "repair" ? { ...saved, tree: saved.repair?.baselineTree } : saved;
+        const sealed = saved.sealedSource;
+        const expected = { ...saved };
+        if (saved.step === "repair") expected.tree = saved.repair?.baselineTree;
+        if (sealed) {
+            expected.tree = sealed.fold?.tree ?? expectedSealedSourceTree(saved);
+            expected.head = sealed.commit;
+            if (
+                sealed.fold &&
+                current?.head &&
+                current.tree === sealed.fold.tree &&
+                (await hookFoldMatchesHead(
+                    (await getExecution()).executionCwd,
+                    sealed.fold,
+                    current.head,
+                    publicationContext.signal,
+                ))
+            )
+                expected.head = current.head;
+        }
         if (current && saved.step !== "ci" && !repairInFlight && !sameCandidate(current, expected)) {
             await recheckChangedCandidate();
             continue;
@@ -1515,16 +1542,43 @@ async function runSteps(
             }
             case "publication_repair": {
                 let repair = saved.publicationRepair;
-                if (!repair || !saved.tree) return stop("The saved publication repair evidence is missing.");
+                const sealedTree = expectedSealedSourceTree(saved);
+                if (!repair || !sealedTree) return stop("The saved publication repair evidence is missing.");
                 const unresolved = repair.unresolvedCompletions ?? 0;
                 if (unresolved >= publicationRepairLimit) return pause(exhaustedRepairs);
                 const inputs = {
                     ...source(),
                     evidence: repair.evidence,
-                    expectedTree: saved.tree,
+                    expectedTree: sealedTree,
                     ...publicationContext,
                 };
-                const stage = await preparePlanPublicationRepair(inputs, () => attempt.assertCurrent());
+                let stage;
+                try {
+                    const currentRepair = repair;
+                    stage = await preparePlanPublicationRepair(
+                        {
+                            ...inputs,
+                            fold: repair.fold,
+                            beforeFold: (fold) => attempt.save({ publicationRepair: { ...currentRepair, fold } }),
+                        },
+                        () => attempt.assertCurrent(),
+                    );
+                } catch (error) {
+                    if (!(error instanceof HookRejected)) throw error;
+                    await attempt.save({ publicationRepair: { ...repair, hookOutput: error.output } });
+                    break;
+                }
+                if (stage.adjustment || repair.fold?.site === "repair_reintegration") {
+                    repair = {
+                        ...repair,
+                        fold: undefined,
+                        hookAdjustments: stage.adjustment
+                            ? [...(repair.hookAdjustments ?? []), stage.adjustment]
+                            : repair.hookAdjustments,
+                    };
+                    await attempt.save({ publicationRepair: repair });
+                    reportHookAdjustment(stage.adjustment);
+                }
                 const sealCanResume = !stage.merging && Boolean(repair.fold || repair.evidence.previousRepairCommit);
                 if (session && repair.sessionId !== session.segmentSessionId) {
                     const generation = repair.sessionId ? randomUUID() : repair.generation;
@@ -1643,8 +1697,7 @@ async function runSteps(
                         ...(repairReport && { lastRepairReport: repairReport }),
                         ...settled(),
                     });
-                    if (adjustment)
-                        report(`Git hook adjusted: ${adjustment.files.join(", ")}.`, "merge", "merge", "running");
+                    reportHookAdjustment(adjustment);
                 } catch (error) {
                     try {
                         if (!(error instanceof PublicationRepairIncomplete || error instanceof HookRejected))
@@ -1715,6 +1768,18 @@ async function runSteps(
                         ...publicationContext,
                         expectedTree: saved.tree,
                         expectedHead: saved.head,
+                        sealedSource: saved.sealedSource,
+                        stagingMerge: saved.stagingMerge,
+                        async onSourceSealed(sealedSource) {
+                            await attempt.save({ sealedSource });
+                            reportHookAdjustment(sealedSource.adjustment);
+                            return attempt.plan;
+                        },
+                        async onStagingMerge(stagingMerge) {
+                            await attempt.save({ stagingMerge });
+                            reportHookAdjustment(stagingMerge.adjustment);
+                            return attempt.plan;
+                        },
                         repair: repair?.commit
                             ? {
                                   evidence: repair.evidence,
@@ -1724,23 +1789,29 @@ async function runSteps(
                             : undefined,
                     });
                 } catch (error) {
-                    if (error instanceof PublicationCommitChanged) {
-                        if (session)
-                            emitProgress(
-                                { session, triageMeta: planTriage(attempt.plan) },
-                                "The publication commit changed the reviewed files. Running validation again.",
-                                "info",
-                                {
-                                    stage: "cycle",
-                                    checks: {
-                                        ci: "pending",
-                                        semanticReview: "pending",
-                                        humanReview: "pending",
-                                        merge: "pending",
-                                    },
-                                },
-                            );
-                        // The candidate check restarts validation for the new commit.
+                    if (error instanceof HookRejected && !(error instanceof PublicationHookRejected)) {
+                        const { tree, head, ancestor } = await candidate(await getExecution());
+                        const patch = {
+                            tree,
+                            head,
+                            ancestor,
+                            sealedSource: undefined,
+                            stagingMerge: undefined,
+                            codeReview: undefined,
+                            afterHumanRepair: undefined,
+                            reviewRepairTree: undefined,
+                            scenarioEvidence: undefined,
+                        };
+                        if (ciRepairs() < CI_REPAIR_CYCLES || saved.extraOperations?.includes("ci_repair")) {
+                            await repair(error.message, "ci", patch);
+                        } else {
+                            await attempt.save({
+                                ...patch,
+                                step: "ci_failed",
+                                pending: undefined,
+                                ciFailure: { reason: error.message, runId: randomUUID() },
+                            });
+                        }
                         break;
                     }
                     if (error instanceof PublicationConflict) {
@@ -1748,12 +1819,17 @@ async function runSteps(
                             type: "publication",
                             outcome: { status: "failed", reason: error.message },
                         });
-                    } else if (!(error instanceof PublicationReintegrationRequired)) throw error;
+                    } else if (!(
+                        error instanceof PublicationReintegrationRequired || error instanceof PublicationHookRejected
+                    ))
+                        throw error;
                     await attempt.save({
                         step: "publication_repair",
                         pending: undefined,
+                        stagingMerge: undefined,
                         publicationRepair: {
                             evidence: error.evidence,
+                            hookOutput: error instanceof PublicationHookRejected ? error.output : undefined,
                             generation: randomUUID(),
                             hookAdjustments:
                                 error instanceof PublicationReintegrationRequired
@@ -1767,6 +1843,8 @@ async function runSteps(
                     step: "record",
                     pending: undefined,
                     publicationRepair: undefined,
+                    sealedSource: undefined,
+                    stagingMerge: undefined,
                 });
                 break;
             }

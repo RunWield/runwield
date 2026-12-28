@@ -7,6 +7,7 @@ import type { ReviewLedger } from "./review-ledger.ts";
 import type { PlanRuntimeAgent } from "./execution-roles.ts";
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "./state.ts";
 import {
+    expectedSealedSourceTree,
     readValidationCheckpoint,
     readValidationPlan,
     ValidationAttempt,
@@ -557,11 +558,12 @@ async function readRepairCheckout(projectRoot: string, continuation: RepairSegme
     let cwd = execution.executionCwd;
     let publication;
     if (saved.step === "publication_repair") {
-        if (!saved.publicationRepair || !saved.tree)
+        const expectedTree = expectedSealedSourceTree(saved);
+        if (!saved.publicationRepair || !expectedTree)
             throw new Error("The saved publication repair evidence is missing.");
         const stage = await readPublicationRepairCheckout(project, plan.id, saved.publicationRepair.evidence);
         cwd = stage.cwd;
-        if (stage.merging) publication = { evidence: saved.publicationRepair.evidence, expectedTree: saved.tree };
+        if (stage.merging) publication = { evidence: saved.publicationRepair.evidence, expectedTree };
     }
     if (!(await sameDirectory(continuation.repair.cwd ?? expected.executionCwd, cwd)))
         throw new Error("The saved repair checkout changed. Load the Plan to continue.");

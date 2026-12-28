@@ -65,7 +65,23 @@ interface PublicationRepair {
     fold?: HookCommitFold;
 }
 
+export interface SealedSource {
+    commit: string;
+    adjustment?: HookAdjustment;
+    fold?: HookCommitFold;
+}
+
+export interface StagingMerge {
+    targetHead: string;
+    sourceCommit: string;
+    commit?: string;
+    adjustment?: HookAdjustment;
+    fold?: HookCommitFold;
+}
+
 export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
+    sealedSource?: SealedSource;
+    stagingMerge?: StagingMerge;
     approval: string;
     step: ValidationStep;
     tree?: string;
@@ -96,6 +112,10 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     };
 }
 
+export function expectedSealedSourceTree(checkpoint: Pick<ValidationAttemptCheckpoint, "sealedSource" | "tree">) {
+    return checkpoint.sealedSource?.adjustment?.committedTree ?? checkpoint.tree;
+}
+
 export async function readValidationPlan(ref: ValidationPlanReference): Promise<{ project: Project; plan: Plan }> {
     const project = projects.inspect(projects.primaryRoot(ref.projectRoot));
     if (!project) throw new Error("The validation Project is unavailable.");
@@ -119,6 +139,9 @@ export function readValidationCheckpoint(plan: Plan): ValidationAttemptCheckpoin
         saved.approval !== plan.state.approvedHash
     )
         return undefined;
+    // Before folds carried a site, only repair seals could save one.
+    const fold = saved.publicationRepair?.fold;
+    if (fold && !fold.site) fold.site = "repair_seal";
     return saved;
 }
 
