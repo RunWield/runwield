@@ -16,7 +16,7 @@ type PlanDeviationDetails =
     | { decision: "inactive"; reason: "plan_execution_inactive" | "missing_execution_context" }
     | { decision: "canceled"; reason: "deviation_confirmation_canceled" }
     | { decision: "unsupported"; reason: "plan_deviation_confirmation_unavailable" }
-    | { decision: "stale"; reason: "plan_revision_changed" | "execution_context_changed" }
+    | { decision: "stale"; reason: "plan_revision_changed" | "execution_context_changed" | "requirement_not_unique" }
     | { decision: "recorded"; entry: PlanDeviation; alreadyCommitted: boolean };
 
 type PlanDeviationResult = AgentToolResult<PlanDeviationDetails> & { terminate: boolean };
@@ -27,6 +27,24 @@ interface PlanDeviationToolOptions {
 
 function deviationResult(text: string, details: PlanDeviationDetails, terminate = false): PlanDeviationResult {
     return { content: [{ type: "text", text }], details, terminate };
+}
+
+function findRequirement(body: string, quote: string) {
+    if (!quote) return;
+    const position = body.indexOf(quote);
+    if (position !== -1) {
+        if (body.indexOf(quote, position + 1) === -1) return { position, text: quote };
+        return;
+    }
+
+    // Accept wrapped prose, but preserve the saved span and do not match across blank lines.
+    const space = /(?:[\t ]*\r?\n[\t ]*|[\t ]+)/;
+    const words = quote.split(space);
+    if (words.includes("")) return;
+    const pattern = words.map(RegExp.escape).join(space.source);
+    const matches = body.matchAll(new RegExp(`(?=(${pattern}))`, "g"));
+    const first = matches.next();
+    if (!first.done && matches.next().done) return { position: first.value.index, text: first.value[1] };
 }
 
 function active(workflow: ActiveExecutionWorkflow | null): workflow is ActiveExecutionWorkflow {
@@ -76,8 +94,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     );
                 }
                 const body = current.plan.body;
-                const position = body.indexOf(supersededRequirement);
-                if (position === -1) {
+                if (!body.includes(supersededRequirement)) {
                     const existing = current.plan.state.deviations.find(
                         (item) => item.acceptedHash === current.hash && item.reason === confirmationReason,
                     );
@@ -88,17 +105,25 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                             alreadyCommitted: true,
                         });
                 }
-                if (position === -1 || body.indexOf(supersededRequirement, position + 1) !== -1 || current.changed) {
+                if (current.changed) {
                     return deviationResult(
-                        "Read the current Plan and identify one exact requirement to replace. If the Plan has already changed, review the saved text first.",
+                        "The saved Plan differs from the approved Plan. Review the saved changes before proposing a replacement.",
                         { decision: "stale", reason: "plan_revision_changed" },
-                        current.changed,
+                        true,
+                    );
+                }
+                const match = findRequirement(body, supersededRequirement);
+                if (!match) {
+                    return deviationResult(
+                        "The quoted requirement does not identify one unique passage. Copy one exact passage from the saved Plan below and retry.\n\n" +
+                            body,
+                        { decision: "stale", reason: "requirement_not_unique" },
                     );
                 }
                 const proposed =
-                    body.slice(0, position) +
+                    body.slice(0, match.position) +
                     replacementRequirement +
-                    body.slice(position + supersededRequirement.length);
+                    body.slice(match.position + match.text.length);
                 const proposedHash = approvalHash(proposed);
                 if (proposedHash === current.hash) {
                     return deviationResult("The replacement leaves the approved Plan unchanged.", {
@@ -129,7 +154,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     type: RuntimeInteractionTypes.PLAN_DEVIATION_CONFIRMATION,
                     prompt: [
                         "Confirm the change to the approved Plan.",
-                        `Superseded requirement: ${supersededRequirement}`,
+                        `Superseded requirement: ${match.text}`,
                         `Replacement requirement: ${replacementRequirement}`,
                         reason ? `Reason: ${reason}` : "",
                     ]
@@ -144,7 +169,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                         planId,
                         planName: current.plan.name,
                         expectedRevision: current.hash,
-                        supersededRequirement,
+                        supersededRequirement: match.text,
                         replacementRequirement,
                         reason,
                     },

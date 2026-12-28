@@ -996,6 +996,9 @@ resumed or compacted Session. I confirm the requirement being replaced, its repl
 The saved decision applies in execution, Semantic Review, and Work Records. Closing the prompt or canceling leaves
 the approved requirement in place. If the Plan or execution changes while the prompt is open, RunWield asks for a
 current decision. If the host cannot ask for confirmation, the turn stops and the work stays available.
+A uniquely quoted requirement can go to confirmation even if the saved Plan wraps the text differently. If the quote
+cannot identify one passage, RunWield returns the saved Plan text so the Agent can correct the quote without searching
+the Plan Store.
 
 **Show child deviations in the Epic.** A confirmed deviation appears on the child Plan and in the parent Epic.
 Readers can see which requirement changed, what replaced it, and why. The Epic keeps my own text and other
@@ -1004,6 +1007,8 @@ children's deviations. Integration review sees the accepted change, and the Epic
 **Acceptance scenarios**
 
 - Given Pair or autonomous execution, a request to replace an approved requirement prompts for confirmation.
+- CORE-PLAN-DEV-1: A unique quote with different line wrapping prompts me to confirm the saved passage on the first call.
+- CORE-PLAN-DEV-2: A paraphrased or ambiguous quote does not prompt me. The Agent gets the saved text for a retry.
 - Given a restored execution or repair Session, I can confirm a deviation and see it after reopening the Plan.
 - If the Plan changes again while I decide, my answer only applies to the Plan I saw.
 - If confirming a child deviation is interrupted, retry keeps one entry on the child and one in the Epic. A

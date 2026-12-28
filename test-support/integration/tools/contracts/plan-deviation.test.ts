@@ -13,12 +13,12 @@ import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-t
 type PlanDeviationTool = ReturnType<typeof createPlanDeviationTool>;
 type PlanDeviationToolContext = Parameters<PlanDeviationTool["execute"]>[4];
 
-async function executeDeviation(tool: PlanDeviationTool, callId: string) {
+async function executeDeviation(tool: PlanDeviationTool, callId: string, supersededRequirement = original) {
     const context = {} as PlanDeviationToolContext;
     return await tool.execute(
         callId,
         {
-            supersededRequirement: "Replace the old navigation.",
+            supersededRequirement,
             replacementRequirement: "Keep the existing navigation.",
             reason: "The user chose continuity during Pair Execution.",
         },
@@ -77,7 +77,7 @@ async function fixture(response: RuntimeInteractionResponse, style: "pair" | "au
         plan,
         plans,
         writer,
-        execute: () => executeDeviation(tool, "call-one"),
+        execute: (supersededRequirement?: string) => executeDeviation(tool, "call-one", supersededRequirement),
         async close() {
             await session.dispose();
         },
@@ -137,6 +137,44 @@ for (const change of ["stop", "attempt", "body"] as const)
         equal(saved.state.approvedHash, approvalHash(original));
         deepEqual(saved.state.deviations, []);
     });
+test("CORE-PLAN-DEV-1: confirms a uniquely quoted requirement despite Markdown line wrapping", async (t) => {
+    const savedQuote = "Replace the old\n     navigation.";
+    const f = await fixture({ outcome: "accepted", value: true }, "pair", `   - ${savedQuote}\n   - Keep the footer.`);
+    t.after(f.close);
+
+    equal((await f.execute()).details.decision, "recorded");
+    equal(f.requests.length, 1);
+    ok(f.requests[0].prompt.includes(savedQuote));
+    equal((await f.plans.get(f.plan.id)).body, `   - ${replacement}\n   - Keep the footer.`);
+    const repeated = await f.execute();
+    ok(repeated.details.decision === "recorded" && repeated.details.alreadyCommitted);
+    equal(f.requests.length, 1);
+});
+
+test("CORE-PLAN-DEV-2: returns saved text when a quote is paraphrased", async (t) => {
+    const f = await fixture({ outcome: "accepted", value: true });
+    t.after(f.close);
+
+    const rejected = await f.execute("Remove the previous navigation.");
+    equal(rejected.details.decision, "stale");
+    ok(rejected.content.some((block) => block.type === "text" && block.text.includes(original)));
+    equal(f.requests.length, 0);
+    equal((await f.plans.get(f.plan.id)).body, original);
+    equal((await f.execute(original)).details.decision, "recorded");
+});
+
+test("CORE-PLAN-DEV-2: a quote that matches two wrapped passages does not request confirmation", async (t) => {
+    const body = "- Replace the old\n  navigation.\n- Replace the\n  old navigation.";
+    const f = await fixture({ outcome: "accepted", value: true }, "pair", body);
+    t.after(f.close);
+
+    const rejected = await f.execute();
+    equal(rejected.details.decision, "stale");
+    ok(rejected.content.some((block) => block.type === "text" && block.text.includes(body)));
+    equal(f.requests.length, 0);
+    equal((await f.plans.get(f.plan.id)).body, body);
+});
+
 test("ambiguous requirements and missing execution identities never request confirmation", async (t) => {
     const f = await fixture({ outcome: "accepted", value: true }, "pair", original + "\n" + original);
     t.after(f.close);
