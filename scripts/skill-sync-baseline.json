@@ -14,26 +14,26 @@
         },
         {
             "source": "packages/agents/definitions/guide.md",
-            "sourceHash": "10e7ca9e5a45f8940f70a9b9778c8475c6d79b4ac5ea42638fe92fd145deee51",
+            "sourceHash": "8cbbe5f82712b8c8b570d7d521ad2d13fa13eaadcf5aaa963b7983d95c64ffec",
             "skill": "skills/guide/SKILL.md",
-            "skillHash": "324e71b6f3ec0f4330314fedc401edf19f20bbd80d4c1f92f845ea5367774fd3",
+            "skillHash": "850161e342ba52681bab06e511669b28563f8dfd19cfd2975fcc6630b9ba0712",
             "supportFiles": []
         },
         {
             "skill": "skills/review/SKILL.md",
-            "skillHash": "51e9465cde60f8b44029d1a7fa7110701af15ce97e0ca3267c57b47653bc2191",
+            "skillHash": "848180535f76bee050c6c74f6d175c3b82e7fecdd70bb12f92a14c62ab377a70",
             "supportFiles": [
                 {
                     "path": "skills/review/github.md",
-                    "hash": "6a9f09b260649b34ce60abb9348969b6c0f04cf9f236c3dcde23f8868f51cd0e"
+                    "hash": "63927735aaf91cc442dd8e34031505b9f27c60f410f19424acf2cb83c06609e6"
                 },
                 {
                     "path": "skills/review/gitlab.md",
-                    "hash": "9222f736dfd20b201ef4ee837edc8b71da2ab7ebe47ba1a897c8d9e1084ba93b"
+                    "hash": "5740aec5bf19b32ee78a3a85b298449ed0821b77eccdf5f3a61dae639e59764c"
                 },
                 {
                     "path": "skills/review/pull-requests.md",
-                    "hash": "dd8e445ab2dfc2c0414ca644317babc9687ee47350a22b7d4d248024d046e066"
+                    "hash": "ea72edcf48c4b2b0709c5f03aa07daf6cc0f28d8f75536ca2f79f506937e4ee6"
                 }
             ]
         },

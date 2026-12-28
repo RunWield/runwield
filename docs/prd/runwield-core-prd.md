@@ -332,7 +332,7 @@ the written identity, conversation, and input.
 
 **Requirement: Match planning and checks to the request.** Router emits one **Routing Intent**:
 
-- `INQUIRY`: Guide answers. Guide saves the answer as a Markdown document when the user asks for it.
+- `INQUIRY`: Guide answers. Guide saves the answer as Markdown or single-page HTML when the user asks.
 - `IDEATION`: Ideator explores and shapes product direction.
 - `OPERATION`: Operator performs a direct non-code repository or environment task.
 - `QUICK_FIX`: Engineer implements bounded code work with Mechanical Validation. Engineer can end a turn in plain text
@@ -2164,8 +2164,8 @@ unrestricted or filtered code-extension registrations are preserved, not relabel
 either key defines the list. The `read` set includes `git_status` and `git_diff` alongside the other read-only
 inspection tools. An Agent with neither key in any layer is conversation-only. Required workflow tools stay
 available. An unknown set name fails with source-specific guidance. `delegate_agent_read` and `delegate_agent_write`
-grant one delegation mode each. Guide saves ordinary Markdown documents on explicit request and generates
-[images](#image-generation) when configured; Plans, ADRs, and Work Records stay with their own workflows.
+grant one delegation mode each. Guide saves ordinary Markdown or single-page HTML documents on explicit request.
+Guide generates [images](#image-generation) when configured. Plans, ADRs, and Work Records stay with their own workflows.
 
 **Requirement: Compose authorized tools with Codemode.** Pi-backed bundled root Agents expose codemode alongside
 ordinary tools across TUI, Workspace, and ACP. Custom Agents opt in or disable it through their effective tool lists.

@@ -1,6 +1,6 @@
 ---
 name: documentation
-description: Use this skill when the user asks you to write, update, or fix project documentation — READMEs, API docs, user guides, ADRs, or other Markdown docs. Also use when code changes need user-facing docs updates. Only write Markdown files; do not use for implementation, planning or test work.
+description: Use when the user asks you to write, update, or fix project documentation — READMEs, API docs, user guides, ADRs, other Markdown docs, or a single-page HTML explainer. Also use when code changes need user-facing docs updates. Do not use for implementation, planning, or test work.
 ---
 
 # Documentation
@@ -12,8 +12,8 @@ Use this skill to create or update project documentation accurately from source,
 1. **Confirm scope**
    - Identify the requested document, section, audience, and purpose.
    - If the request is part of a broader code change, keep docs changes within that assigned scope.
-   - Only write Markdown (`.md`) files unless the user explicitly routes a non-docs implementation task outside this
-     skill.
+   - Use Markdown (`.md`) by default. If the user explicitly asks for HTML or a one-page explainer or artifact, use
+     one self-contained HTML file (`.html` by default, or `.htm`) with inline CSS and no external scripts or remote assets.
 
 2. **Discover source and conventions**
    - Read the relevant implementation code, existing docs, plans, ADRs, or examples before drafting.

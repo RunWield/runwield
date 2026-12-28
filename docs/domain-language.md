@@ -664,9 +664,9 @@ reviewer
 **Architect**: The planning Agent for PROJECT Epics. _Avoid_: Designer, lead
 
 **Guide**: The read-mostly Agent for `INQUIRY` work that answers directly from project evidence without a Socratic
-interview. It can preserve an explanation as ordinary Markdown only when asked, or create a requested image when a
-suitable capability is available. It does not author workflow artifacts or implement changes. Guide is not Guided
-Review. _Avoid_: Explainer, investigator, researcher, Guided Review
+interview. Guide can save an explanation as ordinary Markdown or single-page HTML only when asked, or create a
+requested image when a suitable capability is available. Guide does not author workflow artifacts or implement
+changes. Guide is not Guided Review. _Avoid_: Explainer, investigator, researcher, Guided Review
 
 **Ideator**: The strategic product and research Agent that conducts Socratic interviews to sharpen vague ideas before
 planning or implementation, with requested PRD synthesis. In Connect, saving a PRD does not start planning.
@@ -769,7 +769,7 @@ Agent Session and returns only its result. Its bash tool access is narrowed by t
 write role; any command list is the intersection of parent and child limits. Neither omitted nor `null` child policy
 clears a parent limit. Read delegates default to inspection commands, while write delegates have no default command
 list. A read-only delegation may run as a Background Task; a write delegation may not. Guide's explicitly requested
-ordinary Markdown writing is a separate docs-only capability, not delegated shell authority. _Avoid_: Context-free
+Markdown or HTML writing uses docs tools and grants no shell permissions. _Avoid_: Context-free
 session, Task worker, workflow handoff
 
 **Background Task**: A shell command, read-only Delegated Agent Session, or relative timer that does not block the

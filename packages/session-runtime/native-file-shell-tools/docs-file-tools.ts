@@ -1,5 +1,5 @@
 /**
- * Markdown-restricted adapters for file mutation tools. These tools preserve the
+ * Markdown and HTML adapters for file mutation tools. These tools preserve the
  * native write/edit interfaces while validating the target path before any
  * filesystem mutation is delegated to the underlying tool implementation.
  */
@@ -41,7 +41,7 @@ function blockedResult(message: string): BlockedDocsResult {
     };
 }
 
-/** Create a write tool that only accepts `.md` paths. */
+/** Create a write tool for Markdown and HTML paths. */
 export function createWriteDocsToolDefinition(cwd: string): WriteDocsToolDefinition {
     const original = createWriteToolDefinition(cwd);
     const tool = original as WriteDocsToolDefinition;
@@ -58,7 +58,7 @@ export function createWriteDocsToolDefinition(cwd: string): WriteDocsToolDefinit
     };
 }
 
-/** Create an edit tool that only accepts `.md` paths. */
+/** Create an edit tool for Markdown and HTML paths. */
 export function createEditDocsToolDefinition(cwd: string): EditDocsToolDefinition {
     const original = createSingleEditToolDefinition(cwd);
     const tool = original as EditDocsToolDefinition;

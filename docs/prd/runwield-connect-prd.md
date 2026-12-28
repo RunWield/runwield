@@ -306,10 +306,11 @@ open delivery resume. Handoff receipts save neither role prompts nor dispatch se
 **Requirement: Preserve role meaning without claiming unavailable tools.**
 
 Ideator retains its interview, research, and requested PRD synthesis. Guide remains read-mostly: it answers from
-project evidence and writes an ordinary Markdown explanation only when asked. Guide does not edit source, settings,
-Plans, PRDs, ADRs, domain glossaries, Work Records, or other workflow artifacts. Its role boundaries are instructions,
-not a host permission sandbox. Native file, search, web, delegation, and plain-text questions provide available host
-equivalents. Work Records can be read as project artifacts with their status notices intact.
+project evidence and saves explanations as ordinary Markdown or single-page HTML only when asked. Guide does not
+edit source, settings, Plans, PRDs, ADRs, domain glossaries, Work Records, or other workflow artifacts. Its role
+boundaries are instructions, not a host permission sandbox. Connect uses available host file, search, web, and
+delegation tools and asks questions in plain text. Guide can read Work Records as project artifacts with their status
+notices intact.
 
 Already available host/MCP Memory or image capabilities may be used only when they provide the requested function.
 Missing capabilities require an honest limit, not a persistence or image-file claim. This entry adds no tool bridge.
@@ -333,8 +334,8 @@ reads and `write_plan` to save a draft. Draft saves keep the pending planning ac
   Router hands off to Ideator and Guide respectively. Closing the routing record does not end the discussion.
 - **Fresh definitions:** Change a project Agent or Skill override between reads. The next role response uses the new
   content and shared practices, not a saved handoff prompt or packaged copy.
-- **Tool limits:** Guide cites project evidence, creates no unsolicited file, and preserves an explanation as ordinary
-  Markdown only when asked. An unavailable image or Memory capability produces a limit, not a false success claim.
+- **Tool limits:** Guide cites project evidence and saves explanations as ordinary Markdown or single-page HTML only
+  when asked. If the host has no image or Memory capability, Guide states the limit.
 - **PRD to Plan:** Ideator interviews across replies and saves a PRD only when asked, without Core registration.
   Only a later explicit planning request enters normal Router/Planner preparation and review using task and references.
 - **No conversation resume:** Keep an older delivery workflow open, then use both conversational entry paths. Connect
