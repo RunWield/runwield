@@ -16,6 +16,10 @@ request reviews, and check what merged after every change.
 RunWield may pick up, which of its workflows to run, and where the result may go. They can see what finished,
 what needs a decision, and what remains safe to retry after a worker dies.
 
+**Factory runs the same `wld` workflows on another machine, with the owner near the loop.** The owner no longer sits
+at the keyboard. A Quick Fix for a suitable issue can finish without the owner. Every other workflow stops at its
+review point, such as a draft Plan with embedded questions, and resumes after the owner accepts it or sends it back.
+
 ## A morning with Factory
 
 There are twelve eligible issues labeled `test`. I ask Factory to triage the oldest ten. I can close my laptop.
@@ -51,9 +55,22 @@ runs inside `wld` and must produce the same kind of report.
 | Triage a batch        | Request up to ten eligible issues once | A fixed list with progress, results, and comment links per issue |
 | Triage the next issue | Wake hourly while enabled              | At most one new run, or a visible reason why nothing started     |
 
+**Later releases.** RunWield will add recipes for recurring jobs:
+
+| Recipe              | What starts it   | What the owner receives                                      |
+| ------------------- | ---------------- | ------------------------------------------------------------ |
+| Update dependencies | Wake on schedule | A Quick Fix PR, or a draft Plan when the update outgrows one |
+| Security review     | Wake on schedule | A report, plus draft Plans for findings that need changes    |
+| Supply-chain review | Wake on schedule | A report, plus draft Plans for findings that need changes    |
+
 The catalog will grow by adding RunWield workflows and compatible inputs and outputs. An owner should be able to
 start with an approved Plan directly. Routing every request first would get in the way. Arbitrary agent graphs,
 user-defined classification schemes, and CSV processing are outside this proposal.
+
+Owners may also write their own recipes. A recipe wires an input, a RunWield workflow, and a destination; it cannot
+change the workflow's stages. Every recipe follows the
+[supported customization boundary](runwield.md#supported-customization-boundary): each run shows whether its recipe
+and agents are shipped, adjusted, or custom.
 
 A **run** is one admitted item of work. A **batch** fixes which items belong together. A **wake** checks whether
 to start one new run. An **attempt** is one worker's effort to complete a run. Replacing a worker creates another
@@ -182,7 +199,9 @@ A GitHub App is a candidate for those grants. Namespace separation alone cannot 
 
 **Portability and later clients.** Qualify the same recipes on Linux Kubernetes, GKE, and EKS before claiming
 support. Deployment portability doesn't imply transferring stored data. Keep execution serial per Project initially.
-Later, the desktop app and SaaS Workspace can submit, inspect, and answer runs. Parallel work needs isolated writable
+The owner needs a place to review waiting drafts before any later client exists. First, a page like the
+[Plan server](runwield-core-prd.md#plan-review) lets the owner inspect runs, review drafts, and accept them or send
+them back. Later, the desktop app and SaaS Workspace can submit, inspect, and answer runs. Parallel work needs isolated writable
 checkouts. Pi Durable is a candidate for resuming agent work. Agent Substrate and gVisor remain options to evaluate
 for worker isolation. None was required to demonstrate Router recovery.
 
@@ -207,4 +226,6 @@ deleted. This small exercise gives no production reliability estimate.
 - When should the owner be able to request fresh triage of an edited issue that already has a completed claim?
 - What evidence should let an owner resolve an uncertain publication if GitHub never returns a matching comment?
 - What should each of the two implementation reviews check before delivery?
-- Which lessons may an unattended run save directly, and which should wait for the owner's review?
+- **Resolved:** Factory runs save memory the same way interactive `wld` Sessions do, without owner review. The owner
+  keeps memory clean with `wld sleep`, an interactive Session where they can ask it to clean up specific topics. Memory review for every surface remains a
+  separate future decision; Factory does not add its own.
