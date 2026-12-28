@@ -130,6 +130,7 @@ test(
                 1,
             );
             const canonicalId = await reopened.page.locator(".session-surface-detail").getAttribute("data-session-id");
+            ok(canonicalId);
             await fillMessage(reopened.page, "Continue with the remembered native token.");
             await reopened.page.getByRole("button", { name: "Send", exact: true }).click();
             await reopened.page.getByText("Native continuation complete.", { exact: true }).waitFor();
@@ -339,6 +340,7 @@ test(
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Output before runtime death.", { exact: true }).waitFor();
             const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
+            ok(savedId);
             process.kill(desktop.runtimePid, "SIGKILL");
             await page.getByText("Disconnected", { exact: true }).waitFor();
             equal(await page.getByRole("button", { name: "Send", exact: true }).isDisabled(), true);
@@ -358,7 +360,9 @@ test(
             await page.getByRole("button", { name: "Restart runtime", exact: true }).click();
             await page.waitForFunction(
                 (savedId) =>
-                    document.querySelector(".session-surface-detail")?.getAttribute("data-session-id") === savedId,
+                    document
+                        .querySelector('.session-surface-detail[data-connection="ready"]')
+                        ?.getAttribute("data-session-id") === savedId,
                 savedId,
             );
             equal(await page.locator(".session-surface-detail").getAttribute("data-session-id"), savedId);

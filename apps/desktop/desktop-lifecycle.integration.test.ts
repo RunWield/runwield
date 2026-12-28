@@ -539,6 +539,7 @@ test("queue waits for deliberate Send when the first turn settles with no window
         await page.getByRole("button", { name: "Send", exact: true }).click();
         await page.getByText("Held before detach", { exact: true }).waitFor();
         const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
+        ok(savedId);
         await fillMessage(page, "Follow-up must wait for me");
         await page.getByRole("button", { name: "Queue", exact: true }).click();
         await page.getByRole("list", { name: "Unsent follow-ups", exact: true }).waitFor();
