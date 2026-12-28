@@ -815,9 +815,9 @@ After approving a Plan, I can run the work, follow validation, and see whether d
 resume interrupted validation from a saved Core Session or an external host.
 
 A Quick Fix can start without a Plan. Engineer makes the change and RunWield runs Mechanical Validation when repository
-files changed. Engineer may end a turn in plain text without calling `task_completed` to share an exploratory artifact
-for feedback, ask the user to verify something only they can check, or ask a question; RunWield keeps the Session with
-Engineer without labeling that pause a blocker. When a Quick Fix touches no tracked or non-ignored repository files (for
+files changed. Engineer may end a turn in plain text without calling `task_completed` to present a root-cause diagnosis
+and proposed fix before editing, share an exploratory artifact for feedback, ask the user to verify something only they
+can check, or ask a question; RunWield keeps the Session with Engineer without labeling that pause a blocker. When a Quick Fix touches no tracked or non-ignored repository files (for
 example, only gitignored artifacts or external config), Engineer may call `task_completed` with `noRepoChanges: true` to
 skip Mechanical Validation.
 See [Agent checkout selection](#tui-conversation) for the Quick Fix directory and [Session continuity](#session-continuity)

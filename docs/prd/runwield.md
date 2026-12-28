@@ -136,6 +136,14 @@ Avoid public phrasing such as "Wield AI" because it risks brand collision and po
   search across Projects.
 - **Distilled memory:** Future planning should use approved/final records and rationale, not noisy intermediate debate.
 - **Owner control:** The user chooses when to share artifacts, approve work, and execute it.
+- **Opinionated by default, adjustable where teams differ:** RunWield ships a complete workflow that works without
+  setup. Teams adjust it only where real teams differ: agent instructions and skills, new agents inside the existing
+  stages, a replacement prompt for a stage's agent, models and providers, validation commands, review gates, and
+  document locations. Teams cannot redefine the main delivery workflow or attach new stages to it; new shapes there,
+  such as Product Planner, enter as designed product capabilities. The planned factory runs auxiliary workflows outside
+  the main delivery workflow (issue triage, dependency updates, security and supply-chain reviews). RunWield ships
+  factory recipes and releases more over time, as with model presets and agents, and teams may also write their own
+  recipes for RunWield to run. A customization request must name the team workflow it fits.
 
 <a id="4-core-objects"></a>
 
@@ -203,13 +211,13 @@ scope belong to [Core Work records](runwield-core-prd.md#work-records).
 These five documents are this project's living PRDs. The product-family capabilities below own shared product promises;
 each surface document owns its detailed behavior. A reference adds context, not another independently maintained copy.
 
-| Owning PRD                                                     | Capability scope                                                                                                               |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| [RunWield](#capability-requirements)                           | Reviewed intent, consistent cross-surface outcomes, durable knowledge, public documentation, independent adoption and privacy  |
-| [Core](runwield-core-prd.md#capability-requirements)           | Routing, Plan review/lifecycle, execution, validation, recovery, Sessions, context, records, customization, PRD authoring      |
-| [Workspace](runwield-workspace-prd.md#capability-requirements) | Local boards and sharing, attention, browser/phone journeys, target desktop/identity/network access, Project access and search |
-| [Connect](runwield-connect-prd.md#capability-requirements)     | External-host opt-in, host model ownership, host compatibility, privacy, setup and recovery                                    |
-| [ACP](runwield-acp-protocol-prd.md#capability-requirements)    | Client Sessions, target Workspace access, negotiated interactions, Telegram reference journey, recovery and conformance        |
+| Owning PRD                                                     | Capability scope                                                                                                                                |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| [RunWield](#capability-requirements)                           | Reviewed intent, consistent cross-surface outcomes, durable knowledge, public documentation, independent adoption and privacy, support boundary |
+| [Core](runwield-core-prd.md#capability-requirements)           | Routing, Plan review/lifecycle, execution, validation, recovery, Sessions, context, records, customization, PRD authoring                       |
+| [Workspace](runwield-workspace-prd.md#capability-requirements) | Local boards and sharing, attention, browser/phone journeys, target desktop/identity/network access, Project access and search                  |
+| [Connect](runwield-connect-prd.md#capability-requirements)     | External-host opt-in, host model ownership, host compatibility, privacy, setup and recovery                                                     |
+| [ACP](runwield-acp-protocol-prd.md#capability-requirements)    | Client Sessions, target Workspace access, negotiated interactions, Telegram reference journey, recovery and conformance                         |
 
 Core defines [what RunWield measures](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage) and
 [how every usage report counts and explains results](runwield-core-prd.md#usage-reports).
@@ -227,6 +235,7 @@ actual delivery; unmet intent is retained explicitly. Keep the five-document own
 - [Durable capability requirements and planning memory](#durable-capability-requirements-and-planning-memory)
 - [Public documentation](#public-documentation)
 - [Independent adoption and private working space](#independent-adoption-and-private-working-space)
+- [Supported customization boundary](#supported-customization-boundary)
 
 ### Reviewed intent and proportional work
 
@@ -374,6 +383,45 @@ remains authoritative for product delivery and recovery.
 - When a maintainer corrects the published manual, readers see the fix before another product release and can still
   find it in the next Stable manual.
 
+### Supported customization boundary
+
+**Scope and maturity:** Target product promise. No surface shows support tiers yet. The factory and its recipes are
+planned work without a PRD; when that PRD exists, it inherits this boundary.
+
+**Requirement: Make clear which experience RunWield supports.**
+
+Users and support staff can always tell which parts of a run RunWield shipped and which parts the team changed or
+wrote. Every piece of a run belongs to one support tier:
+
+| Tier         | Examples                                                                                     | Who owns the outcome                                                                              |
+| ------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Shipped**  | Default agents, shipped factory recipes, model presets                                       | RunWield, completely                                                                              |
+| **Adjusted** | A shipped agent or recipe changed only at sanctioned points (prompt, schedule, scope, model) | RunWield owns the engine and the structure; the team owns its own text                            |
+| **Custom**   | Agents and factory recipes the team writes                                                   | RunWield owns faithful execution and truthful records; the team owns whether the result is useful |
+| **Outside**  | Third-party hosts, reassembled user interfaces, direct ACP clients                           | Best effort; RunWield guarantees only its published contract                                      |
+
+The engine guarantee applies to every tier: a custom recipe can be bad, but RunWield never misreports what happened.
+A wrong record, a lost result, or a failed self-repair is a RunWield defect, whatever ran. A custom recipe that
+produces poor results is not.
+
+Three behaviors keep the boundary visible:
+
+- **Every run says what it used.** Sessions, Work Records, and diagnostic reports name the tier of each agent, recipe,
+  and preset involved.
+- **A failure can be replayed on shipped defaults.** The user can run the same work again with the shipped pieces, so
+  a RunWield defect separates from a customization problem in one step.
+- **Custom work looks different.** Surfaces mark adjusted and custom pieces wherever they appear, so nobody needs to
+  ask which experience was in use.
+
+**Acceptance scenarios:**
+
+- Given a run that used a team-written agent, when the user opens its Work Record or a diagnostic report, the agent is
+  identified as custom and the shipped pieces are identified as shipped.
+- Given a custom recipe whose run failed, when the user replays the work on shipped defaults and it succeeds, the
+  result shows the failure came from the customization.
+- Given a custom recipe whose run completed, when its Work Record misstates what the run did, the problem is treated
+  as a RunWield defect.
+
 <a id="8-delivery-and-references"></a>
 
 ## Delivery and References
@@ -399,6 +447,8 @@ implementation restrictions current product policy.
 ## Product Non-Goals
 
 - Do not frame RunWield as agent fleet management.
+- Do not become a customization engine or an agent-UI construction kit. Users should get a working process,
+  not a platform they must assemble before it is useful.
 - Do not compete through issue-tracker, ticket, Scrum, or Agile vocabulary.
 - Do not persist raw chat traces as team planning memory by default.
 - Do not make Git, GitHub, pull requests, or any external tracker mandatory artifact schema concepts.

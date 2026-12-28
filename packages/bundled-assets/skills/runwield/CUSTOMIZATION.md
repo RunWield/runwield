@@ -65,7 +65,7 @@ Bundled skills:
 
 - `agent-browser-use`: headed browser feedback loop for frontend and browser behavior.
 - `codebase-design`: vocabulary for deep modules, seams, and interface design.
-- `diagnose`: reproduce, minimize, hypothesize, instrument, fix, and regression-test bugs.
+- `diagnose`: reproduce, minimize, hypothesize, instrument, locate the root-cause fix, fix, and regression-test bugs.
 - `documentation`: write or update Markdown project docs from source evidence.
 - `front-end-framework-use`: convention-first frontend JavaScript, HTML, and CSS work.
 - `handoff`: prepare durable handoffs between agents or sessions.
