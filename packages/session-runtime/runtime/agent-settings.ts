@@ -157,7 +157,7 @@ export class RuntimeAgentSettings {
         const pendingCreation = this.lifecycle.getPendingProject(sessionId);
         const pendingSession = this.services.sessionHost.getSession(sessionId);
         if (pendingCreation && pendingSession && !pendingSession.getManagedMetadata?.()) {
-            pendingCreation.name = normalizedName;
+            pendingSession.setSessionName(normalizedName);
             this.events.emitSessionEvent(sessionId, {
                 type: RuntimeEventTypes.SESSION_RENAMED,
                 name: normalizedName,

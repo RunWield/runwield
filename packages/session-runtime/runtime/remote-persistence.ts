@@ -3,9 +3,10 @@ import { currentRemoteDeliveryOwnsExecution, reconcileRemoteWorkflow } from "../
 import { restoreExecutionWorkflow } from "../execution-workflow-recovery.ts";
 import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
 import { readPersistedTutorialContext } from "../tutorial-context-session.ts";
-import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
+import { readPersistedSegmentLineageEvidence, readPersistedWorkflowContext } from "../workflow-context-session.ts";
 import type {
     RemotePlanSessionQuery,
+    RemoteRolloverRecovery,
     RemoteRolloverOptions,
     RemoteRolloverReceipt,
     RemoteSessionRecords,
@@ -22,11 +23,13 @@ interface RemoteChannel {
     operation: string;
     bridge: RemoteSessionSaveBridge;
     manager: Awaited<ReturnType<typeof createRemoteRootSessionManager>>;
+    repairSelection?: RemoteRolloverRecovery;
 }
 
 /** Keep one in-memory Pi tree and laptop channel for each remote execution. */
 export class RemoteSessionPersistence {
     #channels = new Map<string, RemoteChannel>();
+    #failedRollovers = new WeakMap<HostedSession, RemoteRolloverRecovery>();
     #admittedProjects = new WeakMap<HostedSession, { cwd: string; contains?: (path: string) => boolean }>();
     constructor(readonly control: RemoteSessionControl) {}
 
@@ -60,25 +63,34 @@ export class RemoteSessionPersistence {
                 session.cwd,
                 this.control.sessionConnection(operation),
             );
-            return { operation, bridge: getRemoteSessionSaveBridge(manager)!, manager };
+            const bridge = getRemoteSessionSaveBridge(manager)!;
+            const lineage = readPersistedSegmentLineageEvidence(manager);
+            const repairSelection =
+                lineage?.parentSegmentId && (lineage.kind === "validation_repair" || lineage.kind === "semantic_repair")
+                    ? { predecessorSegmentId: lineage.parentSegmentId, successorSegmentId: lineage.segmentId }
+                    : undefined;
+            return { operation, bridge, manager, repairSelection };
         } catch (error) {
             await this.control.close(operation).catch(() => {});
             throw error;
         }
     }
 
-    async create(session: HostedSession, name = ""): Promise<ManagedSessionMetadata> {
+    async create(session: HostedSession): Promise<ManagedSessionMetadata> {
         const project = await projects.open(session.cwd);
         this.#admittedProjects.set(session, {
             cwd: session.cwd,
             contains: (path) => projects.inspect(path)?.id === project.id,
         });
         const sessionId = crypto.randomUUID();
-        const channel = await this.#hydrate(session, await this.control.create(sessionId, name));
+        const channel = await this.#hydrate(
+            session,
+            await this.control.create(sessionId, session.getSessionName() ?? ""),
+        );
         this.#channels.set(session.id, channel);
         try {
-            if (name) channel.manager.appendSessionInfo(name);
-            session.setSessionName(name || null);
+            const name = session.getSessionName();
+            if (name && name !== channel.manager.getSessionName()) channel.manager.appendSessionInfo(name);
             const metadata = this.#metadata(sessionId, channel, this.records(session));
             session.setRootSessionManager(channel.manager);
             session.setManagedMetadata(metadata);
@@ -158,28 +170,68 @@ export class RemoteSessionPersistence {
         }
     }
 
+    #selectRolloverChannel(session: HostedSession, sessionId: string, channel: RemoteChannel) {
+        const metadata = this.#metadata(sessionId, channel, this.#readRecords(channel.bridge));
+        session.replaceManagedTranscriptSegment({
+            piSessionId: metadata.piSessionId,
+            transcriptPath: "",
+            currentSegmentId: channel.bridge.selection.segmentId,
+            sessionManager: channel.manager,
+        });
+        session.setManagedMetadata(metadata);
+        this.#channels.set(session.id, channel);
+    }
+
+    /** Reopen only this execution's predecessor or its confirmed successor. */
+    async recoverRollover(session: HostedSession) {
+        const selected = this.#channels.get(session.id);
+        const failedRollover = this.#failedRollovers.get(session);
+        const recovery = failedRollover ?? (selected?.bridge.signal.aborted ? selected.repairSelection : undefined);
+        if (!recovery) return;
+        const managed = session.getManagedMetadata();
+        if (!managed || !selected) throw new Error("Session identity is unavailable");
+        selected.bridge.close();
+        await this.control.close(selected.operation);
+        const channel = await this.#hydrate(session, await this.control.begin(managed.runwieldSessionId, recovery));
+        try {
+            const { segmentId } = channel.bridge.selection;
+            if (
+                segmentId !== recovery.successorSegmentId &&
+                !(failedRollover && segmentId === recovery.predecessorSegmentId)
+            )
+                throw new Error("Laptop Session rollover recovery returned a different segment");
+            this.#selectRolloverChannel(session, managed.runwieldSessionId, channel);
+            this.#failedRollovers.delete(session);
+        } catch (error) {
+            channel.bridge.close();
+            await this.control.close(channel.operation).catch(() => {});
+            throw error;
+        }
+    }
+
     /** An explicit rollover replaces this execution's Pi tree and channel. */
     async rollover(session: HostedSession, options: RemoteRolloverOptions) {
         const managed = session.getManagedMetadata();
-        if (!managed) throw new Error("Session identity is unavailable");
+        if (!managed?.currentSegmentId) throw new Error("Session identity is unavailable");
         const predecessor = this.open(session);
+        const successorSegmentId = options.kind === "execution" ? undefined : crypto.randomUUID();
         let successor: RemoteChannel | undefined;
         try {
             const receipt: RemoteRolloverReceipt = JSON.parse(
-                predecessor.bridge.request("rollover", JSON.stringify(options)).contents,
+                predecessor.bridge.request("rollover", JSON.stringify({ ...options, successorSegmentId })).contents,
             );
             successor = await this.#hydrate(session, receipt.operation);
-            const metadata = this.#metadata(managed.runwieldSessionId, successor, this.#readRecords(successor.bridge));
-            this.#channels.set(session.id, successor);
-            session.replaceManagedTranscriptSegment({
-                piSessionId: metadata.piSessionId,
-                transcriptPath: "",
-                currentSegmentId: successor.bridge.selection.segmentId,
-                sessionManager: successor.manager,
-            });
-            session.setManagedMetadata(metadata);
+            if (successorSegmentId && successor.bridge.selection.segmentId !== successorSegmentId)
+                throw new Error("Laptop Session rollover selected a different successor");
+            this.#selectRolloverChannel(session, managed.runwieldSessionId, successor);
             return { ...receipt.result, transcriptPath: "" };
         } catch (error) {
+            if (successorSegmentId) {
+                this.#failedRollovers.set(session, {
+                    predecessorSegmentId: managed.currentSegmentId,
+                    successorSegmentId,
+                });
+            }
             successor?.bridge.close();
             await this.control.close(predecessor.operation).catch(() => {});
             throw error;

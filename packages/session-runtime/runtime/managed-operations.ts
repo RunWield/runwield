@@ -160,6 +160,24 @@ export class RuntimeManagedOperations {
         }
     }
 
+    async withSettledSession<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+        while (this.hasOperation(sessionId)) {
+            const capability = this.currentCapability(sessionId);
+            if (capability && this.isCurrentContext(sessionId, capability)) {
+                throw new Error("Session rollover requires a settled operation");
+            }
+            await this.awaitSettlement(sessionId);
+        }
+        const { promise, resolve } = Promise.withResolvers<void>();
+        this.currentManagedOperationSettlements.set(sessionId, promise);
+        try {
+            return await operation();
+        } finally {
+            this.currentManagedOperationSettlements.delete(sessionId);
+            resolve();
+        }
+    }
+
     rejectManagedPublicMutation(
         hostedSession: import("../host.ts").HostedSession | null | undefined,
         operation: string,
@@ -280,7 +298,7 @@ export class RuntimeManagedOperations {
     ): Promise<T | import("./types.ts").ManagedOperationRunFailure> {
         const persistence = this.services.remotePersistence!;
         const session = this.services.sessionHost.getSession(sessionId)!;
-        const managed = session.getManagedMetadata()!;
+        const { runwieldSessionId } = session.getManagedMetadata()!;
         if (this.currentManagedOperationSettlements.has(sessionId)) {
             return { ok: false, turns: 0, error: "managed_operation_in_progress" };
         }
@@ -301,9 +319,11 @@ export class RuntimeManagedOperations {
         let connection: LiveSessionConnection | undefined;
         let outcome: LiveSessionOutcome = { status: "completed" };
         let saving = false;
-        const untrackWriter = this.trackWriter(session, managed.runwieldSessionId, descriptor.name);
+        const untrackWriter = this.trackWriter(session, runwieldSessionId, descriptor.name);
         let finish: () => T;
         try {
+            await persistence.recoverRollover(session);
+            const managed = session.getManagedMetadata()!;
             const channel = persistence.open(session);
             const signal = AbortSignal.any([abort.signal, channel.bridge.signal]);
             capability = {

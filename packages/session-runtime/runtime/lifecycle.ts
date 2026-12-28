@@ -85,7 +85,7 @@ export class RuntimeLifecycle {
         this.settings = settings;
         this.turns = turns;
     }
-    private pendingManagedCreationProjects = new Map<string, { cwd: string; name?: string }>();
+    private pendingManagedCreationProjects = new Map<string, { cwd: string }>();
 
     hasPendingProject(sessionId: string) {
         return this.pendingManagedCreationProjects.has(sessionId);
@@ -93,10 +93,6 @@ export class RuntimeLifecycle {
 
     getPendingProject(sessionId: string) {
         return this.pendingManagedCreationProjects.get(sessionId) || null;
-    }
-
-    setPendingProject(sessionId: string, project: { cwd: string; name?: string }) {
-        this.pendingManagedCreationProjects.set(sessionId, project);
     }
 
     clearPendingProject(sessionId: string) {
@@ -248,9 +244,6 @@ export class RuntimeLifecycle {
                 createdSessionManager = true;
             }
             if (!isRuntimeRootSessionManager(sessionManager)) throw new Error("The Session could not be opened");
-            if (pendingProject.name && sessionManager.getSessionName?.() !== pendingProject.name) {
-                sessionManager.appendSessionInfo?.(pendingProject.name);
-            }
             const piSessionId = sessionManager.getSessionId?.();
             if (!piSessionId) throw new Error("The Session could not be persisted");
             const transcriptPath = await this.resolveCreatedSessionPath(hostedSession.cwd, sessionManager);
@@ -259,7 +252,6 @@ export class RuntimeLifecycle {
                 managedProject.projectId,
                 piSessionId,
                 transcriptPath,
-                pendingProject.name,
             );
             this.clearPendingProject(hostedSession.id);
             return managed;
@@ -281,7 +273,7 @@ export class RuntimeLifecycle {
         if (this.services.remotePersistence) {
             const pending = this.pendingManagedCreationProjects.get(hostedSession.id);
             if (!pending) return hostedSession.getManagedMetadata();
-            const managed = await this.services.remotePersistence.create(hostedSession, pending.name);
+            const managed = await this.services.remotePersistence.create(hostedSession);
             this.pendingManagedCreationProjects.delete(hostedSession.id);
             return managed;
         }
@@ -293,7 +285,6 @@ export class RuntimeLifecycle {
         projectId: string,
         piSessionId: string,
         transcriptPath: string,
-        name?: string,
     ) {
         const store = this.services.sessionStoreOwner.ensure();
         const session = await store.ensureSessionCatalogRecord({
@@ -324,8 +315,9 @@ export class RuntimeLifecycle {
             workflowContext: null,
             tutorialContext: null,
         };
+        const name = hostedSession.getSessionName();
+        if (name) hostedSession.getRootSessionManager()!.appendSessionInfo?.(name);
         hostedSession.setManagedMetadata(managed);
-        hostedSession.setSessionName(name ?? null);
         return managed;
     }
 

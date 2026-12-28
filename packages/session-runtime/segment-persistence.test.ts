@@ -122,6 +122,87 @@ test("CORE-TUI-NAME-1: the Session Name survives execution and repair rollovers"
     });
 });
 
+test("CORE-TUI-NAME-1: a rename during rollover is saved on the selected successor", async (t) => {
+    await withSavedSession(async ({ root, store, session }) => {
+        const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+        const { promise: ready, resolve: signalReady } = Promise.withResolvers<void>();
+        const { promise: release, resolve: finishRollover } = Promise.withResolvers<void>();
+        const append = store.appendSessionTranscriptSegment.bind(store);
+        t.mock.method(store, "appendSessionTranscriptSegment", async (request: Parameters<typeof append>[0]) => {
+            signalReady();
+            await release;
+            return await append(request);
+        });
+        try {
+            const { sessionId } = runtime.adoptManagedSession({ session });
+            assert((await runtime.renameSession(sessionId, "Old name")).ok);
+            const rollover = runtime.rollManagedSessionSegment(sessionId, {
+                kind: "validation_repair",
+                continuation: { test: "rename during rollover" },
+            });
+            await Promise.race([ready, rollover]);
+            const rename = runtime.renameSession(sessionId, "New name");
+            const renameStarted = runtime.getSessionSnapshot(sessionId)?.busy;
+            finishRollover();
+            const [successor, renamed] = await Promise.all([rollover, rename]);
+            assertEquals(renameStarted, false, "Rename waits while rollover owns the Session");
+            assert(renamed.ok);
+            assertEquals(SessionManager.open(successor.transcriptPath).getSessionName(), "New name");
+            await runtime.closeSession(sessionId);
+            const resumed = await runtime.resumeSession({ cwd: root, sessionId: session.runwieldSessionId });
+            assertEquals(runtime.getSessionSnapshot(resumed.sessionId)?.name, "New name");
+        } finally {
+            finishRollover();
+            await runtime.closeAllSessions();
+        }
+    });
+});
+
+test("CORE-TUI-NAME-1: a live rename during first-message cataloging survives creation and resume", async (t) => {
+    await withSavedSession(async ({ root, store }) => {
+        const faux = fauxProvider({ provider: "first-message-name", tokensPerSecond: 0 });
+        const models = await getModelRuntime();
+        models.registerNativeProvider(faux.provider);
+        await models.setRuntimeApiKey(faux.provider.name, "fixture-key");
+        const settings = getSettingsManager(root);
+        settings.setDefaultModelAndProvider(faux.provider.name, faux.getModel().id);
+        await settings.flush();
+        faux.setResponses([fauxAssistantMessage("Ready.")]);
+        const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+        const { promise: cataloging, resolve: start } = Promise.withResolvers<void>();
+        const { promise: released, resolve: release } = Promise.withResolvers<void>();
+        const ensure = store.ensureSessionCatalogRecord.bind(store);
+        t.mock.method(store, "ensureSessionCatalogRecord", async (request: Parameters<typeof ensure>[0]) => {
+            start();
+            await released;
+            return await ensure(request);
+        });
+        try {
+            const { sessionId } = await runtime.createSession({
+                cwd: root,
+                agentName: "guide",
+                deferPersistenceUntilFirstMessage: true,
+            });
+            assert((await runtime.renameSession(sessionId, "Before submit")).ok);
+            const submit = runtime.promptUserTurn(sessionId, { initialRequest: "Hello" });
+            await Promise.race([cataloging, submit]);
+            assert((await runtime.renameSession(sessionId, "While saving")).ok);
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.name, "While saving");
+            release();
+            assert((await submit).ok);
+            const snapshot = runtime.getSessionSnapshot(sessionId);
+            assertEquals(snapshot?.name, "While saving");
+            assert(snapshot?.managed);
+            await runtime.closeSession(sessionId);
+            const resumed = await runtime.resumeSession({ cwd: root, sessionId: snapshot.managed.runwieldSessionId });
+            assertEquals(runtime.getSessionSnapshot(resumed.sessionId)?.name, "While saving");
+        } finally {
+            release();
+            await runtime.closeAllSessions();
+        }
+    });
+});
+
 test("CORE-TUI-NAME-2: resuming a Session whose name is only in an earlier segment shows that name", async () => {
     await withSavedSession(async ({ root, store, session, segment }) => {
         const runtime = createInteractiveSessionRuntime({ sessionStore: store });

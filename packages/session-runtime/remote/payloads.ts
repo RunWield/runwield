@@ -107,8 +107,18 @@ export function parseRemoteRolloverOptions(contents: string): RemoteRolloverOpti
             options.lineageGroupKey !== null &&
             typeof options.lineageGroupKey !== "string") ||
         (options.sessionName !== undefined && typeof options.sessionName !== "string") ||
+        (options.successorSegmentId !== undefined &&
+            (typeof options.successorSegmentId !== "string" || !/^[a-f0-9-]{36}$/.test(options.successorSegmentId))) ||
         Object.keys(options).some(
-            (key) => !["kind", "transcriptCwd", "continuation", "lineageGroupKey", "sessionName"].includes(key),
+            (key) =>
+                ![
+                    "kind",
+                    "transcriptCwd",
+                    "continuation",
+                    "lineageGroupKey",
+                    "sessionName",
+                    "successorSegmentId",
+                ].includes(key),
         )
     ) {
         throw new Error("Invalid Session rollover");

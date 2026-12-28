@@ -37,6 +37,8 @@ export interface ClaudeMcpTurnOptions {
     /** Observes each canonical message after it is appended. */
     onMessage?: (message: ClaudeMcpTurnMessage) => void;
     assistantBase: ToolCallModel;
+    /** Hold tool calls until the repair prompt and Plan dispatch are recorded. */
+    dispatchReady?: Promise<boolean>;
     /** Flush assistant display deltas before emitting a tool event. */
     beforeRuntimeToolEvent?: () => void;
     onUnexpectedDisconnect?: () => void;
@@ -356,6 +358,10 @@ export async function openClaudeMcpTurn(options: ClaudeMcpTurnOptions): Promise<
         // Check before validation, steering consumption, recording, or execution.
         const callSignal = mergeAbortSignals(options.signal, requestSignal);
         callSignal?.throwIfAborted();
+        if (options.dispatchReady) {
+            if (!(await options.dispatchReady)) throw new McpError(ErrorCode.InternalError, "Repair dispatch failed");
+            callSignal?.throwIfAborted();
+        }
         const callId = crypto.randomUUID();
         const entry = byAlias.get(alias);
         if (!entry) {

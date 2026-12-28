@@ -48,6 +48,7 @@ interface SegmentRolloverOptions extends SegmentRolloverRequest {
     hostedSession: SegmentRolloverHost;
     store: LocalFileSessionStore;
     successorSessionDir?: string;
+    successorSegmentId?: string;
 }
 
 /** Select a new segment for this execution. Other executions retain their predecessor. */
@@ -68,19 +69,9 @@ export async function rollSessionTranscriptSegment(options: SegmentRolloverOptio
             store.requireSessionProjectRoot(managed.projectId),
         );
     const manager = await createRootSessionManager("new", transcriptCwd, directory);
-    const transcriptPath = await resolveCreatedRootSessionPath(transcriptCwd, manager, directory);
-    if (options.sessionName) manager.appendSessionInfo(options.sessionName);
     const piSessionId = manager.getSessionId();
-    const segmentId = crypto.randomUUID();
+    const segmentId = options.successorSegmentId ?? crypto.randomUUID();
     const lineageGroupKey = options.lineageGroupKey ?? predecessor.lineageGroupKey ?? predecessor.segmentId;
-    if (successorSessionDir) {
-        recordNormalizedWorkflowContext(manager, managed.workflowContext);
-        manager.appendCustomEntry(REMOTE_SESSION_IDENTITY_ENTRY, {
-            projectId: managed.projectId,
-            currentSegmentId: segmentId,
-            piSessionId,
-        });
-    }
     recordSegmentLineageEvidence(manager, {
         segmentId,
         runwieldSessionId: managed.runwieldSessionId,
@@ -89,9 +80,19 @@ export async function rollSessionTranscriptSegment(options: SegmentRolloverOptio
         lineageGroupKey,
         kind: options.kind,
     });
+    if (options.sessionName) manager.appendSessionInfo(options.sessionName);
+    if (successorSessionDir) {
+        recordNormalizedWorkflowContext(manager, managed.workflowContext);
+        manager.appendCustomEntry(REMOTE_SESSION_IDENTITY_ENTRY, {
+            projectId: managed.projectId,
+            currentSegmentId: segmentId,
+            piSessionId,
+        });
+    }
     recordPendingSegmentContinuation(manager, options.continuation);
     appendExecutionWorkflowSnapshot(manager, hostedSession.getActiveExecutionWorkflow());
     recordTutorialContext(manager, hostedSession.getTutorialContext());
+    const transcriptPath = await resolveCreatedRootSessionPath(transcriptCwd, manager, directory);
     await syncTranscriptFileAndParent(transcriptPath);
     const successor = await store.appendSessionTranscriptSegment({
         runwieldSessionId: managed.runwieldSessionId,

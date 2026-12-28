@@ -86,7 +86,7 @@ interface ResumedValidationRepair {
     nextValidation: RuntimeValidationOptions;
 }
 
-type RuntimeTurnsDependency = Pick<RuntimeTurns, "rollManagedSessionSegment">;
+type RuntimeTurnsDependency = Pick<RuntimeTurns, "rollManagedSessionSegment" | "withSegmentRollover">;
 
 export class RuntimeWorkflows {
     private events!: RuntimeEventsDependency;
@@ -770,7 +770,11 @@ export class RuntimeWorkflows {
         );
     }
 
-    async runValidation(sessionId: string, options: RuntimeValidationOptions): Promise<RuntimeValidationResult | null> {
+    async runValidation(
+        sessionId: string,
+        options: RuntimeValidationOptions,
+        startingRepair?: { generation: string; onDispatch: () => void; isDispatched: () => boolean },
+    ): Promise<RuntimeValidationResult | null> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.runValidation: session not found");
         if (!options.planName) throw new Error("SessionRuntime.runValidation: Plan name is required");
@@ -811,10 +815,17 @@ export class RuntimeWorkflows {
                 ...validationPorts,
                 semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                 supportsValidationRepairHandoff: true,
+                onSavedRepairDispatch: (generation) => {
+                    if (generation === startingRepair?.generation) startingRepair.onDispatch();
+                },
+                deferStartupPause: startingRepair && (() => !startingRepair.isDispatched()),
             });
             return latestResult;
         });
         if (result.kind === "validation_repair_handoff" && result.validationRepairHandoff) {
+            if (result.validationRepairHandoff.repairGeneration === startingRepair?.generation) {
+                throw new Error("The selected repair segment is unavailable.");
+            }
             return await this.runValidationRepairSegmentHandoff(
                 sessionId,
                 { ...options, planName, planContent, triageMeta },
@@ -849,19 +860,42 @@ export class RuntimeWorkflows {
         options: RuntimeValidationRepairOptions,
         handoff: ValidationRepairHandoff,
     ): Promise<RuntimeValidationResult | null> {
+        let dispatched = false;
         for (let attempt = 0; ; attempt++) {
             try {
-                if (!(await this.openValidationRepairSegment(sessionId, options.planName, handoff))) return null;
-                break;
+                const selected = await this.turns.withSegmentRollover(sessionId, (rollover) =>
+                    this.openValidationRepairSegment(sessionId, options, handoff, rollover),
+                );
+                if (!selected) return null;
+                const result = await this.runValidation(
+                    sessionId,
+                    { ...options, skipPendingSegmentResume: true },
+                    {
+                        generation: handoff.repairGeneration,
+                        onDispatch: () => {
+                            dispatched = true;
+                        },
+                        isDispatched: () => dispatched,
+                    },
+                );
+                if (dispatched || result?.kind !== "paused") return result;
+                throw new Error(result.reason || "Validation paused before the repair started.");
             } catch (error) {
-                if (attempt === 0) continue;
+                if (!dispatched && attempt === 0) continue;
                 const session = this.services.sessionHost.getSession(sessionId) ?? undefined;
                 const progress = getCurrentValidationProgress(session);
                 const ciFailed = progress?.checks.ci === "failed";
                 const repair = ciFailed ? "CI repair" : "validation repair";
                 const savedResult = ciFailed ? "failed check" : "validation result";
                 const reason = error instanceof Error ? error.message : String(error);
-                const message = `The ${repair} could not start. Reason: ${reason}\nThe ${savedResult} and your work are saved. Choose Resume repair to start the repair.`;
+                if (progress?.outcome === "verified") {
+                    const message = `Delivery is verified. Could not finish updating the Session: ${reason}`;
+                    emitSystemStatus(session, message, { level: "warning", header: "RunWield" });
+                    return { kind: "verified", reason: message, planName: options.planName };
+                }
+                const message = dispatched
+                    ? `The ${repair} was interrupted. Reason: ${reason}\nContinue the repair in this Session.`
+                    : `The ${repair} could not start. Reason: ${reason}\nThe ${savedResult} and your work are saved. Choose Resume repair to start the repair.`;
                 emitRunWieldSystemStatus(
                     session,
                     message,
@@ -871,14 +905,15 @@ export class RuntimeWorkflows {
                 return { kind: "paused", reason: message, planName: options.planName };
             }
         }
-        // Only opening the segment is retried. Validation owns the repair turn once the segment is selected.
-        return await this.runValidation(sessionId, { ...options, skipPendingSegmentResume: true });
     }
 
     private async openValidationRepairSegment(
         sessionId: string,
-        planName: string,
+        options: RuntimeValidationRepairOptions,
         handoff: ValidationRepairHandoff,
+        rollover: (
+            request: Parameters<RuntimeTurns["rollManagedSessionSegment"]>[1],
+        ) => ReturnType<RuntimeTurns["rollManagedSessionSegment"]>,
     ): Promise<boolean> {
         const session = this.services.sessionHost.getSession(sessionId);
         const managed = session?.getManagedMetadata();
@@ -894,7 +929,8 @@ export class RuntimeWorkflows {
         if (
             plan.archived ||
             plan.id !== planId ||
-            plan.name !== planName ||
+            plan.name !== options.planName ||
+            (options.triageMeta?.planId && plan.id !== options.triageMeta.planId) ||
             !checkpoint ||
             plan.state.executionId !== workflow.executionId ||
             approvalHash(plan.body) !== plan.state.approvedHash
@@ -938,7 +974,7 @@ export class RuntimeWorkflows {
         await workflowSegmentHandoffs.repairCheckout(root, continuation, workflow.writer);
         // The transcript stays with the Plan's execution checkout. A publication repair's
         // Agent uses the separate staging checkout recorded on the repair marker.
-        await this.turns.rollManagedSessionSegment(sessionId, {
+        await rollover({
             kind: continuation.kind,
             transcriptCwd: workflow.executionCwd,
             continuation,
