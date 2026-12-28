@@ -149,6 +149,9 @@ export class WorkspaceSessionConnection {
         private readonly projects: WorkspaceProjectConnection,
         private readonly commands: WorkspaceSessionCommandHost,
     ) {}
+    assertAcceptingWork() {
+        if (this.draining) throw new RequestError(-32002, "Session connection is draining.");
+    }
     async dispatch(operation: string, json: string) {
         return await this.dispatchRequest(operation, json).catch(rethrowWorkspaceError);
     }

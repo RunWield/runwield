@@ -8,11 +8,31 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
+import { ownerProjectPlanProgressApi } from "./routes/owner-api.ts";
+import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 
 const publicationFixture = defineCommittedGitFixture({ "README.md": "Before publication\n" });
+
+async function readBrowserProgress(
+    store: ReturnType<typeof openOwnerCoordinationStore>,
+    { projectId, planId, runwieldSessionId }: Parameters<typeof loadOwnerPlanProgress>[1],
+) {
+    const sessionContinuation = new WorkspaceSessionContinuationService({ store });
+    try {
+        const url = new URL(`http://workspace.local/api/owner/projects/${projectId}/plans/${planId}/progress`);
+        if (runwieldSessionId) url.searchParams.set("session", runwieldSessionId);
+        const response = await ownerProjectPlanProgressApi({
+            req: new Request(url), params: { projectId, planId }, state: { store, sessionContinuation },
+        });
+        assertEquals(response.status, 200, await response.clone().text());
+        return await response.json();
+    } finally {
+        await sessionContinuation.close();
+    }
+}
 
 async function loadProgress(projectRoot: string, options: Parameters<typeof loadOwnerPlanProgress>[1]) {
     const directory = await fsMkdtemp(join(tmpdir(), "progress-owner-store-"));
@@ -112,6 +132,86 @@ test("Workspace progress accepts a Session whose workflow stores the Plan name",
             assertEquals(progress.ok, true);
             assertEquals(progress.plan.planId, plan.id);
             assertEquals(progress.session?.projectionState, "ok");
+        } finally {
+            await fixture.cleanup();
+        }
+    });
+});
+
+test("WS-PLAN-1: Workspace progress only links a Session with a saved Plan association", async () => {
+    await withRuntimeCommandFixture("workspace-progress-session-", async ({ homeDir, projectRoot }) => {
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const plan = await plans.write({ name: "readme-wording", body: "# README wording" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const fixture = await makeManagedSessionFixture({
+            home: homeDir, projectRoot, workflowContext: { planName: plan.name, routingIntent: "PLANNED_CHANGE" },
+        });
+        try {
+            const projectId = fixture.project.projectId;
+            const sessionId = fixture.session.runwieldSessionId;
+            const options = { projectId, planId: plan.id, runwieldSessionId: sessionId };
+            const planPath = `/projects/${projectId}/plans/${plan.id}`;
+            const sessionPath = `/projects/${projectId}/sessions/${sessionId}`;
+            const unassociated = await readBrowserProgress(fixture.store, options);
+            assertEquals(unassociated.ok, true);
+            assertEquals(unassociated.plan.planId, plan.id);
+            assertEquals(unassociated.session, null);
+            assertEquals(unassociated.sessionHref, "");
+            assertEquals(unassociated.planWorkflowUrl, `/api/owner${planPath}/workflow`);
+
+            const { runtime, adoptedSessionId, close } = await fixture.openRuntime("workspace");
+            try {
+                const association = await runtime.recordPlanAssociation(adoptedSessionId, {
+                    planId: plan.id, planName: plan.name, purpose: "planning",
+                });
+                assertEquals(association.ok, true, JSON.stringify(association));
+            } finally {
+                await close();
+            }
+            const associated = await readBrowserProgress(fixture.store, options);
+            assertEquals(associated.session?.projectionState, "ok");
+            assertEquals(associated.session?.progressUrl, `${planPath}?session=${sessionId}`);
+            assertEquals(associated.sessionHref, sessionPath);
+            assertEquals(associated.planWorkflowUrl, `/api/owner${sessionPath}/plan-workflow`);
+        } finally {
+            await fixture.cleanup();
+        }
+    });
+});
+
+test("R4-23: Browser progress keeps the Session workflow route for historical Plan associations", async () => {
+    await withRuntimeCommandFixture("workspace-progress-history-", async ({ homeDir, projectRoot }) => {
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const plan = await plans.write({ name: "interrupted", body: "# Interrupted Plan" });
+        const laterPlan = await plans.write({ name: "later", body: "# Later Plan" });
+        const approved = await plans.approve(plan.id, approvalHash(plan.body));
+        const writer = await plans.lock(plan.id, "execution fixture");
+        try {
+            await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+        } finally {
+            await plans.unlock(writer);
+        }
+
+        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+        try {
+            const { runtime, adoptedSessionId, close } = await fixture.openRuntime("workspace");
+            try {
+                for (const associated of [plan, laterPlan]) {
+                    const result = await runtime.recordPlanAssociation(adoptedSessionId, {
+                        planId: associated.id, planName: associated.name, purpose: "execution",
+                    });
+                    assertEquals(result.ok, true, JSON.stringify(result));
+                }
+            } finally {
+                await close();
+            }
+            const { projectId } = fixture.project;
+            const sessionPath = `/projects/${projectId}/sessions/${fixture.session.runwieldSessionId}`;
+            const progress = await readBrowserProgress(fixture.store, { projectId, planId: plan.id });
+            assertEquals(progress.plan.status, "in_progress");
+            assertEquals(progress.canResume, true);
+            assertEquals(progress.sessionHref, sessionPath);
+            assertEquals(progress.planWorkflowUrl, `/api/owner${sessionPath}/plan-workflow`);
         } finally {
             await fixture.cleanup();
         }

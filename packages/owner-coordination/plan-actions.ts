@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { OwnerCoordinationStore } from "./index.ts";
-import { runPlanActionWithReceipt } from "./plan-action-receipts.ts";
+import { readPlanActionReceipt, runPlanActionWithReceipt } from "./plan-action-receipts.ts";
 
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import {
@@ -74,7 +74,7 @@ interface PlanLifecycleActionRequest {
     evidence?: Pick<PlanActionRequest, "expectedStatus" | "expectedWorktree">;
     requestHash?: string;
     legacyRequestHash?: string;
-    browserResume?: { expectedGeneration?: number | null };
+    browserResume?: { expectedGeneration?: number | null; planScoped: boolean };
 }
 
 function httpStatusForResult(result: PlanLifecycleResult): number {
@@ -184,6 +184,20 @@ export function runOwnerPlanAction(store: OwnerCoordinationStore, request: Owner
     return runSessionPlanAction(store, request, (root) => executePlanAction(root, request.action));
 }
 
+function planReceiptResponse(receipt: { kind: "recorded"; result: PlanLifecycleResult } | { kind: "unknown" | "receipt_conflict" }) {
+    const result: PlanLifecycleResult =
+        receipt.kind === "recorded"
+            ? receipt.result
+            : {
+                  kind: receipt.kind,
+                  message:
+                      receipt.kind === "unknown"
+                          ? "Previous Plan action result is unavailable. Refresh before continuing."
+                          : "Plan action request ID was reused with different input.",
+              };
+    return { status: result.kind === "success" ? 200 : 409, body: { result } };
+}
+
 export async function runPlanLifecycleAction(store: OwnerCoordinationStore, request: PlanLifecycleActionRequest) {
     const { projectId, planId, requestId, action, runwieldSessionId, expectedRevision } = request;
     const project = openRegisteredWorkspaceProject(projectId, store.projects);
@@ -214,7 +228,7 @@ export async function runPlanLifecycleAction(store: OwnerCoordinationStore, requ
             const resumeCheck = await runWorkspaceResumeCheck(root, { planId });
             if (!resumeCheck.ok)
                 return { kind: "resume_blocked", message: resumeCheck.failures.join(" "), resumeCheck };
-            if (resumeCheck.warnings.length && !request.acceptResumeWarnings)
+            if (resumeCheck.warnings.length && request.acceptResumeWarnings !== true)
                 return { kind: "requires_confirmation", message: resumeCheck.message, resumeCheck };
         }
         return executePlanAction(root, {
@@ -223,8 +237,16 @@ export async function runPlanLifecycleAction(store: OwnerCoordinationStore, requ
             expectedWorktree: request.evidence?.expectedWorktree ?? evidence.worktree,
         });
     };
+    const fingerprint = JSON.stringify(input);
     if (runwieldSessionId) {
-        let requestHash = request.requestHash ?? createHash("sha256").update(JSON.stringify(input)).digest("hex");
+        if (request.browserResume?.planScoped) {
+            // A newly associated Session must not change the identity of an earlier Plan request.
+            const prior = await readPlanActionReceipt<PlanLifecycleResult>(
+                project, "lifecycle", { planId, requestId }, fingerprint,
+            );
+            if (prior.kind !== "missing") return planReceiptResponse(prior);
+        }
+        let requestHash = request.requestHash ?? createHash("sha256").update(fingerprint).digest("hex");
         let legacyRequestHash = request.legacyRequestHash;
         if (request.browserResume) {
             const observed = await loadPlanActionEvidence(project.root, planId);
@@ -274,18 +296,8 @@ export async function runPlanLifecycleAction(store: OwnerCoordinationStore, requ
         project,
         "lifecycle",
         { planId, requestId },
-        JSON.stringify(input),
+        fingerprint,
         () => execute(project.root),
     );
-    const result: PlanLifecycleResult =
-        receipt.kind === "recorded"
-            ? receipt.result
-            : {
-                  kind: receipt.kind,
-                  message:
-                      receipt.kind === "unknown"
-                          ? "Previous Plan action result is unavailable. Refresh before continuing."
-                          : "Plan action request ID was reused with different input.",
-              };
-    return { status: httpStatusForResult(result), body: { result } };
+    return planReceiptResponse(receipt);
 }

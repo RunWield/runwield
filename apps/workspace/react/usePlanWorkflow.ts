@@ -83,10 +83,7 @@ export function usePlanWorkflow({ client, projectId, planId, visible, refreshKey
                 settled.current++;
                 setProgress(result.progress);
             }
-            if (result.kind === "unknown") {
-                setUncertain(true);
-                throw new Error("The action outcome is unknown. Refresh the Plan before trying again.");
-            }
+            if (result.kind === "unknown") setUncertain(true);
             if (result.kind === "refused") throw new Error(result.message);
             return result;
         } finally {
@@ -94,5 +91,5 @@ export function usePlanWorkflow({ client, projectId, planId, visible, refreshKey
             if (mounted.current) setPending(false);
         }
     }
-    return { progress, state, enabled, pending, act };
+    return { progress, state, enabled, pending, uncertain, act };
 }

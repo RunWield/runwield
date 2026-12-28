@@ -76,8 +76,8 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
                 projectId, planId, runwieldSessionId, requestId: body.requestId,
                 deviceId: ctx.state.ownerDevice?.deviceId || null,
                 action: body.action, expectedRevision: body.expectedRevision,
-                acceptResumeWarnings: body.acceptResumeWarnings,
-                browserResume: { expectedGeneration: body.expectedGeneration },
+                acceptResumeWarnings: typeof body.acceptResumeWarnings === "boolean" ? body.acceptResumeWarnings : undefined,
+                browserResume: { expectedGeneration: body.expectedGeneration, planScoped: !ctx.params.runwieldSessionId },
             });
             const { result } = response.body;
             if (result.kind === "resume_blocked" || result.kind === "requires_confirmation") {
@@ -86,7 +86,7 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
                     ...(result.kind === "requires_confirmation" && { requiresConfirmation: true }),
                 }, 409);
             }
-            return ownerJson(response.body, runwieldSessionId ? response.status : result.kind === "success" ? 200 : 409);
+            return ownerJson(response.body, response.status);
         }
         const plan = await loadRegisteredWorkspaceDetail(projectId, ctx.state.store.projects, ctx.params.planId);
         if (body.action !== "review_plan") throw new Error("This Plan action is unavailable.");

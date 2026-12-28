@@ -47,7 +47,7 @@ interface DirectReviewSession {
 
 export interface DirectReviewPresentation {
     appendSystemMessage(message: string, isError?: boolean, header?: string): void;
-    promptSelect(prompt: string, options: RuntimeInteractionOption[]): Promise<string | null>;
+    promptSelect(prompt: string, options: RuntimeInteractionOption[], planId?: string): Promise<string | null>;
 }
 
 /** Review the saved Plan, continue a draft, or make a Plan with a worktree a draft and continue there. */
@@ -140,7 +140,7 @@ export async function reviewLoadedPlanDirectly({
     const owner = `${agentName} Session ${session.managedRunwieldSessionId || "review"}`;
     const confirm = async (name: string, currentOwner: string) => {
         const takeover = planTakeoverRequest(name, currentOwner);
-        return takeoverConfirmed(await uiAPI.promptSelect(takeover.prompt, takeover.options || []));
+        return takeoverConfirmed(await uiAPI.promptSelect(takeover.prompt, takeover.options || [], plan.id));
     };
     if (intent === "resume" || intent === "replan") {
         if (intent === "resume" && plan.state.status !== PlanStatuses.DRAFT)

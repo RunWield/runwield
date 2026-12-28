@@ -7,11 +7,15 @@ import { openLocalFileSessionStore } from "./persistence.ts";
 import { createInteractiveSessionRuntime } from "./services.ts";
 import { liveExecutionCheckout } from "./runtime/cataloged-checkout.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import { ok, equal, deepEqual } from "node:assert/strict";
+import { ok, equal, deepEqual, match } from "node:assert/strict";
 import { test } from "node:test";
-import { openPlanStore, approvalHash } from "@runwield/plan-store";
+import { openPlanStore, approvalHash, planRevision } from "@runwield/plan-store";
 import { projects, projectGit } from "@runwield/projects";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
+import { executePlan } from "./interactive-execution.ts";
+import { runSlicerAgent } from "./slicer.ts";
+import { HostedSession } from "./hosted-session.ts";
 import { reconcileLegacyCompletion } from "./workflow-context-recovery.ts";
 
 const fixture = defineCommittedGitFixture();
@@ -107,3 +111,51 @@ test("a Session recognizes a registered worktree through a directory alias and r
             process.env.HOME = home;
         }
     }));
+
+test("ACP-WORKSPACE-2: execution admission refuses a stale displayed revision with unchanged Plan text", async (t) => {
+    const cwd = await fixture.checkout();
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const draft = await plans.write({ name: "resume-revision", body: "# Resume this work" });
+    await plans.approve(draft.id, approvalHash(draft.body));
+    const execution = await startActiveExecutionWorkflow({ project, planId: draft.id });
+    ok(execution.writer);
+    const shown = await plans.readById(draft.id);
+    const changed = await plans.advance(execution.writer, { type: "progress", description: "A competing checkpoint" });
+    await plans.unlock(execution.writer);
+    equal(changed.body, shown.body);
+    ok(planRevision(changed) !== planRevision(shown));
+
+    const session = new HostedSession({ id: crypto.randomUUID(), cwd });
+    t.after(() => session.dispose());
+    const result = await executePlan({
+        hostedSession: session,
+        planName: shown.name,
+        triageMeta: { planId: shown.id },
+        expectedRevision: planRevision(shown),
+    });
+    match(result.error || "", /Plan or its worktree changed/);
+    equal(planRevision(await plans.readById(shown.id)), planRevision(changed));
+});
+
+test("ACP-WORKSPACE-2: decomposition refuses a stale displayed Epic revision", async (t) => {
+    const cwd = await fixture.checkout();
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const draft = await plans.write({ name: "resume-decomposition", body: "# Split this Epic", type: "epic" });
+    const writer = await plans.lock(draft.id, "fixture");
+    await plans.approve(draft.id, approvalHash(draft.body), writer);
+    const shown = await plans.advance(writer, { type: "set_status", status: "ready_for_decomposition" });
+    const changed = await plans.write({ id: shown.id, settings: { summary: "Updated Epic summary" } }, writer);
+    await plans.unlock(writer);
+    equal(changed.body, shown.body);
+    ok(planRevision(changed) !== planRevision(shown));
+    const session = new HostedSession({ id: crypto.randomUUID(), cwd });
+    t.after(() => session.dispose());
+    const result = await runSlicerAgent({
+        hostedSession: session, planName: shown.name, expectedRevision: planRevision(shown),
+    });
+    equal(result.ok, false);
+    match(result.error || "", /Epic changed.*Refresh/);
+    equal(planRevision(await plans.readById(shown.id)), planRevision(changed));
+});

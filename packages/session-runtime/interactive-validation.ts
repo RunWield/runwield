@@ -58,7 +58,7 @@ export interface ValidationLoopArgs extends Pick<
 
 /** Continue validation with an optional Task Completion. */
 export type ContinueWorkflowValidationArgs = ValidationLoopArgs &
-    Pick<RuntimeValidationOptions, "taskCompletionId"> & { taskCompletionReport?: string };
+    Pick<RuntimeValidationOptions, "taskCompletionId" | "expectedRevision"> & { taskCompletionReport?: string };
 
 /**
  * One phase for the Plan's current status.
@@ -197,6 +197,7 @@ export async function continueWorkflowValidation(
             projectRoot,
             planName: args.planName,
             expectedPlanId: plan.id,
+            expectedRevision: args.expectedRevision,
             expectedExecutionId: active?.executionId ?? plan.state.executionId,
             writer,
             taskCompletionId: args.taskCompletionId,
@@ -272,6 +273,7 @@ export async function runWorkflowValidationToStableBoundary(
         if (plan.state.status !== PlanStatuses.REVIEWED && plan.state.status !== PlanStatuses.IMPLEMENTED) break;
         args = {
             ...args,
+            expectedRevision: undefined,
             reviewerInput: undefined,
             planContent: plan.body,
             triageMeta: planTriage(plan, args.triageMeta),

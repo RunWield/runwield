@@ -194,13 +194,17 @@ for (const withSession of [false, true]) {
                     canResume: progress.canResume,
                 });
                 assertEquals(presentation.action.kind, "resume_from_hold");
-                const action = async (acceptResumeWarnings: boolean, expectedRevision = progress.expectedRevision) => {
+                const action = async (
+                    acceptResumeWarnings: boolean | string,
+                    expectedRevision = progress.expectedRevision,
+                    requestId = crypto.randomUUID(),
+                ) => {
                     const req = new Request("http://workspace.local/workflow", {
                         method: "POST",
                         body: JSON.stringify({
                             action: "resume_from_hold",
                             planId: held.id,
-                            requestId: crypto.randomUUID(),
+                            requestId,
                             expectedRevision,
                             acceptResumeWarnings,
                         }),
@@ -211,15 +215,34 @@ for (const withSession of [false, true]) {
                         state,
                     });
                 };
-                const warning = await action(false);
-                assertEquals(warning.status, 409);
-                assertEquals((await warning.json()).requiresConfirmation, true);
-                assertEquals((await plans.get(held.id)).state.status, "on_hold");
+                for (const acknowledgement of [false, "false"]) {
+                    const warning = await action(acknowledgement);
+                    assertEquals(warning.status, 409);
+                    assertEquals((await warning.json()).requiresConfirmation, true);
+                    assertEquals((await plans.get(held.id)).state.status, "on_hold");
+                }
                 const stale = await action(true, "stale-revision");
                 assertEquals(stale.status, 409);
                 assertEquals((await plans.get(held.id)).state.status, "on_hold");
-                const restored = await action(true);
-                assertEquals(restored.status, 200, await restored.text());
+                const requestId = crypto.randomUUID();
+                const restored = await action(true, progress.expectedRevision, requestId);
+                assertEquals(restored.status, 200, await restored.clone().text());
+                const original = await restored.json();
+                if (!withSession) {
+                    const created = await runtime.createSession({ cwd: root });
+                    await runtime.recordPlanAssociation(created.sessionId, {
+                        planId: held.id,
+                        planName: held.name,
+                        purpose: "planning",
+                    });
+                    await runtime.closeSessionWhenIdle(created.sessionId);
+                    const retry = await action(true, progress.expectedRevision, requestId);
+                    assertEquals(retry.status, 200, await retry.clone().text());
+                    assertEquals(await retry.json(), original);
+                    const conflict = await action(false, progress.expectedRevision, requestId);
+                    assertEquals(conflict.status, 409);
+                    assertEquals((await conflict.json()).result.kind, "receipt_conflict");
+                }
                 assertEquals((await plans.get(held.id)).state.status, "ready_for_work");
                 const refreshed: FixturePlanProgress = await (
                     await ownerProjectPlanProgressApi({

@@ -206,7 +206,7 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         projectId: project.projectId,
                         planId: saved.id,
                         runwieldSessionId: managed.runwieldSessionId,
-                    });
+                    }, service);
                     assertEquals(progress.plan.status, "in_progress");
                     if (resumeStatus === "failed") {
                         const failedWriter = await plans.lock(saved.id, "interrupted fixture", () =>

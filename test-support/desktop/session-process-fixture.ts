@@ -35,6 +35,7 @@ export interface ProviderStep {
     question?: InterviewQuestion;
     writePlan?: { id?: string; name?: string; body?: string; mode?: "review" };
     background?: string;
+    bash?: string;
     hold?: boolean;
 }
 
@@ -64,7 +65,12 @@ export async function startSessionProvider() {
             }
             response.writeHead(200, { "content-type": "text/event-stream" });
             const write = (delta: ProviderDelta, finish: string | null = null) => writeChunk(response, delta, finish);
-            if (step.question || step.background || step.writePlan) {
+            const tool = step.writePlan ? { name: "write_plan", args: step.writePlan }
+                : step.background ? { name: "background_task", args: { action: "start", command: step.background } }
+                : step.bash ? { name: "bash", args: { command: step.bash } }
+                : step.question ? { name: "user_interview", args: { question: step.question } }
+                : null;
+            if (tool) {
                 write({
                     role: "assistant",
                     tool_calls: [
@@ -73,12 +79,8 @@ export async function startSessionProvider() {
                             id: `interview-${requests.length}`,
                             type: "function",
                             function: {
-                                name: step.writePlan ? "write_plan" : step.background ? "background_task" : "user_interview",
-                                arguments: JSON.stringify(
-                                    step.writePlan || (step.background
-                                        ? { action: "start", command: step.background }
-                                        : { question: step.question }),
-                                ),
+                                name: tool.name,
+                                arguments: JSON.stringify(tool.args),
                             },
                         },
                     ],
@@ -90,7 +92,7 @@ export async function startSessionProvider() {
             const finish = () => {
                 held.delete(finish);
                 if (!response.destroyed) {
-                    write({}, step.question || step.background || step.writePlan ? "tool_calls" : "stop");
+                    write({}, tool ? "tool_calls" : "stop");
                     response.end("data: [DONE]\n\n");
                 }
             };

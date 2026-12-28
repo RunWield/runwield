@@ -271,6 +271,7 @@ export function createSlicerFinalizeTool({
  */
 export async function runSlicerAgent({
     planName,
+    expectedRevision,
     triageMeta,
     decompositionApproval,
     reviewFeedback,
@@ -319,6 +320,8 @@ export async function runSlicerAgent({
     if (markHandledIfDispatched()) return { ok: true };
     try {
         const { identity, epic, children } = await observeEpic(projectRoot, planName);
+        if (expectedRevision !== undefined && identity.revision !== expectedRevision)
+            return { ok: false, error: "The Epic changed. Refresh before continuing decomposition." };
         const existingManager = sessionManager ?? hostedSession.getRootSessionManager();
         if (
             !decompositionApproval &&

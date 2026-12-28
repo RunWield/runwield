@@ -42,7 +42,7 @@ import {
     StaleWorkspacePlanBodyError,
 } from "../server/plan-adapter.ts";
 import { isPlanLifecycleAction, runOwnerPlanAction, runPlanLifecycleAction } from "../server/owner-plan-actions.ts";
-import { loadOwnerPlanProgress } from "../server/owner-plan-progress.ts";
+import { loadLinkedOwnerPlanProgress } from "../server/owner-plan-progress.ts";
 import { loadOwnerDashboard, loadOwnerSidebar, subscribeOwnerDashboard } from "../server/owner-dashboard.ts";
 import {
     listOwnerProjects,
@@ -606,7 +606,7 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
     try {
         const url = new URL(ctx.req.url);
         const { projectId, planId } = ctx.params;
-        return ownerJson(await loadOwnerPlanProgress(ctx.state.store, {
+        return ownerJson(await loadLinkedOwnerPlanProgress(ctx.state.store, {
             projectId, planId, runwieldSessionId: url.searchParams.get("session"),
         }, ctx.state.sessionContinuation));
     } catch (error) {

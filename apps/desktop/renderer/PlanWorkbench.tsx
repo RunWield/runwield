@@ -88,7 +88,7 @@ export function PlanWorkbench({ projectId, projectLabel, plans, workflow, workfl
         const refreshing = !ready || loadedDetail.version !== version;
         const plan = detail.plan;
         const target = { projectId, planId: selected };
-        const children = "children" in plan ? plan.children : [];
+        const { children = [], ...planHome } = plan;
         const displayedRevision = plan.packageDocument?.revision;
         const canReview = displayedRevision && plan.status === "draft" && !detail.review && plan.capabilities.bodyEditing;
         const startReview = async () => {
@@ -148,13 +148,12 @@ export function PlanWorkbench({ projectId, projectLabel, plans, workflow, workfl
         };
         return <div className="desktop-plan-home">
             {error && <p role="alert">{error}</p>}
-            <PlanHomeSurface key={selected} payload={{ ...plan, children: children?.map((child) => ({ id: child.planId, title: child.title })), returnLabel: "Back to Plans" }} desktop={{
+            <PlanHomeSurface key={selected} payload={{ ...planHome, returnLabel: "Back to Plans" }} desktop={{
                 workspaceKey: projectId,
                 projectId, workflow,
                 workflowVisible: ready && workflowVisible && !refreshing,
                 workflowRefreshKey: version,
                 onWorkflowResult,
-                onOpenChild: choosePlan,
                 reviewFallback: (canReview || detail.review) && <RunWieldButton disabled={refreshing || busy} onClick={() => void startReview()}>
                     {detail.review ? "Open Plan Review" : "Review Plan"}
                 </RunWieldButton>,
@@ -172,7 +171,7 @@ export function PlanWorkbench({ projectId, projectLabel, plans, workflow, workfl
                 actions: <div className="desktop-plan-actions">
                     <span>{plan.statusLabel}</span>
                     {plan.parentPlanId && <RunWieldButton onClick={() => choosePlan(plan.parentPlanId)}>{plan.parentPlan || "Open parent Plan"}</RunWieldButton>}
-                    {(!workflow || plan.status !== "draft") && !!children?.length && <>
+                    {!!children.length && <>
                         <RunWieldButton aria-expanded={childrenOpen} onClick={() => setChildrenOpen((old) => !old)}>Open a child Plan</RunWieldButton>
                         {childrenOpen && <div className="desktop-plan-children" onKeyDown={(event) => {
                             if (event.key === "Escape") setChildrenOpen(false);

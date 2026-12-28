@@ -1,5 +1,5 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { hasPlanEdits, openPlanStore, PlanInUse, type PlanWriter, type WritePlan } from "@runwield/plan-store";
+import { hasPlanEdits, openPlanStore, PlanInUse, planRevision, type Plan, type PlanWriter, type WritePlan } from "@runwield/plan-store";
 import { assertPlanningWrite, PlanStatuses } from "@runwield/plan-lifecycle";
 import { projects } from "@runwield/projects";
 import type { PlanReviewEventPayload } from "@runwield/workflow/events";
@@ -54,6 +54,7 @@ interface PlanReviewDetails {
 interface PlanReviewSubmission {
     toolCallId: string;
     edits: WritePlan;
+    expectedRevision?: string;
     hostedSession: NativePlanSubmissionSession;
     cwd?: string;
     triageMeta?: TriageMeta;
@@ -84,6 +85,7 @@ function textResult(
 export async function submitPlanForReview({
     toolCallId,
     edits,
+    expectedRevision,
     hostedSession,
     cwd = hostedSession.cwd,
     triageMeta,
@@ -114,6 +116,10 @@ export async function submitPlanForReview({
     const selected = edits.id ? await plans.getById(edits.id) : await plans.write(edits, undefined, cwd);
     const writerOwner = `${agentName} Session ${identity?.runwieldSessionId || "review"}`;
     const retained = hostedSession.getPlanningWriter?.(project.id, selected.id);
+    function checkRevision(plan: Plan) {
+        if (expectedRevision !== undefined && planRevision(plan) !== expectedRevision)
+            throw new Error("Plan changed. Refresh before opening review.");
+    }
     try {
         const review = async (writer: PlanWriter) => {
             signal?.throwIfAborted();
@@ -122,6 +128,7 @@ export async function submitPlanForReview({
                 edits.id && hasPlanEdits(edits)
                     ? await plans.write(edits, writer)
                     : await plans.checkWriter(writer, edits.expectedHash);
+            checkRevision(plan);
             assertPlanningWrite(plan.state);
             if (plan.state.status === PlanStatuses.DRAFT) await claimPlanningCheckout(project, cwd, plan.id);
             const children = await sequenceChildren(plans, plan);
@@ -130,6 +137,12 @@ export async function submitPlanForReview({
             return withSequenceWriters(plans, children, writer, writerOwner, confirm, async (writers, include) => {
                 capability?.assertLive();
                 signal?.throwIfAborted();
+                let snapshot = await capturePlanReview(plans, plan.id, project);
+                await include(snapshot.documents.map(({ plan }) => plan));
+                if (expectedRevision !== undefined) {
+                    checkRevision(await plans.checkWriter(writer));
+                    checkRevision(snapshot.documents[0].plan);
+                }
                 for (const document of [plan, ...children]) {
                     try {
                         hostedSession.recordPlanAssociation({
@@ -164,12 +177,16 @@ export async function submitPlanForReview({
                 let approvalAction: string | undefined;
                 let text: string;
 
-                let snapshot = await capturePlanReview(plans, plan.id, project);
+                // The opening revision admits the review. A reopened round must show the latest snapshot.
+                let refreshSnapshot = false;
                 while (true) {
                     const reviewed = await requestRecoverablePlanReview({
                         requestReview: async () => {
-                            snapshot = await capturePlanReview(plans, plan.id, project);
-                            await include(snapshot.documents.map(({ plan }) => plan));
+                            if (refreshSnapshot) {
+                                snapshot = await capturePlanReview(plans, plan.id, project);
+                                await include(snapshot.documents.map(({ plan }) => plan));
+                            }
+                            refreshSnapshot = true;
                             const review = reviewRequest(snapshot, agentName, project.root, meta);
                             return decodePlanReview(
                                 await request({

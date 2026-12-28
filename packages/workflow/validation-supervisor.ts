@@ -3,7 +3,7 @@ import { isInPlaceDelivery } from "./work-record-recording.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
-import { openPlanStore, type Plan, type PlanWriter, type ValidationMeasurement } from "@runwield/plan-store";
+import { openPlanStore, planRevision, type Plan, type PlanWriter, type ValidationMeasurement } from "@runwield/plan-store";
 import { captureReviewCandidate, diffTrees, type ReviewSnapshot } from "@runwield/projects";
 import {
     assertHostValidationLive,
@@ -86,6 +86,7 @@ type Runtime =
     | { kind: "host"; signal?: AbortSignal };
 
 export interface RunValidationAttemptArgs extends ValidationPlanReference {
+    expectedRevision?: string;
     runtime: Runtime;
     taskCompletionId?: string;
     taskCompletionReport?: string;
@@ -295,6 +296,8 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
     running.add(key);
     try {
         const source = await readValidationPlan(args);
+        if (args.expectedRevision !== undefined && planRevision(source.plan) !== args.expectedRevision)
+            return { ...resultBase, kind: "failed", reason: "The Plan changed. Refresh before continuing validation." };
         if (source.plan.type === "epic")
             return pause(
                 "Use Epic integration review and check delivery on the target branch.",

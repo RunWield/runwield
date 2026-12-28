@@ -216,7 +216,7 @@ export async function executePlanAction(
                         });
                     case "resume_from_hold": {
                         const check = await checkPlanResume(project, writer.id);
-                        if (!check.ok || (check.warnings.length && !request.acceptResumeWarnings))
+                        if (!check.ok || (check.warnings.length && request.acceptResumeWarnings !== true))
                             throw new Error(check.message);
                         const { state } = await plans.get(writer.id);
                         if (state.status !== PlanStatuses.ON_HOLD || !state.heldFromStatus)

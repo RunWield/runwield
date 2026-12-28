@@ -22,7 +22,7 @@ import type {
     ProgressStageState,
     ValidationCheckpointPhase,
 } from "./plan-presentation-contract.ts";
-import { findActivePlanOperation, type SessionContinuationService } from "./session-continuation.ts";
+import { findLocalPlanOperation, type SessionContinuationService } from "./session-continuation.ts";
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -126,7 +126,7 @@ function decisionKind(type: string | undefined): PlanLiveDecision["kind"] {
 }
 
 async function livePlanState(owner: ProgressOwner, projectId: string, planId: string) {
-    const local = owner.sessionContinuation && findActivePlanOperation(owner.sessionContinuation, projectId, planId);
+    const local = owner.sessionContinuation && findLocalPlanOperation(owner.sessionContinuation, projectId, planId);
     if (local?.runwieldSessionId && local.interaction) {
         return {
             sessionId: local.runwieldSessionId,
@@ -141,27 +141,38 @@ async function livePlanState(owner: ProgressOwner, projectId: string, planId: st
     let sessionId = local?.runwieldSessionId || undefined;
     for (const target of await liveSession.discover({ projectId })) {
         const id = target.runwieldSessionId;
-        if (owner.store.listSessionPlanAssociations(id, projectId).at(-1)?.planId !== planId) continue;
+        const associations = owner.store.listSessionPlanAssociations(id, projectId);
+        const hasAssociation = associations.some((entry) => entry.planId === planId);
+        if (associations.length && !hasAssociation) continue;
+        const associatedPlan = associations.at(-1)?.planId;
         try {
             const snapshot = await liveSession.read(id, target.operationId);
-            if (snapshot.sessionInfo?.workflowContext?.planId && snapshot.sessionInfo.workflowContext.planId !== planId)
-                continue;
+            const interaction = snapshot.interaction;
+            // A new planning Session has no saved association until its writer is admitted.
+            const takeoverPlan = interaction?.type === "select" ? interaction._meta?.planId : undefined;
+            if (!hasAssociation && takeoverPlan !== planId) continue;
+            const reviewPlan =
+                interaction?.type === "plan_review" || interaction?.type === "code_review"
+                    ? interaction._meta?.planId || interaction._meta?.triageMeta?.planId
+                    : undefined;
+            const livePlan = takeoverPlan || reviewPlan || snapshot.sessionInfo?.workflowContext?.planId || associatedPlan;
+            if (livePlan !== planId) continue;
             sessionId ??= id;
-            if (snapshot.interaction) {
+            if (interaction) {
                 return {
                     sessionId: id,
                     decision: {
-                        kind: decisionKind(snapshot.interaction.type),
+                        kind: decisionKind(interaction.type),
                         sessionId: id,
                         operationId: target.operationId,
-                        interactionId: snapshot.interaction.id,
+                        interactionId: interaction.id,
                     },
                 };
             }
         } catch (error) {
             if (!(error instanceof LiveSessionUnavailableError)) throw error;
             // Discovery found this operation. A lost read does not authorize another start.
-            sessionId ??= id;
+            if (associatedPlan === planId) sessionId ??= id;
         }
     }
     return { sessionId };
@@ -248,18 +259,22 @@ export async function loadPlanProgress(owner: ProgressOwner, options: PlanProgre
             id === selectedId ? session : await readPlanSessionProjection(store, projectId, id),
         );
     }
-    const active = await livePlanState(owner, projectId, planId);
-    const liveDecision = active.decision;
-    const navigationSessionId = active.sessionId || (draft ? draftSessionId || currentId : selectedId) || undefined;
+    const { sessionId: activeSessionId, decision: liveDecision } = await livePlanState(owner, projectId, planId);
+    const navigationSessionId = activeSessionId || (draft ? draftSessionId || currentId : selectedId) || undefined;
+    // A pending takeover gives the user a question to open before it establishes a Plan Association.
+    const associatedActiveSessionId = activeSessionId &&
+        store.listSessionPlanAssociations(activeSessionId, projectId).some((entry) => entry.planId === planId)
+        ? activeSessionId
+        : undefined;
     const workingSessionId =
-        active.sessionId ||
+        associatedActiveSessionId ||
         (requested && !requested.archivedAt && associations.at(-1)?.planId === planId
             ? requested.runwieldSessionId
             : currentId) ||
         undefined;
     const status = published ? PlanStatuses.VERIFIED : state.status;
     const canResume = Boolean(
-        !active.sessionId &&
+        !activeSessionId &&
         !(derived.overallState === "completed") &&
         (navigationSessionId ||
             ([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK, PlanStatuses.ON_HOLD] as string[]).includes(
@@ -281,7 +296,7 @@ export async function loadPlanProgress(owner: ProgressOwner, options: PlanProgre
         ).includes(status),
     );
     const canRecover = canResume && derived.overallState === "needs_attention";
-    const sessionState = active.sessionId ? "active" : "";
+    const sessionState = activeSessionId ? "active" : "";
     const { canPutOnHold, canResumeFromHold, canUserVerify, canCloseWithoutVerification } = lifecycleActionsForAttrs(
         { planId, status: state.status },
         state,
@@ -332,7 +347,7 @@ export async function loadPlanProgress(owner: ProgressOwner, options: PlanProgre
         progressFacts: derived.progressFacts,
         session,
         degraded: null,
-        draftActions: draft && !active.sessionId && !draftBlocker,
+        draftActions: draft && !activeSessionId && !draftBlocker,
         draftSessionId,
         workingSessionId,
         navigationSessionId,

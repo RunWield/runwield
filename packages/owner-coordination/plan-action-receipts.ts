@@ -11,6 +11,7 @@ export interface PlanActionReceiptKey {
 }
 
 type ReceiptKind = "lifecycle" | "workflow";
+type ReceiptConflict = { kind: "receipt_conflict" };
 type ReceiptLookup<Result> = { kind: "recorded"; result: Result } | { kind: "missing" } | { kind: "unknown" };
 
 interface Receipt<Result> {
@@ -38,14 +39,30 @@ async function readReceipt<Result>(file: string): Promise<Receipt<Result> | null
     }
 }
 
+export function readPlanActionReceipt<Result>(
+    project: Project,
+    kind: ReceiptKind,
+    key: PlanActionReceiptKey,
+): Promise<ReceiptLookup<Result>>;
+export function readPlanActionReceipt<Result>(
+    project: Project,
+    kind: ReceiptKind,
+    key: PlanActionReceiptKey,
+    input: string,
+): Promise<ReceiptLookup<Result> | ReceiptConflict>;
 export async function readPlanActionReceipt<Result>(
     project: Project,
     kind: ReceiptKind,
     key: PlanActionReceiptKey,
-): Promise<ReceiptLookup<Result>> {
+    input?: string,
+): Promise<ReceiptLookup<Result> | ReceiptConflict> {
     try {
         const receipt = await readReceipt<Result>(receiptPath(project, kind, key));
         if (!receipt || (key.sessionId && key.sessionId !== receipt.sessionId)) return { kind: "missing" };
+        if (input !== undefined) {
+            if (typeof receipt.inputHash !== "string") return { kind: "unknown" };
+            if (receipt.inputHash !== hash(input)) return { kind: "receipt_conflict" };
+        }
         return receipt.result === undefined ? { kind: "unknown" } : { kind: "recorded", result: receipt.result };
     } catch {
         return { kind: "unknown" };
@@ -59,7 +76,7 @@ export async function runPlanActionWithReceipt<Result>(
     key: PlanActionReceiptKey,
     input: string,
     run: () => Promise<Result>,
-): Promise<Exclude<ReceiptLookup<Result>, { kind: "missing" }> | { kind: "receipt_conflict" }> {
+): Promise<Exclude<ReceiptLookup<Result>, { kind: "missing" }> | ReceiptConflict> {
     const file = receiptPath(project, kind, key);
     const receipt: Receipt<Result> = { inputHash: hash(input), sessionId: key.sessionId };
     try {

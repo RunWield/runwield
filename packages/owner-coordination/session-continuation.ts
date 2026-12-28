@@ -618,7 +618,7 @@ interface StartSavedDraftActionOptions {
 
 type DraftDestination = { operationId: string; sessionUrl?: string; reviewUrl?: string };
 
-export function findActivePlanOperation(
+export function findLocalPlanOperation(
     service: Pick<SessionContinuationService, "store" | "operations" | "runtime">,
     projectId: string,
     planId: string,
@@ -629,7 +629,7 @@ export function findActivePlanOperation(
         interaction?: WorkspaceLiveInteraction;
     } | null = null;
     for (const [operationId, operation] of service.operations) {
-        if (operation.projectId !== projectId || operation.status !== "running") continue;
+        if (operation.remote || operation.projectId !== projectId || operation.status !== "running") continue;
         const request = operation.liveInteraction?.request;
         const info =
             (operation.runtimeSessionId && service.runtime.getSessionSnapshot(operation.runtimeSessionId)) ||
@@ -714,15 +714,19 @@ export class SessionContinuationService {
         this.closing = null;
     }
 
-    runBackgroundOperation(work: () => Promise<void>) {
+    assertAcceptingWork() {
+        if (this.draining) throw new Error("Session connection is draining.");
+    }
+
+    runBackgroundOperation<T>(work: () => Promise<T>) {
         const operation = Promise.resolve().then(work);
-        this.backgroundOperations.add(operation);
-        // Attach both handlers now so a failure cannot become an unhandled rejection
-        // while shutdown waits for all in-flight operations to settle.
-        void operation.then(
-            () => this.backgroundOperations.delete(operation),
+        const settled = operation.then(() => {});
+        this.backgroundOperations.add(settled);
+        // Track settlement without changing the result returned to the caller.
+        void settled.then(
+            () => this.backgroundOperations.delete(settled),
             (error) => {
-                this.backgroundOperations.delete(operation);
+                this.backgroundOperations.delete(settled);
                 console.error("[Workspace] Background operation failed:", error);
             },
         );
@@ -801,6 +805,7 @@ export class SessionContinuationService {
 
     close() {
         if (this.closing) return this.closing;
+        this.draining = true;
         this.closing = (async () => {
             // Accepted operations can wait for a model or a browser answer. Cancel
             // those waits before draining them, while their store is still open.
@@ -2265,7 +2270,7 @@ export class SessionContinuationService {
     }
 
     activeIntegratedPlanReview(projectId: string, planId: string) {
-        const active = findActivePlanOperation(this, projectId, planId);
+        const active = findLocalPlanOperation(this, projectId, planId);
         if (!active?.runwieldSessionId || active.interaction?.request.planReview?.planId !== planId) return null;
         return {
             operationId: active.operationId,
@@ -2463,6 +2468,7 @@ export class SessionContinuationService {
     async startSavedPlanReview(
         options: Omit<StartPlanWorkflowHandoffOptions, "runwieldSessionId">,
     ): ReturnType<SessionContinuationService["startPlanWorkflowOperation"]> {
+        this.assertAcceptingWork();
         const requestHash = stableHash({
             kind: "saved_plan_review",
             projectId: options.projectId,
@@ -2526,6 +2532,7 @@ export class SessionContinuationService {
     }
 
     async startSavedDraftAction(options: StartSavedDraftActionOptions): Promise<DraftDestination> {
+        this.assertAcceptingWork();
         const { projectId, planId, action, expectedRevision, deviceId, requestId } = options;
         const requestHash = stableHash({
             kind: "saved_draft",
@@ -2565,7 +2572,7 @@ export class SessionContinuationService {
         this.startingDraftPlans.add(planKey);
         this.pendingCreateRequests.set(key, { requestHash, settled: ready.promise });
         const requireIdlePlan = () => {
-            if (findActivePlanOperation(this, projectId, planId)) {
+            if (findLocalPlanOperation(this, projectId, planId)) {
                 throw new Error("This Plan already has work in progress. Refresh the Plan to open its Session.");
             }
         };
@@ -2619,6 +2626,7 @@ export class SessionContinuationService {
                 if (
                     [...this.operations.values()].some(
                         (operation) =>
+                            !operation.remote &&
                             operation.runwieldSessionId === candidate.runwieldSessionId &&
                             operation.status === "running",
                     ) ||
@@ -2631,6 +2639,7 @@ export class SessionContinuationService {
                 }
             }
             requireIdlePlan();
+            this.assertAcceptingWork();
             if (!candidate) {
                 const created = await this.runtime.createSession({ cwd: project.root });
                 try {
@@ -2779,6 +2788,7 @@ export class SessionContinuationService {
         review: boolean,
         requestHash: string,
     ) {
+        this.assertAcceptingWork();
         const planId = String(options.triageMeta?.planId || "");
         const session = this.store.getSessionById(options.runwieldSessionId);
         if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
@@ -2812,6 +2822,7 @@ export class SessionContinuationService {
             let unsubscribe = () => {};
             let error: string | undefined;
             try {
+                this.assertAcceptingWork();
                 sessionId = this.runtime.adoptManagedSession({ session }).sessionId;
                 const operation = this.operations.get(operationId);
                 if (operation) this.setOperation(operationId, { ...operation, runtimeSessionId: sessionId });
@@ -2845,12 +2856,14 @@ export class SessionContinuationService {
                     ? await this.runtime.reviewSavedPlan(sessionId, planId, options.expectedRevision)
                     : status === PlanStatuses.READY_FOR_DECOMPOSITION
                       ? await this.runtime.runSlicerAgent(sessionId, {
+                            expectedRevision: options.expectedRevision,
                             planName: options.planName,
                             triageMeta,
                         })
                       : new Set<string>([PlanStatuses.IN_PROGRESS, PlanStatuses.FAILED]).has(status)
                         ? await this.resumePlanExecution(sessionId, options, triageMeta)
                         : await this.runtime.runValidation(sessionId, {
+                              expectedRevision: options.expectedRevision,
                               planName: options.planName,
                               planContent: options.planContent || "",
                               triageMeta,
@@ -2888,6 +2901,7 @@ export class SessionContinuationService {
         triageMeta: TriageMeta,
     ) {
         const result = await this.runtime.executePlan(sessionId, {
+            expectedRevision: options.expectedRevision,
             planName: options.planName,
             triageMeta,
         });

@@ -390,9 +390,10 @@ export class RuntimeWorkflows {
             async (activeSession) => {
                 if (this.services.ownerProcessKind === "workspace") activeSession.localInputSurface = "workspace";
                 const selected = await savedPlans(activeSession.cwd).get(planId);
+                const revision = expectedRevision ?? planRevision(plan);
                 if (
                     selected.archived ||
-                    planRevision(selected) !== (expectedRevision ?? planRevision(plan)) ||
+                    planRevision(selected) !== revision ||
                     !new Set<string>([
                         PlanStatuses.APPROVED,
                         PlanStatuses.READY_FOR_WORK,
@@ -407,6 +408,7 @@ export class RuntimeWorkflows {
                 const result = await submitPlanForReview({
                     toolCallId,
                     edits: { id: selected.id },
+                    expectedRevision: revision,
                     hostedSession: activeSession,
                     agentName,
                     intent: "review",
@@ -634,6 +636,9 @@ export class RuntimeWorkflows {
                 if (resolved.kind === "refresh_required" || resolved.kind === "recovery_required") {
                     throw new Error(resolved.message);
                 }
+                if (options.expectedRevision !== undefined &&
+                    resolved.continuation.preparedEvidence.revision !== options.expectedRevision)
+                    throw new Error("Plan changed. Refresh before continuing execution.");
                 if (resolved.continuation.kind !== "execution") {
                     return this.resumeSavedValidationRepair(activeSession.cwd, resolved.continuation, options);
                 }
@@ -791,9 +796,10 @@ export class RuntimeWorkflows {
             return latestResult;
         });
         if (result.kind === "validation_repair_handoff" && result.validationRepairHandoff) {
+            const { expectedRevision: _expectedRevision, ...admitted } = options;
             return await this.runValidationRepairSegmentHandoff(
                 sessionId,
-                { ...options, planName, planContent, triageMeta },
+                { ...admitted, planName, planContent, triageMeta },
                 result.validationRepairHandoff,
             );
         }
@@ -900,6 +906,8 @@ export class RuntimeWorkflows {
         options: RuntimeExecutePlanOptions & Pick<RuntimeValidationRepairOptions, "suppressEpicContinuation">,
     ): Promise<ResumedValidationRepair | null> {
         const plan = await savedPlans(root).get(continuation.plan.planId);
+        if (options.expectedRevision !== undefined && planRevision(plan) !== options.expectedRevision)
+            throw new Error("Plan changed. Refresh before continuing execution.");
         const checkpoint = readValidationCheckpoint(plan);
         if (!workflowSegmentHandoffs.matchesPendingRepair(checkpoint, continuation)) return null;
         return {

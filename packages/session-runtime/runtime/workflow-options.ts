@@ -59,6 +59,7 @@ export interface RuntimePlanningOptions {
 
 /** Inputs for the Slicer turn that decomposes an Epic into child Plans. */
 export interface RuntimeSlicerOptions {
+    expectedRevision?: string;
     planName?: string;
     triageMeta?: TriageMeta;
     decompositionApproval?: PlanDecompositionApproval;
@@ -68,6 +69,7 @@ export interface RuntimeSlicerOptions {
 
 /** Inputs for starting or resuming validation in an existing Session. */
 export interface RuntimeValidationOptions {
+    expectedRevision?: string;
     planName?: string;
     planContent?: string;
     triageMeta?: RuntimeTriageInput;
@@ -84,6 +86,7 @@ export interface RuntimeValidationOptions {
 
 /** Plan execution inputs, including an optional initial request. */
 export interface RuntimeExecutePlanOptions {
+    expectedRevision?: string;
     planName?: string;
     triageMeta?: RuntimeTriageInput;
     sessionManager?: SessionManager;

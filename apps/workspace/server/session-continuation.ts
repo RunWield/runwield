@@ -18,7 +18,6 @@ export type {
     WorkspaceThinkingLevel,
 } from "@runwield/owner-coordination/session-continuation";
 export {
-    findActivePlanOperation,
     ImageSubmissionValidationError,
     readSessionName,
 } from "@runwield/owner-coordination/session-continuation";

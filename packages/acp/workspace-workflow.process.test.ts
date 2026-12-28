@@ -7,6 +7,7 @@ import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/
 import { projectGit, projects } from "@runwield/projects";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import {
     makeSessionProcessFixture,
@@ -250,7 +251,7 @@ test("WS-PLAN-2: Resume planning through ACP starts one Session and one turn", t
             ["epic", "Architect"],
             ["change", "Planner"],
         ] as const) {
-            const body = `# ${agent} draft\n\nOriginal scope.`;
+            const body = "# Saved draft\n\nOriginal scope.";
             const plan = await plans.write({ name: `${type}-planning`, type, body });
             const before = fixture.provider.requests.length;
             fixture.provider.enqueue(question);
@@ -267,7 +268,8 @@ test("WS-PLAN-2: Resume planning through ACP starts one Session and one turn", t
             equal(pending.liveDecision?.sessionId, started.sessionId);
             equal(fixture.provider.requests.length, before + 1);
             match(fixture.provider.requests[before].raw, /ask what the user wants to change before editing/i);
-            match(fixture.provider.requests[before].raw, new RegExp(`\\b${agent}\\b`, "i"));
+            const system = fixture.provider.requests[before].messages.find(({ role }) => role === "system");
+            match(String(system?.content), new RegExp(`You are the ${agent}\\b`));
             deepEqual(await resume(), started);
             await connection.shutdown();
             connection = fixture.launch(true);
@@ -318,6 +320,9 @@ test("WS-PLAN-5: workflow actions refuse stale, foreign and superseded requests"
         const superseded = await savedSession(project.root, plan, otherPlan);
         const conflicting = await act(runtime, context, plan, "resume_planning", { sessionId: superseded });
         ok(conflicting.kind === "refused" && conflicting.code === "session_conflict", JSON.stringify(conflicting));
+        const hold = await act(runtime, context, plan, "put_on_hold", { sessionId: superseded });
+        ok(hold.kind === "refused" && hold.code === "session_conflict", JSON.stringify(hold));
+        equal(planRevision(await plans.readById(plan.id)), planRevision(plan));
         const locked = await plans.lock(plan.id, "another writer");
         try {
             const bystander = await act(runtime, context, plan, "put_on_hold");
@@ -428,10 +433,15 @@ test("ACP-WORKSPACE-2: workflow actions apply once and lost replies resolve with
         const restarted = fixture.launch(true);
         const fresh = (await restarted.client.readProject({ projectId: context.projectId })).context;
         const interrupted = await plans.readById(plan.id);
-        fixture.provider.enqueue({ text: "Existing worktree resumed.", hold: true });
+        fixture.provider.enqueue(
+            { bash: "printf resumed > resume-location.txt" },
+            { text: "Existing worktree resumed.", hold: true },
+        );
         const resumed = await act(restarted, fresh, interrupted, "resume", { sessionId });
         ok(resumed.kind === "session" && resumed.sessionId === sessionId, JSON.stringify(resumed));
-        await waitForSession(() => fixture.provider.requests.length === 2);
+        await waitForSession(() => fixture.provider.requests.length === 3, restarted.stderr);
+        equal(await readFile(join(tree.path, "resume-location.txt"), "utf8"), "resumed");
+        await rejects(readFile(join(project.root, "resume-location.txt")), { code: "ENOENT" });
         equal(await git(project.root, ["worktree", "list", "--porcelain"]), worktrees);
         equal((await projectGit.worktree(project, plan.id))?.path, tree.path);
         equal((await plans.readById(plan.id)).state.executionId, active.state.executionId);
@@ -516,5 +526,197 @@ test("WS-DESKTOP-9: lifecycle actions record one Core transition with or without
             deepEqual(await act(restarted, fresh, shown, action, extra), result);
         deepEqual(await savedFiles(project.path), state);
         deepEqual(fixture.provider.requests, []);
+    });
+});
+
+for (const childTakeover of [false, true]) {
+    test(`ACP-WORKSPACE-2: review refuses a revision changed during ${childTakeover ? "child" : "primary"} writer takeover`, timeout, async () => {
+        await withWorkflow(async ({ runtime, context, project, plans }) => {
+            const draft = await plans.write({
+                name: "takeover-revision", body: "# Review with a writer", type: childTakeover ? "sequence" : "change",
+            });
+            const member = childTakeover
+                ? await plans.write({ name: "locked-child", body: "# Child", parentId: draft.id, settings: { order: 1 } })
+                : draft;
+            const shown = await plans.approve(draft.id, approvalHash(draft.body));
+            const writer = await plans.lock(member.id, "previous writer");
+            const pending = act(runtime, context, shown, "review_plan");
+            void pending.catch(() => {});
+            try {
+                const waiting = await waitForProgress(runtime, context, shown.id, (value) => value.liveDecision?.kind === "question");
+                ok(waiting.liveDecision);
+                await runtime.client.openProject({ projectId: context.projectId });
+                await runtime.client.load(waiting.liveDecision.sessionId);
+                await runtime.wait((value) => value.phase === "awaiting_answer");
+                const prompt = runtime.view().question;
+                ok(prompt);
+                if (childTakeover) {
+                    // Saved Plans support direct Markdown edits while another client has a lock.
+                    await writeFile(join(project.path, "plans", shown.name, "body.md"), "# Changed while waiting");
+                } else {
+                    await plans.advance(writer, { type: "set_status", status: "ready_for_work" });
+                }
+                const changed = await plans.readById(shown.id);
+                ok(planRevision(changed) !== planRevision(shown));
+                await runtime.client.answer(runtime.binding(), { requestId: prompt.requestId, action: "accept", answer: "confirm" });
+                const result = await pending;
+                ok(result.kind === "refused" && result.code === "stale_revision", JSON.stringify(result));
+                equal(planRevision(await plans.readById(shown.id)), planRevision(changed));
+            } finally {
+                // A confirmed takeover can remove the original writer token.
+                await plans.unlock(writer).catch((error: Error) => {
+                    if (error.message !== "Plan lock lost") throw error;
+                });
+            }
+        });
+    });
+}
+
+test("ACP-WORKSPACE-2: connection drain settles a pending workflow admission and refuses new work", timeout, async () => {
+    await withWorkflow(async ({ fixture, runtime, context, plans }) => {
+        const draft = await plans.write({ name: "drain-draft", body: "# No planning during drain" });
+        const approved = await plans.write({ name: "drain-review", body: "# A waiting review" });
+        const shown = await plans.approve(approved.id, approvalHash(approved.body));
+        const writer = await plans.lock(shown.id, "previous writer");
+        const requestId = "waiting-review";
+        const pending = act(runtime, context, shown, "review_plan", { requestId });
+        void pending.catch(() => {});
+        try {
+            await waitForProgress(runtime, context, shown.id, (value) => value.liveDecision?.kind === "question");
+            equal((await runtime.client.drain()).status, "settled");
+            equal((await runtime.client.workflowRequest("resolveAction", { context, planId: shown.id, requestId })).kind, "recorded");
+            equal((await pending).kind === "review", false);
+            equal((await progress(runtime, context, shown.id)).liveDecision, undefined);
+            await rejects(act(runtime, context, draft, "resume_planning"), /draining/);
+            equal(planRevision(await plans.readById(shown.id)), planRevision(shown));
+            deepEqual(fixture.provider.requests, []);
+        } finally {
+            await plans.unlock(writer);
+        }
+    });
+});
+
+test("WS-DESKTOP-8: remote Sequence review takes priority until its owner settles it", timeout, async () => {
+    await withWorkflow(async ({ fixture, runtime, context, plans }) => {
+        const draft = await plans.write({ name: "review-sequence", body: "# Sequence review", type: "sequence" });
+        const child = await plans.write({ name: "child-review", body: "# Child", parentId: draft.id, settings: { order: 1 } });
+        await plans.approve(child.id, approvalHash(child.body));
+        const sequence = await plans.approve(draft.id, approvalHash(draft.body));
+        const reader = fixture.launch(true);
+        const remote = (await reader.client.readProject({ projectId: context.projectId })).context;
+        const opened = await act(runtime, context, sequence, "review_plan");
+        ok(opened.kind === "review", JSON.stringify(opened));
+        const { sessionId, interactionId } = opened;
+        const active = await progress(reader, remote, sequence.id);
+        ok(active.liveDecision?.kind === "plan_review", JSON.stringify(active));
+        const { operationId } = active.liveDecision;
+        equal(active.liveDecision.sessionId, sessionId);
+        equal(active.liveDecision.interactionId, interactionId);
+        equal((await progress(reader, remote, child.id)).liveDecision, undefined);
+        await withBrowserPlanProgressReader(fixture.home, context.projectId, async (readBrowserProgress) => {
+            const browser = await readBrowserProgress(sequence.id);
+            equal(browser.reviewKind, "plan");
+            equal(browser.reviewHref, `/projects/${context.projectId}/plans/${sequence.id}?session=${sessionId}&operation=${operationId}&interaction=${interactionId}`);
+        });
+        await reader.client.planRequest("readReview", { context: remote, planId: sequence.id, sessionId, operationId, interactionId });
+        equal((await runtime.client.drain()).status, "settled");
+        const settled = await progress(reader, remote, sequence.id);
+        equal(settled.liveDecision, undefined);
+        equal(settled.sessionState, "");
+    });
+});
+
+test("WS-PLAN-1: another owner sees a new planning Session waiting for takeover", timeout, async () => {
+    await withWorkflow(async ({ fixture, runtime, context, plans }) => {
+        const draft = await plans.write({ name: "planning-takeover", body: "# Start planning" });
+        const writer = await plans.lock(draft.id, "previous writer");
+        const pending = act(runtime, context, draft, "resume_planning");
+        void pending.catch(() => {});
+        try {
+            const waiting = await waitForProgress(runtime, context, draft.id, (value) => value.liveDecision?.kind === "question");
+            const reader = fixture.launch(true);
+            const remote = (await reader.client.readProject({ projectId: context.projectId })).context;
+            const shown = await progress(reader, remote, draft.id);
+            const decision = shown.liveDecision;
+            ok(decision?.kind === "question");
+            equal(decision.sessionId, waiting.liveDecision?.sessionId);
+            equal(decision.interactionId, waiting.liveDecision?.interactionId);
+            equal(shown.navigationSessionId, decision.sessionId);
+            ok(shown.lifecycle.canCloseWithoutVerification);
+            const requestId = "close-during-takeover";
+            const closed = await act(reader, remote, draft, "close_without_verification", {
+                requestId,
+                expectedRevision: shown.expectedRevision,
+                sessionId: shown.workingSessionId,
+                closedWithoutVerificationReason: "No longer needed.",
+            });
+            ok(closed.kind === "refused" && closed.code === "writer_conflict", JSON.stringify(closed));
+            equal(shown.workingSessionId, undefined);
+            equal((await plans.readById(draft.id)).state.status, "draft");
+            deepEqual(await reader.client.workflowRequest("resolveAction", {
+                context: remote, planId: draft.id, requestId, sessionId: shown.workingSessionId,
+            }), { kind: "recorded", result: closed });
+            await withBrowserPlanProgressReader(fixture.home, context.projectId, async (readBrowserProgress) => {
+                const browser = await readBrowserProgress(draft.id);
+                equal(browser.draftActions, false);
+                equal(browser.planWorkflowUrl, `/api/owner/projects/${context.projectId}/plans/${draft.id}/workflow`);
+                equal(
+                    browser.interactionHref,
+                    `/projects/${context.projectId}/sessions/${decision.sessionId}?operation=${decision.operationId}#interaction-${decision.interactionId}`,
+                );
+            });
+            const destination = await act(reader, remote, draft, "resume_planning");
+            ok(destination.kind === "session");
+            deepEqual(destination.decision, decision);
+            await runtime.client.drain();
+            await pending;
+            deepEqual(fixture.provider.requests, []);
+        } finally {
+            await plans.unlock(writer);
+        }
+    });
+});
+
+test("ACP-WORKSPACE-2: validation refuses a revision changed during writer takeover", timeout, async () => {
+    await withWorkflow(async ({ fixture, runtime, context, project, plans }) => {
+        const draft = await plans.write({ name: "resume-validation", body: "# Resume validation" });
+        await plans.approve(draft.id, approvalHash(draft.body));
+        const execution = await startActiveExecutionWorkflow({ project, planId: draft.id });
+        const { writer, executionCwd } = execution;
+        ok(writer);
+        ok(executionCwd);
+        const commit = await git(executionCwd, ["rev-parse", "HEAD"]);
+        const shown = await plans.advance(writer, { type: "implement", commit });
+        const sessionId = await savedSession(project.root, shown);
+        await workflowValidationCommand.save(project.root, "printf checked > validation-ran.txt; exit 1");
+        fixture.provider.enqueue({ text: "No repairs needed." });
+        try {
+            const started = await act(runtime, context, shown, "resume", { sessionId });
+            ok(started.kind === "session", JSON.stringify(started));
+            await waitForProgress(runtime, context, shown.id, (value) => value.liveDecision?.kind === "question");
+            await runtime.client.openProject({ projectId: context.projectId });
+            await runtime.client.load(sessionId);
+            await runtime.wait((value) => value.phase === "awaiting_answer");
+            const prompt = runtime.view().question;
+            ok(prompt);
+            const changed = await plans.saveValidationCheckpoint(writer, JSON.stringify({
+                version: 2, attemptId: shown.state.executionId, generation: crypto.randomUUID(),
+                approval: shown.state.approvedHash, step: "ci", expectedStatus: shown.state.status,
+                state: "ready", nextPhase: "mechanical", updatedAt: new Date().toISOString(),
+                rounds: 0, ledger: { items: [], sequence: 0 }, deliveryEvidence: [],
+            }), planRevision(shown));
+            equal(changed.state.executionId, shown.state.executionId);
+            equal(changed.body, shown.body);
+            ok(planRevision(changed) !== planRevision(shown));
+            await runtime.client.answer(runtime.binding(), { requestId: prompt.requestId, action: "accept", answer: "confirm" });
+            await waitForProgress(runtime, context, shown.id, (value) => value.sessionState !== "active");
+            await rejects(readFile(join(executionCwd, "validation-ran.txt")), { code: "ENOENT" });
+            equal(planRevision(await plans.readById(shown.id)), planRevision(changed));
+            deepEqual(fixture.provider.requests, []);
+        } finally {
+            await plans.unlock(writer).catch((error: Error) => {
+                if (error.message !== "Plan lock lost") throw error;
+            });
+        }
     });
 });

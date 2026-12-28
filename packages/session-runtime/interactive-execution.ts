@@ -135,8 +135,10 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
             return stopped("A saved Session is required for handoff.");
         const observed = await loadPlanActionEvidence(session.cwd, selected.id);
         if (observed.kind !== "success") return stopped(observed.message);
+        const expectedRevision = options.expectedRevision ?? observed.evidence.revision;
         if (
-            planRevision(selected) !== observed.evidence.revision ||
+            observed.evidence.revision !== expectedRevision ||
+            planRevision(selected) !== expectedRevision ||
             (approval && planActionEvidenceMismatch(observed.evidence, approval))
         )
             return stopped("The reviewed Plan or its worktree changed. Refresh before starting.");
@@ -161,7 +163,7 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
         const attempt = await workflow.startOrResume({
             hostedSession: session,
             executionHost: sessionExecutionPreparationHost(session),
-            expectedRevision: observed.evidence.revision,
+            expectedRevision,
             reviewOperationId: approval?.reviewOperationId,
             collaborationStyle: collaboration.style,
             collaborationRecommendation: collaboration.recommendation,

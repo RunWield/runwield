@@ -24,6 +24,7 @@ import type {
     WorkspaceProjectContext,
     WorkspaceHistoryRequest,
     WorkspaceSnapshotRequest,
+    WorkspaceWorkflowActionResult,
     WorkspaceConfigureRequest,
     WorkspaceSessionRequest,
 } from "@runwield/acp/workspace-contract";
@@ -207,6 +208,9 @@ export async function startDesktopSupervisor({
     let view: SessionClientView;
     const uncertainties = new Map<string, string>();
     const inFlight = new Set<string>();
+    const workflowSessions = new Map<string, string>();
+    const uncertainWorkflowActions = new Set<string>();
+    let pendingWorkflowActions = 0;
     const submissionKey = (wire: string, request: string) => JSON.stringify([wire, request]);
     let recovering = true;
     let restart: Promise<void> | null = null;
@@ -622,8 +626,13 @@ export async function startDesktopSupervisor({
             }
         });
     }
+    function rememberWorkflowResult(key: string, projectId: string, result: WorkspaceWorkflowActionResult) {
+        if (result.kind === "unknown") return;
+        if (result.kind === "session" || result.kind === "review") workflowSessions.set(result.sessionId, projectId);
+        uncertainWorkflowActions.delete(key);
+    }
     for (const operation of WORKSPACE_WORKFLOW_OPERATIONS) {
-        ipcMain.handle(`${WORKFLOW_CHANNEL}${operation}`, (event, payload: DesktopWorkflowEnvelope) => {
+        ipcMain.handle(`${WORKFLOW_CHANNEL}${operation}`, async (event, payload: DesktopWorkflowEnvelope) => {
             trusted(event);
             validateWorkflowRequest(operation, payload, view.connectionId);
             if (view.connection !== "ready" || shutdown || recovering || restart)
@@ -631,7 +640,25 @@ export async function startDesktopSupervisor({
             const { connectionId, projectId, ...input } = payload;
             const context = readContexts.get(projectId);
             if (!context || context.connectionId !== connectionId) throw new Error("This Project was not admitted.");
-            return client.workflowRequest(operation, { context, ...input });
+            const owner = client;
+            if (operation === "progress" || !("requestId" in input))
+                return owner.workflowRequest(operation, { context, ...input });
+            const key = JSON.stringify([projectId, input.planId, input.requestId]);
+            if (operation === "resolveAction") {
+                const receipt = await owner.workflowRequest(operation, { context, ...input });
+                if (owner === client && receipt.kind === "recorded") rememberWorkflowResult(key, projectId, receipt.result);
+                return receipt;
+            }
+            if (quitChoice) throw new Error("Wait for the Quit decision. Workflow input was not sent.");
+            pendingWorkflowActions++;
+            uncertainWorkflowActions.add(key);
+            try {
+                const result = await owner.workflowRequest(operation, { context, ...input });
+                if (owner === client && result.kind !== "unsupported") rememberWorkflowResult(key, projectId, result);
+                return result;
+            } finally {
+                pendingWorkflowActions--;
+            }
         });
     }
     for (const operation of WORKSPACE_PLAN_OPERATIONS) {
@@ -797,6 +824,8 @@ export async function startDesktopSupervisor({
             recovering = true;
             uncertainties.clear();
             inFlight.clear();
+            workflowSessions.clear();
+            uncertainWorkflowActions.clear();
             ({ runtime, exited, client } = startRuntime());
             readContexts.clear();
             connectObservers();
@@ -812,7 +841,13 @@ export async function startDesktopSupervisor({
     });
 
     async function ownedWorkMayBeRunning(): Promise<boolean> {
-        if (view.connection !== "ready") return true;
+        if (view.connection !== "ready" || pendingWorkflowActions || uncertainWorkflowActions.size) return true;
+        for (const [sessionId, projectId] of workflowSessions) {
+            const { context } = await client.readProject({ projectId });
+            const snapshot = await client.snapshot({ context, sessionId });
+            if (!["idle", "uninitialized"].includes(snapshot.state) && snapshot.operation?.remote !== true) return true;
+            workflowSessions.delete(sessionId);
+        }
         for (const bound of client.getBindingViews()) {
             const location = locator(bound.sessionId);
             const admitted = await client.readProject({ projectId: location.projectId });

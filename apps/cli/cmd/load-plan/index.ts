@@ -100,7 +100,10 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                         projectRoot: project.root,
                         plan,
                         agentName: planningAgentFor(plan.type),
-                        uiAPI: ui,
+                        uiAPI: {
+                            appendSystemMessage: (message, isError, header) => ui.appendSystemMessage(message, isError, header),
+                            promptSelect: (prompt, options) => ui.promptSelect(prompt, options),
+                        },
                         session: {
                             managedRunwieldSessionId:
                                 runtime.getSessionSnapshot(selectedId)?.managed?.runwieldSessionId,

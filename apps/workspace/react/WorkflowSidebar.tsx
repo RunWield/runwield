@@ -34,8 +34,8 @@ interface WorkflowSidebarProps {
     };
     semanticActions?: boolean;
     actionsDisabled?: boolean;
+    loading?: boolean;
     afterAction?: ReactNode;
-    onOpenChild?(planId: string): void;
     onAction?: ((action: WorkflowPresentationAction) => string | undefined | Promise<string | undefined>) | null;
     onOpenSession?: (() => void) | null;
     onAnswerAgent?: (() => void) | null;
@@ -78,8 +78,8 @@ export function WorkflowSidebar({
     onAction = null,
     semanticActions = false,
     actionsDisabled = false,
+    loading,
     afterAction,
-    onOpenChild,
     onOpenSession = null,
     onAnswerAgent = null,
 }: WorkflowSidebarProps) {
@@ -135,6 +135,7 @@ export function WorkflowSidebar({
         <aside
             className={`rw-plan-home-workflow${embedded ? " rw-plan-home-workflow-embedded" : ""}`}
             aria-label={title}
+            aria-busy={loading}
         >
             {!embedded && (
                 <header>
@@ -211,8 +212,7 @@ export function WorkflowSidebar({
                                     <ul aria-label="Child Plans">
                                         {draft.children.map((child) => (
                                             <li key={child.id}>
-                                                {onOpenChild ? <button type="button" className="rw-toolbar-button" onClick={() => onOpenChild(child.id)}>{child.title}</button>
-                                                    : <a href={child.href}>{child.title}</a>}
+                                                <a href={child.href}>{child.title}</a>
                                             </li>
                                         ))}
                                     </ul>

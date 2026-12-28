@@ -41,35 +41,57 @@ export interface OwnerPlanProgress extends Omit<
     sessionState?: string;
 }
 
+type ProgressOptions = Parameters<typeof loadPlanProgress>[1];
+
 export async function loadOwnerPlanProgress(
     store: OwnerCoordinationStore,
-    options: Parameters<typeof loadPlanProgress>[1],
+    options: ProgressOptions,
     sessionContinuation?: SessionContinuationService,
 ): Promise<OwnerPlanProgress> {
+    const progress = await loadPlanProgress({ store, sessionContinuation }, options);
+    const { projectId, runwieldSessionId } = options;
+    // A direct read can inspect a Project Session without using it as the working Session.
+    const session = runwieldSessionId && runwieldSessionId !== progress.session?.runwieldSessionId
+        ? await readPlanSessionProjection(store, projectId, runwieldSessionId)
+        : progress.session;
+    return browserProgress({ ...progress, session });
+}
+
+export async function loadLinkedOwnerPlanProgress(
+    store: OwnerCoordinationStore,
+    options: ProgressOptions,
+    sessionContinuation: SessionContinuationService,
+): Promise<OwnerPlanProgress> {
+    return browserProgress(await loadPlanProgress({ store, sessionContinuation }, options));
+}
+
+function browserProgress(data: PlanProgress): OwnerPlanProgress {
     const {
         session,
         navigationSessionId,
-        workingSessionId: _workingSessionId,
+        workingSessionId,
         lifecycle: _lifecycle,
         liveDecision,
         nextAction: _nextAction,
         ...progress
-    } = await loadPlanProgress({ store, sessionContinuation }, options);
-    const planPath = `/projects/${encodeURIComponent(options.projectId)}/plans/${encodeURIComponent(options.planId)}`;
-    const projection =
-        !sessionContinuation && options.runwieldSessionId
-            ? await readPlanSessionProjection(store, options.projectId, options.runwieldSessionId)
-            : session;
-    const sessionWithUrl = projection && {
-        ...projection,
-        progressUrl: `${planPath}?session=${encodeURIComponent(projection.runwieldSessionId)}`,
+    } = data;
+    const projectPath = `/projects/${encodeURIComponent(progress.projectId)}`;
+    const planPath = `${projectPath}/plans/${encodeURIComponent(progress.plan.planId)}`;
+    const sessionWithUrl = session && {
+        ...session,
+        progressUrl: `${planPath}?session=${encodeURIComponent(session.runwieldSessionId)}`,
     };
-    if (!sessionContinuation) return { ...progress, session: sessionWithUrl };
 
-    const projectPath = `/projects/${encodeURIComponent(options.projectId)}`;
-    const sessionPath = navigationSessionId && `/sessions/${encodeURIComponent(navigationSessionId)}`;
-    const sessionHref = sessionPath ? `${projectPath}${sessionPath}` : "";
-    const live = liveDecision && sessionContinuation.operations.get(liveDecision.operationId)?.liveInteraction;
+    const sessionHref = navigationSessionId ? `${projectPath}/sessions/${encodeURIComponent(navigationSessionId)}` : "";
+    // Saved history can supply the browser workflow route. A live takeover can supply only a navigation link.
+    const workflowSessionId = progress.sessionState === "active" ? workingSessionId : navigationSessionId;
+    const decisionQuery = liveDecision &&
+        `operation=${encodeURIComponent(liveDecision.operationId)}&interaction=${encodeURIComponent(liveDecision.interactionId)}`;
+    const reviewHref = liveDecision?.kind === "plan_review"
+        ? `${planPath}?session=${encodeURIComponent(liveDecision.sessionId)}&${decisionQuery}`
+        : liveDecision?.kind === "code_review"
+          ? `${projectPath}/sessions/${encodeURIComponent(liveDecision.sessionId)}/review/code?${decisionQuery}`
+          : "";
     return {
         ...progress,
         session: sessionWithUrl,
@@ -78,10 +100,12 @@ export async function loadOwnerPlanProgress(
             liveDecision?.kind === "question" && sessionHref
                 ? `${sessionHref}?operation=${encodeURIComponent(liveDecision.operationId)}#interaction-${encodeURIComponent(liveDecision.interactionId)}`
                 : "",
-        reviewHref: live?.request.reviewUrl || "",
+        reviewHref,
         reviewKind: liveDecision?.kind === "plan_review" ? "plan" : liveDecision?.kind === "code_review" ? "code" : "",
         continueUrl: "",
-        planWorkflowUrl: `/api/owner${sessionPath ? `${projectPath}${sessionPath}/plan-workflow` : `${planPath}/workflow`}`,
+        planWorkflowUrl: workflowSessionId
+            ? `/api/owner${projectPath}/sessions/${encodeURIComponent(workflowSessionId)}/plan-workflow`
+            : `/api/owner${planPath}/workflow`,
         canRun: false,
     };
 }

@@ -88,12 +88,13 @@ export async function reopenSavedPlanReview(
     const uiAPI: DirectReviewPresentation = {
         appendSystemMessage: (message, isError, header) =>
             emitSystemStatus(session, message, { header, level: isError ? "error" : "info" }),
-        promptSelect: async (prompt, options) => {
+        promptSelect: async (prompt, options, planId) => {
             if (stopSignal.aborted) return null;
             const response = await runtime.requestInteraction(session.id, {
                 type: RuntimeInteractionTypes.SELECT,
                 prompt,
                 options,
+                ...(planId && { _meta: { planId } }),
             });
             return response.outcome === "selected" ? String(response.value) : null;
         },

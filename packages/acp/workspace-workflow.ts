@@ -45,6 +45,7 @@ function coreRefusal(error: Error) {
         return refusal("session_conflict", "The working Session is no longer available for this action.");
     if (/saved worktree.*(unavailable|missing)|saved review baseline/i.test(message))
         return refusal("worktree_missing", "The saved worktree is unavailable. Recover it before continuing.");
+    if (message === "Session connection is draining.") return refusal("action_unavailable", message);
     if (message === "Plan not found." || message.startsWith("Document not found:"))
         return refusal("plan_not_found", "The saved Plan was not found.");
     return null;
@@ -67,6 +68,7 @@ export class WorkspaceWorkflowConnection {
     async dispatch(operation: WorkspaceWorkflowOperation, json: string) {
         if (!this.projects.workflowNegotiated)
             return fail("workflow_not_negotiated", "Workflow version 1 is required.");
+        if (operation === "act") this.sessions.assertAcceptingWork();
         if (Buffer.byteLength(json) > 16 * 1024) return fail("invalid_params", "Workflow request is too large.");
         const wire = parseWorkspaceRequest(json);
         const binding = wire.context;
@@ -128,8 +130,11 @@ export class WorkspaceWorkflowConnection {
                 request.userVerificationNote,
                 request.closedWithoutVerificationReason,
             ]);
-            const receipt = await runPlanActionWithReceipt(project, "workflow", request, fingerprint, () =>
-                this.act(project, service, request),
+            // Core must wait for receipt settlement, including actions that have not opened a Session.
+            const receipt = await service.runBackgroundOperation(() =>
+                runPlanActionWithReceipt(project, "workflow", request, fingerprint, () =>
+                    this.act(project, service, request),
+                ),
             );
             if (receipt.kind === "recorded") return receipt.result;
             if (receipt.kind === "receipt_conflict")
@@ -162,12 +167,16 @@ export class WorkspaceWorkflowConnection {
         const owner = { store: service.store, sessionContinuation: service };
         const progress = () => loadPlanProgress(owner, { projectId, planId, runwieldSessionId: sessionId });
         try {
+            service.assertAcceptingWork();
             const current = await progress();
+            service.assertAcceptingWork();
             const draft = action === "resume_planning" || action === "review_draft";
             if (current.liveDecision && (draft || !isPlanLifecycleAction(action)))
                 return decisionResult(planId, current.liveDecision);
             if (expectedRevision !== current.expectedRevision)
                 return refusal("stale_revision", "The Plan changed. Refresh before continuing.");
+            if (sessionId && current.workingSessionId !== sessionId)
+                return refusal("session_conflict", "The selected Session no longer works on this Plan.");
             if (isPlanLifecycleAction(action)) {
                 const allowed = {
                     put_on_hold: current.lifecycle.canPutOnHold,
@@ -208,8 +217,6 @@ export class WorkspaceWorkflowConnection {
                         return coreRefusal(new Error(result.message)) ?? refusal("action_unavailable", result.message);
                 }
             }
-            if (sessionId && current.workingSessionId !== sessionId)
-                return refusal("session_conflict", "The selected Session no longer works on this Plan.");
             if (current.sessionState === "active") {
                 return action === "review_plan"
                     ? refusal(
