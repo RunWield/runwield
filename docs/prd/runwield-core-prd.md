@@ -2433,27 +2433,15 @@ reports missing executables or sign-in with the backend's setup action. History 
 of each backend. RunWield Connect is the separate mode in which an external host owns the conversation; see the
 [Connect PRD](runwield-connect-prd.md).
 
-**Requirement: Keep authenticated model execution local.** Remote project tools run on the server; supported model
-requests, authentication, provider callbacks, and OAuth renewal run in the laptop runtime with the existing sign-in.
-Renewal updates laptop credentials. Setup does not copy provider credentials, private SSH keys, or the whole laptop
-environment to the server. Incompatibility must be explained before the affected turn starts, without a model,
-provider, or billing substitution. Trusted remote hosts still have broad laptop-account access through standard SFTP,
-including credential-bearing files in the full `.wld` mount. Local model execution is not credential confinement.
+**Requirement: Use the laptop's model connection for remote work.** Remote Sessions use the laptop's
+available models and existing provider sign-in. Sign-in and renewal happen on the laptop. If the
+connection is unavailable, model requests stop. RunWield cannot fall back to another model connection.
+Setup leaves private keys and provider credentials on the laptop. The
+[remote access warning](#remote-connection) still applies.
 
-**Requirement: Use only the explicitly installed laptop model connection in a remote context.** Normal model consumers
-must use the credential-free laptop catalog and runtime after connection setup. Before setup, during setup, after a
-setup failure, and after connection cleanup, they must fail closed, not load mounted or remote-local model credentials.
-Provider authentication and catalog mutations remain laptop-owned. Ordinary remote turns use this installed connection;
-it must not fall back to another model runtime.
-
-**Composition acceptance scenario:** Given an active personal mount and an authenticated laptop control connection, when
-Core installs the connection, normal model consumers see the laptop's available Pi models and send requests through its
-runtime. When setup fails or the connection is cleared, those consumers cannot fall back to local model setup.
-
-**Remote conversation acceptance scenario:** Given a Pi provider authenticated only on the laptop, when a remote Agent
-uses the model for a remote project edit, the laptop runtime sends the authenticated request without a second
-sign-in or a model substitution. The trusted server can still access laptop-account files via SFTP; this is not
-confinement. OAuth renewal, when needed, updates only laptop credentials.
+**Remote conversation acceptance scenario:** A user signed in only on the laptop asks an Agent to
+edit a remote Project. The Agent uses the selected model without a second sign-in. Renewing
+the sign-in updates only the credentials on the laptop.
 
 **Remote compatibility acceptance scenario:** Given an incompatible provider or path-dependent integration, the Session
 reports the specific limit before the affected turn, without silently substituting a provider or billing method,
@@ -2515,217 +2503,86 @@ or find an installed Bash. If Bash is missing, RunWield explains what to install
 - CORE-INSTALL-2: Rerunning the shell installer leaves a tool installed separately by the user unchanged.
 - A RunWield release preserves an independent update to Mnemoteca in the same Homebrew tap.
 
-**Requirement: Isolate Candidate stabilization from feature work.** Maintainers cut RC1 from an explicitly confirmed
-commit and stabilize later Candidates on the series' Release Branch with reviewed release fixes, while feature work
-continues on `main`. Stable promotion uses the exact tested Candidate.
+**Requirement: Publish the release that passed verification.** Maintainers can stabilize a Candidate
+while feature work continues independently. Testing a Candidate leaves Stable unchanged. When maintainers
+promote a Candidate, Stable includes exactly the changes they tested.
 
-**Requirement: Qualify packages before publication and keep published bytes.** Candidate and Stable releases pass
-native Linux/macOS archive and macOS Homebrew package checks before GitHub publication; a failed or timed-out check blocks
-publication. Candidate checks leave Stable channels unchanged. Package recovery keeps the released tag and asset bytes,
-verifies the existing assets, and resumes package publication. Missing or inconsistent assets stop publication.
-Workspace runtime packaging waits for the final server manifest and its imports; it does not bundle an intermediate
-manifest placeholder. Unix archives include the source license notice; new MIT release publication rejects a missing
-or incorrect notice while recovery preserves already published bytes.
+Candidate and Stable releases must pass verification before publication. Published files stay unchanged,
+even if maintainers need to finish publishing a package later.
 
 **Acceptance scenarios:**
 
-- Given RC1, the Candidate tag and new Release Branch point to the same committed source.
-- Given feature work on `main` and a fix on the Release Branch, the next Candidate contains the fix and excludes the
-  feature work.
-- Given a tested Candidate and an advanced Release Branch, Stable uses the tested commit.
-- Given a failed package check, no GitHub Release is created.
-- Given a new MIT release archive with a missing or incorrect license notice, publication is blocked.
-- Given an Astro server entry whose manifest is still being written, Workspace runtime packaging waits for the final
-  manifest before it invokes the bundler.
-- Given Stable assets published and a failed tap publication, recovery reuses the verified assets and the tag.
-- Given a native Windows package check, the packaged Agent creates a Git branch and the Dashboard stream completes.
-
-Remote runtime preparation follows the [qualified matrix and scope](#remote-connection).
-
-For a `wld remote` development bundle, build the launcher and Linux artifacts explicitly from the same unchanged
-checkout and compiler. A connection never compiles on demand or substitutes a released binary for
-a missing development artifact. The launcher verifies matching build/protocol identity, human-readable `VERSION`, and
-artifact checksum, then privately stages and preflights the executable on the remote host. An interrupted stage is
-repaired on a later connection. It does not run the personal installer, change the remote profile or a package-managed
-installation, or start a personal profile.
-
-**Requirement: Prepare RunWield automatically.** Supply the remote runtime and helpers privately. A matching local Linux
-artifact beside the launcher takes priority, including for release-tagged launchers. Otherwise, released launchers
-obtain their exact VERSION-tagged Linux archive. Development launchers use `bin/remote-build/wld-launcher` with adjacent matching GNU target files and
-`.build.json` files. Both supply pinned `cymbal` and `ketch` binaries and MIT notices privately; no system helper
-installation or remote personal installer is required. Mnemoteca runs on the laptop.
-
-The laptop checks the server before cache access, downloads, or transfers. Servers need glibc Linux x86-64 or ARM64,
-`python3`, `sshfs`, `fuse3`, a usable `/dev/fuse` character device, writable private cache storage, and OpenSSH with
-terminal allocation, TCP forwarding, and Unix-socket forwarding. Git is optional for a non-Git directory. Unsupported
-systems fail explicitly; missing packages receive distribution-specific install guidance.
-
-Verified release archives and helper archives with their notices stay in laptop `~/.cache/runwield/remote/`, outside the
-personal mount. A verified current VERSION replaces older laptop runtime versions. Server executables stay under
-`~/.cache/runwield/runtime/<buildId>/<triple>/<binary-sha256>/`; helpers stay under
-`~/.cache/runwield/helpers/<name>/<version>/<triple>/<archive-sha256>/`. Server entries are retained across versions.
-Preparation verifies, repairs, and reuses these private entries. The supervisor checks helper digests and puts private
-helper directories first on its process tree's `PATH`. Profiles, system packages, and `/usr/local/bin` are unchanged.
-A warm laptop can reconnect or populate an empty server cache without GitHub or server internet access. The remote
-view does not check for launcher updates; the laptop owns its runtime version.
-
-**Requirement: Gate releases on native SSH packaging.** Before publication, both Linux native-package checks connect the
-candidate archive through real SSH and SSHFS, read a remote-only file through a synthetic model turn, and confirm
-laptop-owned history and owned-process cleanup. A qualification-only branch dispatch cannot publish or promote assets.
-The tested platform/provider matrix is defined in [Remote connection](#remote-connection).
-
-**Acceptance scenarios:**
-
-- Given a matching development bundle and a supported remote Linux host, connecting transfers or reuses a verified
-  executable, mounts the laptop personal root, and opens the normal remote TUI for conversation turns. It does not
-  initialize a remote personal profile or create a saved Session before the first message.
-- Given a supported host without RunWield but with its system prerequisites, connection prepares the runtime and
-  helpers without profile copying, a remote provider login, or changes to profiles or package-managed installations.
-  Subsequent connections use verified laptop caches even without GitHub access or a populated server cache.
-- Given a missing or mismatched artifact, incompatible executable, or missing remote prerequisite, connection fails with
-  the cause rather than compiling, using another version, or starting a Session. A later attempt can repair an
-  interrupted private staging file without overwriting a package-managed install.
-- Given an unpublished release tag and a matching local bundle, connection uses that bundle without a release download.
-- Given a damaged private helper at runtime startup, startup stops with reconnect guidance. Reconnect repairs it
-  without a system installation.
+- A maintainer fixes a Candidate while a new feature lands on `main`. The next Candidate includes
+  the fix and excludes the unrelated feature. Promoting it to Stable preserves that choice.
+- A package fails verification. Users continue to receive the last published release.
 
 ### Remote connection
 
-**Scope and maturity:** Connected remote development for an individual developer with an existing laptop RunWield setup
-and SSH access to a trusted development server. The qualified live combination is **macOS arm64 laptop → Fedora Server
-x64 (`sct`), `openai-codex/gpt-5.6-luna` through Pi**. Linux ARM64 remote runtimes are supported through the native SSH
-release gate with a **synthetic provider**, not a real-provider ARM64 journey. Other glibc distributions with the stated
-prerequisites are expected to work but are untested. This matrix does not qualify other providers or laptop platforms.
-[Qualification evidence](https://github.com/RunWield/runwield/blob/45b2519efcd0b3f96f299a6c3efb572fc835fbff/docs/plans/remote-ssh-development/manual-qa.md#third-owner-packet-drop-and-real-saved-continuation-2026-10-30)
-keeps original build identities, affected-path reruns, historical failures, and remaining validation limits separate.
-It is not publication or proof that every recovery path is mature.
+**Scope and maturity:** An individual developer can use `wld remote` from an Apple Silicon Mac to
+work on a trusted Linux server over SSH. RunWield supports glibc Linux on x86-64 and ARM64. End-to-end
+testing with a live model provider covers Fedora Server on x86-64. Other Linux distributions and live
+provider use on ARM64 remain unverified.
 
-**Included:** Remote TUI, folders or home, automatic private runtime setup, laptop personal data, remote project tools,
-local browser review, connected-only work, and saved Session resume. There is no second personal setup or saved remote
-personal profile. Personal ownership follows [customization](#agent-and-skill-customization),
-[models](#models-and-providers), [Memory and project identity](#project-context-and-initialization), and
-[Session continuity](#session-continuity); project files, project settings, Git, worktrees, and execution runtime stay on the execution host. Remote source entering prompts or review is not a synchronized laptop checkout.
+Windows laptops, the Claude CLI backend, remote ACP, remote `/sleep`, browser review launched directly
+on the server, and hosted Workspace registration are unsupported. Remote development does not include
+multi-user collaboration, source synchronization, or moving a local Session to a different checkout.
 
-**Use the personal Plan Store over SSH.** With an explicitly mounted personal store, users can run `wld`
-in an SSH shell and use the same Plans and Work Records as on the laptop. Users can approve a Plan or save a
-Work Record over SSH and find it locally without a laptop checkout. `wld wr retry` and `wld wr read` work
-through the mounted store. If the mount is missing or disconnects, RunWield reports the problem and preserves
-saved work. Users can retry after reconnecting to the same store. A recording retry keeps the same Work Record ID.
-[Plan Store decision](../adr/017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
+**Requirement: Explain what the server can access.** At connection, RunWield warns users to connect
+only to a trusted server. The server can access files available to the laptop account, including
+credentials and files outside RunWield. Keeping personal data on the laptop does not limit that access.
 
-The individual SSHFS trial supports one writing machine at a time.
+**Requirement: Open the requested location.** Users can connect with an SSH alias or hostname and
+their existing SSH settings. `wld remote <host>` opens the remote account's home. Adding `:<directory>`
+opens the requested remote folder, even outside a Git repository. The TUI shows the host and directory
+and adapts when the user resizes the terminal. If the location is missing or inaccessible, RunWield
+explains why without creating the folder or opening a different one.
 
-**Not included:** Unattended execution, source synchronization, a required laptop checkout, multi-user collaboration,
-remote ACP clients, migration of an existing local Session to another checkout, automatic installation of every project
-dependency, or hostile-server isolation. **Deferred/unsupported:** Windows laptops, the Claude CLI backend, remote `/sleep`, remote ACP, direct server browser review (`wld review`, `wld plans ui`), and hosted
-Workspace registration. Remote `/sleep` reports its limit without maintenance; see
-[project context](#project-context-and-initialization).
+**Requirement: Prepare the remote environment automatically.** RunWield sets up the version that
+matches the laptop without changing the server's existing installations or shell profile. A development
+build requires its matching bundle. Users can reconnect with previously downloaded tools even when
+neither machine can reach the download service. If setup cannot proceed, RunWield identifies the
+incompatibility or missing prerequisite and explains what the user can do.
 
-```sh
-wld remote sct:~/my-awesome-project
-wld remote sct
-wld remote sessions
-```
+**Requirement: Use the laptop's personal setup.** Users keep their [personal settings](#agent-and-skill-customization),
+[model sign-in](#models-and-providers), [Memory](#project-context-and-initialization), and
+[Session history](#laptop-owned-remote-session-saves) on the laptop. No second profile or sign-in is
+required. Users can read saved history offline with `wld remote sessions` and resume after reconnecting.
 
-The last command reads laptop history without SSH; connect and use `/resume` to continue. See
-[Session continuity](#session-continuity) for images, history, and saved workflow continuation.
+**Requirement: Use the same Plans and Work Records.** Users can [plan and review remote work](#projects-plans-and-work-records)
+without a laptop checkout. In a separate SSH shell, users can also connect `wld` to their laptop's
+Plan Store. This option supports one machine writing to the store at a time. If the store becomes
+unavailable, RunWield reports the problem and preserves saved work. Users can retry after reconnecting.
 
-**Requirement: Open the requested remote location.** `wld remote <host>[:<directory>]` uses OpenSSH aliases or hostnames
-and preserves configured user, key, port, jump-host, and host-verification behavior. The default is the remote account’s
-home. Relative paths and `~` refer to that account. Paths are data, not shell commands. The remote TUI shows host and
-canonical directory. Git is optional; a symlink or worktree resolves canonically. An invalid or inaccessible target
-fails clearly without creating it or silently using another directory. Project identity follows the
-[remote project locator](#project-context-and-initialization), separate from execution cwd.
+**Requirement: Work in the remote Project.** Project files, settings, and Git operations stay on the
+server. Users can plan, implement, validate, review, and publish there under the usual
+[delivery](#execution-validation-and-recovery) and [work protection](#work-protection) rules.
+Users supply project dependencies and remote Git access. RunWield does not configure remote Git
+to use the laptop's credentials.
 
-**Requirement: Use the connected terminal size.** The remote TUI uses the laptop terminal's full width and height at
-startup. Resizing the terminal updates the remote layout without reconnecting.
+**Requirement: Review remote work in the laptop browser.** [Plan Review](#plan-review) and
+[Code Review](#code-review-gate) show the remote work and return feedback and decisions to the same
+Session. Closing the browser leaves the review pending. Users can reopen it from the TUI without
+reconnecting. Guided Review uses the remote checkout. Opening links from the remote TUI does not
+give the server access to unrelated services on the laptop.
 
-**Acceptance scenario:** Given a 180-column, 54-row terminal, the remote TUI uses that size. When the terminal changes
-to 212 columns and 62 rows, the connected TUI updates to that size.
-
-**Connection prerequisites:** Follow [automatic private runtime preparation](#installation-and-updates), which owns
-exact version/build/protocol/checksum checks, prerequisites, caches, and staging repair. A release uses its exact
-VERSION archive; a development launcher needs an explicit matching bundle, never on-demand compilation.
-
-**Requirement: Disclose broad laptop-account access.** At connection, warn that stock SFTP allows a trusted remote host
-broad access to files permitted by the laptop account, not just the mounted full `~/.wld`, which includes credentials.
-A private mount and Agent instructions express intended scope, not a sandbox, credential confinement, hostile-server
-isolation, or forensic erasure. [Personal-resource edits](#agent-and-skill-customization) use laptop files directly.
-Installed tools and project-owned state can remain on the server after exit, but no separate saved personal profile is
-required there.
-
-**Requirement: Complete normal Core work remotely.** Reads, edits, shell commands, code search, builds, tests, planning,
-isolated execution, validation, repair, and publication use the remote project and environment, not a shell-only path
-with other tools operating on the laptop. Apply normal [delivery](#execution-validation-and-recovery) and
-[work-protection](#work-protection) rules. Permissions and external prerequisites still apply. RunWield does not supply
-laptop Git credentials to remote Git or implicitly configure their use. Broad trusted-host SFTP file access still
-applies; this is not credential confinement.
-
-**Requirement: Review remote work locally.** Plan and Code Review show actual remote artifacts in the laptop browser
-and return decisions to the same live Session without manual tunnels or a public review server. One loopback forward in
-the main SSH connection reaches the remote host through its private `review.sock`. Closing the browser leaves review
-pending and SSH connected. TUI actions reopen the same URL, including the Code Review sidebar action. The common
-[Plan Review](#plan-review) and [Code Review](#code-review-gate) rules own conversation, revisions, approval, token
-authorization, and revision-safe decisions.
-
-TUI links and artifact actions use the remote `BrowserPort` through authenticated `/browser/open`. It permits this
-connection’s review origin and public HTTP/HTTPS links, not other laptop services. Expanded files and diffs, images,
-uploads, and polling reach the remote review host. Built-in Guided Review runs in memory in the remote view with the
-remote worktree and laptop model bridge; it creates no saved remote Session. An explicit
-`RUNWIELD_GUIDED_REVIEW_COMMAND` keeps its configured remote subprocess behavior. A successful custom command may
-close unused prompt input; preserve its output rather than report a broken pipe. Failed commands retain their exit
-failure and diagnostic output. Built-in jobs still require complete prompt delivery.
-
-**Requirement: Do not continue unattended.** Normal exit stops the remote TUI and active RunWield-owned work.
-Unexpected laptop or network loss stops new work and cancels owned active processes when detected, without requiring a
-final laptop stop request. No detached Agent or Agent-started server continues or restarts automatically. The supervisor
-tracks descendants, including detached subprocesses and adopted orphans after a forced TUI kill, independently of a
-blocked save thread. Unrelated processes must survive. Laptop MCP shutdown and no-replay semantics follow
-[customization](#agent-and-skill-customization); uncertain edits and publication follow
-[workflow recovery](#workflow-completion-and-automatic-recovery).
-
-**Cleanup limits:** Instant network-loss detection and rollback of completed effects are not promised. Cleanup covers
-process descendants, not work handed to another service (`systemd-run`, a container daemon, `at`, an existing `tmux`
-server, or a remote API), or work under another user. The supervisor must remain alive: SIGKILL or the out-of-memory
-killer can leave work running. A descendant that survives the cleanup deadline is reported as termination unconfirmed,
-not success. Exited adopted orphans can appear as `<defunct>` until connection end; the supervisor does not reap
-Bun-owned child statuses. A best-effort stop request alone does not establish connected-only operation. Interrupted
-setup preserves profile, project files, and verified caches; a reconnect repairs private staging. A stalled kernel mount
-operation can leave a sealed private root after its live mount is detached; RunWield does not claim uncertain directory
-removal as completed cleanup.
+**Requirement: Stop work when the connection ends.** Remote work requires a live connection.
+RunWield stops its Agents and their work when the user exits or it detects a disconnect.
+Reconnecting never restarts that work automatically. Unrelated processes keep running.
+Detection can take time. RunWield reports any work it cannot confirm has stopped.
+Completed changes remain in place, and work handed to an external service may continue.
+The user decides when to [resume saved work](#workflow-completion-and-automatic-recovery).
 
 **Acceptance scenarios:**
 
-- Given an SSH alias and an existing directory, connection shows the canonical remote directory and the broad
-  laptop-account access notice. Reads, edits, and commands use remote files, not a same-named laptop folder.
-- Given a remote home outside Git, omitting the path opens that home without inventing a repository. Connection and an
-  empty composer create no saved Session; [Session continuity](#session-continuity) owns first-message persistence.
-- Given a missing path, denied SSH access, missing `python3`, unsupported OS/CPU, incompatible executable, or mismatched
-  artifact, startup fails with the cause and no target creation or fallback. Unsupported servers fail before artifact
-  access; prerequisite guidance precedes transfer. [Installation](#installation-and-updates) owns private staging repair.
-- Given warm verified caches or a damaged private helper, reconnect reuses or repairs private entries without system
-  installation or a profile change; it can populate an empty server cache without GitHub access.
-- Given a remote-only project, the user completes planning, browser review, isolated execution, validation, AI review
-  and any repair, Code Review, and confirmed publication without a laptop checkout or a second personal setup. Every
-  project effect and validation command runs remotely; laptop Session history records the results. Advertised supported
-  combinations must pass the data-scope, wrong-machine, review, provider, and disconnect scenarios, not just chat.
-- Given Plan or Code Review, the laptop browser shows remote content and sends approval or feedback to the same
-  Session. Browser close and TUI reopen preserve the pending wait and URL. Conversation and revision keep that URL;
-  explanation alone keeps reviewed content unchanged, while changed content produces a revision.
-- Given remote Code Review, expanded files, images, uploads, and polling reach the remote host. In-memory Guided Review
-  reads its remote worktree through the laptop model and creates no saved remote Session.
-- Given a custom Guided Review command that closes stdin before consuming a large prompt, a successful exit preserves
-  its output, while a failed exit reports its diagnostic. Built-in review jobs reject incomplete prompt delivery.
-- Given a non-Git home or missing project build dependencies, ordinary non-Git behavior or specific prerequisite
-  guidance applies. RunWield neither invents a repository nor validates on the laptop.
-- Given an active Agent, a long-running owned subprocess, and an Agent-started server, normal exit stops them and
-  retains saved work. No background Agent or server remains active.
-- Given normal exit during a healthy personal-mount storage check, shutdown lets the bounded check settle before
-  unmounting and removes the private mount root without reporting cleanup uncertainty. A timed-out kernel request
-  still keeps the sealed root and reports cleanup uncertainty.
-- Given abrupt laptop or network loss, detected loss stops owned work without a final client message, including
-  detached descendants and orphans of a force-killed TUI. Unrelated server processes remain running. Unconfirmed
-  termination is reported honestly within the cleanup limits above.
+- A developer connects to a server without RunWield installed, sees the laptop-access warning,
+  and opens the requested Project using their existing model sign-in.
+- A developer approves a Plan in an SSH shell connected to the laptop's Plan Store. Back on the
+  laptop, the same Plan shows the approval.
+- A developer edits a remote Project, runs its tests, reopens Code Review on the laptop, and
+  approves publication. A same-named folder on the laptop stays unchanged.
+- A connection drops while an Agent runs a server. Once RunWield detects the loss, it stops
+  the Agent and its server. The developer's other services keep running, and the saved Session
+  remains available on the laptop.
 
 ### Work protection
 
