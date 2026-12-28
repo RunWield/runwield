@@ -101,7 +101,10 @@ async function settle(
         ) {
             throw new Error("The completion belongs to another execution.");
         }
-        await attempt.acceptCompletion({ executionReport: completionReport });
+        const { adjustment } = await attempt.acceptCompletion({ executionReport: completionReport });
+        if (adjustment)
+            emitSystemStatus(session, `Git hook adjusted: ${adjustment.files.join(", ")}.`, { header: "RunWield" });
+        // The saved checkpoint owns any hook rejection. Validation now handles the repair.
         if (completionClaim) acknowledgeTaskCompletion(session, completionClaim);
         return { executionComplete: true, repairRequired: false, executionContext, completionReport };
     } catch (error) {

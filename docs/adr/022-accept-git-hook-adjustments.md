@@ -4,7 +4,7 @@ status: accepted
 
 # Accept Git hook adjustments without revalidation
 
-All publication commits apply this decision. Implementation checkpoints and approved worktree setup remain target behavior.
+Implementation checkpoints and all publication commits apply this decision. Approved worktree setup remains target behavior.
 
 ## Context and Constraints
 

@@ -78,6 +78,7 @@ export type PlanExecution =
           targetCommit?: string;
           landingBranch?: string;
           implementationCommit?: string;
+          implementationHookAdjustment?: HookAdjustment;
       };
 
 export interface PlanState {
@@ -125,7 +126,7 @@ export type PlanEvent =
           body: string;
           dependencies: readonly PlanDependency[];
       }
-    | { type: "implement"; commit?: string }
+    | { type: "implement"; commit?: string; hookAdjustment?: HookAdjustment }
     | { type: "review_epic"; commit: string }
     | { type: "validation"; outcome: PlanValidation }
     | { type: "publication"; outcome: PlanPublication }
@@ -359,7 +360,11 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 event.executionId === state.executionId
             )
                 throw new Error("This Plan cannot reset its execution worktree.");
-            const { implementationCommit: _implementationCommit, ...baseline } = execution;
+            const {
+                implementationCommit: _implementationCommit,
+                implementationHookAdjustment: _implementationHookAdjustment,
+                ...baseline
+            } = execution;
             return {
                 ...initialState(),
                 status: PlanStatuses.ON_HOLD,
@@ -432,7 +437,13 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const implemented = setStatus(state, PlanStatuses.IMPLEMENTED);
             if (execution?.mode !== "worktree") return implemented;
             if (!event.commit?.trim()) throw new Error("The worktree needs an implementation commit.");
-            return { ...implemented, execution: { ...execution, implementationCommit: event.commit } };
+            const implementationHookAdjustment =
+                event.hookAdjustment ??
+                (execution.implementationCommit === event.commit ? execution.implementationHookAdjustment : undefined);
+            return {
+                ...implemented,
+                execution: { ...execution, implementationCommit: event.commit, implementationHookAdjustment },
+            };
         }
         case "progress":
             if (state.status !== PlanStatuses.IN_PROGRESS)

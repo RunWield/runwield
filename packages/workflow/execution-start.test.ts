@@ -1390,16 +1390,25 @@ printf 'formatted\n' > source.txt
     });
 }
 
-test("publication creates hook-running commits only through the shared hook module", async () => {
-    for (const file of ["publication.ts", "isolated-publication.ts"]) {
-        const source = await Bun.file(new URL(file, import.meta.url)).text();
+test("hook-running Git commits use the shared hook module", async () => {
+    const directory = new URL("./", import.meta.url);
+    for (const file of await readdir(directory, { recursive: true })) {
+        if (
+            !file.endsWith(".ts") ||
+            file.endsWith(".test.ts") ||
+            file === "hook-commit.ts" ||
+            file.split("/").includes("node_modules")
+        )
+            continue;
+        const source = await Bun.file(new URL(file, directory)).text();
         expect(source).not.toContain("--no-verify");
-        expect(source).not.toMatch(
-            /\b(?:executionGit(?:WithSignal)?|(?:capture|spawn)ForegroundProcess)\s*\([^;]*?["']commit["']/s,
+        const outsideHookModule = source.replace(/\bcommitThroughHooks\s*\([^;]*?\[\s*["'](?:commit|merge)["']/gs, "");
+        // Match command literals even when a local wrapper, rather than executionGit, takes the arguments.
+        expect(outsideHookModule, file).not.toMatch(/(?:[(,\[]\s*)["']commit["'](?=\s*[,\])])/);
+        expect(outsideHookModule, file).not.toMatch(/["']merge["']\s*,\s*["']--(?!ff-only["'])/);
+        expect(outsideHookModule, file).not.toMatch(
+            /(?:\bexecutionGit(?:WithSignal)?\s*\([^;]*?|[(\[]\s*)["']merge["'](?!\s*,\s*["']--ff-only["'])/s,
         );
-        for (const [, command] of source.matchAll(/\bexecutionGit(?:WithSignal)?\s*\(([^;]*?["']merge["'][^;]*)/gs)) {
-            expect(command).toMatch(/["']merge["'],\s*["']--ff-only["']/);
-        }
     }
 });
 

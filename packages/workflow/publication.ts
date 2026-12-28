@@ -252,7 +252,10 @@ export async function publishValidatedPlan(
     };
     const savePublished = async (branch: string, commit: string, remote?: PublicationRemote) => {
         await assertCurrent();
+        const execution = plan.state.execution;
+        const implementationAdjustment = execution?.mode === "worktree" && execution.implementationHookAdjustment;
         const hookAdjustments = [
+            ...(implementationAdjustment ? [implementationAdjustment] : []),
             ...(sealedSource?.adjustment ? [sealedSource.adjustment] : []),
             ...(repair?.hookAdjustments ?? []),
             ...(stagingMerge?.adjustment ? [stagingMerge.adjustment] : []),

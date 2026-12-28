@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { finalizePlanImplementation } from "./implementation-checkpoint.ts";
 import { executePlanAction, loadPlanActionEvidence, preparePlanWorktreeReset } from "./plan-actions.ts";
 import { parseDeliveryReport } from "./delivery-report.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
@@ -27,6 +28,7 @@ import {
     readValidationHostRequest,
     runValidationAttempt,
 } from "./validation-supervisor.ts";
+import { buildValidationUserMessage } from "./validation-user-messages.ts";
 import { CI_REPAIR_CYCLES } from "./validation-policy.ts";
 import { workflowSegmentHandoffs } from "./segment-handoff.ts";
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
@@ -176,7 +178,7 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
     assert.equal((await store.workRecords.list()).length, 0);
 });
 
-async function gitValidationFixture(t: TestContext, body = "# Plan\n\nUpdate source.txt.", implementation = "after\n") {
+async function gitExecutionFixture(t: TestContext, body = "# Plan\n\nUpdate source.txt.") {
     const root = await mkdtemp(join(tmpdir(), "runwield-validation-worktree-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const git = (cwd: string, ...args: string[]) =>
@@ -194,27 +196,46 @@ async function gitValidationFixture(t: TestContext, body = "# Plan\n\nUpdate sou
     const writer = await plans.lock(plan.id, "test");
     const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
     const workspace = await projectGit.prepareWorktree(project, plan.id, "main");
-    await plans.start(writer, planRevision(approved), {
+    const started = await plans.start(writer, planRevision(approved), {
         mode: "worktree",
         baseBranch: "main",
         baseCommit: git(root, "rev-parse", "HEAD"),
         baselineTree: git(root, "rev-parse", "HEAD^{tree}"),
-    });
-    await writeFile(join(workspace.path, "source.txt"), implementation);
-    git(workspace.path, "commit", "-qam", "Implementation");
-    const implemented = await plans.advance(writer, {
-        type: "implement",
-        commit: git(workspace.path, "rev-parse", "HEAD"),
     });
     setExactProjectCustomSetting("codereview", "none", root);
     const args = {
         projectRoot: root,
         planName: plan.name,
         writer,
-        expectedExecutionId: implemented.state.executionId,
+        expectedExecutionId: started.state.executionId,
         runtime: { kind: "host" as const },
     };
-    return { root, git, project, plans, plan, workspace, args };
+    const complete = (expectedPlanRevision?: string) =>
+        finalizePlanImplementation({
+            expectedPlanRevision,
+            executionReport: "Updated source.txt.",
+            executionContext: {
+                project,
+                writer,
+                executionId: started.state.executionId,
+                triageMeta: planTriage(plan),
+            },
+        });
+    return { root, git, project, plans, plan, workspace, args, complete };
+}
+
+async function gitValidationFixture(t: TestContext, body?: string, implementation = "after\n") {
+    const fixture = await gitExecutionFixture(t, body);
+    const {
+        workspace,
+        git,
+        plans,
+        args: { writer },
+    } = fixture;
+    await writeFile(join(workspace.path, "source.txt"), implementation);
+    git(workspace.path, "commit", "-qam", "Implementation");
+    await plans.advance(writer, { type: "implement", commit: git(workspace.path, "rev-parse", "HEAD") });
+    return fixture;
 }
 
 test("CORE-VAL-8: validation resumes a saved CI repair when the target branch exists only on its remote", async (t) => {
@@ -800,6 +821,148 @@ function publicationHooks(root: string, git: (cwd: string, ...args: string[]) =>
     return (name: string, body: string) =>
         writeFile(join(hooks, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o755 });
 }
+
+test("CORE-VAL-9: a rejected implementation checkpoint preserves the attempt and hook output", async (t) => {
+    const { root, git, workspace, plans, plan, complete } = await gitExecutionFixture(t);
+    await publicationHooks(root, git)("pre-commit", "echo 'fix source.txt' >&2; exit 1");
+    await writeFile(join(workspace.path, "source.txt"), "rejected\n");
+    const head = git(workspace.path, "rev-parse", "HEAD");
+    const outcome = await complete();
+    assert.match(JSON.stringify(outcome), /fix source\.txt/);
+    assert.equal(git(workspace.path, "rev-parse", "HEAD"), head);
+    const saved = await plans.get(plan.id);
+    assert.equal(saved.state.status, "in_progress");
+    assert.equal(readValidationCheckpoint(saved)?.step, "checkpoint");
+    assert.equal(readValidationCheckpoint(saved)?.nextPhase, "mechanical");
+});
+
+for (const restage of [true, false]) {
+    test(`implementation checkpoint hook adjustment reaches a fast-forward publication receipt (${restage ? "re-staged" : "unstaged"})`, async (t) => {
+        const { root, git, workspace, plans, plan, args, complete } = await gitExecutionFixture(t);
+        await workflowExecutionPreferences.update(root, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: true });
+        await workflowValidationCommand.save(root, "grep -qx formatted source.txt");
+        const counter = join(root, ".git", "hook-count");
+        await publicationHooks(root, git)(
+            "pre-commit",
+            `echo run >> '${counter}'; printf 'formatted\\n' > source.txt${restage ? "; git add source.txt" : ""}`,
+        );
+        await writeFile(join(workspace.path, "source.txt"), "unformatted\n");
+        git(workspace.path, "add", "source.txt");
+        const expectedTree = git(workspace.path, "write-tree");
+        const implementation = await complete();
+        assert.ok(implementation.implementationCommit);
+        const adjustment = {
+            site: "implementation_checkpoint",
+            files: ["source.txt"],
+            expectedTree,
+            committedTree: git(workspace.path, "rev-parse", "HEAD^{tree}"),
+        };
+        assert.deepEqual(implementation.adjustment, adjustment);
+        assert.deepEqual(await complete(), implementation);
+        assert.equal(git(workspace.path, "rev-parse", "HEAD"), implementation.implementationCommit);
+        const reviewer = request(await runValidationAttempt(args), "reviewer");
+        const recorder = request(
+            await runValidationAttempt({ ...args, hostResume: verdict(reviewer, { approved: true }) }),
+            "recorder",
+        );
+        assert.match(recorder.prompt, new RegExp(`source\\.txt[^\n]*${expectedTree}[^\n]*${adjustment.committedTree}`));
+        const saved = await plans.get(plan.id);
+        assert.equal(saved.validationCounts?.ciRuns, 1);
+        assert.equal(saved.validationCounts?.fullReviews, 1);
+        assert.equal(git(root, "show", "main:source.txt"), "formatted");
+        assert.equal(git(root, "rev-parse", "main"), implementation.implementationCommit);
+        assert.equal(await readFile(counter, "utf8"), "run\n");
+        assert.ok(saved.state.publication.status === "published");
+        assert.deepEqual(saved.state.publication.hookAdjustments, [adjustment]);
+    });
+}
+
+test("implementation checkpoint resumes an interrupted fold without running the hook twice", async (t) => {
+    const { root, git, workspace, plans, plan, complete } = await gitExecutionFixture(t);
+    const install = publicationHooks(root, git);
+    const counter = join(root, ".git", "hook-count");
+    await install("pre-commit", `echo run >> '${counter}'; printf 'formatted\\n' > source.txt`);
+    await install(
+        "reference-transaction",
+        `
+        [ "$1" = prepared ] || exit 0
+        while read -r old new ref; do
+            if [ "$(git show "$new:source.txt" 2>/dev/null || true)" = formatted ]; then
+                echo 'interrupted fold' >&2
+                exit 1
+            fi
+        done`,
+    );
+    await writeFile(join(workspace.path, "source.txt"), "unformatted\n");
+    const issuedRevision = planRevision(await plans.get(plan.id));
+    await assert.rejects(complete(issuedRevision), /interrupted fold/);
+    const saved = await plans.get(plan.id);
+    const checkpoint = readValidationCheckpoint(saved);
+    assert.equal(saved.state.status, "in_progress");
+    assert.equal(checkpoint?.step, "checkpoint");
+    assert.equal(checkpoint?.nextPhase, "mechanical");
+    assert.equal(checkpoint?.implementationCheckpoint?.fold?.commit, git(workspace.path, "rev-parse", "HEAD"));
+    await install("reference-transaction", "exit 0");
+    const resumed = await complete(issuedRevision);
+    assert.equal(resumed.adjustment?.committedTree, git(workspace.path, "rev-parse", "HEAD^{tree}"));
+    assert.equal(git(workspace.path, "show", "HEAD:source.txt"), "formatted");
+    assert.equal(await readFile(counter, "utf8"), "run\n");
+    assert.equal(readValidationCheckpoint(await plans.get(plan.id))?.implementationCheckpoint, undefined);
+});
+
+test("CORE-VAL-9: pending repair does not rerun hooks and drift re-enters the checkpoint before CI", async (t) => {
+    const { root, git, workspace, plans, plan, args, complete } = await gitExecutionFixture(t);
+    const counter = join(root, ".git", "hook-count");
+    await publicationHooks(root, git)(
+        "pre-commit",
+        `echo run >> '${counter}'; grep -qx fixed source.txt || { echo 'fix source.txt' >&2; exit 1; }`,
+    );
+    await workflowValidationCommand.save(root, 'test "$(git show HEAD:source.txt)" = fixed');
+    await writeFile(join(workspace.path, "source.txt"), "rejected\n");
+    assert.ok((await complete()).hookRejected);
+    let result = await runValidationAttempt(args);
+    for (let index = 0; index < CI_REPAIR_CYCLES; index++) {
+        const repair = request(result, "repair");
+        const before = await plans.get(plan.id);
+        const runs = await readFile(counter, "utf8");
+        assert.match((await complete()).hookRejected?.output ?? "", /fix source/);
+        assert.equal(await readFile(counter, "utf8"), runs);
+        assert.deepEqual((await plans.get(plan.id)).validationCounts, before.validationCounts);
+        result = await runValidationAttempt({
+            ...args,
+            hostResume: { kind: "task_completed", identity: repair.identity, report: "Retry." },
+        });
+    }
+    assert.equal(request(result, "decision").identity.key, "ci_limit");
+    const exhausted = await plans.get(plan.id);
+    assert.equal(exhausted.state.status, "in_progress");
+    assert.equal(exhausted.validationCounts?.ciRepairs, CI_REPAIR_CYCLES);
+    assert.equal(exhausted.validationCounts?.ciRuns, 0);
+    assert.ok((await complete()).hookRejected);
+    assert.equal(await readFile(counter, "utf8"), "run\n".repeat(CI_REPAIR_CYCLES + 1));
+    await writeFile(join(workspace.path, "source.txt"), "fixed\n");
+    request(await runValidationAttempt(args), "reviewer");
+    const checked = await plans.get(plan.id);
+    assert.equal(checked.state.status, "implemented");
+    assert.equal(checked.validationCounts?.ciRuns, 1);
+    assert.equal(git(workspace.path, "show", "HEAD:source.txt"), "fixed");
+});
+
+test("publication Git errors report a pause without asking users to repair a hook", () => {
+    for (const stage of ["candidate_checkpoint", "candidate_sealing"] as const) {
+        const message = buildValidationUserMessage({ kind: "publication_blocked", stage, planName: "Example" });
+        assert.match(message, /Example.*Git error/);
+        assert.doesNotMatch(message, /fix|retry|hook/i);
+    }
+    assert.doesNotMatch(
+        readFileSync(new URL("../session-runtime/active-agent-handler.ts", import.meta.url), "utf8"),
+        /Workflow halted before validation because the implementation checkpoint failed/,
+    );
+});
 
 async function conflictRepairWithHook(t: TestContext, hook: string, sourceHook?: string, bare?: string) {
     const fixture = await gitValidationFixture(t);

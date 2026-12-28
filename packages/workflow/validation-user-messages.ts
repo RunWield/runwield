@@ -41,7 +41,7 @@ export type ValidationMessageRequest =
     | { kind: "repair_feedback_default" }
     | { kind: "reviewer_nudge"; round: number; attempt: number }
     | { kind: "integration_notes_saved"; count: number; epicPlanName: string }
-    | { kind: "ci_limit"; repairs: number }
+    | { kind: "ci_limit"; repairs: number; checkpoint?: boolean }
     | { kind: "semantic_limit"; planName: string; rounds: number; openCount: number }
     | { kind: "human_review_offer" }
     | { kind: "human_review_wait"; reviewUrl?: string }
@@ -196,7 +196,9 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                 request.count === 1 ? "" : "s"
             } for Epic ${request.epicPlanName}. These are for its later check. They do not ask for a fix.`;
         case "ci_limit":
-            return `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
+            return request.checkpoint
+                ? `A Git hook still rejects the implementation checkpoint after ${request.repairs} repairs. Choose how to continue.`
+                : `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
         case "semantic_limit":
             return `The Verification Command passed. AI review checked ${request.planName} ${request.rounds} times. Open Review Issues: ${request.openCount}. Choose how to continue.`;
         case "human_review_offer":
@@ -253,11 +255,11 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                 case "artifact_preparation":
                     return `Publishing ${request.planName} is paused because RunWield could not save its completion records, even after retrying. Your checked changes and review decision are saved. Report this RunWield error before retrying publication; reloading the Plan alone will not fix it.`;
                 case "candidate_checkpoint":
-                    return `Git could not save the final validation files for ${request.planName}, so publication is paused. Your changes and review decision are saved in the worktree. Fix the Git hook or commit error reported in the console, then retry publication.`;
+                    return `Git could not save the final validation files for ${request.planName}, so publication is paused. Your changes and review decision are saved in the worktree. See the Git error in the console for details.`;
                 case "lifecycle_staging":
                     return `Publishing ${request.planName} is paused because RunWield could not save the Plan's completed validation, even after retrying. Your checked changes and review decision are saved. Report this RunWield error before retrying publication; reloading the Plan alone will not fix it.`;
                 case "candidate_sealing":
-                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. Check the Git commit error in the console, then load this Plan and run validation again.`;
+                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. See the Git error in the console for details.`;
                 case "git_publication":
                     return `RunWield could not finish adding ${request.planName} to its target branch. The validated commits are safe on the source branch. Load this Plan and run validation again to resume publication.`;
                 default: {

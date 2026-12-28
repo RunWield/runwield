@@ -739,8 +739,16 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         const attempt = await resumeReportedPlanAttempt(hostedSession, projectRoot, savedWorkflow);
                         verified = true;
                         completionCwd = attempt.state.executionCwd || projectRoot;
-                        if (!quickFix && !workflow.validationContinuation)
-                            await attempt.acceptCompletion({ executionReport: acceptedCompletion.report });
+                        if (!quickFix && !workflow.validationContinuation) {
+                            const { adjustment } = await attempt.acceptCompletion({
+                                executionReport: acceptedCompletion.report,
+                            });
+                            if (adjustment)
+                                emitSystemStatus(hostedSession, `Git hook adjusted: ${adjustment.files.join(", ")}.`, {
+                                    header: "RunWield",
+                                });
+                            // A saved hook rejection continues into validation for repair.
+                        }
                         break;
                     } catch (error) {
                         const failure = error instanceof Error ? error.message : String(error);
@@ -751,7 +759,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                             emitSystemStatus(
                                 hostedSession,
                                 verified
-                                    ? `Workflow halted before validation because the implementation checkpoint failed: ${failure}`
+                                    ? `Could not save the implementation checkpoint. The execution files are preserved: ${failure}`
                                     : reportResumeErrorMessage(error instanceof Error ? error : String(error)),
                                 { level: "error", header: "RunWield" },
                             );

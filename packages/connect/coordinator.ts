@@ -474,11 +474,12 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
 
     if (
         record.state === "validating" &&
-        (
-            [PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED, PlanStatuses.VERIFIED, PlanStatuses.FAILED] as (
-                PlanStatus | "archived"
-            )[]
-        ).includes(status)
+        ((status === PlanStatuses.IN_PROGRESS && plan.validationCheckpoint) ||
+            (
+                [PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED, PlanStatuses.VERIFIED, PlanStatuses.FAILED] as (
+                    PlanStatus | "archived"
+                )[]
+            ).includes(status))
     ) {
         return record;
     }
@@ -1474,10 +1475,11 @@ export async function taskCompleted(
         return await runValidationOperation("task_completed", envelope, options);
     }
 
-    const transaction = await transactAttachedWorkflowRecord<AttachedOperationResult>(
+    type CompletionResult = AttachedOperationResult | { claimed: AttachedWorkflowRecord };
+    const transaction = await transactAttachedWorkflowRecord<CompletionResult>(
         location,
         envelope.workflowId,
-        async (current): Promise<Decision> => {
+        async (current) => {
             if (!current) {
                 return {
                     result: await rejected(
@@ -1507,11 +1509,15 @@ export async function taskCompleted(
                         throw new Error("The registered worktree no longer matches the execution handoff.");
                 }
                 const attempt = await reopenAttachedAttempt(current);
-                await attempt.acceptCompletion({
+                const completion = await attempt.acceptCompletion({
                     executionReport: envelope.payload.message,
                     expectedPlanRevision: execution.planRevision,
                     expectedPlanBodyRevision: execution.planBodyRevision,
                 });
+                if (completion.hookRejected) {
+                    const claimed = claimValidation(current, "task_completed", envelope);
+                    return { result: { claimed }, next: claimed };
+                }
                 return await accept("task_completed", envelope, current, { state: "implemented", pendingAction: null });
             } catch (error) {
                 return {
@@ -1524,9 +1530,14 @@ export async function taskCompleted(
             }
         },
     );
-    return transaction.status === "busy"
-        ? await rejected("task_completed", rejection("workflow_busy", "Another process holds this workflow. Retry."))
-        : transaction.result;
+    if (transaction.status === "busy")
+        return await rejected(
+            "task_completed",
+            rejection("workflow_busy", "Another process holds this workflow. Retry."),
+        );
+    if ("claimed" in transaction.result)
+        return await finishValidationClaim(location, "task_completed", envelope, transaction.result.claimed, options);
+    return transaction.result;
 }
 
 /** The reviewed document and durable round identity a carrier must present together. */
@@ -3094,9 +3105,28 @@ export async function runValidationOperation(
             );
         }
     }
-    const submittedRecorder =
-        resume?.kind === "recorder" ? resume : checkpoint.resume?.kind === "recorder" ? checkpoint.resume : undefined;
-    const claimed: AttachedWorkflowRecord = {
+    const claimed = claimValidation(current, operation, envelope, resume);
+    const claim = await writeAttachedWorkflowRecord(location, claimed, current.revision);
+    if (claim.status !== "written") {
+        return await rejected(
+            operation,
+            rejection(
+                claim.status === "busy" ? "workflow_busy" : "revision_conflict",
+                "Another call changed validation. Read status and retry.",
+            ),
+        );
+    }
+    return await finishValidationClaim(location, operation, envelope, claimed, options);
+}
+
+function claimValidation(
+    current: AttachedWorkflowRecord,
+    operation: AttachedOperationName,
+    envelope: AttachedValidationEnvelope | TaskCompletedEnvelope,
+    resume?: ValidationHostResume,
+): AttachedWorkflowRecord {
+    const checkpoint = current.validation ?? { coverage: [] };
+    return {
         ...current,
         state: "validating",
         pendingAction: null,
@@ -3117,16 +3147,19 @@ export async function runValidationOperation(
             },
         },
     };
-    const claim = await writeAttachedWorkflowRecord(location, claimed, current.revision);
-    if (claim.status !== "written") {
-        return await rejected(
-            operation,
-            rejection(
-                claim.status === "busy" ? "workflow_busy" : "revision_conflict",
-                "Another call changed validation. Read status and retry.",
-            ),
-        );
-    }
+}
+
+async function finishValidationClaim(
+    location: AttachedWorkflowLocation,
+    operation: AttachedOperationName,
+    envelope: AttachedValidationEnvelope | TaskCompletedEnvelope,
+    claimed: AttachedWorkflowRecord,
+    options: AttachedOperationOptions = {},
+): Promise<AttachedOperationResult> {
+    const checkpoint = claimed.validation!;
+    const { resume } = checkpoint;
+    const submittedRecorder = resume?.kind === "recorder" ? resume : undefined;
+    const validationOptions = { signal: options.signal, recover: operation === "start_validation" };
     try {
         const attempt = await reopenAttachedAttempt(claimed);
         const result =

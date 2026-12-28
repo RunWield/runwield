@@ -17,6 +17,115 @@ import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
 import { makePublicationOutcomeFixture } from "../workflow/testing/publication-outcome-fixture.ts";
 
+test("CORE-VAL-9: rejected implementation checkpoint routes to Core repair and validates after fix", async () => {
+    await withRuntimeCommandFixture(
+        "checkpoint-repair-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await writeFile(join(projectRoot, ".gitignore"), ".wld/\n");
+            await writeFile(join(projectRoot, "implementation.txt"), "before\n");
+            await git(projectRoot, ["add", "."]);
+            await git(projectRoot, ["commit", "-m", "Project baseline"]);
+            const hooks = join(projectRoot, ".git", "hooks");
+            await git(projectRoot, ["config", "core.hooksPath", hooks]);
+            await writeFile(
+                join(hooks, "pre-commit"),
+                `#!/bin/sh
+            grep -qx fixed implementation.txt || { echo 'checkpoint stdout'; echo 'checkpoint stderr' >&2; exit 1; }
+            printf 'formatted\\n' > implementation.txt
+        `,
+                { mode: 0o755 },
+            );
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const draft = await plans.write({
+                name: "checkpoint",
+                body: "# Plan\n\nSet implementation.txt to the accepted value.",
+            });
+            const approved = await plans.approve(draft.id, approvalHash(draft.body));
+            setExactProjectCustomSetting("verification_command", "grep -qx formatted implementation.txt", projectRoot);
+            setExactProjectCustomSetting("codereview", "none", projectRoot);
+            setExactProjectCustomSetting("worktree_setup_command", "true", projectRoot);
+            for (const key of ["autoGenerateWorkRecords", "autoMergePlansIntoTargetBranch"] as const)
+                await workflowExecutionPreferences.update(projectRoot, "project", {
+                    key,
+                    enabled: key === "autoMergePlansIntoTargetBranch",
+                });
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "implementation-checkpoint-repair");
+            const sessionId = handle.adoptedSessionId;
+            const messages: string[] = [];
+            handle.runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === "system_status") messages.push(event.message);
+            });
+            try {
+                setModelResponseFactories([
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("write", { path: "implementation.txt", content: "rejected\n" }),
+                        ),
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("task_completed", { message: "Updated implementation.txt." }),
+                        ),
+                    () => fauxAssistantMessage(fauxToolCall("read", { path: "implementation.txt" })),
+                    (context) => {
+                        const input = JSON.stringify(context.messages);
+                        assert.match(input, /checkpoint stdout/);
+                        assert.match(input, /checkpoint stderr/);
+                        assert.match(input, /"toolName":"read"[^\n]*rejected/);
+                        assert.doesNotMatch(input, /merge conflict/i);
+                        return fauxAssistantMessage(fauxText("I need approval to fix the rejected value."));
+                    },
+                ]);
+                const paused = await handle.runtime.executeApprovedPlan(sessionId, {
+                    planName: approved.name,
+                    triageMeta: planTriage(approved),
+                });
+                assert.equal(paused.kind, "paused", JSON.stringify(paused));
+                const pending = await plans.get(draft.id);
+                assert.equal(pending.state.status, "in_progress");
+                assert.equal(readValidationCheckpoint(pending)?.step, "repair");
+                assert.equal(pending.validationCounts?.ciRuns, 0);
+                assert.equal(handle.runtime.getSessionSnapshot(sessionId)?.activeAgent, "reviewer-feedback-engineer");
+                setModelResponseFactories([
+                    () =>
+                        fauxAssistantMessage(fauxToolCall("write", { path: "implementation.txt", content: "fixed\n" })),
+                    () =>
+                        fauxAssistantMessage(fauxToolCall("task_completed", { message: "Fixed the hook rejection." })),
+                    async () => {
+                        assert.equal((await plans.get(draft.id)).state.status, "implemented");
+                        return fauxAssistantMessage(
+                            fauxToolCall("review_diff", { command: "show", path: "implementation.txt" }),
+                        );
+                    },
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                ]);
+                const resumed = await handle.runtime.promptUserTurn(sessionId, {
+                    initialRequest: "Fix the rejected value.",
+                });
+                assert.equal(resumed.ok, true);
+                const saved = await plans.get(draft.id);
+                assert.equal(saved.state.executionId, pending.state.executionId);
+                assert.equal(saved.state.status, "verified", JSON.stringify(messages));
+                assert.equal(saved.validationCounts?.ciRuns, 1);
+                assert.equal(saved.validationCounts?.fullReviews, 1);
+                assert.equal(await git(projectRoot, ["show", "main:implementation.txt"]), "formatted");
+                assert.ok(saved.state.publication.status === "published");
+                assert.deepEqual(
+                    saved.state.publication.hookAdjustments?.map(({ site }) => site),
+                    ["implementation_checkpoint"],
+                );
+                assert.ok(messages.includes("Git hook adjusted: implementation.txt."));
+                assert.doesNotMatch(messages.join("\n"), /halted before validation/i);
+            } finally {
+                await handle.close();
+                await fixture.cleanup();
+            }
+        },
+    );
+});
+
 test("an interrupted semantic repair resumes its saved Plan and worktree in one successor", async () => {
     await withRuntimeCommandFixture(
         "deferred-validation-repair-",

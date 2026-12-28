@@ -29,6 +29,7 @@ export interface ValidationPlanReference {
 }
 
 export type ValidationStep =
+    | "checkpoint"
     | "ci"
     | "ci_failed"
     | "review"
@@ -79,7 +80,14 @@ export interface StagingMerge {
     fold?: HookCommitFold;
 }
 
+interface ImplementationCheckpointState {
+    report?: string;
+    hookOutput?: string;
+    fold?: HookCommitFold;
+}
+
 export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
+    implementationCheckpoint?: ImplementationCheckpointState;
     sealedSource?: SealedSource;
     stagingMerge?: StagingMerge;
     approval: string;
@@ -96,7 +104,7 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     humanReviewRounds?: number;
     reviewRepairTree?: string;
     afterHumanRepair?: boolean;
-    ciFailure?: { reason: string; runId: string; logPath?: string };
+    ciFailure?: { reason: string; runId?: string; logPath?: string };
     extraOperations?: readonly ExtraValidationOperation[];
     ledger: ReviewLedger;
     deliveryEvidence: DeliveryEvidenceEntry[];
@@ -216,7 +224,7 @@ export class ValidationAttempt {
                   ? "paused"
                   : "ready";
         next.nextPhase =
-            next.step === "ci" || next.ciFailure || next.step === "repair"
+            next.step === "checkpoint" || next.step === "ci" || next.ciFailure || next.step === "repair"
                 ? "mechanical"
                 : next.step === "review" || next.step === "semantic_limit" || next.step === "validation_follow_up"
                   ? "semantic"

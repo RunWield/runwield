@@ -82,6 +82,7 @@ import {
 } from "./isolated-publication.ts";
 import { hookFoldMatchesHead, HookRejected, type HookAdjustment } from "./hook-commit.ts";
 import { executionGit } from "./execution-git.ts";
+import { finalizePlanImplementation } from "./implementation-checkpoint.ts";
 
 type Runtime =
     | {
@@ -577,6 +578,7 @@ async function runSteps(
         return { ...result, kind: "host_request", hostRequest: request };
     }
     async function markRepairFailed(reason: string) {
+        if (attempt.plan.state.status === PlanStatuses.IN_PROGRESS) return;
         if (attempt.plan.state.status === PlanStatuses.REVIEWED)
             await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
         const prior = attempt.plan.state.validation;
@@ -597,7 +599,7 @@ async function runSteps(
         const cwd = (await getExecution()).executionCwd;
         const failure = trigger === "ci" ? checkpoint().ciFailure : undefined;
         const failureContext = failure
-            ? [`Run ID: ${failure.runId}`, checkpoint().tree && `Candidate: ${checkpoint().tree}`]
+            ? [failure.runId && `Run ID: ${failure.runId}`, checkpoint().tree && `Candidate: ${checkpoint().tree}`]
                   .filter(Boolean)
                   .join("\n")
             : "";
@@ -669,7 +671,8 @@ async function runSteps(
     if (
         attempt.plan.state.status !== PlanStatuses.IMPLEMENTED &&
         attempt.plan.state.status !== PlanStatuses.REVIEWED &&
-        attempt.plan.state.status !== PlanStatuses.VERIFIED
+        attempt.plan.state.status !== PlanStatuses.VERIFIED &&
+        !(attempt.plan.state.status === PlanStatuses.IN_PROGRESS && readValidationCheckpoint(attempt.plan))
     )
         return pause(`Validation cannot run while the Plan is ${attempt.plan.state.status}.`);
 
@@ -743,6 +746,14 @@ async function runSteps(
     const spend = (operation: ExtraValidationOperation, operations = checkpoint().extraOperations) =>
         operations?.filter((remaining) => remaining !== operation);
 
+    const checkpointAfterRepair = () =>
+        attempt.plan.state.status === PlanStatuses.IN_PROGRESS
+            ? {
+                  step: "checkpoint" as const,
+                  implementationCheckpoint: { report: checkpoint().implementationCheckpoint?.report },
+              }
+            : { step: "ci" as const, implementationCheckpoint: undefined };
+
     async function recheckChangedCandidate(completion?: { id: string; generation: string }) {
         digest = undefined;
         if (checkpoint().publicationRepair || checkpoint().stagingMerge?.fold) {
@@ -756,7 +767,7 @@ async function runSteps(
         if (attempt.plan.state.status === PlanStatuses.REVIEWED)
             await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
         await attempt.save({
-            step: "ci",
+            ...checkpointAfterRepair(),
             scenarioEvidence: undefined,
             pending: undefined,
             repair: undefined,
@@ -792,7 +803,7 @@ async function runSteps(
         await attempt.assertCurrent();
         const saved = checkpoint();
         const current =
-            saved.step === "record" || saved.publicationRepair || delivered(attempt.plan)
+            saved.step === "checkpoint" || saved.step === "record" || saved.publicationRepair || delivered(attempt.plan)
                 ? undefined
                 : await candidate(await getExecution());
         const repairInFlight = saved.repair?.dispatched || saved.pending?.kind === "repair";
@@ -821,6 +832,44 @@ async function runSteps(
         }
 
         switch (saved.step) {
+            case "checkpoint": {
+                const execution = await getExecution();
+                let output = saved.implementationCheckpoint?.hookOutput;
+                if (output === undefined) {
+                    const completed = await finalizePlanImplementation({
+                        executionContext: {
+                            project,
+                            writer,
+                            executionId,
+                            triageMeta: planTriage(attempt.plan),
+                        },
+                        executionReport: saved.implementationCheckpoint?.report ?? saved.lastRepairReport,
+                        signal: publicationContext.signal,
+                    });
+                    attempt.plan = await openPlanStore(project).plans.checkWriter(writer);
+                    attempt.checkpoint = readValidationCheckpoint(attempt.plan) ?? saved;
+                    if (!completed.hookRejected) {
+                        reportHookAdjustment(completed.adjustment);
+                        await attempt.save({ step: "ci", implementationCheckpoint: undefined });
+                        break;
+                    }
+                    output = completed.hookRejected.output;
+                }
+                const { tree, head, ancestor } = await candidate(execution);
+                const reason = `Git commit hook rejected the implementation checkpoint.\n\nGit hook output:\n${output}`;
+                if (ciRepairs() < CI_REPAIR_CYCLES || saved.extraOperations?.includes("ci_repair")) {
+                    await repair(reason, "ci", { tree, head, ancestor });
+                } else {
+                    await attempt.save({
+                        step: "ci_failed",
+                        tree,
+                        head,
+                        ancestor,
+                        ciFailure: { reason },
+                    });
+                }
+                break;
+            }
             case "ci": {
                 if (attempt.plan.state.status === PlanStatuses.REVIEWED)
                     await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
@@ -975,7 +1024,11 @@ async function runSteps(
                 const followUp = saved.step === "validation_follow_up";
                 const prompt = buildValidationUserMessage(
                     failure
-                        ? { kind: "ci_limit", repairs: ciRepairs() }
+                        ? {
+                              kind: "ci_limit",
+                              repairs: ciRepairs(),
+                              checkpoint: attempt.plan.state.status === PlanStatuses.IN_PROGRESS,
+                          }
                         : {
                               kind: "semantic_limit",
                               planName: attempt.plan.name,
@@ -1561,7 +1614,7 @@ async function runSteps(
                 }
                 try {
                     await attempt.save({
-                        step: "ci",
+                        ...checkpointAfterRepair(),
                         pending: undefined,
                         repair: undefined,
                         repairGeneration: undefined,

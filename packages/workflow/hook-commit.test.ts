@@ -113,7 +113,13 @@ test("an unchanged hook commit returns no adjustment", async (t) => {
     assert.equal(await readFile(join(cwd, "ignored-proof"), "utf8"), "");
 });
 
-for (const site of ["repair_seal", "repair_reintegration", "source_seal", "staging_merge"] as const) {
+for (const site of [
+    "implementation_checkpoint",
+    "repair_seal",
+    "repair_reintegration",
+    "source_seal",
+    "staging_merge",
+] as const) {
     test(`CORE-PUB-14: the ${site} fold refuses to replace a moved HEAD and resumes without running the hook`, async (t) => {
         const { cwd, hook } = await fixture(t);
         const original = await git(cwd, ["rev-parse", "HEAD"]);

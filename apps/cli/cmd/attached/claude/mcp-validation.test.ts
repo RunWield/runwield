@@ -1,7 +1,8 @@
-import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
+import { openAttachedReviewRound, runAttachedOperation, saveAttachedReviewChat } from "@runwield/connect";
 import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../../test-support/assertions.ts";
 import { join } from "node:path";
@@ -17,11 +18,129 @@ import { CLI_PATH, EVIDENCE, projectFixture, spawnAttachedCli, submitReview } fr
 import { type AttachedJsonObject, type AttachedOperationResult } from "@runwield/workflow/attached-operations";
 
 import process from "node:process";
+import { git } from "../../../../../test-support/git-test-fixture.ts";
+
+async function installCheckpointHook(root: string) {
+    const hooks = join(root, ".git", "hooks");
+    await git(root, ["config", "core.hooksPath", hooks]);
+    await fsWriteFile(
+        join(hooks, "pre-commit"),
+        `#!/bin/sh
+        grep -q 'value = 2' implementation.ts && exit 0
+        echo 'checkpoint stdout'
+        echo 'checkpoint stderr' >&2
+        exit 1
+`,
+        { mode: 0o755 },
+    );
+}
 
 for (const host of [
     { id: "claude-code", name: EVIDENCE.host, version: EVIDENCE.hostVersion },
     { id: "codex", name: "codex-mcp-client", version: "0.164.0-alpha.11.1" },
 ]) {
+    test(`CORE-VAL-9: ${host.name} receives checkpoint repair over MCP and can retry or continue past the limit`, async () => {
+        const fixture = await attachedValidationFixture({ implementationPending: true });
+        const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])),
+            cwd: fixture.root,
+            env: Object.fromEntries(
+                Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+            ),
+            stderr: "pipe",
+        });
+        const worker = new Client(host);
+        const call = async (name: string, args: AttachedJsonObject = {}) => {
+            const reply = await worker.callTool({ name, arguments: { workflowId: fixture.workflowId, ...args } });
+            const result: AttachedOperationResult = JSON.parse(JSON.stringify(reply.structuredContent));
+            return result;
+        };
+        try {
+            await installCheckpointHook(fixture.root);
+            await fsWriteFile(join(fixture.cwd, "marker"), "pass");
+            await worker.connect(transport);
+            const initial = await call("status");
+            assert(initial.ok && initial.workflow.nextAction.kind === "implementation");
+            const actionId = initial.workflow.nextAction.actionId;
+            const first = {
+                expectedRevision: initial.workflow.revision,
+                operationId: "implementation-finished",
+                payload: { actionId, message: "Implemented the value." },
+            };
+            const rejected = await call("task_completed", first);
+            assert(rejected.ok && rejected.workflow.nextAction.kind === "validation", JSON.stringify(rejected));
+            const repair = rejected.workflow.nextAction;
+            assert(repair.request.kind === "repair");
+            assertEquals(repair.request.cwd, fixture.cwd);
+            assertEquals((await fixture.plan()).state.status, "in_progress");
+            for (const inspectOnly of [true, false]) {
+                const status = await call("status", { inspectOnly });
+                assert(status.ok && status.workflow.nextAction.kind === "validation");
+                assertEquals(status.workflow.state, "validating");
+                assertEquals(status.workflow.nextAction.actionId, repair.actionId);
+            }
+            const instructions = await call("get_instructions", { actionId: repair.actionId });
+            const text = JSON.stringify(instructions);
+            assertStringIncludes(text, "checkpoint stdout");
+            assertStringIncludes(text, "checkpoint stderr");
+            assert(!/merge conflict/i.test(text));
+            assertEquals(await call("task_completed", first), rejected);
+            const stale = await call("task_completed", {
+                ...first,
+                operationId: "stale-implementation",
+                expectedRevision: rejected.workflow.revision,
+            });
+            assert(!stale.ok && stale.rejection.code === "action_superseded", JSON.stringify(stale));
+
+            let current = rejected.workflow;
+            for (let round = 0; round < 3; round++) {
+                const next = current.nextAction;
+                assert(next.kind === "validation" && next.request.kind === "repair");
+                const result = await call("task_completed", {
+                    expectedRevision: current.revision,
+                    operationId: `repair-${round}`,
+                    payload: { actionId: next.actionId, message: "Try the checkpoint again." },
+                });
+                assert(result.ok, JSON.stringify(result));
+                current = result.workflow;
+            }
+            const limit = current.nextAction;
+            assert(limit.kind === "validation", JSON.stringify(limit));
+            const decision = await call("get_instructions", { actionId: limit.actionId });
+            assertStringIncludes(JSON.stringify(decision), '"key":"ci_limit"');
+            assertEquals(await fixture.ciCount(), 0);
+            const continued = await call("validation_decision", {
+                expectedRevision: current.revision,
+                operationId: "continue-repair",
+                payload: { actionId: limit.actionId, answer: { outcome: "selected", value: "continue" } },
+            });
+            assert(
+                continued.ok &&
+                    continued.workflow.nextAction.kind === "validation" &&
+                    continued.workflow.nextAction.request.kind === "repair",
+                JSON.stringify(continued),
+            );
+            await fsWriteFile(join(fixture.cwd, "implementation.ts"), "export const value = 2; // fixed\n");
+            const completed = await call("task_completed", {
+                expectedRevision: continued.workflow.revision,
+                operationId: "checkpoint-fixed",
+                payload: { actionId: continued.workflow.nextAction.actionId, message: "Fixed the value." },
+            });
+            assert(
+                completed.ok &&
+                    completed.workflow.nextAction.kind === "validation" &&
+                    completed.workflow.nextAction.request.kind === "reviewer",
+                JSON.stringify(completed),
+            );
+            assertEquals((await fixture.plan()).state.status, "implemented");
+            assertEquals(await fixture.ciCount(), 1);
+        } finally {
+            await worker.close();
+            await fixture.close();
+        }
+    });
+
     test(`${host.name} repair worker reads full diff through MCP without satisfying independent review coverage`, async () => {
         const fixture = await attachedValidationFixture();
         const transport = new StdioClientTransport({
@@ -141,6 +260,53 @@ for (const host of [
         }
     });
 }
+
+test("CORE-VAL-9: a checkpoint rejection claims validation outside the record lock and recovers its receipt", async () => {
+    const fixture = await attachedValidationFixture({ implementationPending: true });
+    try {
+        await installCheckpointHook(fixture.root);
+        const initial = await fixture.status();
+        assert(initial.nextAction.kind === "implementation");
+        const args = {
+            workflowId: fixture.workflowId,
+            expectedRevision: initial.revision,
+            operationId: "interrupted-completion",
+            evidence: EVIDENCE,
+            payload: { actionId: initial.nextAction.actionId, message: "Implemented the value." },
+        };
+        const { workflowsDir } = locateAttachedWorkflows(fixture.root);
+        const controller = new AbortController();
+        controller.abort();
+        let claimObserved = false;
+        const aborted = await runAttachedOperation("task_completed", fixture.root, JSON.stringify(args), {
+            get signal() {
+                assert(
+                    !existsSync(join(workflowsDir, `${fixture.workflowId}.lock`)),
+                    "Validation held the Attached record lock.",
+                );
+                const saved = JSON.parse(readFileSync(join(workflowsDir, `${fixture.workflowId}.json`), "utf8"));
+                assertEquals(saved.state, "validating");
+                assertEquals(saved.validation.operationId, args.operationId);
+                assert(saved.validation.holder?.token);
+                claimObserved = true;
+                return controller.signal;
+            },
+        });
+        assert(!aborted.ok && claimObserved, JSON.stringify(aborted));
+        const recovered = await fixture.call("start_validation", await fixture.status());
+        assert(
+            recovered.ok &&
+                recovered.workflow.nextAction.kind === "validation" &&
+                recovered.workflow.nextAction.request.kind === "repair",
+            JSON.stringify(recovered),
+        );
+        const replay = await runAttachedOperation("task_completed", fixture.root, JSON.stringify(args));
+        assert(replay.ok && replay.operation === "task_completed", JSON.stringify(replay));
+        assertEquals(replay.workflow.nextAction, recovered.workflow.nextAction);
+    } finally {
+        await fixture.close();
+    }
+});
 
 test("MCP status is compact by default and workers fetch complete current instructions", async () => {
     const fixture = await attachedValidationFixture();

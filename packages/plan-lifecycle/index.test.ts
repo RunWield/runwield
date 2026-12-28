@@ -44,6 +44,36 @@ describe("Plan lifecycle", () => {
         expect(reset).toEqual({ ...initialState(), executionId: "second", execution });
     });
 
+    test("implementation hook adjustments belong to the execution that recorded them", () => {
+        const execution = { mode: "worktree" as const, baseBranch: "main", baseCommit: "base", baselineTree: "tree" };
+        const started = transition(approvedPlan(), {
+            type: "start",
+            body,
+            dependencies: [],
+            execution,
+            executionId: "first",
+        });
+        const hookAdjustment = {
+            site: "implementation_checkpoint" as const,
+            files: ["source.txt"],
+            expectedTree: "expected",
+            committedTree: "adjusted",
+        };
+        const implemented = transition(started, { type: "implement", commit: "code", hookAdjustment });
+        expect(implemented.execution).toEqual({
+            ...execution,
+            implementationCommit: "code",
+            implementationHookAdjustment: hookAdjustment,
+        });
+        expect(transition(implemented, { type: "begin_execution_reset", executionId: "second" }).execution).toEqual(
+            execution,
+        );
+        expect(transition(started, { type: "implement", commit: "legacy" }).execution).toEqual({
+            ...execution,
+            implementationCommit: "legacy",
+        });
+    });
+
     test("checks dependencies and approval before starting or resuming execution", () => {
         const approved = approvedPlan();
         const dependencies = [
