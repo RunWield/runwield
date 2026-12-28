@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     PublicationConflict,
+    PublicationHookRejected,
+    PublicationSetupRejected,
     PublicationSetupMovedHistory,
     publishExecutionWorktreeIsolated,
     sealPublicationRepair,
@@ -146,8 +148,14 @@ test("canceling staging setup stops publication before the merge", async (t) => 
     await assert.rejects(git(stage, ["rev-parse", "--verify", "MERGE_HEAD"]));
 });
 
-for (const conflict of [false, true]) {
-    test(`CORE-PUB-17: overlapping staging setup edits ${conflict ? "use a real unmerged index" : "fold after one hook run"}`, async (t) => {
+for (const mode of [
+    "fold after one hook run",
+    "use a real unmerged index",
+    "survive a rejected hook",
+    "survive interruption after Git commits",
+]) {
+    const conflict = mode === "use a real unmerged index";
+    test(`CORE-PUB-17: overlapping staging setup edits ${mode}`, async (t) => {
         const { root, cwd, project, planId, stage, publish } = await publicationFixture(t);
         const shared = "one\ntwo\nthree\nfour\nfive\nsix\n";
         await writeFile(join(root, "shared.txt"), shared);
@@ -163,7 +171,9 @@ for (const conflict of [false, true]) {
         const hookRuns = join(stage, ".wld", "hook-runs");
         await writeFile(
             join(root, ".git", "hooks", "pre-merge-commit"),
-            "#!/bin/sh\nmkdir -p .wld; echo ran >> .wld/hook-runs\n",
+            mode === "survive a rejected hook"
+                ? "#!/bin/sh\nmkdir -p .wld; echo ran >> .wld/hook-runs; exit 1\n"
+                : "#!/bin/sh\nmkdir -p .wld; echo ran >> .wld/hook-runs\n",
             { mode: 0o700 },
         );
         setExactProjectCustomSetting(
@@ -172,13 +182,57 @@ for (const conflict of [false, true]) {
             root,
         );
         const adjustments: string[] = [];
-        const outcome = publish({
+        const hooks = join(root, ".git", "hooks");
+        const interrupted = mode === "survive interruption after Git commits";
+        if (interrupted) await writeFile(join(hooks, "post-merge"), '#!/bin/sh\nkill -TERM "$PPID"\n', { mode: 0o700 });
+        const publishOptions: Partial<StagedPublicationInput> = {
             sourceCommit,
             onStagingMerge(merge) {
                 if (merge.commit) adjustments.push(...(merge.setupAdjustment?.files ?? []));
                 return Promise.resolve();
             },
-        });
+        };
+        const outcome = interrupted
+            ? (async () => {
+                  await assert.rejects(publish(publishOptions));
+                  assert.equal(await git(stage, ["show", "-s", "--format=%P", "HEAD"]), `${target} ${sourceCommit}`);
+                  assert.equal(await git(stage, ["show", "HEAD:shared.txt"]), shared.replace("one", "reviewed").trim());
+                  assert.equal(await git(root, ["rev-parse", "main"]), target);
+                  assert.deepEqual(adjustments, []);
+                  // Finish Git's merge cleanup without changing the commit, index, or files.
+                  await git(stage, ["merge", "--quit"]);
+                  await unlink(join(hooks, "post-merge"));
+                  return await publish(publishOptions);
+              })()
+            : publish(publishOptions);
+        if (mode === "survive a rejected hook") {
+            const repair = await outcome.then(
+                () => assert.fail("Expected a rejected merge hook"),
+                (error: Error) => {
+                    if (!(error instanceof PublicationHookRejected)) throw error;
+                    return error;
+                },
+            );
+            const input = {
+                project,
+                planId,
+                sourceCommit,
+                landingBranch: "main",
+                assertCurrent: async () => {},
+            };
+            const sealed = await sealPublicationRepair(input, repair.evidence);
+            assert.ok("commit" in sealed && sealed.commit);
+            await publish({
+                sourceCommit,
+                repair: { evidence: repair.evidence, commit: sealed.commit },
+            });
+            assert.equal(
+                await git(root, ["show", "main:shared.txt"]),
+                shared.replace("one", "reviewed").replace("six", "setup").trim(),
+            );
+            assert.deepEqual(sealed.setupAdjustment?.files, ["shared.txt"]);
+            return;
+        }
         if (!conflict) {
             await outcome;
             assert.equal(
@@ -205,14 +259,15 @@ for (const conflict of [false, true]) {
         await git(stage, ["add", "shared.txt"]);
         const input = { project, planId, sourceCommit, landingBranch: "main", assertCurrent: async () => {} };
         const sealed = await sealPublicationRepair(input, repair.evidence);
-        assert.ok(sealed.commit);
+        assert.ok("commit" in sealed && sealed.commit);
         await publish({ sourceCommit, repair: { evidence: repair.evidence, commit: sealed.commit } });
         assert.equal(await git(root, ["show", "main:shared.txt"]), "resolved both");
     });
 }
 
-for (const stray of [false, true]) {
-    test(`CORE-PUB-17: staging resumes a ready setup receipt ${stray ? "with a stray" : "without strays"}`, async (t) => {
+for (const state of ["unchanged", "with a stray", "with missing setup edits"]) {
+    const stray = state === "with a stray";
+    test(`CORE-PUB-17: staging resumes a ready setup receipt ${state}`, async (t) => {
         const { root, stage, publish } = await publicationFixture(t);
         await diverge(root);
         setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' > setup.txt", root);
@@ -227,6 +282,7 @@ for (const stray of [false, true]) {
             /Interrupted after setup receipt/,
         );
         if (stray) await writeFile(join(stage, "stray.txt"), "stray\n");
+        if (state === "with missing setup edits") await unlink(join(stage, "setup.txt"));
         const preserved: string[] = [];
         await publish({
             onPreservedFiles(path) {
@@ -289,3 +345,68 @@ test("CORE-PUB-17: staging rejects an unapproved repository setup command even a
     assert.equal(await git(root, ["show", `${commit}:setup-fixed`]), "fixed");
     assert.equal(await git(root, ["ls-tree", "--name-only", commit, "unapproved.txt"]), "");
 });
+
+for (const advance of ["unchanged", "advanced without a checkpoint", "advanced with a checkpoint"]) {
+    test(`CORE-PUB-17: pre-merge setup repair resumes on ${advance} landing`, async (t) => {
+        const { root, stage, source, project, planId, publish } = await publicationFixture(t);
+        await diverge(root);
+        const original = "test -f next-target && printf 'new target\\n' > lockfile || exit 7";
+        await writeFile(join(root, "setup.sh"), `${original}\n`);
+        await git(root, ["add", "setup.sh"]);
+        await git(root, ["commit", "-m", "Track setup script"]);
+        setExactProjectCustomSetting("worktree_setup_command", "sh setup.sh", root);
+        const repair = await publish().then(
+            () => assert.fail("Expected setup to fail before the merge"),
+            (error: Error) => {
+                if (!(error instanceof PublicationSetupRejected)) throw error;
+                return error;
+            },
+        );
+        await writeFile(join(stage, "setup.sh"), "printf 'repaired\\n' > lockfile; git add lockfile\n");
+        const sealed = await sealPublicationRepair(
+            {
+                project,
+                planId,
+                sourceCommit: source,
+                landingBranch: "main",
+                assertCurrent: async () => {},
+                repairSetup: { setupPreMerge: true, setupOutput: repair.output, retrySetupAfterRepair: true },
+            },
+            repair.evidence,
+        );
+        assert.ok("setupReady" in sealed && sealed.setupReady);
+        if (advance === "advanced without a checkpoint") await git(stage, ["add", "setup.sh"]);
+        if (advance !== "unchanged") {
+            await writeFile(join(root, "next-target"), "advance\n");
+            await git(root, ["add", "next-target"]);
+            await git(root, ["commit", "-m", "Advance during setup repair"]);
+        }
+        const target = await git(root, ["rev-parse", "HEAD"]);
+        const preserved: string[] = [];
+        const commit = await publish({
+            stagingMerge:
+                advance === "advanced without a checkpoint"
+                    ? undefined
+                    : {
+                          targetHead: repair.evidence.targetHead,
+                          sourceCommit: source,
+                          setupAdjustment: sealed.setupAdjustment,
+                      },
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        });
+        if (advance === "unchanged") {
+            assert.equal(preserved.length, 0);
+            assert.match(await git(root, ["show", `${commit}:setup.sh`]), /git add lockfile/);
+            assert.equal(await git(root, ["show", `${commit}:lockfile`]), "repaired");
+        } else {
+            assert.equal(preserved.length, 1);
+            assert.match(await readFile(join(preserved[0]!, "setup.sh"), "utf8"), /git add lockfile/);
+            assert.equal(await readFile(join(preserved[0]!, "lockfile"), "utf8"), "repaired\n");
+            assert.equal(await git(root, ["show", `${commit}:lockfile`]), "new target");
+            assert.equal(await git(root, ["show", `${commit}:setup.sh`]), original);
+        }
+        assert.equal(await git(root, ["show", "-s", "--format=%P", commit]), `${target} ${source}`);
+    });
+}

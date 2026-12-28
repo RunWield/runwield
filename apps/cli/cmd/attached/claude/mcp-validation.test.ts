@@ -83,13 +83,10 @@ for (const host of [
                 assert(
                     (await writeAttachedWorkflowRecord(location, seeded, loaded.record.revision)).status === "written",
                 );
-                setExactProjectCustomSetting(
-                    "worktree_setup_command",
-                    moved
-                        ? "git switch --detach HEAD && printf keep > history-proof.txt"
-                        : "echo startup-out; echo startup-err >&2; exit 7",
-                    root,
-                );
+                const setupCommand = moved
+                    ? "git switch --detach HEAD && printf keep > history-proof.txt"
+                    : "echo startup-out; echo startup-err >&2; exit 7";
+                setExactProjectCustomSetting("worktree_setup_command", setupCommand, root);
                 await worker.connect(transport);
                 const call = async (name: string, args: AttachedJsonObject = {}) => {
                     const reply = await worker.callTool({ name, arguments: { workflowId, ...args } });
@@ -134,8 +131,12 @@ for (const host of [
                     name: "get_instructions",
                     arguments: { workflowId, actionId: repair.actionId },
                 });
-                assertStringIncludes(JSON.stringify(instructions.structuredContent), "startup-out");
-                assertStringIncludes(JSON.stringify(instructions.structuredContent), "startup-err");
+                const fetched: { ok: boolean; instructions: { text: string } } = JSON.parse(
+                    JSON.stringify(instructions.structuredContent),
+                );
+                assert(fetched.ok);
+                assertStringIncludes(fetched.instructions.text, `Setup command:\n${setupCommand}`);
+                assertStringIncludes(fetched.instructions.text, "\nSetup output:\nstartup-out\n\nstartup-err\n");
                 const pending = (await plans.get(plan.id)).state;
                 assertEquals(pending.status, "ready_for_work");
                 assertEquals(pending.executionId, undefined);
@@ -193,9 +194,28 @@ for (const host of [
                     arguments: { workflowId, actionId: edit.actionId },
                 });
                 assertStringIncludes(JSON.stringify(command.structuredContent), '"key":"setup_command"');
-                await submit("validation_decision", { answer: { outcome: "text", value: "true" } });
+                const recordPath = join(location.workflowsDir, `${workflowId}.json`);
+                const snapshot = join(root, ".git", "setup-writer-checkpoint.json");
+                const answer = { outcome: "text", value: `cp '${recordPath}' '${snapshot}'` };
+                await submit("validation_decision", { answer });
                 assertEquals(current.state, "implementing");
-                assert((await plans.get(plan.id)).state.executionId);
+                const executionId = (await plans.get(plan.id)).state.executionId;
+                assert(executionId);
+                const checkpoint: typeof loaded.record = JSON.parse(await fsReadFile(snapshot, "utf8"));
+                assert(checkpoint.setupRepair && checkpoint.executionWriter && !checkpoint.execution);
+                const revision = current.revision + 1;
+                assert(
+                    (await writeAttachedWorkflowRecord(location, { ...checkpoint, revision }, current.revision))
+                        .status === "written",
+                );
+                // Restore the record saved before plans.start while keeping the started Plan.
+                const resumed = await call("validation_decision", {
+                    expectedRevision: revision,
+                    operationId: "resume-after-setup-start",
+                    payload: { actionId: edit.actionId, answer },
+                });
+                assertEquals(resumed.workflow.state, "implementing");
+                assertEquals((await plans.get(plan.id)).state.executionId, executionId);
             } finally {
                 await worker.close();
                 await fsRm(root, { recursive: true, force: true });

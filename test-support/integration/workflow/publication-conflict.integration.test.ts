@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -147,6 +147,65 @@ test("CORE-PUB-17: fresh setup edits join an already staged conflict resolution"
         publication.hookAdjustments?.map(({ site, files }) => ({ site, files })),
         [{ site: "setup", files: [".gitignore"] }],
     );
+});
+
+for (const mode of ["staged", "committed", "hook rejection"]) {
+    test(`CORE-PUB-17: a repository-file setup fix resumes a ${mode} resolution`, async (t) => {
+        const { repair, root, planId, store, processTurn } = await beforeConflict(t);
+        const resolution = "export const value = 3; // resolved";
+        await writeFile(join(repair.cwd, "implementation.ts"), `${resolution}\n`);
+        await git(repair.cwd, ["add", "implementation.ts"]);
+        if (mode !== "staged")
+            await writeFile(
+                join(root, ".git/hooks/pre-commit"),
+                "#!/bin/sh\nif test -e .wld/reject-seal; then echo 'seal hook details' >&2; exit 1; fi\n",
+                { mode: 0o700 },
+            );
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "test -f setup.sh || { printf 'exit 7\\n' > setup.sh; echo old-setup-output >&2; exit 7; }; sh setup.sh",
+            root,
+        );
+        const setupRepair = hostRequest(await processTurn(complete(repair)), "repair");
+        assert.match(setupRepair.prompt, /old-setup-output/);
+        await writeFile(join(repair.cwd, "setup.sh"), "printf 'setup installed\\n' > installed.txt\n");
+        if (mode === "committed") {
+            await git(repair.cwd, ["add", "setup.sh"]);
+            await git(repair.cwd, ["commit", "--no-edit"]);
+        }
+        if (mode === "hook rejection") {
+            await mkdir(join(repair.cwd, ".wld"), { recursive: true });
+            await writeFile(join(repair.cwd, ".wld/reject-seal"), "");
+        }
+        let result = await processTurn(complete(setupRepair));
+        if (mode === "hook rejection") {
+            assert.equal(result.kind, "paused");
+            const hookRepair = hostRequest(await processTurn(), "repair");
+            assert.match(hookRepair.prompt, /Git hook output:[\s\S]*seal hook details/);
+            assert.doesNotMatch(hookRepair.prompt, /old-setup-output/);
+            await rm(join(repair.cwd, ".wld/reject-seal"));
+            result = await processTurn(complete(hookRepair));
+        }
+        const recorder = hostRequest(result, "recorder");
+        assert.match(recorder.prompt, /Worktree setup adjusted .*installed\.txt/);
+        assert.equal(await git(root, ["show", "main:implementation.ts"]), resolution);
+        assert.equal(await git(root, ["show", "main:installed.txt"]), "setup installed");
+        const { publication } = (await store.plans.get(planId)).state;
+        assert.ok(publication.status === "published");
+        assert.ok(
+            publication.hookAdjustments?.some(({ site, files }) => site === "setup" && files.includes("installed.txt")),
+        );
+    });
+}
+
+test("CORE-PUB-17: a merge committed by the repair records the setup edits it includes", async (t) => {
+    const { repair, root, processTurn } = await beforeConflict(t, false, "printf 'setup installed\\n' > installed.txt");
+    await writeFile(join(repair.cwd, "implementation.ts"), "export const value = 3; // resolved\n");
+    await git(repair.cwd, ["add", "implementation.ts"]);
+    await git(repair.cwd, ["commit", "--no-edit"]);
+    const recorder = hostRequest(await processTurn(complete(repair)), "recorder");
+    assert.match(recorder.prompt, /Worktree setup adjusted installed\.txt/);
+    assert.equal(await git(root, ["show", "main:installed.txt"]), "setup installed");
 });
 
 for (const changed of ["conflict stages", "merge parents"]) {

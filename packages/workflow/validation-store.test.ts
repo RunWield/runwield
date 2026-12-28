@@ -1157,7 +1157,7 @@ test("CORE-PUB-17: failed staging setup gives the repair turn the command output
     setExactProjectCustomSetting("worktree_setup_command", command, root);
     const repair = request(await approve(review), "repair");
     assert.ok(repair.prompt.includes(command));
-    assert.match(repair.prompt, /setup-out[\s\S]*setup-err/);
+    assert.match(repair.prompt, /^Setup output:\nsetup-out\n+setup-err$/m);
     assert.doesNotMatch(repair.prompt, /merge conflict/i);
     await writeFile(join(repair.cwd, "setup-fixed"), "repair landed\n");
     await advance({ kind: "task_completed", identity: repair.identity, report: "Added the file needed by setup." });
@@ -1220,7 +1220,10 @@ async function reintegrationHook(t: TestContext, hook: string) {
 }
 
 test("CORE-PUB-17: reintegration rebuilds after setup moves HEAD and records the retried setup edit", async (t) => {
-    const integration = await reintegrationHook(t, "true");
+    const integration = await reintegrationHook(
+        t,
+        "printf 'hook formatted\\n' > reformatted.txt; git add reformatted.txt",
+    );
     const { root, git, complete, repair, saved, next } = integration;
     setExactProjectCustomSetting("worktree_setup_command", "git update-ref --no-deref HEAD HEAD^", root);
     const setupRepair = request(await complete(repair), "repair");
@@ -1236,7 +1239,20 @@ test("CORE-PUB-17: reintegration rebuilds after setup moves HEAD and records the
         setupRepair.cwd,
     );
     const recorder = request(await complete(setupRepair), "recorder");
-    assert.match(recorder.prompt, /Worktree setup adjusted reintegration-lock.txt/);
+    assert.equal(recorder.prompt.match(/Worktree setup adjusted reintegration-lock\.txt/g)?.length, 1);
+    const { publication } = (await saved()).state;
+    assert.ok(publication.status === "published");
+    const adjustments = publication.hookAdjustments?.filter(
+        ({ site }) => site === "setup" || site === "repair_reintegration",
+    );
+    assert.deepEqual(
+        adjustments?.map(({ site, files }) => ({ site, files })),
+        [
+            { site: "setup", files: ["reintegration-lock.txt"] },
+            { site: "repair_reintegration", files: ["reformatted.txt"] },
+        ],
+    );
+    assert.equal(adjustments?.[0]?.committedTree, adjustments?.[1]?.expectedTree);
     assert.equal(git(root, "show", "main:reintegration-lock.txt"), "reintegrated");
     assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${pending.evidence.previousRepairCommit} ${next}`);
 });

@@ -1774,15 +1774,11 @@ async function runSteps(
                     await attempt.save({ publicationRepair: { ...repair, hookOutput: error.output } });
                     break;
                 }
-                if (
-                    stage.overlay ||
-                    stage.adjustment ||
-                    stage.setupAdjustment ||
-                    repair.fold?.site === "repair_reintegration"
-                ) {
+                if (stage.overlay || stage.reintegrationCommit || repair.fold?.site === "repair_reintegration") {
                     repair = {
                         ...repair,
                         evidence: stage.overlay ? { ...repair.evidence, setupOverlay: stage.overlay } : repair.evidence,
+                        commit: stage.reintegrationCommit,
                         fold: undefined,
                         foldSetupAdjustment: undefined,
                         hookAdjustments: [
@@ -1799,7 +1795,7 @@ async function runSteps(
                 const sealCanResume =
                     repair.setupOutput === undefined &&
                     !stage.merging &&
-                    Boolean(repair.fold || repair.evidence.previousRepairCommit);
+                    Boolean(repair.fold || (repair.hookOutput === undefined && repair.evidence.previousRepairCommit));
                 if (session && repair.sessionId !== session.segmentSessionId) {
                     const generation = repair.sessionId ? randomUUID() : repair.generation;
                     repair = { ...repair, sessionId: session.segmentSessionId, generation };
@@ -1999,7 +1995,9 @@ async function runSteps(
                         }
                         if (!(error instanceof PublicationRepairIncomplete || error instanceof HookRejected))
                             throw error;
-                        const unresolvedCompletions = unresolved + 1;
+                        const hookRejected = error instanceof HookRejected;
+                        const recoveredSetup = hookRejected && repair.setupOutput !== undefined;
+                        const unresolvedCompletions = recoveredSetup ? 0 : unresolved + 1;
                         const stopped = await stop(
                             unresolvedCompletions >= publicationRepairLimit ? exhaustedRepairs : error.message,
                             "paused",
@@ -2007,7 +2005,11 @@ async function runSteps(
                                 publicationRepair: {
                                     ...repair,
                                     unresolvedCompletions,
-                                    hookOutput: error instanceof HookRejected ? error.output : undefined,
+                                    hookOutput: hookRejected ? error.output : undefined,
+                                    ...(recoveredSetup && {
+                                        setupOutput: undefined,
+                                        retrySetupAfterRepair: undefined,
+                                    }),
                                     generation: randomUUID(),
                                 },
                                 ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),

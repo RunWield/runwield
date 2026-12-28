@@ -463,6 +463,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     if (!plan) throw new Error(`Plan not found: ${record.plan.planName}`);
     const status = plan.archived ? "archived" : plan.state.status;
     if (record.setupRepair) {
+        if (status === PlanStatuses.IN_PROGRESS && record.executionWriter) return record;
         if (
             (status === PlanStatuses.APPROVED || status === PlanStatuses.READY_FOR_WORK) &&
             planRevision(plan) === record.setupRepair.expectedPlanRevision &&
@@ -1585,7 +1586,7 @@ async function resumeStartupSetup(
     const transaction = await transactAttachedWorkflowRecord<AttachedOperationResult>(
         location,
         envelope.workflowId,
-        async (current) => {
+        async (current, checkpoint) => {
             if (!current)
                 return {
                     result: await rejected(
@@ -1651,15 +1652,25 @@ async function resumeStartupSetup(
                     return { result: await invalid() };
                 } else return { result: await invalid() };
             } else if (operation !== "task_completed" || setup.phase !== "repair") return { result: await invalid() };
+            options.signal?.throwIfAborted();
             const project = requireProject(root);
             const { plans } = openPlanStore(project);
-            const writer = await plans.lock(record.plan.planId, `Attached workflow ${record.workflowId}`);
+            const reserved =
+                record.executionWriter &&
+                (await plans.checkWriter(record.executionWriter).catch((error: Error) => {
+                    if (error.message !== "Plan lock lost") throw error;
+                }));
+            const writer = reserved
+                ? record.executionWriter!
+                : await plans.lock(record.plan.planId, `Attached workflow ${record.workflowId}`);
             let retained = false;
             try {
-                options.signal?.throwIfAborted();
-                const plan = await plans.checkWriter(writer);
-                if (planRevision(plan) !== setup.expectedPlanRevision) return { result: await invalid() };
-                if (command !== undefined) workflowExecutionSetup.saveApprovedCommand(project.root, command);
+                const plan = reserved || (await plans.checkWriter(writer));
+                const resuming = Boolean(reserved && plan.state.status === PlanStatuses.IN_PROGRESS);
+                if (!resuming && planRevision(plan) !== setup.expectedPlanRevision) return { result: await invalid() };
+                if (!reserved) await checkpoint({ ...record, executionWriter: writer });
+                if (!resuming && command !== undefined)
+                    workflowExecutionSetup.saveApprovedCommand(project.root, command);
                 const prepared = (
                     await (
                         await openAttachedPlanWorkflow(record)
@@ -1667,16 +1678,18 @@ async function resumeStartupSetup(
                         writer,
                         executionCheckout: root,
                         signal: options.signal,
-                        expectedRevision: setup.expectedPlanRevision,
+                        expectedRevision: resuming ? undefined : setup.expectedPlanRevision,
                         reviewOperationId: setup.reviewOperationId,
                         retryAfterRepair: true,
                         repairLocalCommandBaseline: command === undefined ? setup.localCommand : undefined,
                     })
                 ).state;
+                retained = true;
                 const issuedPlan = await plans.get(plan.id);
                 const actionId = crypto.randomUUID();
-                const accepted = await accept(operation, envelope, record, {
+                return await accept(operation, envelope, record, {
                     state: "implementing",
+                    executionWriter: undefined,
                     setupRepair: undefined,
                     validation: null,
                     execution: {
@@ -1691,8 +1704,6 @@ async function resumeStartupSetup(
                         contractVersion: ATTACHED_IMPLEMENTER_CONTRACT_VERSION,
                     },
                 });
-                retained = true;
-                return accepted;
             } catch (error) {
                 if (!(error instanceof SetupRejected || error instanceof SetupMovedHistory)) throw error;
                 const failure = await startupSetupFailure(
@@ -1713,11 +1724,13 @@ async function resumeStartupSetup(
                     }),
                 );
             } finally {
-                if (!retained)
+                if (!retained) {
                     await plans.unlock(writer).catch((error: Error) => {
                         // Failed preparation may already have released the writer.
                         if (error.message !== "Plan lock lost") throw error;
                     });
+                    await checkpoint({ ...record, executionWriter: undefined });
+                }
             }
         },
     );

@@ -147,7 +147,15 @@ export async function startMergeInStaging(
     signal?.throwIfAborted();
     if (!result.success && (result.code !== 1 || !(await git("ls-files", "-u"))))
         throw new Error(decoder.decode(result.stderr).trim() || `Could not start the merge at ${cwd}.`);
-    if (!overlay) return;
+    if (overlay) await applyStagingMergeOverlay(cwd, overlay, signal);
+}
+
+export async function applyStagingMergeOverlay(
+    cwd: string,
+    overlay: { baseTree: string; theirsTree: string },
+    signal?: AbortSignal,
+) {
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
     const ours = await captureWorktreeTree(cwd);
     const { tree, entries } = await calculateMergeTree(
         cwd,
