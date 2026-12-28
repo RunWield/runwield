@@ -4,11 +4,11 @@ import { openPlanSharing } from "@runwield/plan-server";
 import { openLocalProject } from "./local-store.ts";
 import { parseArgs } from "../../args.ts";
 
-type PlansPushArgs = { help: true } | { help: false; target: string; planServer?: string; projectSecrets: boolean };
+type PlansPushArgs = { help: true } | { help: false; target: string; planServer?: string };
 
 export function parsePlansPushArgs(argv: string[]): PlansPushArgs {
     const parsed = parseArgs(argv, {
-        boolean: ["help", "project-secrets"],
+        boolean: ["help"],
         string: ["plan-server"],
         alias: { h: "help" },
     });
@@ -19,7 +19,6 @@ export function parsePlansPushArgs(argv: string[]): PlansPushArgs {
     return {
         target: positionals[0],
         planServer: typeof parsed["plan-server"] === "string" ? parsed["plan-server"] : undefined,
-        projectSecrets: Boolean(parsed["project-secrets"]),
         help: false,
     };
 }
@@ -27,7 +26,7 @@ export function parsePlansPushArgs(argv: string[]): PlansPushArgs {
 export async function runPlansPushCommand(argv: string[]): Promise<void> {
     const options = parsePlansPushArgs(argv);
     if (options.help) {
-        console.log(`Usage: ${CLI_BIN} plans push <plan-name-or-id> [--plan-server <url>] [--project-secrets]
+        console.log(`Usage: ${CLI_BIN} plans push <plan-name-or-id> [--plan-server <url>]
 
 Publishes the current local shared Plan body as a new encrypted remote Revision using maintainer secrets.`);
         return;

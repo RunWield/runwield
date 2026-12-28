@@ -6,7 +6,7 @@ import { openLocalProject, parseStoreArgs } from "./local-store.ts";
 type PlansPullArgs = { help: true } | { help: false; target: string; to?: string };
 
 export function parsePlansPullArgs(argv: string[]): PlansPullArgs {
-    const parsed = parseStoreArgs(argv, { boolean: ["project-secrets"], string: ["to"] });
+    const parsed = parseStoreArgs(argv, { string: ["to"] });
     if (parsed.help) return { help: true };
     const [target, extra] = parsed._.map(String);
     if (!target) throw new Error("Missing maintainer URL or Plan name/id for pull.");
