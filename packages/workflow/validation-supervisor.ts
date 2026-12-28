@@ -283,26 +283,38 @@ export async function readValidationHostRequest(
     return checkpoint ? await expandRequest(source, ref, checkpoint) : undefined;
 }
 
-function assertResponse(request: ValidationHostRequest | undefined, resume: ValidationHostResume) {
-    if (
-        !request ||
-        (request.kind === "repair" ? resume.kind !== "task_completed" : request.kind !== resume.kind) ||
-        !sameHostIdentity(request.identity, resume.identity)
-    )
-        throw new ValidationHostRejected();
+function matchesResponse(request: ValidationHostRequest, resume: ValidationHostResume) {
+    return (
+        (request.kind === "repair" ? resume.kind === "task_completed" : request.kind === resume.kind) &&
+        sameHostIdentity(request.identity, resume.identity)
+    );
 }
 
-export async function preflightValidationHostResponse(
-    ref: ValidationPlanReference & {
-        writer: PlanWriter;
-        hostResume: ValidationHostResume;
-    },
-): Promise<void> {
+function supersededRequest(pending: ValidationHostRequest | undefined, response: ValidationHostResume) {
+    return pending !== undefined && pending.kind !== "recorder" && matchesResponse(pending, response);
+}
+
+function assertResponse(request: ValidationHostRequest | undefined, resume: ValidationHostResume) {
+    if (!request || !matchesResponse(request, resume)) throw new ValidationHostRejected();
+}
+
+type HostResponseReference = ValidationPlanReference & { writer: PlanWriter; hostResume: ValidationHostResume };
+
+export function preflightValidationHostResponse(ref: HostResponseReference): Promise<void> {
+    return preflightResponse(ref, "freshness");
+}
+
+export function preflightValidationHostSubmission(ref: HostResponseReference): Promise<void> {
+    return preflightResponse(ref, "submission");
+}
+
+async function preflightResponse(ref: HostResponseReference, purpose: "freshness" | "submission") {
     const source = await readValidationPlan(ref);
     const checkpoint = readValidationCheckpoint(source.plan);
     const response = ref.hostResume;
     if (checkpoint?.response?.digest === (await hostResponseDigest(JSON.stringify(response)))) return;
     const request = checkpoint && (await expandRequest(source, ref, checkpoint));
+    if (!request && purpose === "submission" && supersededRequest(checkpoint?.pending, response)) return;
     assertResponse(request, response);
     if (checkpoint && request?.kind === "reviewer" && response.kind === "reviewer")
         validateReviewerResponse(request, response, checkpoint.ledger);
@@ -714,10 +726,11 @@ async function runSteps(
     )
         return pause(`Validation cannot run while the Plan is ${attempt.plan.state.status}.`);
 
-    if (digest) {
+    let supersededResponse = false;
+    if (digest && response) {
         const pending = await expandRequest(source(), args, checkpoint());
-        if (!response) throw new ValidationHostRejected();
-        assertResponse(pending, response);
+        supersededResponse = !pending && supersededRequest(checkpoint().pending, response);
+        if (!supersededResponse) assertResponse(pending, response);
     }
     if (delivered(attempt.plan)) {
         if (checkpoint().step !== "record") {
@@ -793,7 +806,6 @@ async function runSteps(
             : { step: "ci" as const, implementationCheckpoint: undefined };
 
     async function recheckChangedCandidate(completion?: { id: string; generation: string }) {
-        digest = undefined;
         if (checkpoint().publicationRepair || checkpoint().stagingMerge?.fold) {
             const path = await preserveSupersededPublicationStage({
                 project,
@@ -819,6 +831,7 @@ async function runSteps(
             publicationRepair: undefined,
             ciFailure: undefined,
             extraOperations: undefined,
+            ...settled(),
             ...(completion && {
                 lastSettledOperationId: completion.id,
                 repairCompletedOperationId: completion.generation,
@@ -835,6 +848,8 @@ async function runSteps(
             await session?.restoreExecutionAgentAfterRepair?.();
         }
     }
+
+    if (supersededResponse) await recheckChangedCandidate();
 
     let retriedChangingCI = false;
     while (true) {
@@ -1758,7 +1773,6 @@ async function runSteps(
                     );
                 } catch (error) {
                     if (error instanceof PublicationSourceChanged) {
-                        if (digest) throw new ValidationHostRejected();
                         await recheckChangedCandidate(
                             repairCompletionId ? { id: repairCompletionId, generation: repair.generation } : undefined,
                         );
@@ -1973,7 +1987,6 @@ async function runSteps(
                 } catch (error) {
                     try {
                         if (error instanceof PublicationSourceChanged) {
-                            if (digest) throw new ValidationHostRejected();
                             await recheckChangedCandidate(
                                 reportedCompletion
                                     ? { id: repairCompletionId, generation: repair.generation }
@@ -1998,28 +2011,28 @@ async function runSteps(
                         const hookRejected = error instanceof HookRejected;
                         const recoveredSetup = hookRejected && repair.setupOutput !== undefined;
                         const unresolvedCompletions = recoveredSetup ? 0 : unresolved + 1;
-                        const stopped = await stop(
-                            unresolvedCompletions >= publicationRepairLimit ? exhaustedRepairs : error.message,
-                            "paused",
-                            {
-                                publicationRepair: {
-                                    ...repair,
-                                    unresolvedCompletions,
-                                    hookOutput: hookRejected ? error.output : undefined,
-                                    ...(recoveredSetup && {
-                                        setupOutput: undefined,
-                                        retrySetupAfterRepair: undefined,
-                                    }),
-                                    generation: randomUUID(),
-                                },
-                                ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
+                        const patch = {
+                            publicationRepair: {
+                                ...repair,
+                                unresolvedCompletions,
+                                hookOutput: hookRejected ? error.output : undefined,
+                                ...(recoveredSetup && {
+                                    setupOutput: undefined,
+                                    retrySetupAfterRepair: undefined,
+                                }),
+                                generation: randomUUID(),
                             },
-                        );
+                            ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
+                        };
+                        const stopped =
+                            unresolvedCompletions >= publicationRepairLimit
+                                ? await stop(exhaustedRepairs, "paused", patch)
+                                : undefined;
+                        if (!stopped) await attempt.save({ ...patch, pending: undefined, ...settled() });
                         completed?.completionClaim?.settle();
-                        if (active) session?.setActiveWorkflow({ ...active, validationRepairGeneration: undefined });
-                        await session?.restoreExecutionAgentAfterRepair?.();
-                        if (session?.runSavedRepairTurn && unresolvedCompletions < publicationRepairLimit) break;
-                        return stopped;
+                        await clearSessionRepair();
+                        if (stopped) return stopped;
+                        break;
                     } catch (failure) {
                         completed?.completionClaim?.release();
                         throw failure;

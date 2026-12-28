@@ -15,17 +15,21 @@ import { git } from "../../../../../test-support/git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 
-function createMcpClient(cwd: string) {
+function createMcpClient(cwd: string, hostId: "claude-code" | "codex" = "claude-code") {
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(hostId === "codex" ? ["codex"] : [])),
         cwd,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
         ),
         stderr: "pipe",
     });
-    const client = new Client({ name: EVIDENCE.host, version: EVIDENCE.hostVersion });
+    const client = new Client(
+        hostId === "codex"
+            ? { name: "codex-mcp-client", version: "0.164.0-alpha.11.1" }
+            : { name: EVIDENCE.host, version: EVIDENCE.hostVersion },
+    );
     return { transport, client };
 }
 
@@ -187,6 +191,100 @@ for (const actionKind of ["code_review", "publication_repair"] as const) {
         }
     });
 }
+
+for (const host of ["claude-code", "codex"] as const) {
+    for (const drift of [false, true]) {
+        const scenario = drift
+            ? "CORE-VAL-10: task_completed after drift returns the next reviewer action"
+            : "CORE-PUB-15: a rejected repair seal returns the next repair to the host";
+        test(`${scenario} (${host})`, async () => {
+            const fixture = await attachedValidationFixture({ deliveryBranch: "main" });
+            const { client, transport } = createMcpClient(fixture.root, host);
+            try {
+                setExactProjectCustomSetting("worktree_setup_command", "true", fixture.root);
+                await fsWriteFile(join(fixture.root, "implementation.ts"), "export const value = 2; // landing\n");
+                await git(fixture.root, ["commit", "-am", "Advance landing"]);
+                const delivery = await toDelivery(fixture);
+                assert(delivery.ok && delivery.workflow.nextAction.kind === "code_review");
+                const repairing = await fixture.call("validation_decision", delivery.workflow, {
+                    actionId: delivery.workflow.nextAction.actionId,
+                    answer: { outcome: "approved" },
+                });
+                assert(repairing.ok && repairing.workflow.nextAction.kind === "validation", JSON.stringify(repairing));
+                const action = repairing.workflow.nextAction;
+                assert(action.request.kind === "repair");
+                await fsWriteFile(
+                    join(action.request.cwd, "implementation.ts"),
+                    "export const value = 3; // resolution\n",
+                );
+                await git(action.request.cwd, ["add", "implementation.ts"]);
+                if (drift) {
+                    await fsWriteFile(
+                        join(fixture.cwd, "implementation.ts"),
+                        "export const value = 4; // new candidate\n",
+                    );
+                } else {
+                    const hooks = join(fixture.root, ".git", "hooks");
+                    await git(fixture.root, ["config", "core.hooksPath", hooks]);
+                    await fsWriteFile(join(hooks, "pre-commit"), "#!/bin/sh\necho seal-hook-stderr >&2\nexit 1\n", {
+                        mode: 0o755,
+                    });
+                }
+                await client.connect(transport);
+                const response = await client.callTool({
+                    name: "task_completed",
+                    arguments: {
+                        workflowId: fixture.workflowId,
+                        expectedRevision: repairing.workflow.revision,
+                        operationId: "finish-conflict-repair",
+                        payload: { actionId: action.actionId, message: "Staged the resolution." },
+                    },
+                });
+                const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
+                assert(result.ok && result.workflow.nextAction.kind === "validation", JSON.stringify(result));
+                const next = result.workflow.nextAction;
+                assert(next.actionId !== action.actionId);
+                assertEquals(next.request.kind, drift ? "reviewer" : "repair");
+                assertEquals(await fixture.ciCount(), drift ? 2 : 1);
+                if (!drift) {
+                    const instructions = await client.callTool({
+                        name: "get_instructions",
+                        arguments: { workflowId: fixture.workflowId, actionId: next.actionId },
+                    });
+                    assertStringIncludes(JSON.stringify(instructions.structuredContent), "seal-hook-stderr");
+                }
+            } finally {
+                await client.close();
+                await fixture.close();
+            }
+        });
+    }
+}
+
+test("CORE-VAL-10: Connect consumes a superseded reviewer submission without using its approval", async () => {
+    const fixture = await attachedValidationFixture();
+    try {
+        await fsWriteFile(join(fixture.cwd, "marker"), "pass");
+        const started = await fixture.call("start_validation", await fixture.status());
+        assert(started.ok && started.workflow.nextAction.kind === "validation");
+        const stale = started.workflow.nextAction;
+        assertEquals(stale.request.kind, "reviewer");
+        const inspected = await inspectSemantic(fixture, started.workflow);
+        await fsWriteFile(join(fixture.cwd, "implementation.ts"), "export const value = 3; // new candidate\n");
+        const reply = await fixture.call("review_complete", inspected.workflow, {
+            actionId: stale.actionId,
+            approved: true,
+        });
+        assert(reply.ok && reply.workflow.nextAction.kind === "validation", JSON.stringify(reply));
+        const next = reply.workflow.nextAction;
+        assert(next.request.kind === "reviewer");
+        assert(next.actionId !== stale.actionId);
+        assertStringIncludes(next.request.fullDiff, "new candidate");
+        assertEquals(await fixture.ciCount(), 2);
+    } finally {
+        await fixture.close();
+    }
+});
 
 test("CORE-PUB-16: Connect reports the saved staging files in the delivery warning", async () => {
     const fixture = await attachedValidationFixture({ deliveryBranch: "main" });

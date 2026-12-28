@@ -98,6 +98,7 @@ export interface AttachedSetupRepair {
     expectedPlanRevision?: string;
     reviewOperationId?: string;
     phase: "repair" | "limit" | "command" | "moved_history";
+    commandPrompt?: string;
     output: string;
     reason?: string;
     exitCode?: number;

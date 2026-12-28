@@ -46,10 +46,22 @@ for (const host of [
     { id: "claude-code", name: EVIDENCE.host, version: EVIDENCE.hostVersion },
     { id: "codex", name: "codex-mcp-client", version: "0.164.0-alpha.11.1" },
 ]) {
-    for (const mode of ["repairs and reaches the limit", "resumes on task_completed", "pauses after a history move"]) {
+    for (const mode of [
+        "repairs and reaches the limit",
+        "resumes on task_completed",
+        "pauses after a history move",
+        "stopped",
+        "first",
+    ]) {
         const moved = mode === "pauses after a history move";
         const resumes = mode === "resumes on task_completed";
-        test(`CORE-PUB-17: execution setup ${mode} in ${host.name}`, async () => {
+        const title =
+            mode === "stopped"
+                ? "CORE-PUB-21: start_execution after Stop asks for the setup command"
+                : mode === "first"
+                  ? "CORE-PUB-21: first Connect start with commit hooks and no command asks for one"
+                  : `CORE-PUB-17: execution setup ${mode}`;
+        test(`${title} in ${host.name}`, async () => {
             const root = await projectFixture.checkout();
             const worker = new Client(host);
             const transport = new StdioClientTransport({
@@ -92,7 +104,8 @@ for (const host of [
                     : repairFile
                       ? `grep -qx '# Setup repair file' README.md || { ${failure}; }`
                       : failure;
-                setExactProjectCustomSetting("worktree_setup_command", setupCommand, root);
+                if (mode === "first") await installCheckpointHook(root);
+                else setExactProjectCustomSetting("worktree_setup_command", setupCommand, root);
                 await worker.connect(transport);
                 const call = async (name: string, args: AttachedJsonObject = {}) => {
                     const reply = await worker.callTool({ name, arguments: { workflowId, ...args } });
@@ -107,6 +120,29 @@ for (const host of [
                         payload: {},
                     })
                 ).workflow;
+                const answerSetupCommand = async (defaultValue: string, answer: string) => {
+                    const action = current.nextAction;
+                    assert(action.kind === "validation");
+                    const instructions = await worker.callTool({
+                        name: "get_instructions",
+                        arguments: { workflowId, actionId: action.actionId },
+                    });
+                    const text = JSON.stringify(instructions.structuredContent);
+                    assertStringIncludes(text, '"key":"setup_command"');
+                    assertStringIncludes(text, `"defaultValue":${JSON.stringify(defaultValue)}`);
+                    const reply = await call("validation_decision", {
+                        expectedRevision: current.revision,
+                        operationId: "answer-setup-command",
+                        payload: { actionId: action.actionId, answer: { outcome: "text", value: answer } },
+                    });
+                    current = reply.workflow;
+                    assertEquals(current.nextAction.kind, "implementation");
+                    assertEquals((await plans.get(plan.id)).state.status, "in_progress");
+                };
+                if (mode === "first") {
+                    await answerSetupCommand("", "");
+                    return;
+                }
                 if (moved) {
                     const decision = current.nextAction;
                     assert(decision.kind === "validation");
@@ -195,6 +231,25 @@ for (const host of [
                     arguments: { workflowId, actionId: limit.actionId },
                 });
                 assertStringIncludes(JSON.stringify(decision.structuredContent), '"key":"setup_limit"');
+                if (mode === "stopped") {
+                    await submit("validation_decision", { answer: { outcome: "selected", value: "stop" } });
+                    assertEquals(current.state, "plan_ready");
+                    const fixed = "grep -qx '# Setup repair file' README.md";
+                    setExactProjectCustomSetting("worktree_setup_command", fixed, root);
+                    current = (
+                        await call("start_execution", {
+                            expectedRevision: current.revision,
+                            operationId: "restart-after-stop",
+                            payload: {},
+                        })
+                    ).workflow;
+                    await answerSetupCommand(setupCommand, fixed);
+                    assertEquals(
+                        await fsReadFile(join(repair.request.cwd, "README.md"), "utf8"),
+                        "# Setup repair file\n",
+                    );
+                    return;
+                }
                 await submit("validation_decision", { answer: { outcome: "selected", value: "continue" } });
                 await submit("task_completed", { message: "The command still needs correction." });
                 if (host.id === "codex") {

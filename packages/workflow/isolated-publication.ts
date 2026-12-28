@@ -6,8 +6,6 @@ import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwie
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
 import {
-    applyStagingMergeOverlay,
-    applyTreeToCommit,
     commitThroughHooks,
     diffTreeFiles,
     HookRejected,
@@ -814,15 +812,39 @@ function pathsOverlap(path: string, file: string) {
     return path === file || path.startsWith(`${file}/`) || file.startsWith(`${path}/`);
 }
 
-async function overlappingSetupFiles(
+async function finishStagingMerge(
+    input: StagedPublicationInput,
     cwd: string,
-    ours: string,
-    theirs: string,
-    setup: HookAdjustment,
-    signal?: AbortSignal,
+    evidence: PublicationRepairEvidence,
+    site: "staging_merge" | "repair_reintegration",
+    expectedTree: string,
+    setupAdjustment?: HookAdjustment,
+    beforeFold?: (fold: HookCommitFold, setupAdjustment?: HookAdjustment) => Promise<void>,
 ) {
-    const changed = await diffTreeFiles(cwd, ours, theirs, signal);
-    return setup.files.filter((path) => changed.some((file) => pathsOverlap(path, file)));
+    const { signal } = input;
+    const [ours, theirs] = repairParents(evidence);
+    await input.assertCurrent();
+    try {
+        const result = await commitThroughHooks(cwd, site, expectedTree, ["commit", "--no-edit"], {
+            signal,
+            beforeFold: (fold) => beforeFold?.(fold, setupAdjustment) ?? Promise.resolve(),
+        });
+        return { ...result, setupAdjustment };
+    } catch (error) {
+        if (signal?.aborted) throw error;
+        if (
+            error instanceof HookRejected &&
+            (await mergeSource(cwd)) === theirs &&
+            (await executionGit(cwd, "rev-parse", "HEAD")) === ours
+        ) {
+            await restoreMergeIndex(cwd, expectedTree);
+            if (setupAdjustment) await workflowExecutionSetup.recordReadyAdjustment(cwd, setupAdjustment);
+            throw new PublicationHookRejected(evidence, cwd, error.output);
+        }
+        throw new Error(`Could not integrate ${theirs} into ${ours}. Its files are preserved at ${cwd}.`, {
+            cause: error,
+        });
+    }
 }
 
 async function mergeStagingWithSetup(
@@ -839,87 +861,27 @@ async function mergeStagingWithSetup(
     const base = await git("rev-parse", `${ours}^{tree}`);
     const expected = await mergeTree(cwd, ours, theirs, signal);
     const combined = setup && expected && (await mergeTreeWithBase(cwd, base, expected, setup.committedTree, signal));
-    const overlap = setup ? await overlappingSetupFiles(cwd, ours, theirs, setup, signal) : [];
     await input.assertCurrent();
     if ((await git("write-tree")) !== base) await git("reset", "--mixed", "HEAD");
-    if (setup && overlap.length) {
-        const restore = async (paths: string[]) => {
-            await assertResetKeepsIgnoredFiles(cwd, setup.committedTree, base);
-            await git("--literal-pathspecs", "add", "-A", "--", ...paths);
-            await git("--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", ...paths);
-        };
-        if (!combined) {
-            await restore(setup.files);
-            await startMergeInStaging(cwd, theirs, signal, { baseTree: base, theirsTree: setup.committedTree });
-            throw new PublicationConflict({ ...evidence, setupOverlay: setup }, cwd);
-        }
-        await restore(overlap);
+    if (setup) {
+        await assertResetKeepsIgnoredFiles(cwd, setup.committedTree, base);
+        await git("--literal-pathspecs", "add", "-A", "--", ...setup.files);
+        await git("--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", ...setup.files);
     }
-    const setupAdjustment =
-        expected && combined ? await worktreeSetupAdjustment(cwd, expected, combined, signal) : undefined;
-    const commitExpected = overlap.length ? expected : (combined ?? expected);
-    await input.assertCurrent();
-    let result;
-    try {
-        result = await commitThroughHooks(
-            cwd,
-            site,
-            commitExpected,
-            [
-                "merge",
-                ...(site === "repair_reintegration" ? ["--no-ff"] : []),
-                "--no-edit",
-                "--no-overwrite-ignore",
-                "--",
-                theirs,
-            ],
-            {
-                signal,
-                beforeFold: beforeFold && !overlap.length ? (fold) => beforeFold(fold, setupAdjustment) : undefined,
-            },
-        );
-    } catch (error) {
-        if (signal?.aborted) throw error;
-        if ((await mergeSource(cwd)) !== theirs || (await git("rev-parse", "HEAD")) !== ours) {
-            if (error instanceof HookRejected) throw error;
-            throw new Error(`Could not integrate ${theirs} into ${ours}. Its files are preserved at ${cwd}.`, {
-                cause: error,
-            });
-        }
-        if (error instanceof HookRejected) {
-            if (expected) await restoreMergeIndex(cwd, overlap.length ? expected : (combined ?? expected));
-            if (expected && combined && overlap.length) {
-                await assertResetKeepsIgnoredFiles(cwd, expected, combined);
-                await applyStagingMergeOverlay(cwd, { baseTree: expected, theirsTree: combined }, signal);
-                if (!(await git("ls-files", "-u"))) await restoreMergeIndex(cwd, combined);
-            }
-            if (setupAdjustment) await workflowExecutionSetup.recordReadyAdjustment(cwd, setupAdjustment);
-            throw new PublicationHookRejected(evidence, cwd, error.output);
-        }
-        if (await git("ls-files", "-u")) {
-            if (setup) await stageNonconflictingSetupFiles(cwd, setup);
-            throw new PublicationConflict(evidence, cwd);
-        }
-        throw error;
+    const overlay = setup && !combined ? setup : undefined;
+    await startMergeInStaging(cwd, theirs, signal, overlay && { baseTree: base, theirsTree: overlay.committedTree });
+    if (!expected || (setup && !combined) || (await git("ls-files", "-u")))
+        throw new PublicationConflict(overlay ? { ...evidence, setupOverlay: overlay } : evidence, cwd);
+
+    const tree = combined ?? expected;
+    const setupAdjustment = await worktreeSetupAdjustment(cwd, expected, tree, signal);
+    if (setupAdjustment) {
+        await assertResetKeepsIgnoredFiles(cwd, expected, tree);
+        await git("read-tree", "-m", "-u", expected, tree);
     }
-    if (!setup || !overlap.length || !combined) return { ...result, setupAdjustment };
-    const merged = await git("rev-parse", `${result.commit}^{tree}`);
-    const folded = await mergeTreeWithBase(cwd, base, merged, setup.committedTree, signal);
-    if (!folded) throw new Error(`Git hook edits conflict with setup edits. Files are preserved at ${cwd}.`);
-    await assertResetKeepsIgnoredFiles(cwd, merged, folded);
-    const commit = await applyTreeToCommit(
-        cwd,
-        result.commit,
-        folded,
-        signal,
-        beforeFold && {
-            site,
-            expectedTree: combined,
-            save: (fold) => beforeFold(fold, setupAdjustment),
-        },
-    );
-    const hookDelta = await worktreeSetupAdjustment(cwd, combined, folded, signal);
-    return { commit, setupAdjustment, adjustment: hookDelta && { ...hookDelta, site } };
+    if (site === "staging_merge")
+        await input.onStagingMerge?.({ targetHead: ours, sourceCommit: theirs, setupAdjustment });
+    return await finishStagingMerge(input, cwd, evidence, site, tree, setupAdjustment, beforeFold);
 }
 
 /** Verify the local staging checkout and merge parents without contacting the landing remote. */
@@ -1017,14 +979,7 @@ export async function preparePublicationRepair(
         input.repairSetup?.hookOutput === undefined &&
         !repair.setupOverlay
     ) {
-        result = await resumeMergedSetup(
-            input,
-            cwd,
-            repairParents(repair),
-            "repair_reintegration",
-            stage.head,
-            beforeFold,
-        );
+        result = await resumeMergedSetup(input, cwd, repairParents(repair), "repair_reintegration", stage.head);
         if (result) stage = { ...stage, head: result.commit };
     }
     if (
@@ -1092,20 +1047,14 @@ export async function sealPublicationRepair(
             if (adjustment) await stageNonconflictingSetupFiles(stage.cwd, adjustment);
             return { conflictsRemain: true as const, evidence: repair };
         }
-        const tree = await executionGit(stage.cwd, "write-tree");
-        const workingTree = await captureWorktreeTree(stage.cwd);
         const recordedCommit = input.repairSetup?.commit;
         if (recordedCommit) {
-            // Reintegration already recorded this commit and its adjustments together.
-            if (
-                stage.merging ||
-                stage.head !== recordedCommit ||
-                workingTree !== tree ||
-                tree !== (await executionGit(stage.cwd, "rev-parse", "HEAD^{tree}"))
-            )
-                throw incomplete;
+            if (stage.merging || stage.head !== recordedCommit) throw incomplete;
+            await preserveAndResetStagingStrays(input, stage.cwd, recordedCommit);
             return { commit: recordedCommit };
         }
+        const tree = await executionGit(stage.cwd, "write-tree");
+        const workingTree = await captureWorktreeTree(stage.cwd);
         const previous = await workflowExecutionSetup.readReadyReceipt(stage.cwd);
         const repairCommit = stage.merging ? undefined : stage.head;
         const retrySetup =
@@ -1214,60 +1163,32 @@ async function resumeMergedSetup(
     [ours, theirs]: [string, string],
     site: "staging_merge" | "repair_reintegration",
     commit: string,
-    beforeFold?: (fold: HookCommitFold, setupAdjustment?: HookAdjustment) => Promise<void>,
 ) {
     const { signal } = input;
     const receipt = await workflowExecutionSetup.readReadyReceipt(cwd);
-    const setup = receipt?.adjustment;
-    if (!setup || receipt.targetCommit !== ours) return;
+    const setup = receipt?.targetCommit === ours ? receipt?.adjustment : undefined;
+    if (!setup && !(site === "staging_merge" && input.stagingMerge?.targetHead === ours)) return;
 
-    // Only a receipt from before the merge can prove edits missing from Git's merge commit.
     const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
     const base = await git("rev-parse", `${ours}^{tree}`);
-    if (setup.expectedTree !== base && site === "repair_reintegration") return;
+    if (setup && setup.expectedTree !== base && site === "repair_reintegration") return;
     const expected = await mergeTree(cwd, ours, theirs, signal);
     if (!expected && site === "repair_reintegration") return;
-    const combined = expected && (await mergeTreeWithBase(cwd, base, expected, setup.committedTree, signal));
+    const combined =
+        setup && expected ? await mergeTreeWithBase(cwd, base, expected, setup.committedTree, signal) : expected;
     const headTree = await git("rev-parse", `${commit}^{tree}`);
-    const index = await git("write-tree");
-    const working = await captureWorktreeTree(cwd);
-    const unconfirmed = `Could not confirm the pending staging setup adjustment. Its files are preserved at ${cwd}.`;
     if (
-        setup.expectedTree !== base ||
+        (setup && setup.expectedTree !== base) ||
         !expected ||
         !combined ||
-        (headTree !== expected && headTree !== combined) ||
-        (headTree === combined && (index !== combined || working !== combined))
+        (await git("show", "-s", "--format=%P", commit)) !== `${ours} ${theirs}` ||
+        (await git("write-tree")) !== headTree ||
+        (await captureWorktreeTree(cwd)) !== headTree
     )
-        throw new Error(unconfirmed);
-    // Git may have left some setup edits unstaged. Neither the index nor the files may add an unrelated edit.
-    for (const tree of new Set([index, working])) {
-        if (
-            tree !== expected &&
-            tree !== combined &&
-            (await mergeTreeWithBase(cwd, expected, tree, combined, signal)) !== combined
-        )
-            throw new Error(unconfirmed);
-    }
+        throw new Error(`Could not confirm the pending staging setup adjustment. Its files are preserved at ${cwd}.`);
     const setupAdjustment = await worktreeSetupAdjustment(cwd, expected, combined, signal);
-    await input.assertCurrent();
-    await assertResetKeepsIgnoredFiles(cwd, working, combined);
-    if (index !== working) {
-        await restoreMergeIndex(cwd, working);
-        await git("update-index", "--refresh");
-    }
-    commit = await applyTreeToCommit(
-        cwd,
-        commit,
-        combined,
-        signal,
-        beforeFold && {
-            site,
-            expectedTree: combined,
-            save: (fold) => beforeFold(fold, setupAdjustment),
-        },
-    );
-    return { commit, setupAdjustment };
+    const hookAdjustment = await worktreeSetupAdjustment(cwd, combined, headTree, signal);
+    return { commit, setupAdjustment, adjustment: hookAdjustment && { ...hookAdjustment, site } };
 }
 
 async function stageSource(input: StagedPublicationInput, landing: Landing, stage: string) {
@@ -1275,6 +1196,10 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
     const { sourceCommit, signal, stagingMerge, onStagingMerge } = input;
     const preserved = `The publication checkout is preserved at ${stage}.`;
     const merge = { targetHead, sourceCommit };
+    const beforeFold =
+        onStagingMerge &&
+        ((fold: HookCommitFold, setupAdjustment?: HookAdjustment) =>
+            onStagingMerge({ ...merge, fold, setupAdjustment }));
     const saved =
         stagingMerge?.targetHead === targetHead && stagingMerge.sourceCommit === sourceCommit
             ? stagingMerge
@@ -1283,23 +1208,70 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
         throw new Error(`The publication checkout is no longer detached. ${preserved}`);
     let commit = await executionGit(stage, "rev-parse", "HEAD");
     const commitChanged = `The landing branch or reviewed source changed. ${preserved}`;
-    if (
+    if (stagingMerge && stagingMerge.sourceCommit !== sourceCommit) throw new Error(commitChanged);
+    let result: { commit: string; adjustment?: HookAdjustment; setupAdjustment?: HookAdjustment } | undefined;
+    if (stagingMerge?.fold && (saved || commit !== targetHead)) {
+        const folded = await resumeHookCommitFold(stage, stagingMerge.fold, commit, signal);
+        commit = folded.commit;
+        if (saved) result = folded;
+    } else if (
         stagingMerge &&
         !saved &&
-        (stagingMerge.commit ||
-            stagingMerge.fold ||
-            stagingMerge.sourceCommit !== sourceCommit ||
-            (commit !== stagingMerge.targetHead && commit !== targetHead))
-    )
+        commit !== stagingMerge.commit &&
+        commit !== stagingMerge.targetHead &&
+        commit !== targetHead
+    ) {
         throw new Error(commitChanged);
-    let result: { commit: string; adjustment?: HookAdjustment; setupAdjustment?: HookAdjustment } | undefined;
-    let expectedTree;
-    if (saved?.fold) {
-        result = await resumeHookCommitFold(stage, saved.fold, commit, signal);
-        commit = result.commit;
     }
     await reportConflict(input, landing, stage);
-    if ((await mergeSource(stage)) !== undefined) throw new Error(`A merge is still in progress. ${preserved}`);
+    const merging = await mergeSource(stage);
+    if (merging !== undefined) {
+        if (
+            !stagingMerge ||
+            merging !== sourceCommit ||
+            commit !== stagingMerge.targetHead ||
+            stagingMerge.commit ||
+            stagingMerge.fold
+        )
+            throw new Error(`A merge is still in progress. ${preserved}`);
+        if (!saved) {
+            // A stale in-progress merge can hold resolutions that cannot be saved as ordinary strays.
+            await input.assertCurrent();
+            const path = await preserveSupersededPublicationStage(input);
+            if (!path) throw new Error(`The publication checkout is missing at ${stage}.`);
+            await input.onPreservedFiles?.(path);
+            await executionGitWithSignal(
+                input.project.root,
+                signal,
+                "worktree",
+                "add",
+                "--detach",
+                "--",
+                stage,
+                targetHead,
+            );
+            commit = targetHead;
+        } else {
+            const expected =
+                saved.setupAdjustment?.expectedTree ?? (await mergeTree(stage, targetHead, sourceCommit, signal));
+            const tree = saved.setupAdjustment?.committedTree ?? expected;
+            const index = await executionGit(stage, "write-tree");
+            if (!tree || (index !== expected && index !== tree) || (await captureWorktreeTree(stage)) !== index)
+                throw new Error(`The staging merge tree changed. ${preserved}`);
+            await assertResetKeepsIgnoredFiles(stage, index, tree);
+            await executionGitWithSignal(stage, signal, "read-tree", "-m", "-u", index, tree);
+            result = await finishStagingMerge(
+                input,
+                stage,
+                await repairEvidence(input, landing),
+                "staging_merge",
+                tree,
+                saved.setupAdjustment,
+                beforeFold,
+            );
+            commit = result.commit;
+        }
+    }
     if (saved?.commit && !saved.fold && commit !== saved.commit) throw new Error(commitChanged);
     if (
         !result &&
@@ -1307,18 +1279,8 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
         commit !== targetHead &&
         (await executionGit(stage, "show", "-s", "--format=%P", commit)) === `${targetHead} ${sourceCommit}`
     ) {
-        result = await resumeMergedSetup(
-            input,
-            stage,
-            [targetHead, sourceCommit],
-            "staging_merge",
-            commit,
-            onStagingMerge && ((fold, setupAdjustment) => onStagingMerge({ ...merge, fold, setupAdjustment })),
-        );
-        if (result) {
-            commit = result.commit;
-            expectedTree = result.setupAdjustment?.committedTree;
-        }
+        result = await resumeMergedSetup(input, stage, [targetHead, sourceCommit], "staging_merge", commit);
+        if (result) commit = result.commit;
     }
     if (saved && !saved.commit && !result && commit !== targetHead) throw new Error(commitChanged);
     if (!result) {
@@ -1348,16 +1310,8 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
         if (needsCommit) {
             const evidence = await repairEvidence(input, landing);
             const { adjustment: setup } = await prepareStagingCommit(input, stage, evidence, true);
-            result = await mergeStagingWithSetup(
-                input,
-                stage,
-                evidence,
-                "staging_merge",
-                setup,
-                onStagingMerge && ((fold, setupAdjustment) => onStagingMerge({ ...merge, fold, setupAdjustment })),
-            );
+            result = await mergeStagingWithSetup(input, stage, evidence, "staging_merge", setup, beforeFold);
             commit = result.commit;
-            expectedTree = result.adjustment?.committedTree ?? result.setupAdjustment?.committedTree;
         } else {
             await input.assertCurrent();
             try {
@@ -1373,6 +1327,7 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
             const expectedHead = (await gitContains(stage, sourceCommit, targetHead)) ? targetHead : sourceCommit;
             if (commit !== expectedHead || !(await gitContains(stage, targetHead, commit)))
                 throw new Error(commitChanged);
+            await preserveAndResetStagingStrays(input, stage, commit);
             if (stagingMerge) await onStagingMerge?.(merge);
             return commit;
         }
@@ -1383,12 +1338,12 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
         (await executionGit(stage, "show", "-s", "--format=%P", commit)) !== `${targetHead} ${sourceCommit}`
     )
         throw new Error(`The landing branch or reviewed source changed. ${preserved}`);
-    expectedTree =
+    const expectedTree =
         result?.adjustment?.committedTree ??
+        result?.setupAdjustment?.committedTree ??
         saved?.adjustment?.committedTree ??
         saved?.fold?.tree ??
         (saved?.commit ? saved.setupAdjustment?.committedTree : undefined) ??
-        expectedTree ??
         (result ? undefined : await mergeTree(stage, targetHead, sourceCommit, signal));
     if (
         (expectedTree

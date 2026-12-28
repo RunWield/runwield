@@ -131,6 +131,8 @@ export async function hostReportReceipt(
 
 export interface HostValidationOptions {
     signal?: AbortSignal;
+    /** Allow a current response to restart validation if its candidate changed. */
+    submittingResponse?: boolean;
     /** The carrier saved this response before a previous process lost its acknowledgement. */
     recover?: boolean;
 }
@@ -434,6 +436,7 @@ export type ValidationInteractionRequest<
     type: ValidationInteractionType;
     options?: ValidationInteractionOption[];
     allowEmpty?: boolean;
+    defaultValue?: string;
 };
 
 /** Review attachments may carry image bytes or a reference to the saved image. */

@@ -85,8 +85,12 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
         async preflightHostValidation(response, options) {
             assertHostValidationLive(options?.signal);
             const plan = await planFor(response.identity.attemptId);
-            const { preflightValidationHostResponse } = await import("./validation-supervisor.ts");
-            await preflightValidationHostResponse({
+            const { preflightValidationHostResponse, preflightValidationHostSubmission } =
+                await import("./validation-supervisor.ts");
+            const preflight = options?.submittingResponse
+                ? preflightValidationHostSubmission
+                : preflightValidationHostResponse;
+            await preflight({
                 projectRoot: project.root,
                 planName: plan.name,
                 expectedPlanId: plan.id,

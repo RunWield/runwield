@@ -25,6 +25,7 @@ async function publicationFixture(t: TestContext, setupCommand?: string) {
         await git(root, ["worktree", "remove", "--force", stage]).catch(() => {});
         await fixture.dispose();
     });
+    await git(root, ["config", "core.hooksPath", join(root, ".git", "hooks")]);
     const source = await git(cwd, ["rev-parse", "HEAD"]);
     const publish = (context?: Partial<Omit<StagedPublicationInput, "project" | "planId" | "landingBranch">>) =>
         publishExecutionWorktreeIsolated({
@@ -54,7 +55,7 @@ for (const policy of ["diverged", "merge.ff=false"]) {
         }
         const target = await git(root, ["rev-parse", "main"]);
         setExactProjectCustomSetting("worktree_setup_command", installDependency, root);
-        await writeFile(join(root, ".git", "hooks", "pre-merge-commit"), dependencyHook, { mode: 0o700 });
+        await writeFile(join(root, ".git", "hooks", "pre-commit"), dependencyHook, { mode: 0o700 });
 
         const commit = await publish();
         assert.equal(await git(root, ["rev-parse", "main"]), commit);
@@ -79,7 +80,7 @@ test("CORE-PUB-12: fast-forward publication skips staging setup", async (t) => {
     await assert.rejects(readFile(join(stage, "setup-must-not-run")), { code: "ENOENT" });
     // Confirmation must also work without an approved setup choice, even when a hook is present.
     setExactProjectCustomSetting("worktree_setup_command", undefined, root);
-    await writeFile(join(root, ".git", "hooks", "pre-merge-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+    await writeFile(join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
     assert.equal(await publish(), source);
 });
 
@@ -100,7 +101,7 @@ test("a staging hook needs an approved setup choice and an empty command skips s
     await diverge(root);
     const target = await git(root, ["rev-parse", "main"]);
     await writeFile(
-        join(root, ".git", "hooks", "pre-merge-commit"),
+        join(root, ".git", "hooks", "pre-commit"),
         "#!/bin/sh\nmkdir -p .wld && echo hook-ran > .wld/hook-proof\n",
         { mode: 0o700 },
     );
@@ -170,9 +171,9 @@ for (const mode of [
         const target = await git(root, ["rev-parse", "HEAD"]);
         const hookRuns = join(stage, ".wld", "hook-runs");
         await writeFile(
-            join(root, ".git", "hooks", "pre-merge-commit"),
+            join(root, ".git", "hooks", "pre-commit"),
             mode === "survive a rejected hook"
-                ? "#!/bin/sh\nmkdir -p .wld; echo ran >> .wld/hook-runs; exit 1\n"
+                ? "#!/bin/sh\nmkdir -p .wld; test -f .wld/hook-runs && exit 0; echo ran > .wld/hook-runs; exit 1\n"
                 : "#!/bin/sh\nmkdir -p .wld; echo ran >> .wld/hook-runs\n",
             { mode: 0o700 },
         );
@@ -185,7 +186,8 @@ for (const mode of [
         );
         const adjustments: string[] = [];
         const hooks = join(root, ".git", "hooks");
-        if (interrupted) await writeFile(join(hooks, "post-merge"), '#!/bin/sh\nkill -TERM "$PPID"\n', { mode: 0o700 });
+        if (interrupted)
+            await writeFile(join(hooks, "post-commit"), '#!/bin/sh\nkill -TERM "$PPID"\n', { mode: 0o700 });
         const publishOptions: Partial<StagedPublicationInput> = {
             sourceCommit,
             onStagingMerge(merge) {
@@ -197,12 +199,13 @@ for (const mode of [
             ? (async () => {
                   await assert.rejects(publish(publishOptions));
                   assert.equal(await git(stage, ["show", "-s", "--format=%P", "HEAD"]), `${target} ${sourceCommit}`);
-                  assert.equal(await git(stage, ["show", "HEAD:shared.txt"]), shared.replace("one", "reviewed").trim());
+                  assert.equal(
+                      await git(stage, ["show", "HEAD:shared.txt"]),
+                      shared.replace("one", "reviewed").replace("six", "setup").trim(),
+                  );
                   assert.equal(await git(root, ["rev-parse", "main"]), target);
                   assert.deepEqual(adjustments, []);
-                  // Finish Git's merge cleanup without changing the commit, index, or files.
-                  await git(stage, ["merge", "--quit"]);
-                  await unlink(join(hooks, "post-merge"));
+                  await unlink(join(hooks, "post-commit"));
                   return await publish(publishOptions);
               })()
             : publish(publishOptions);
@@ -272,13 +275,12 @@ test("CORE-PUB-17: non-overlapping staging setup edits survive interruption afte
     await diverge(root);
     const target = await git(root, ["rev-parse", "HEAD"]);
     setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' > setup.txt", root);
-    const hook = join(root, ".git", "hooks", "post-merge");
+    const hook = join(root, ".git", "hooks", "post-commit");
     await writeFile(hook, '#!/bin/sh\nkill -TERM "$PPID"\n', { mode: 0o700 });
     await assert.rejects(publish());
     assert.equal(await git(stage, ["show", "-s", "--format=%P", "HEAD"]), `${target} ${source}`);
-    assert.equal(await git(stage, ["ls-tree", "--name-only", "HEAD", "setup.txt"]), "");
+    assert.equal(await git(stage, ["show", "HEAD:setup.txt"]), "setup");
     assert.equal(await readFile(join(stage, "setup.txt"), "utf8"), "setup\n");
-    await git(stage, ["merge", "--quit"]);
     await unlink(hook);
 
     const adjustments: string[] = [];
@@ -341,7 +343,7 @@ test("CORE-PUB-17: staging rejects an unapproved repository setup command even a
     await git(root, ["commit", "-m", "Track landing settings"]);
     const target = await git(root, ["rev-parse", "HEAD"]);
     await git(root, ["switch", "-c", "primary", primary]);
-    await writeFile(join(root, ".git/hooks/pre-merge-commit"), "#!/bin/sh\ntrue\n", { mode: 0o700 });
+    await writeFile(join(root, ".git/hooks/pre-commit"), "#!/bin/sh\ntrue\n", { mode: 0o700 });
     await assert.rejects(publish(), /needs an approved command/);
     await assert.rejects(readFile(join(stage, "unapproved.txt")), { code: "ENOENT" });
     const command = "test -f setup-fixed || { printf keep > history-proof.txt; git update-ref --no-deref HEAD HEAD^; }";

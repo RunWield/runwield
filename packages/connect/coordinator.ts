@@ -1,5 +1,6 @@
 import {
     SetupMovedHistory,
+    SetupNeedsCommand,
     SetupRejected,
     STARTUP_SETUP_REPAIR_LIMIT,
     workflowExecutionSetup,
@@ -1441,7 +1442,11 @@ export async function startExecution(
                 } catch (error) {
                     await plans.unlock(writer).catch(() => {});
                     await checkpoint({ ...current, executionWriter: undefined });
-                    if (error instanceof SetupRejected || error instanceof SetupMovedHistory) {
+                    if (
+                        error instanceof SetupRejected ||
+                        error instanceof SetupMovedHistory ||
+                        error instanceof SetupNeedsCommand
+                    ) {
                         const ready = await plans.get(plan.id);
                         return await accept(
                             "start_execution",
@@ -1500,7 +1505,7 @@ export async function startExecution(
 }
 
 async function startupSetupFailure(
-    error: SetupRejected | SetupMovedHistory,
+    error: SetupRejected | SetupMovedHistory | SetupNeedsCommand,
     plan: Plan,
     project: ReturnType<typeof requireProject>,
     reviewOperationId?: string,
@@ -1514,8 +1519,14 @@ async function startupSetupFailure(
         localCommand: workflowExecutionSetup.readLocalCommand(error.cwd),
         expectedPlanRevision: planRevision(plan),
         reviewOperationId,
-        phase: error instanceof SetupMovedHistory ? "moved_history" : "repair",
-        output: error.output,
+        phase:
+            error instanceof SetupNeedsCommand
+                ? "command"
+                : error instanceof SetupMovedHistory
+                  ? "moved_history"
+                  : "repair",
+        commandPrompt: error instanceof SetupNeedsCommand ? error.prompt : undefined,
+        output: error instanceof SetupNeedsCommand ? "" : error.output,
         reason: error instanceof SetupMovedHistory ? error.reason : undefined,
         exitCode: error instanceof SetupRejected ? error.exitCode : undefined,
     };
@@ -1554,7 +1565,10 @@ function startupSetupChanges(record: AttachedWorkflowRecord, setup: AttachedSetu
                     ? {
                           type: "text",
                           allowEmpty: true,
-                          prompt: "Enter the Project setup command, or leave it empty to skip setup.",
+                          prompt:
+                              setup.commandPrompt ??
+                              "Enter the Project setup command, or leave it empty to skip setup.",
+                          defaultValue: setup.command,
                       }
                     : {
                           type: "select",
@@ -1705,7 +1719,12 @@ async function resumeStartupSetup(
                     },
                 });
             } catch (error) {
-                if (!(error instanceof SetupRejected || error instanceof SetupMovedHistory)) throw error;
+                if (!(
+                    error instanceof SetupRejected ||
+                    error instanceof SetupMovedHistory ||
+                    error instanceof SetupNeedsCommand
+                ))
+                    throw error;
                 const failure = await startupSetupFailure(
                     error,
                     await plans.get(record.plan.planId),
@@ -1720,7 +1739,10 @@ async function resumeStartupSetup(
                     startupSetupChanges(record, {
                         ...failure,
                         phase: atLimit ? "limit" : failure.phase,
-                        repairs: setup.repairs + (failure.phase === "repair" && !atLimit ? 1 : 0),
+                        repairs:
+                            failure.phase === "command"
+                                ? 0
+                                : setup.repairs + (failure.phase === "repair" && !atLimit ? 1 : 0),
                     }),
                 );
             } finally {
@@ -3390,7 +3412,12 @@ export async function runValidationOperation(
     const validationOptions = { signal: options.signal, recover: operation === "start_validation" };
     if (resume?.kind === "reviewer" || resume?.kind === "recorder") {
         try {
-            await (await reopenAttachedAttempt(current)).preflightHostValidation(resume, validationOptions);
+            await (
+                await reopenAttachedAttempt(current)
+            ).preflightHostValidation(resume, {
+                ...validationOptions,
+                submittingResponse: true,
+            });
         } catch (error) {
             return await rejected(
                 operation,

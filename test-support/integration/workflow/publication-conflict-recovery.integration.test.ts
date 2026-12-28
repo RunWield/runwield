@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -25,11 +25,10 @@ import {
 } from "./testing/publication-setup-fixture.ts";
 import { complete, hostRequest } from "./testing/validation-host-fixture.ts";
 
-test("two unresolved completions persist across processes without offering a third repair", async (t) => {
+test("CORE-PUB-15: two unresolved completions persist across processes without offering a third repair", async (t) => {
     const { repair, processTurn, store, planId, root, target, cwd } = await beforeConflict(t);
     const first = await processTurn(complete(repair));
-    assert.equal(first.kind, "paused");
-    const second = hostRequest(await processTurn(), "repair");
+    const second = hostRequest(first, "repair");
     assert.equal(second.cwd, repair.cwd);
     assert.notEqual(second.repairGeneration, repair.repairGeneration);
     assert.deepEqual(await processTurn(complete(repair)), first);
@@ -91,18 +90,18 @@ test("CORE-PUB-12: publication retries only the accepted merge commit after a pu
     await assert.rejects(readFile(join(repair.cwd, "setup-must-not-run")), { code: "ENOENT" });
 });
 
-test("a changed source leaves a staged publication repair available without publishing", async (t) => {
-    const { repair, root, cwd, processTurn, target, store, planId } = await beforeConflict(t);
+test("CORE-VAL-10: a changed source leaves a staged publication repair available without publishing", async (t) => {
+    const { repair, root, cwd, processTurn, target, store, planId, project } = await beforeConflict(t);
     const resolved = "export const value = 3; // resolved\n";
     await writeFile(join(repair.cwd, "implementation.ts"), resolved);
     await git(repair.cwd, ["add", "implementation.ts"]);
     await writeFile(join(cwd, "implementation.ts"), "replaced implementation\n");
-    const staleSource = await processTurn(complete(repair));
-    assert.equal(staleSource.kind, "failed");
-    assert.equal(await git(root, ["rev-parse", "main"]), target);
-    assert.equal(await readFile(join(repair.cwd, "implementation.ts"), "utf8"), resolved);
-
-    const reviewer = hostRequest(await processTurn(), "reviewer");
+    const reviewer = hostRequest(await processTurn(complete(repair)), "reviewer");
+    const preserved = join(project.path, "staging-preserved", planId);
+    const [saved] = await readdir(preserved);
+    assert.ok(saved);
+    const checkout = join(preserved, saved, "checkout");
+    assert.equal(await git(checkout, ["show", ":implementation.ts"]), resolved.trim());
     assert.match(reviewer.fullDiff, /\+replaced implementation/);
     assert.equal((await store.plans.get(planId)).validationCounts?.ciRuns, 2);
     assert.equal(await git(root, ["rev-parse", "main"]), target);
@@ -121,8 +120,9 @@ test("publication carries staged conflict resolutions forward when the remote la
     const firstRepair = await git(repair.cwd, ["rev-parse", "HEAD"]);
     assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", firstRepair]), `${target} ${source}`);
     setExactProjectCustomSetting("worktree_setup_command", installDependency, root);
+    await git(root, ["config", "core.hooksPath", join(root, ".git", "hooks")]);
     await writeFile(
-        join(root, ".git", "hooks", "pre-merge-commit"),
+        join(root, ".git", "hooks", "pre-commit"),
         "#!/bin/sh\nset -eu\ngrep -qx installed .wld/dependency\ngit rev-parse HEAD > .wld/hook-base\n",
         { mode: 0o700 },
     );

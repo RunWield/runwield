@@ -63,6 +63,16 @@ export interface SetupPrepareResult {
     adjustment?: HookAdjustment;
 }
 
+export class SetupNeedsCommand extends Error {
+    constructor(
+        readonly cwd: string,
+        readonly command: string,
+        readonly prompt: string,
+    ) {
+        super(`Worktree setup needs an approved command in Project settings for ${cwd}.`);
+    }
+}
+
 export class SetupRejected extends Error {
     constructor(
         readonly cwd: string,
@@ -154,13 +164,44 @@ async function snapshotHistory(cwd: string, gitDir: string) {
     };
 }
 
-async function snapshotFiles(cwd: string, unmerged: string) {
-    return { tree: await captureWorktreeTree(cwd), index: unmerged ? "" : await executionGit(cwd, "write-tree") };
+async function snapshotFiles(cwd: string) {
+    return { tree: await captureWorktreeTree(cwd), index: await executionGit(cwd, "ls-files", "-s", "-z") };
+}
+
+function indexEntries(index: string) {
+    const paths = new Map<string, string>();
+    for (const entry of index.split("\0")) {
+        if (!entry) continue;
+        const path = entry.slice(entry.indexOf("\t") + 1);
+        paths.set(path, `${paths.get(path) ?? ""}${entry}\0`);
+    }
+    return paths;
+}
+
+async function restoreSetupIndex(cwd: string, before: SetupSnapshot, index: string, signal: AbortSignal) {
+    const saved = indexEntries(before.index);
+    const current = indexEntries(index);
+    const zero = "0".repeat(before.head.length);
+    const stdinText = [...new Set([...saved.keys(), ...current.keys()])]
+        .filter((path) => saved.get(path) !== current.get(path))
+        .map((path) => `0 ${zero}\t${path}\0${saved.get(path) ?? ""}`)
+        .join("");
+    const result = await captureForegroundProcess("git", {
+        cwd,
+        signal,
+        args: ["update-index", "-z", "--index-info"],
+        stdinText,
+    });
+    signal.throwIfAborted();
+    if (!result.success)
+        throw new Error(
+            new TextDecoder().decode(result.stderr).trim() || `Could not restore the setup index at ${cwd}.`,
+        );
 }
 
 async function snapshot(cwd: string, gitDir: string) {
     const history = await snapshotHistory(cwd, gitDir);
-    return { ...history, ...(await snapshotFiles(cwd, history.unmerged)) };
+    return { ...history, ...(await snapshotFiles(cwd)) };
 }
 
 function historyChange(before: SetupSnapshot, after: Awaited<ReturnType<typeof snapshotHistory>>) {
@@ -226,15 +267,12 @@ async function prepare(
             !(retryAfterRepair && command !== undefined) &&
             (!publication || interaction !== undefined || command === undefined);
         if (confirmRetry || (command === undefined && (await hasCommitHooks(cwd, hooks)))) {
-            if (!interaction)
-                throw new Error(`Worktree setup needs an approved command in Project settings for ${cwd}.`);
-            const answer = await interaction.requestCommand({
-                prompt:
-                    previous?.state === "pending"
-                        ? await retryPrompt(cwd, gitDir, previous)
-                        : `This worktree has commit hooks. Enter the Project's setup command for ${cwd}, or leave it empty to skip setup. Your choice will be saved in Project settings.`,
-                defaultValue: command ?? previous?.command,
-            });
+            const prompt =
+                previous?.state === "pending"
+                    ? await retryPrompt(cwd, gitDir, previous)
+                    : `This worktree has commit hooks. Enter the Project's setup command for ${cwd}, or leave it empty to skip setup. Your choice will be saved in Project settings.`;
+            if (!interaction) throw new SetupNeedsCommand(cwd, previous?.command ?? command ?? "", prompt);
+            const answer = await interaction.requestCommand({ prompt, defaultValue: command ?? previous?.command });
             if (answer === null) throw setupError("Worktree setup canceled.");
             assertNotCanceled();
             await publication?.assertCurrent();
@@ -268,11 +306,10 @@ async function prepare(
         assertNotCanceled();
         const moved = historyChange(before, history);
         if (moved) throw new SetupMovedHistory(cwd, command, moved, output, readLocalCommand(cwd));
-        const after = await snapshotFiles(cwd, history.unmerged);
+        const after = await snapshotFiles(cwd);
         assertNotCanceled();
+        if (before.mergeHead && after.index !== before.index) await restoreSetupIndex(cwd, before, after.index, signal);
         if (exitCode !== 0) throw new SetupRejected(cwd, command, exitCode, output);
-        if (before.mergeHead && !before.unmerged && after.tree === before.tree && after.index !== before.index)
-            await executionGit(cwd, "read-tree", before.index);
         const adjustment: HookAdjustment | undefined =
             after.tree === before.tree
                 ? undefined
