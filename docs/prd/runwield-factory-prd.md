@@ -153,9 +153,13 @@ show the current revision for reconsideration. A timeout or missing client never
 - **Planned work.** Start with a Plan authorized for execution or take an issue through the required planning
   and approval steps. Preserve a decision to approve for later. Implement, run mechanical validation, repair
   failures, and pass two distinct review stages. Recheck repaired changes. Open a PR or merge as authorized.
-- **Quick Fix.** Implement a bounded issue directly, run CI, review, repair, and merge automatically by default
-  when the owner and repository allow it. Hand back work that outgrows a Quick Fix. Never weaken approval rules
-  or edit operating instructions to pass a gate.
+- **Quick Fix.** Implement a bounded issue directly, run CI, review, repair, and open a PR. Hand back work that
+  outgrows a Quick Fix. Never weaken approval rules or edit operating instructions to pass a gate.
+- **AFK Quick Fix.** A Quick Fix may merge with nobody watching only when the owner turns on automatic merge for
+  that repository or label. It is off by default. Keep the label for truly quick, obvious bug fixes or very small
+  changes; each team decides how much risk it accepts. Two gates stay in place: the AI review rejects a change that
+  grew past its routing summary, and the repository's own rules (required checks, branch protection, required
+  reviewers) decide the merge. RunWield adds no second AI review.
 
 **Stopping a run.** The owner can stop further work without losing the evidence already saved. If a publication
 was in flight, reconcile the outcome and show what reached GitHub. Stopping a run cannot undo a published change.
@@ -172,9 +176,16 @@ Verified Work Record. A future merge recommendation may advise the owner without
 run in the same [Project](runwield-core-prd.md#projects-plans-and-work-records). Use the stable opaque Project ID
 across clients, checkouts, and runs. A directory, repository URL, or display name cannot establish identity or access.
 
+- **Memory service prerequisite.** Mnemoteca must run as a service the Factory reaches over the network, as the Plan
+  server does for Plans. Workers are disposable. A memory saved in a worker's local store is lost when the worker is
+  removed, and other workers never see it. No Factory workflow that saves memory is complete until this service
+  exists.
 - **Memory.** Provide explicit tools to store, find, update, and delete small documents through a Mnemoteca server.
   Share the CLI's retrieval behavior and implementation where practical. Replaying a confirmed write creates no
   duplicate. No background supervisor mines Sessions or promotes Work Records into permanent lessons.
+- **One memory store per Project.** A Factory-enabled Project uses one shared memory store in the SaaS Workspace, and
+  local `wld` uses the same store. This is the default and needs no setup. For a local-only setup, the owner decides
+  whether to run the memory service. The free experience for that case is not decided yet.
 - **Evidence.** The owner can inspect the exact Plan, report, review, or diff after the worker exits. Keep these
   artifacts separate from memory. A recalled suggestion cannot change workflow state or grant approval.
 - **Acceptance.** One authorized run saves how to validate a particular package. After moving the checkout, a second
@@ -225,7 +236,10 @@ deleted. This small exercise gives no production reliability estimate.
 
 - When should the owner be able to request fresh triage of an edited issue that already has a completed claim?
 - What evidence should let an owner resolve an uncertain publication if GitHub never returns a matching comment?
-- What should each of the two implementation reviews check before delivery?
-- **Resolved:** Factory runs save memory the same way interactive `wld` Sessions do, without owner review. The owner
-  keeps memory clean with `wld sleep`, an interactive Session where they can ask it to clean up specific topics. Memory review for every surface remains a
-  separate future decision; Factory does not add its own.
+- **Resolved:** the two implementation reviews are the ones `wld` runs today: the AI review and the owner's Code
+  Review, in the review page or on the PR. An AFK Quick Fix replaces Code Review with the repository's own merge
+  rules (see Implementation and delivery).
+- **Resolved:** Factory runs save memory to the Mnemoteca service the same way interactive `wld` Sessions do,
+  without owner review. The owner keeps memory clean with `wld sleep`, an interactive Session where they can ask it to
+  clean up specific topics. Memory review for every surface remains a separate future decision; Factory does not add
+  its own.
