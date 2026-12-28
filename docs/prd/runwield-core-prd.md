@@ -2482,58 +2482,38 @@ omitting required tools, or moving project operations to laptop files.
 
 ### Installation and updates
 
-**Scope and maturity:** Current Linux/macOS shell installation and Candidate release baseline. The public macOS tap
-provides RunWield and Mnemoteca packages. Windows releases and checks, including WinGet manifest preparation and
-submission, are paused by owner decision. Existing Windows assets and runtime code remain available. Runtime layout
-changes during upgrades follow [Work protection](#work-protection).
+**Scope and maturity:** Users can install RunWield as a standalone binary on Linux and macOS with the
+shell installer. Homebrew offers Stable releases on Apple Silicon and Intel Macs. Homebrew users set up
+the Mnemoteca model and browser when they first use those features.
 
-Remote runtime preparation follows the [qualified matrix and scope](#remote-connection).
+Windows releases, checks, and WinGet publication are paused. Existing Windows x64 releases remain
+available. Public documentation distinguishes available packages from paused or pending listings.
 
-**Requirement: Install through a shell installer or a package manager.** Users install RunWield as a standalone binary
-with the shell installer or through the public `gandazgul/tap/wld` macOS formula. The retained packaging capability
-includes the `Gandazgul.RunWield` WinGet package for Windows x64. `wld update` and `wld upgrade` update shell installs and print the
-package-manager command for package-managed installs. Public docs distinguish available packages from paused or pending
-listings.
+**Requirement: Choose how to update.** For shell installs, `wld update` and `wld upgrade` let users
+install the latest Stable release, opt into a Candidate with `--rc`, or choose a specific version.
+For Candidate updates, Enter accepts the displayed default. Declining or dismissing the prompt cancels
+before download. Users can skip confirmation with `--yes`.
 
-For a `wld remote` development bundle, build the launcher and Linux artifacts explicitly from the same unchanged
-checkout and compiler. A connection never compiles on demand or substitutes a released binary for
-a missing development artifact. The launcher verifies matching build/protocol identity, human-readable `VERSION`, and
-artifact checksum, then privately stages and preflights the executable on the remote host. An interrupted stage is
-repaired on a later connection. It does not run the personal installer, change the remote profile or a package-managed
-installation, or start a personal profile.
+For Homebrew and WinGet installs, both commands show how to update through the package manager.
+If a package is missing a required tool, RunWield explains how to repair it. On Windows, users who
+installed the executable directly get instructions for reinstalling it. Upgrade protections follow
+[Work protection](#work-protection).
 
-Homebrew:
+**Requirement: Preserve independently managed tools.** The shell installer updates the tools it
+manages and leaves the user's own installations alone. Publishing a RunWield update to Homebrew leaves
+Mnemoteca and other independently maintained packages unchanged.
 
-- `gandazgul/tap/wld` for macOS Apple Silicon and Intel, and an independent `gandazgul/tap/mnemoteca`;
-- package dependencies for Mnemoteca, Cymbal, Ketch (from Homebrew Core), agent-browser, and Git;
-- Mnemoteca model setup and browser setup as first-use actions;
-- Stable package installs update through the package manager; Candidate and exact-version installer options apply to
-  shell installs.
+**Requirement: Run Agent commands with Bash on Windows.** Agents use the user's configured `shellPath`
+or find an installed Bash. If Bash is missing, RunWield explains what to install.
 
-WinGet (retained packaging capability; publication and checks paused):
+**Acceptance scenarios:**
 
-- Windows x64 ZIP assets with `wld.exe`, package metadata, helper executables, and license notices;
-- pinned helper URLs and SHA-256 values, with Git for Windows as a package dependency;
-- bundled helpers available to RunWield and its child processes, with the global `PATH` unchanged;
-- model and browser payloads downloaded to per-user locations at first use;
-- `https://runwield.dev/privacy/` as the package `PrivacyUrl`;
-- Stable manifests only. Automatic submission to `microsoft/winget-pkgs` is paused until the owner resumes it; while
-  paused, releases prepare manifest artifacts.
-
-**Requirement: Preserve independent Homebrew packages.** A RunWield release changes only its own formula and package
-metadata. It qualifies against the tap's existing Mnemoteca formula, verifies the installed dependency version against
-the manifest, and preserves independently owned formula bytes and manifest values. Publication uses the same tap base
-that passed qualification. A concurrent update rejects the ordinary push; recovery takes a fresh snapshot and repeats
-qualification without changing released asset bytes. Candidate checks use disposable copies and never update the Stable
-tap. Source prevention and a repair of previously published dependency metadata are separate outcomes.
-
-**Requirement: Honor the displayed Candidate update default.** For shell installs, `wld update --rc` and
-`wld upgrade --rc` accept Enter at `[Y/n]` as Yes, and `y` or `yes` in any case. Any other answer, including
-end-of-input, cancels before download. `--yes` skips the question.
-
-**Requirement: Find Bash on Windows.** Native Windows Agent Bash commands use `shellPath` when it is set. Otherwise
-RunWield finds system-wide and per-user Git for Windows, custom Git installations whose `cmd` directory is on `PATH`,
-and Bash on `PATH`. A missing Bash is reported as an installation prerequisite.
+- A Homebrew user runs `wld update` and sees the Homebrew upgrade command. RunWield leaves the
+  installed version unchanged.
+- A user with a shell installation requests a Candidate update and dismisses the prompt. No download starts.
+- CORE-INSTALL-1: After a user reinstalls RunWield, its managed tools match the selected release.
+- CORE-INSTALL-2: Rerunning the shell installer leaves a tool installed separately by the user unchanged.
+- A RunWield release preserves an independent update to Mnemoteca in the same Homebrew tap.
 
 **Requirement: Isolate Candidate stabilization from feature work.** Maintainers cut RC1 from an explicitly confirmed
 commit and stabilize later Candidates on the series' Release Branch with reviewed release fixes, while feature work
@@ -2549,27 +2529,6 @@ or incorrect notice while recovery preserves already published bytes.
 
 **Acceptance scenarios:**
 
-- Given a Homebrew-owned `wld`, `wld update` prints `brew upgrade gandazgul/tap/wld`; given a WinGet-owned `wld`, it
-  prints `winget upgrade --id Gandazgul.RunWield --exact`.
-- Given a standalone Unix install, `wld update` uses the tag-pinned shell installer.
-- CORE-INSTALL-1: Given existing helper files in the shell install directory, rerunning the installer replaces them
-  with the versions pinned in `install.sh`, even if newer upstream releases exist.
-- CORE-INSTALL-2: Given a helper symlink in the shell install directory, or a helper available only on `PATH`, the
-  installer keeps the existing helper unchanged.
-- Given a loose Windows executable, `wld update` gives Windows package guidance.
-- Given missing helpers in a package install, RunWield tells the user to repair the package.
-- Given a new Homebrew install, Ketch comes from Homebrew Core.
-- Given a tap with an independently updated Mnemoteca package and stale or absent local dependency inputs, a RunWield
-  release updates only wld and its owned metadata; Mnemoteca and unrelated content remain unchanged.
-- Given an installed Mnemoteca version that differs from the qualified manifest, the package check fails.
-- Given a tap update after qualification, publication rejects the stale attempt without overwriting remote content.
-  A retry qualifies a fresh snapshot and preserves the independent update.
-- Given a source fix for dependency ownership, public repair remains pending until the separate verified tap change
-  reaches its remote branch.
-- Given a release while Windows publication is paused, it publishes only Linux/macOS assets, runs no Windows jobs,
-  and prepares no WinGet manifests. Existing Windows releases remain unchanged.
-- Given an available Candidate, Enter or Yes starts the update; No or Ctrl-D cancels it.
-- Given Git under `%LOCALAPPDATA%/Programs/Git`, an Agent creates a branch through Bash without `shellPath`.
 - Given RC1, the Candidate tag and new Release Branch point to the same committed source.
 - Given feature work on `main` and a fix on the Release Branch, the next Candidate contains the fix and excludes the
   feature work.
@@ -2580,6 +2539,15 @@ or incorrect notice while recovery preserves already published bytes.
   manifest before it invokes the bundler.
 - Given Stable assets published and a failed tap publication, recovery reuses the verified assets and the tag.
 - Given a native Windows package check, the packaged Agent creates a Git branch and the Dashboard stream completes.
+
+Remote runtime preparation follows the [qualified matrix and scope](#remote-connection).
+
+For a `wld remote` development bundle, build the launcher and Linux artifacts explicitly from the same unchanged
+checkout and compiler. A connection never compiles on demand or substitutes a released binary for
+a missing development artifact. The launcher verifies matching build/protocol identity, human-readable `VERSION`, and
+artifact checksum, then privately stages and preflights the executable on the remote host. An interrupted stage is
+repaired on a later connection. It does not run the personal installer, change the remote profile or a package-managed
+installation, or start a personal profile.
 
 **Requirement: Prepare RunWield automatically.** Supply the remote runtime and helpers privately. A matching local Linux
 artifact beside the launcher takes priority, including for release-tagged launchers. Otherwise, released launchers
