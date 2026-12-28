@@ -74,6 +74,27 @@ describe("Plan lifecycle", () => {
         });
     });
 
+    test("CORE-PUB-17: startup setup evidence survives start and clears on execution reset", () => {
+        const execution = { mode: "worktree" as const, baseBranch: "main", baseCommit: "base", baselineTree: "tree" };
+        const setupHookAdjustment = {
+            site: "setup" as const,
+            files: ["lock.txt"],
+            expectedTree: "tree",
+            committedTree: "adjusted",
+        };
+        const started = transition(approvedPlan(), {
+            type: "start",
+            body,
+            dependencies: [],
+            executionId: "first",
+            execution: { ...execution, setupHookAdjustment },
+        });
+        expect(started.execution).toEqual({ ...execution, setupHookAdjustment });
+        expect(transition(started, { type: "begin_execution_reset", executionId: "second" }).execution).toEqual(
+            execution,
+        );
+    });
+
     test("checks dependencies and approval before starting or resuming execution", () => {
         const approved = approvedPlan();
         const dependencies = [

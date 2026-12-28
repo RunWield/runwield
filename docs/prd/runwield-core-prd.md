@@ -844,6 +844,14 @@ execution checkout. After the fix, RunWield runs validation and review again. Fo
 reintegration, or conflict-repair seal, the Engineer gets the Git hook output in the saved staging checkout.
 RunWield preserves the merge parents and retries publication within the existing repair limit.
 
+**Repair failed worktree setup in the checkout where it ran.** In Core and Connect, RunWield gives the Repair
+Engineer the setup command and output. RunWield retries setup after the repair. The Plan stays ready until startup
+setup succeeds. After two automatic startup repairs, I can allow another repair, edit the Project command, or stop.
+If startup setup moves Git history, RunWield keeps the checkout and asks me to edit the command or stop.
+For staging, RunWield keeps a rejected setup's merge state and retries within the publication repair limit.
+If staging setup moves Git history or changes the conflict stages, RunWield saves the checkout and rebuilds staging.
+It gives one repair turn for this failure and pauses if setup moves history or changes the conflict stages again.
+
 **Validate new execution edits in the same run.** If an edit outside a Git hook changes the execution worktree,
 RunWield checks the updated candidate in the same run. It does not reuse CI results, AI review, or Code Review approval
 from the previous candidate. If CI changes the worktree again after one automatic retry, RunWield pauses.
@@ -920,10 +928,10 @@ original baseline.
 **Prepare the worktree before Agent work.** RunWield runs the Project's configured worktree setup command, or a
 command the user confirms, before the first commit that runs the Project's Git hooks. If hooks exist and there
 is no command, RunWield asks for a command or confirmation that setup is unnecessary. RunWield remembers that
-choice and any correction for future worktrees. A worktree can override the Project default. If preparation
-fails or is canceled, the Plan stays ready and the worktree and setup output remain available for retry.
-Resuming a prepared worktree reuses its setup. User changes already present in that worktree remain available
-for implementation and stay out of the preparation commit.
+choice and any correction for future worktrees. After a setup repair, RunWield can use a command edited in that
+checkout if the Project already has a nonempty approved command. A command from the repository cannot replace a
+missing approval or an explicit skip. Resuming a prepared worktree reuses its setup. RunWield records only the
+edits made by setup and includes them in the next commit. Earlier user edits remain available for implementation.
 
 **Carry the Project's setup into new worktrees.** New planning, execution, and Tutorial worktrees carry the
 primary checkout's uncommitted Project settings, domain glossary, and RunWield-managed Git ignore rules.
@@ -1180,19 +1188,18 @@ requires a conflict repair, RunWield continues verification and publication once
 If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
 
 **Publish after successful Git hook edits.** This rule covers implementation checkpoints, source seals, clean staging
-merges, repair reintegration, and conflict-repair seals. RunWield publishes the adjusted commit with the same parents and
+merges, repair reintegration, conflict-repair seals, and approved worktree setup. RunWield publishes the adjusted commit with the same parents and
 records the changed files and both trees in the publication receipt. If a hook leaves edits unstaged, RunWield
 adds them to the same commit without running the hooks again. RunWield does not repeat CI or AI review or
 ask for new Code Review approval for a recorded Hook Adjustment.
 
-**Target: Accept adjustments from approved worktree setup.**
-
 **Prepare staging before a publication commit.** RunWield uses the Project's approved
 [worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
 handoff that can commit. Preparation in the execution checkout does not prepare staging. A retry reuses completed
-setup in staging. If setup fails, is canceled, or changes HEAD, the index, project files, or the recorded merge parents,
-RunWield stops before committing or publishing. RunWield keeps the checkout and reports the problem and the checkout
-path. Publication skips setup and setup prompts when it can fast-forward, confirm delivery, or publish an existing commit.
+setup in staging. RunWield preserves staged resolutions when setup changes only the index.
+RunWield combines compatible setup edits with publication and asks for a conflict resolution when edits overlap and
+cannot be combined. Cancellation preserves the checkout. Publication skips setup and setup prompts when it can
+fast-forward, confirm delivery, or publish an existing commit.
 
 **Save stray staging files and continue publication.** RunWield saves files outside a recorded resolution before
 resetting its publication checkout. It reports where it saved the files and continues in the same run. RunWield keeps
@@ -1231,6 +1238,8 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
   checkout where the hook ran. RunWield does not report a merge conflict for a hook rejection.
 - **CORE-PUB-16** When a hook leaves stray files in the staging checkout, RunWield saves them at a reported location
   and continues publication in the same run.
+- **CORE-PUB-17** When the approved setup command changes files, RunWield records the change and continues.
+  When setup fails, a repair turn gets the setup output.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in

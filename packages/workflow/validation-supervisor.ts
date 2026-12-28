@@ -41,6 +41,7 @@ import {
     readValidationCheckpoint,
     readValidationPlan,
     ValidationAttempt,
+    type PublicationRepair,
     type ValidationAttemptCheckpoint,
     type ValidationPlanReference,
     type ValidationRepairTrigger,
@@ -58,7 +59,7 @@ import {
     SEMANTIC_REVIEW_CYCLES,
 } from "./validation-policy.ts";
 import { buildValidationUserMessage } from "./validation-user-messages.ts";
-import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
+import { buildSetupRepairPrompt, buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { validationRecovery } from "./validation-recovery.ts";
 import { reviewerPrompt, runSemanticReviewer, validateReviewerResponse } from "./validation-semantic.ts";
 import type { CodeReviewConversationState, ValidationLoopPorts } from "./validation-types.ts";
@@ -78,9 +79,12 @@ import {
     PublicationHookRejected,
     PublicationReintegrationRequired,
     PublicationRepairIncomplete,
+    PublicationSetupRejected,
+    PublicationSetupMovedHistory,
     preserveSupersededPublicationStage,
 } from "./isolated-publication.ts";
 import { hookFoldMatchesHead, HookRejected, type HookAdjustment } from "./hook-commit.ts";
+import { workflowExecutionSetup } from "./execution-setup.ts";
 import { executionGit } from "./execution-git.ts";
 import { finalizePlanImplementation } from "./implementation-checkpoint.ts";
 
@@ -239,6 +243,7 @@ async function expandRequest(
             const stage = await inspectPlanPublicationRepair({
                 ...source,
                 evidence: checkpoint.publicationRepair.evidence,
+                repairSetup: checkpoint.publicationRepair,
                 expectedTree: sealedTree,
             });
             return { ...request, cwd: stage.cwd };
@@ -318,7 +323,12 @@ export async function readValidationHostRepairDiff(
     if (checkpoint?.publicationRepair && sealedTree) {
         const { evidence } = checkpoint.publicationRepair;
         try {
-            const stage = await inspectPlanPublicationRepair({ ...source, evidence, expectedTree: sealedTree });
+            const stage = await inspectPlanPublicationRepair({
+                ...source,
+                evidence,
+                expectedTree: sealedTree,
+                repairSetup: checkpoint.publicationRepair,
+            });
             return await executionGit(stage.cwd, "diff", "--no-ext-diff", "--no-textconv", evidence.targetHead, "--");
         } catch (error) {
             if (error instanceof PublicationSourceChanged) throw new ValidationHostRejected();
@@ -515,7 +525,13 @@ async function runSteps(
     };
 
     const reportHookAdjustment = (adjustment?: HookAdjustment) => {
-        if (adjustment) report(`Git hook adjusted: ${adjustment.files.join(", ")}.`, "merge", "merge", "running");
+        if (adjustment)
+            report(
+                `${adjustment.site === "setup" ? "Worktree setup" : "Git hook"} adjusted: ${adjustment.files.join(", ")}.`,
+                "merge",
+                "merge",
+                "running",
+            );
     };
 
     const checkpoint = () => attempt.checkpoint;
@@ -532,6 +548,28 @@ async function runSteps(
         });
         report(buildValidationUserMessage({ kind: "publication_files_preserved", path }), "merge", "merge", "running");
     };
+    function publicationSetupFailure(
+        error: PublicationSetupRejected | PublicationSetupMovedHistory,
+        previous?: PublicationRepair,
+    ): PublicationRepair {
+        const moved = error instanceof PublicationSetupMovedHistory;
+        return {
+            ...previous,
+            evidence: error.evidence,
+            generation: randomUUID(),
+            setupPreMerge: error.preMerge,
+            setupFailureKind: moved ? "moved_history" : "rejected",
+            setupOutput: error.output,
+            setupCommand: error.command,
+            setupReason: moved ? error.reason : undefined,
+            setupExitCode: moved ? undefined : error.exitCode,
+            setupLocalCommand: error.localCommand,
+            setupHistoryRebuilds: moved ? (previous?.setupHistoryRebuilds ?? 0) + 1 : previous?.setupHistoryRebuilds,
+            setupPreservedPath: moved ? error.preservedPath : previous?.setupPreservedPath,
+            retrySetupAfterRepair: undefined,
+        };
+    }
+
     const afterSemanticReview = (): Partial<ValidationAttemptCheckpoint> => {
         const mode = getCodeReviewMode(project.root);
         if (mode === "none") {
@@ -1658,11 +1696,49 @@ async function runSteps(
                     ...source(),
                     evidence: repair.evidence,
                     expectedTree: sealedTree,
+                    repairSetup: repair,
                     ...publicationContext,
                     onPreservedFiles,
                 };
+                const reportedCompletion =
+                    repairCompletionId &&
+                    repair.generation === reportingWorkflow?.validationRepairGeneration &&
+                    (!session || !repair.sessionId || repair.sessionId === session.segmentSessionId);
                 let stage;
+                const retrySetup = async (
+                    error: PublicationSetupRejected | PublicationSetupMovedHistory,
+                    completed = false,
+                ) => {
+                    const next = publicationSetupFailure(error, repair);
+                    next.unresolvedCompletions =
+                        unresolved + (completed && error instanceof PublicationSetupRejected ? 1 : 0);
+                    if (error instanceof PublicationSetupMovedHistory) await onPreservedFiles(error.preservedPath);
+                    const patch = {
+                        publicationRepair: next,
+                        pending: undefined,
+                        ...(completed && reportedCompletion && { lastSettledOperationId: repairCompletionId }),
+                    };
+                    if (error instanceof PublicationSetupMovedHistory && (next.setupHistoryRebuilds ?? 0) > 1)
+                        return await stop(
+                            buildValidationUserMessage({
+                                kind: "setup_history_moved_again",
+                                path: error.preservedPath,
+                            }),
+                            "paused",
+                            patch,
+                        );
+                    if (next.unresolvedCompletions >= publicationRepairLimit)
+                        return await stop(exhaustedRepairs, "paused", patch);
+                    await attempt.save({ ...patch, ...settled() });
+                };
                 try {
+                    if ((repair.setupHistoryRebuilds ?? 0) > 1 && repair.setupPreservedPath)
+                        return pause(
+                            buildValidationUserMessage({
+                                kind: "setup_history_moved_again",
+                                path: repair.setupPreservedPath,
+                            }),
+                        );
                     if (unresolved >= publicationRepairLimit) {
                         await inspectPlanPublicationRepair(inputs);
                         return pause(exhaustedRepairs);
@@ -1672,7 +1748,11 @@ async function runSteps(
                         {
                             ...inputs,
                             fold: repair.fold,
-                            beforeFold: (fold) => attempt.save({ publicationRepair: { ...currentRepair, fold } }),
+                            sealingRepairReport: Boolean(
+                                reportedCompletion || (digest && response?.kind === "task_completed"),
+                            ),
+                            beforeFold: (fold, foldSetupAdjustment) =>
+                                attempt.save({ publicationRepair: { ...currentRepair, fold, foldSetupAdjustment } }),
                         },
                         () => attempt.assertCurrent(),
                     );
@@ -1685,45 +1765,85 @@ async function runSteps(
                         await clearSessionRepair();
                         break;
                     }
+                    if (error instanceof PublicationSetupRejected || error instanceof PublicationSetupMovedHistory) {
+                        const paused = await retrySetup(error);
+                        if (paused) return paused;
+                        break;
+                    }
                     if (!(error instanceof HookRejected)) throw error;
                     await attempt.save({ publicationRepair: { ...repair, hookOutput: error.output } });
                     break;
                 }
-                if (stage.adjustment || repair.fold?.site === "repair_reintegration") {
+                if (
+                    stage.overlay ||
+                    stage.adjustment ||
+                    stage.setupAdjustment ||
+                    repair.fold?.site === "repair_reintegration"
+                ) {
                     repair = {
                         ...repair,
+                        evidence: stage.overlay ? { ...repair.evidence, setupOverlay: stage.overlay } : repair.evidence,
                         fold: undefined,
-                        hookAdjustments: stage.adjustment
-                            ? [...(repair.hookAdjustments ?? []), stage.adjustment]
-                            : repair.hookAdjustments,
+                        foldSetupAdjustment: undefined,
+                        hookAdjustments: [
+                            ...(repair.hookAdjustments ?? []),
+                            ...[stage.setupAdjustment, stage.adjustment].filter(
+                                (adjustment) => adjustment !== undefined,
+                            ),
+                        ],
                     };
                     await attempt.save({ publicationRepair: repair });
+                    reportHookAdjustment(stage.setupAdjustment);
                     reportHookAdjustment(stage.adjustment);
                 }
-                const sealCanResume = !stage.merging && Boolean(repair.fold || repair.evidence.previousRepairCommit);
+                const sealCanResume =
+                    repair.setupOutput === undefined &&
+                    !stage.merging &&
+                    Boolean(repair.fold || repair.evidence.previousRepairCommit);
                 if (session && repair.sessionId !== session.segmentSessionId) {
                     const generation = repair.sessionId ? randomUUID() : repair.generation;
                     repair = { ...repair, sessionId: session.segmentSessionId, generation };
                     await attempt.save({ publicationRepair: repair });
                 }
                 const execution = await getExecution();
-                const prompt = buildValidationRepairPrompt({
-                    executionCwd: execution.executionCwd,
-                    repairCwd: stage.cwd,
-                    repairsNeeded:
-                        repair.hookOutput !== undefined
-                            ? `Fix what the Git commit hook rejected.\n\nGit hook output:\n${repair.hookOutput || "(The hook did not produce output.)"}`
-                            : unresolved
-                              ? "The previous merge resolution did not pass staging checks. Finish and stage the remaining resolutions."
-                              : "Resolve the Git merge conflicts between the reviewed implementation and the landing branch.",
-                    worktreeBaseBranch: repair.evidence.landingBranch,
-                    authorityNote:
-                        "Work only in the publication checkout. Preserve the existing merge parents and leave the original execution checkout and landing branch unchanged.",
-                    completionInstruction:
-                        repair.hookOutput !== undefined
-                            ? "Stage the fix, verify your changes, then call task_completed. RunWield will retry the commit."
-                            : "Stage every resolution or commit the merge with its existing parents. Verify your changes, then call task_completed. RunWield will verify and publish the merge.",
-                });
+                if (repair.setupOutput !== undefined && !repair.retrySetupAfterRepair) {
+                    repair = {
+                        ...repair,
+                        setupLocalCommand: workflowExecutionSetup.readLocalCommand(stage.cwd),
+                        retrySetupAfterRepair: true,
+                    };
+                    await attempt.save({ publicationRepair: repair });
+                }
+                const prompt =
+                    repair.setupOutput !== undefined
+                        ? buildSetupRepairPrompt({
+                              executionCwd: execution.executionCwd,
+                              repairCwd: stage.cwd,
+                              worktreeBaseBranch: repair.evidence.landingBranch,
+                              command: repair.setupCommand ?? "",
+                              output: repair.setupOutput,
+                              reason: repair.setupReason,
+                              exitCode: repair.setupExitCode,
+                              preservedPath: repair.setupPreservedPath,
+                              staging: true,
+                          })
+                        : buildValidationRepairPrompt({
+                              executionCwd: execution.executionCwd,
+                              repairCwd: stage.cwd,
+                              repairsNeeded:
+                                  repair.hookOutput !== undefined
+                                      ? `Fix what the Git commit hook rejected.\n\nGit hook output:\n${repair.hookOutput || "(The hook did not produce output.)"}`
+                                      : unresolved
+                                        ? "The previous merge resolution did not pass staging checks. Finish and stage the remaining resolutions."
+                                        : "Resolve the Git merge conflicts between the reviewed implementation and the landing branch.",
+                              worktreeBaseBranch: repair.evidence.landingBranch,
+                              authorityNote:
+                                  "Work only in the publication checkout. Preserve the existing merge parents and leave the original execution checkout and landing branch unchanged.",
+                              completionInstruction:
+                                  repair.hookOutput !== undefined
+                                      ? "Stage the fix, verify your changes, then call task_completed. RunWield will retry the commit."
+                                      : "Stage every resolution or commit the merge with its existing parents. Verify your changes, then call task_completed. RunWield will verify and publish the merge.",
+                          });
                 const active = session?.getActiveWorkflow();
                 if (active)
                     session?.setActiveWorkflow({
@@ -1733,9 +1853,11 @@ async function runSteps(
                 // The saved repair segment carries the generation from the handoff.
                 if (active?.validationRepairGeneration !== repair.generation)
                     report(
-                        repair.hookOutput !== undefined
-                            ? "Retrying the rejected publication commit in the saved staging checkout."
-                            : "Repairing publication conflicts in the saved staging checkout.",
+                        repair.setupOutput !== undefined
+                            ? "Repairing worktree setup in the saved staging checkout."
+                            : repair.hookOutput !== undefined
+                              ? "Retrying the rejected publication commit in the saved staging checkout."
+                              : "Repairing publication conflicts in the saved staging checkout.",
                         "merge",
                         "merge",
                         "running",
@@ -1748,8 +1870,6 @@ async function runSteps(
                     operationId: repair.generation,
                     roundId: repair.generation,
                 });
-                const reportedCompletion =
-                    repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
                 let completed;
                 let repairReport = reportedCompletion ? args.taskCompletionReport : undefined;
                 if (!reportedCompletion && !sealCanResume && session) {
@@ -1793,31 +1913,66 @@ async function runSteps(
                 }
                 try {
                     const currentRepair = repair;
-                    const { commit, adjustment } = await completePlanPublicationRepair(
-                        inputs,
+                    const sealed = await completePlanPublicationRepair(
+                        { ...inputs, repairSetup: repair },
                         () => attempt.assertCurrent(),
                         repair.fold,
-                        (fold) => attempt.save({ publicationRepair: { ...currentRepair, fold } }),
+                        (fold, foldSetupAdjustment) =>
+                            attempt.save({ publicationRepair: { ...currentRepair, fold, foldSetupAdjustment } }),
                     );
+                    if ("conflictsRemain" in sealed && sealed.conflictsRemain) {
+                        await attempt.save({
+                            pending: undefined,
+                            publicationRepair: {
+                                ...repair,
+                                evidence: sealed.evidence,
+                                setupPreMerge: undefined,
+                                setupOutput: undefined,
+                                retrySetupAfterRepair: undefined,
+                                hookOutput: undefined,
+                                generation: randomUUID(),
+                            },
+                            ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
+                            ...settled(),
+                        });
+                        completed?.completionClaim?.settle();
+                        await clearSessionRepair();
+                        break;
+                    }
+                    const setupReady = "setupReady" in sealed;
+                    const setupAdjustment = "setupAdjustment" in sealed ? sealed.setupAdjustment : undefined;
+                    const adjustment = "adjustment" in sealed ? sealed.adjustment : undefined;
                     await attempt.save({
                         step: "publish",
                         pending: undefined,
+                        ...(setupReady && {
+                            stagingMerge: {
+                                targetHead: repair.evidence.targetHead,
+                                sourceCommit: repair.evidence.sourceCommit,
+                                setupAdjustment,
+                            },
+                        }),
                         publicationRepair: {
                             ...repair,
-                            commit,
+                            commit: setupReady ? undefined : sealed.commit,
                             fold: undefined,
+                            foldSetupAdjustment: undefined,
                             hookOutput: undefined,
-                            hookAdjustments: adjustment
-                                ? [...(repair.hookAdjustments ?? []), adjustment]
-                                : repair.hookAdjustments,
+                            setupOutput: undefined,
+                            retrySetupAfterRepair: undefined,
+                            hookAdjustments: setupReady
+                                ? repair.hookAdjustments
+                                : [
+                                      ...(repair.hookAdjustments ?? []),
+                                      ...[setupAdjustment, adjustment].filter((entry) => entry !== undefined),
+                                  ],
                         },
                         repairCompletedOperationId: repair.generation,
-                        ...(reportedCompletion && {
-                            lastSettledOperationId: repairCompletionId,
-                        }),
+                        ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
                         ...(repairReport && { lastRepairReport: repairReport }),
                         ...settled(),
                     });
+                    if (!setupReady) reportHookAdjustment(setupAdjustment);
                     reportHookAdjustment(adjustment);
                 } catch (error) {
                     try {
@@ -1830,6 +1985,16 @@ async function runSteps(
                             );
                             completed?.completionClaim?.settle();
                             await clearSessionRepair();
+                            break;
+                        }
+                        if (
+                            error instanceof PublicationSetupRejected ||
+                            error instanceof PublicationSetupMovedHistory
+                        ) {
+                            const paused = await retrySetup(error, true);
+                            completed?.completionClaim?.settle();
+                            await clearSessionRepair();
+                            if (paused) return paused;
                             break;
                         }
                         if (!(error instanceof PublicationRepairIncomplete || error instanceof HookRejected))
@@ -1876,6 +2041,20 @@ async function runSteps(
                 break;
             }
             case "publish": {
+                const pendingReintegration = saved.publicationRepair;
+                if (
+                    pendingReintegration?.setupPreMerge &&
+                    pendingReintegration.evidence.previousRepairCommit &&
+                    !pendingReintegration.commit
+                ) {
+                    // Setup is ready. Reopen the saved reintegration with its original first parent.
+                    await attempt.save({
+                        step: "publication_repair",
+                        stagingMerge: undefined,
+                        publicationRepair: { ...pendingReintegration, setupPreMerge: undefined },
+                    });
+                    break;
+                }
                 if (attempt.plan.state.status === PlanStatuses.IMPLEMENTED)
                     await attempt.advance({ type: "set_status", status: PlanStatuses.REVIEWED });
                 if (attempt.plan.state.validation.status !== "passed")
@@ -1913,6 +2092,7 @@ async function runSteps(
                         },
                         async onStagingMerge(stagingMerge) {
                             await attempt.save({ stagingMerge });
+                            if (stagingMerge.commit) reportHookAdjustment(stagingMerge.setupAdjustment);
                             reportHookAdjustment(stagingMerge.adjustment);
                             return attempt.plan;
                         },
@@ -1952,6 +2132,27 @@ async function runSteps(
                                 ciFailure: { reason: error.message, runId: randomUUID() },
                             });
                         }
+                        break;
+                    }
+                    if (error instanceof PublicationSetupRejected || error instanceof PublicationSetupMovedHistory) {
+                        if (error instanceof PublicationSetupMovedHistory) await onPreservedFiles(error.preservedPath);
+                        const next = publicationSetupFailure(error, saved.publicationRepair);
+                        const patch = {
+                            step: "publication_repair" as const,
+                            pending: undefined,
+                            stagingMerge: undefined,
+                            publicationRepair: next,
+                        };
+                        if (error instanceof PublicationSetupMovedHistory && (next.setupHistoryRebuilds ?? 0) > 1)
+                            return await stop(
+                                buildValidationUserMessage({
+                                    kind: "setup_history_moved_again",
+                                    path: error.preservedPath,
+                                }),
+                                "paused",
+                                patch,
+                            );
+                        await attempt.save(patch);
                         break;
                     }
                     if (error instanceof PublicationConflict) {

@@ -1,10 +1,16 @@
 import { PlanStatuses, type PlanPublication } from "@runwield/plan-lifecycle";
 import { approvalHash, openPlanStore, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { captureWorktreeTree, type Project } from "@runwield/projects";
-import { commitThroughHooks, HookRejected, resumeHookCommitFold, type HookCommitFold } from "./hook-commit.ts";
-import type { SealedSource, StagingMerge } from "./validation-attempt.ts";
+import {
+    commitThroughHooks,
+    HookRejected,
+    resumeHookCommitFold,
+    type HookAdjustment,
+    type HookCommitFold,
+} from "./hook-commit.ts";
+import type { PublicationRepair, SealedSource, StagingMerge } from "./validation-attempt.ts";
 import { executionGit } from "./execution-git.ts";
-import type { ExecutionSetupInteraction } from "./execution-setup.ts";
+import { SetupMovedHistory, SetupRejected, type ExecutionSetupInteraction } from "./execution-setup.ts";
 import {
     inspectPublicationRepair,
     preparePublicationRepair,
@@ -127,11 +133,13 @@ interface PlanPublicationRepair {
     project: Project;
     plan: Plan;
     evidence: PublicationRepairEvidence;
+    repairSetup?: PublicationRepair;
+    sealingRepairReport?: boolean;
     expectedTree: string;
     signal?: AbortSignal;
     setupInteraction?: ExecutionSetupInteraction;
     fold?: HookCommitFold;
-    beforeFold?(fold: HookCommitFold): Promise<void>;
+    beforeFold?(fold: HookCommitFold, setupAdjustment?: HookAdjustment): Promise<void>;
     onPreservedFiles?(path: string): void | Promise<void>;
 }
 
@@ -140,6 +148,8 @@ async function publicationRepairInput({
     plan,
     evidence,
     expectedTree,
+    repairSetup,
+    sealingRepairReport,
     signal,
     setupInteraction,
     onPreservedFiles,
@@ -156,6 +166,8 @@ async function publicationRepairInput({
         ...destination,
         signal,
         setupInteraction,
+        repairSetup,
+        sealingRepairReport,
         onPreservedFiles,
         sourceCommit: evidence.sourceCommit,
         assertSource,
@@ -163,7 +175,11 @@ async function publicationRepairInput({
 }
 
 export async function inspectPlanPublicationRepair(repair: PlanPublicationRepair) {
-    return await inspectPublicationRepair(await publicationRepairInput(repair), repair.evidence);
+    return await inspectPublicationRepair(
+        await publicationRepairInput(repair),
+        repair.evidence,
+        repair.repairSetup?.setupPreMerge,
+    );
 }
 
 async function writableRepairInput(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
@@ -190,7 +206,7 @@ export async function completePlanPublicationRepair(
     repair: PlanPublicationRepair,
     assertCurrent: () => Promise<void>,
     fold?: HookCommitFold,
-    beforeFold?: (fold: HookCommitFold) => Promise<void>,
+    beforeFold?: (fold: HookCommitFold, setupAdjustment?: HookAdjustment) => Promise<void>,
 ) {
     return await sealPublicationRepair(
         await writableRepairInput(repair, assertCurrent),
@@ -205,8 +221,8 @@ export function publishedCommitLines(publication: PlanPublication): string | und
     return [
         `Published commit ${publication.commit} on ${publication.landingBranch}.`,
         ...(publication.hookAdjustments ?? []).map(
-            ({ files, expectedTree, committedTree }) =>
-                `Git hook adjusted ${files.join(", ")}. Expected tree: ${expectedTree}. Committed tree: ${committedTree}.`,
+            ({ site, files, expectedTree, committedTree }) =>
+                `${site === "setup" ? "Worktree setup" : "Git hook"} adjusted ${files.join(", ")}. Expected tree: ${expectedTree}. Committed tree: ${committedTree}.`,
         ),
     ].join("\n");
 }
@@ -254,10 +270,13 @@ export async function publishValidatedPlan(
         await assertCurrent();
         const execution = plan.state.execution;
         const implementationAdjustment = execution?.mode === "worktree" && execution.implementationHookAdjustment;
+        const setupAdjustment = execution?.mode === "worktree" && execution.setupHookAdjustment;
         const hookAdjustments = [
+            ...(setupAdjustment ? [setupAdjustment] : []),
             ...(implementationAdjustment ? [implementationAdjustment] : []),
             ...(sealedSource?.adjustment ? [sealedSource.adjustment] : []),
             ...(repair?.hookAdjustments ?? []),
+            ...(stagingMerge?.setupAdjustment ? [stagingMerge.setupAdjustment] : []),
             ...(stagingMerge?.adjustment ? [stagingMerge.adjustment] : []),
         ];
         return await plans.advance(
@@ -329,6 +348,8 @@ export async function publishValidatedPlan(
                 error instanceof PublicationSourceChanged ||
                 error instanceof PublicationConflict ||
                 error instanceof HookRejected ||
+                error instanceof SetupRejected ||
+                error instanceof SetupMovedHistory ||
                 error instanceof PublicationReintegrationRequired
             )
         ) {

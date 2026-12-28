@@ -1126,6 +1126,84 @@ async function reviewedPublication(t: TestContext, site: "source_seal" | "stagin
     };
 }
 
+test("CORE-PUB-17: approved setup edits are recorded in the next commit", async (t) => {
+    const { root, git, approve, review, saved, install } = await reviewedPublication(t, "staging_merge");
+    setExactProjectCustomSetting("worktree_setup_command", "printf 'installed.txt\\n' >> .gitignore", root);
+    await install(
+        "pre-merge-commit",
+        "grep -qx installed.txt .gitignore || exit 1\nprintf 'formatted\\n' > source.txt",
+    );
+    const result = await approve(review);
+    const plan = await saved();
+    const publication = plan.state.publication;
+    assert.ok(publication.status === "published", JSON.stringify(result));
+    assert.match(git(root, "show", "main:.gitignore"), /installed\.txt/);
+    assert.equal(git(root, "show", "main:source.txt"), "formatted");
+    assert.deepEqual(
+        publication.hookAdjustments?.map(({ site, files }) => ({ site, files })),
+        [
+            { site: "setup", files: [".gitignore"] },
+            { site: "staging_merge", files: ["source.txt"] },
+        ],
+    );
+    assert.equal(publication.hookAdjustments?.[0].committedTree, publication.hookAdjustments?.[1].expectedTree);
+    assert.equal(plan.validationCounts?.ciRuns, 1);
+    assert.equal(plan.validationCounts?.fullReviews, 1);
+});
+
+test("CORE-PUB-17: failed staging setup gives the repair turn the command output", async (t) => {
+    const { root, git, approve, review, saved, advance } = await reviewedPublication(t, "staging_merge");
+    const command = "test -f setup-fixed || { echo setup-out; echo setup-err >&2; exit 7; }";
+    setExactProjectCustomSetting("worktree_setup_command", command, root);
+    const repair = request(await approve(review), "repair");
+    assert.ok(repair.prompt.includes(command));
+    assert.match(repair.prompt, /setup-out[\s\S]*setup-err/);
+    assert.doesNotMatch(repair.prompt, /merge conflict/i);
+    await writeFile(join(repair.cwd, "setup-fixed"), "repair landed\n");
+    await advance({ kind: "task_completed", identity: repair.identity, report: "Added the file needed by setup." });
+    assert.equal(git(root, "show", "main:setup-fixed"), "repair landed");
+    const plan = await saved();
+    assert.ok(plan.state.publication.status === "published");
+    assert.deepEqual(
+        plan.state.publication.hookAdjustments?.map(({ site, files }) => ({ site, files })),
+        [{ site: "setup", files: ["setup-fixed"] }],
+    );
+    assert.equal(plan.validationCounts?.ciRuns, 1);
+    assert.equal(plan.validationCounts?.fullReviews, 1);
+});
+
+test("CORE-PUB-17: staging setup retries use a repair-edited command", async (t) => {
+    const { root, git, approve, review, saved, advance } = await reviewedPublication(t, "staging_merge");
+    setExactProjectCustomSetting("worktree_setup_command", "echo broken setup >&2; exit 7", root);
+    const first = request(await approve(review), "repair");
+    const finish = (repair: typeof first) =>
+        advance({ kind: "task_completed", identity: repair.identity, report: "Retry the setup command." });
+    const second = request(await finish(first), "repair");
+    assert.notEqual(second.repairGeneration, first.repairGeneration);
+    assert.equal(second.cwd, first.cwd);
+    assert.match(second.prompt, /broken setup/);
+    const fixed = "printf 'local repair\\n' > installed.txt";
+    setExactProjectCustomSetting("worktree_setup_command", fixed, second.cwd);
+    await finish(second);
+    assert.equal(git(root, "show", "main:installed.txt"), "local repair");
+    assert.ok((await saved()).state.publication.status === "published");
+});
+
+test("CORE-PUB-17: repeated staging setup failures pause at the publication repair limit", async (t) => {
+    const { root, git, approve, review, saved, advance } = await reviewedPublication(t, "staging_merge");
+    const target = git(root, "rev-parse", "HEAD");
+    setExactProjectCustomSetting("worktree_setup_command", "echo still broken >&2; exit 9", root);
+    const first = request(await approve(review), "repair");
+    const finish = (repair: typeof first) =>
+        advance({ kind: "task_completed", identity: repair.identity, report: "Retry setup without edits." });
+    const second = request(await finish(first), "repair");
+    const stopped = await finish(second);
+    assert.equal(stopped.kind, "paused");
+    assert.equal(readValidationCheckpoint(await saved())?.publicationRepair?.unresolvedCompletions, 2);
+    assert.equal(git(root, "rev-parse", "HEAD"), target);
+    assert.equal(git(second.cwd, "rev-parse", "HEAD"), target);
+});
+
 async function reintegrationHook(t: TestContext, hook: string) {
     const fixture = await conflictRepairWithHook(t, "true");
     const { git, root, target, install } = fixture;
@@ -1140,6 +1218,28 @@ async function reintegrationHook(t: TestContext, hook: string) {
     await install("pre-merge-commit", hook);
     return { ...fixture, next };
 }
+
+test("CORE-PUB-17: reintegration rebuilds after setup moves HEAD and records the retried setup edit", async (t) => {
+    const integration = await reintegrationHook(t, "true");
+    const { root, git, complete, repair, saved, next } = integration;
+    setExactProjectCustomSetting("worktree_setup_command", "git update-ref --no-deref HEAD HEAD^", root);
+    const setupRepair = request(await complete(repair), "repair");
+    assert.match(setupRepair.prompt, /moved Git HEAD/);
+    assert.match(setupRepair.prompt, /staging-preserved/);
+    assert.doesNotMatch(setupRepair.prompt, /merge conflict/i);
+    const pending = readValidationCheckpoint(await saved())?.publicationRepair;
+    assert.ok(pending?.evidence.previousRepairCommit);
+    assert.equal(git(setupRepair.cwd, "rev-parse", "HEAD"), pending.evidence.previousRepairCommit);
+    setExactProjectCustomSetting(
+        "worktree_setup_command",
+        "printf 'reintegrated\\n' > reintegration-lock.txt",
+        setupRepair.cwd,
+    );
+    const recorder = request(await complete(setupRepair), "recorder");
+    assert.match(recorder.prompt, /Worktree setup adjusted reintegration-lock.txt/);
+    assert.equal(git(root, "show", "main:reintegration-lock.txt"), "reintegrated");
+    assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${pending.evidence.previousRepairCommit} ${next}`);
+});
 
 function assertPublishedHook(plan: Plan, site: string) {
     assert.equal(plan.state.status, "verified");

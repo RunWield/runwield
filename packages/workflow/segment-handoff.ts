@@ -561,9 +561,15 @@ async function readRepairCheckout(projectRoot: string, continuation: RepairSegme
         const expectedTree = expectedSealedSourceTree(saved);
         if (!saved.publicationRepair || !expectedTree)
             throw new Error("The saved publication repair evidence is missing.");
-        const stage = await readPublicationRepairCheckout(project, plan.id, saved.publicationRepair.evidence);
+        const stage = await readPublicationRepairCheckout(
+            project,
+            plan.id,
+            saved.publicationRepair.evidence,
+            saved.publicationRepair.setupPreMerge,
+        );
         cwd = stage.cwd;
-        if (stage.merging) publication = { evidence: saved.publicationRepair.evidence, expectedTree };
+        if (stage.merging && saved.publicationRepair.setupOutput === undefined)
+            publication = { evidence: saved.publicationRepair.evidence, expectedTree };
     }
     if (!(await sameDirectory(continuation.repair.cwd ?? expected.executionCwd, cwd)))
         throw new Error("The saved repair checkout changed. Load the Plan to continue.");

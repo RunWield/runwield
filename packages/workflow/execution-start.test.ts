@@ -7,6 +7,7 @@ import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/
 import { captureReviewCandidate, captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
+import { SetupMovedHistory, workflowExecutionSetup } from "./execution-setup.ts";
 import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
@@ -588,6 +589,97 @@ describe("execution with the Plan Store", () => {
         expect(current.state.approvedHash).toBe(approvalHash(current.body));
         expect(current.state.deviations).toHaveLength(1);
         expect(current.state.executionId).toBeUndefined();
+    });
+
+    test("CORE-PUB-17: approved setup edits are recorded in the next commit", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup edits");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
+        await writeFile(join(tree.path, "planning.txt"), "planning\n");
+        setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' >> source.txt", cwd);
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        let checks = 0;
+        host.assertLive = () => {
+            if (++checks === 3) throw new Error("Interrupted before start");
+        };
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+            "Interrupted before start",
+        );
+        expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
+        const workflow = await openCheckoutWorkflow({ cwd, planId: plan.id, planName: plan.name });
+        const attempt = await workflow.startOrResume();
+        try {
+            const saved = (await plans.get(plan.id)).state.execution;
+            if (saved?.mode !== "worktree") throw new Error("Expected a saved worktree execution");
+            expect(saved.setupHookAdjustment?.files).toEqual(["source.txt"]);
+            expect(saved.setupHookAdjustment).toEqual(attempt.state.setupHookAdjustment);
+            await attempt.acceptCompletion({ executionReport: "Finish the Plan." });
+            expect(git(tree.path, "show", "HEAD:source.txt")).toBe("before\nsetup");
+            expect(git(tree.path, "show", "HEAD:planning.txt")).toBe("planning");
+        } finally {
+            await attempt.release();
+        }
+    });
+
+    test("CORE-PUB-17: setup moving HEAD leaves startup ready and keeps the worktree", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup moves HEAD");
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "git switch --detach HEAD; printf keep > recovery.txt",
+            cwd,
+        );
+        const moved = await startActiveExecutionWorkflow({ project, planId: plan.id }).then(
+            () => {
+                throw new Error("Expected setup to reject the detached HEAD");
+            },
+            (error: Error) => {
+                if (!(error instanceof SetupMovedHistory)) throw error;
+                return error;
+            },
+        );
+        const saved = await plans.get(plan.id);
+        expect(saved.state.status).toBe("ready_for_work");
+        expect(saved.state.executionId).toBeUndefined();
+        expect(await readFile(join(moved.cwd, "recovery.txt"), "utf8")).toBe("keep");
+    });
+
+    test("CORE-PUB-17: a repository setup command cannot override startup approval", async () => {
+        const { cwd, project, approve } = await fixture(true);
+        const plan = await approve("approval required");
+        await mkdir(join(cwd, ".wld"), { recursive: true });
+        await writeFile(
+            join(cwd, ".wld/settings.json"),
+            JSON.stringify({ worktree_setup_command: "printf unapproved > unapproved.txt" }),
+        );
+        git(cwd, "add", "-f", ".wld/settings.json");
+        git(cwd, "commit", "-qm", "Repository setup setting");
+        git(cwd, "switch", "-qc", "primary", "HEAD^");
+        await writeFile(join(cwd, ".git/hooks/pre-commit"), "#!/bin/sh\ntrue\n", { mode: 0o755 });
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow(
+            "needs an approved command",
+        );
+        const tree = await projectGit.worktree(project, plan.id);
+        expect(tree).toBeDefined();
+        expect(workflowExecutionSetup.readLocalCommand(tree!.path)).toBe("printf unapproved > unapproved.txt");
+        const repairLocalCommandBaseline = workflowExecutionSetup.readLocalCommand(tree!.path);
+        for (const command of ["exit 7", "", "true"]) {
+            await workflowExecutionSetup.clearReceipt(tree!.path);
+            setExactProjectCustomSetting("worktree_setup_command", command, cwd);
+            const attempt = workflowExecutionSetup.prepare(tree!.path, {
+                projectRoot: cwd,
+                retryAfterRepair: true,
+                repairLocalCommandBaseline,
+            });
+            if (command === "exit 7") await expect(attempt).rejects.toThrow("failed (exit 7)");
+            else await attempt;
+            await expect(readFile(join(tree!.path, "unapproved.txt"))).rejects.toThrow("ENOENT");
+        }
     });
 
     test("keeps setup failures resumable without starting execution", async () => {
@@ -1402,6 +1494,8 @@ test("hook-running Git commits use the shared hook module", async () => {
             continue;
         const source = await Bun.file(new URL(file, directory)).text();
         expect(source).not.toContain("--no-verify");
+        expect(source).not.toContain("Worktree setup changed project files");
+        expect(source).not.toContain("The staged resolution changed before committing");
         const outsideHookModule = source.replace(/\bcommitThroughHooks\s*\([^;]*?\[\s*["'](?:commit|merge)["']/gs, "");
         // Match command literals even when a local wrapper, rather than executionGit, takes the arguments.
         expect(outsideHookModule, file).not.toMatch(/(?:[(,\[]\s*)["']commit["'](?=\s*[,\])])/);

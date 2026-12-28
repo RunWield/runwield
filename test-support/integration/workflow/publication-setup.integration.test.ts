@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { publishExecutionWorktreeIsolated, type StagedPublicationInput } from "@runwield/workflow/isolated-publication";
+import {
+    PublicationConflict,
+    PublicationSetupMovedHistory,
+    publishExecutionWorktreeIsolated,
+    sealPublicationRepair,
+    type StagedPublicationInput,
+} from "@runwield/workflow/isolated-publication";
+import { workflowExecutionSetup } from "@runwield/workflow/execution-setup";
 import { git } from "../../git-test-fixture.ts";
 import { dependencyHook, installDependency, unexpectedSetup } from "./testing/publication-setup-fixture.ts";
 import { hostFixture } from "./testing/validation-host-fixture.ts";
@@ -17,7 +24,7 @@ async function publicationFixture(t: TestContext, setupCommand?: string) {
         await fixture.dispose();
     });
     const source = await git(cwd, ["rev-parse", "HEAD"]);
-    const publish = (context?: Pick<StagedPublicationInput, "signal" | "setupInteraction">) =>
+    const publish = (context?: Partial<Omit<StagedPublicationInput, "project" | "planId" | "landingBranch">>) =>
         publishExecutionWorktreeIsolated({
             project,
             planId,
@@ -26,7 +33,7 @@ async function publicationFixture(t: TestContext, setupCommand?: string) {
             assertCurrent: async () => {},
             ...context,
         });
-    return { root, cwd, stage, source, publish };
+    return { root, cwd, stage, source, publish, project, planId };
 }
 
 async function diverge(root: string) {
@@ -137,4 +144,148 @@ test("canceling staging setup stops publication before the merge", async (t) => 
     assert.equal(await git(root, ["rev-parse", "main"]), target);
     assert.equal(await git(stage, ["rev-parse", "HEAD"]), target);
     await assert.rejects(git(stage, ["rev-parse", "--verify", "MERGE_HEAD"]));
+});
+
+for (const conflict of [false, true]) {
+    test(`CORE-PUB-17: overlapping staging setup edits ${conflict ? "use a real unmerged index" : "fold after one hook run"}`, async (t) => {
+        const { root, cwd, project, planId, stage, publish } = await publicationFixture(t);
+        const shared = "one\ntwo\nthree\nfour\nfive\nsix\n";
+        await writeFile(join(root, "shared.txt"), shared);
+        await git(root, ["add", "shared.txt"]);
+        await git(root, ["commit", "-m", "Track shared file"]);
+        const base = await git(root, ["rev-parse", "HEAD"]);
+        await git(cwd, ["switch", "--detach", base]);
+        await writeFile(join(cwd, "shared.txt"), shared.replace("one", "reviewed"));
+        await git(cwd, ["commit", "-am", "Reviewed commit"]);
+        const sourceCommit = await git(cwd, ["rev-parse", "HEAD"]);
+        await diverge(root);
+        const target = await git(root, ["rev-parse", "HEAD"]);
+        const hookRuns = join(stage, ".wld", "hook-runs");
+        await writeFile(
+            join(root, ".git", "hooks", "pre-merge-commit"),
+            "#!/bin/sh\nmkdir -p .wld; echo ran >> .wld/hook-runs\n",
+            { mode: 0o700 },
+        );
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            `printf '%s' '${shared.replace(conflict ? "one" : "six", "setup")}' > shared.txt`,
+            root,
+        );
+        const adjustments: string[] = [];
+        const outcome = publish({
+            sourceCommit,
+            onStagingMerge(merge) {
+                if (merge.commit) adjustments.push(...(merge.setupAdjustment?.files ?? []));
+                return Promise.resolve();
+            },
+        });
+        if (!conflict) {
+            await outcome;
+            assert.equal(
+                await git(root, ["show", "main:shared.txt"]),
+                shared.replace("one", "reviewed").replace("six", "setup").trim(),
+            );
+            assert.equal(await readFile(hookRuns, "utf8"), "ran\n");
+            assert.deepEqual(adjustments, ["shared.txt"]);
+            return;
+        }
+        const repair = await outcome.then(
+            () => assert.fail("Expected a staging conflict"),
+            (error: Error) => {
+                if (!(error instanceof PublicationConflict)) throw error;
+                return error;
+            },
+        );
+        assert.equal(await git(stage, ["rev-parse", "HEAD"]), target);
+        assert.equal(await git(stage, ["rev-parse", "MERGE_HEAD"]), sourceCommit);
+        assert.match(await git(stage, ["ls-files", "-u"]), /shared\.txt/);
+        assert.match(await readFile(join(stage, "shared.txt"), "utf8"), /<<<<<<<[\s\S]*reviewed[\s\S]*setup/);
+        await assert.rejects(readFile(hookRuns), { code: "ENOENT" });
+        await writeFile(join(stage, "shared.txt"), "resolved both\n");
+        await git(stage, ["add", "shared.txt"]);
+        const input = { project, planId, sourceCommit, landingBranch: "main", assertCurrent: async () => {} };
+        const sealed = await sealPublicationRepair(input, repair.evidence);
+        assert.ok(sealed.commit);
+        await publish({ sourceCommit, repair: { evidence: repair.evidence, commit: sealed.commit } });
+        assert.equal(await git(root, ["show", "main:shared.txt"]), "resolved both");
+    });
+}
+
+for (const stray of [false, true]) {
+    test(`CORE-PUB-17: staging resumes a ready setup receipt ${stray ? "with a stray" : "without strays"}`, async (t) => {
+        const { root, stage, publish } = await publicationFixture(t);
+        await diverge(root);
+        setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' > setup.txt", root);
+        await assert.rejects(
+            publish({
+                async assertCurrent() {
+                    if (!(await stat(stage, { throwIfNoEntry: false }))) return;
+                    const receipt = await workflowExecutionSetup.readReadyReceipt(stage);
+                    if (receipt?.adjustment) throw new Error("Interrupted after setup receipt");
+                },
+            }),
+            /Interrupted after setup receipt/,
+        );
+        if (stray) await writeFile(join(stage, "stray.txt"), "stray\n");
+        const preserved: string[] = [];
+        await publish({
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        });
+        assert.equal(preserved.length, stray ? 1 : 0);
+        if (stray) assert.equal(await readFile(join(preserved[0]!, "stray.txt"), "utf8"), "stray\n");
+        assert.equal(await git(root, ["show", "main:setup.txt"]), "setup");
+        assert.equal(await git(root, ["ls-tree", "--name-only", "main", "stray.txt"]), "");
+    });
+}
+
+test("CORE-PUB-17: staging rejects an unapproved repository setup command even after rebuilding", async (t) => {
+    const { root, stage, source, project, planId, publish } = await publicationFixture(t);
+    const primary = await git(root, ["rev-parse", "HEAD"]);
+    await mkdir(join(root, ".wld"), { recursive: true });
+    await writeFile(
+        join(root, ".wld/settings.json"),
+        JSON.stringify({ worktree_setup_command: "echo unapproved > unapproved.txt" }),
+    );
+    await git(root, ["add", "-f", ".wld/settings.json"]);
+    await git(root, ["commit", "-m", "Track landing settings"]);
+    const target = await git(root, ["rev-parse", "HEAD"]);
+    await git(root, ["switch", "-c", "primary", primary]);
+    await writeFile(join(root, ".git/hooks/pre-merge-commit"), "#!/bin/sh\ntrue\n", { mode: 0o700 });
+    await assert.rejects(publish(), /needs an approved command/);
+    await assert.rejects(readFile(join(stage, "unapproved.txt")), { code: "ENOENT" });
+    const command = "test -f setup-fixed || { printf keep > history-proof.txt; git update-ref --no-deref HEAD HEAD^; }";
+    setExactProjectCustomSetting("worktree_setup_command", command, root);
+    const moved = await publish().then(
+        () => assert.fail("Expected setup history movement"),
+        (error: Error) => {
+            if (!(error instanceof PublicationSetupMovedHistory)) throw error;
+            return error;
+        },
+    );
+    assert.equal(await git(stage, ["rev-parse", "HEAD"]), target);
+    assert.equal(await readFile(join(moved.preservedPath, "history-proof.txt"), "utf8"), "keep");
+    assert.equal(moved.localCommand, "echo unapproved > unapproved.txt");
+    await writeFile(join(stage, "setup-fixed"), "fixed\n");
+    const sealed = await sealPublicationRepair(
+        {
+            project,
+            planId,
+            sourceCommit: source,
+            landingBranch: "main",
+            assertCurrent: async () => {},
+            repairSetup: {
+                setupPreMerge: true,
+                setupOutput: moved.output,
+                retrySetupAfterRepair: true,
+                setupLocalCommand: moved.localCommand,
+            },
+        },
+        moved.evidence,
+    );
+    assert.ok("setupReady" in sealed && sealed.setupReady);
+    const commit = await publish();
+    assert.equal(await git(root, ["show", `${commit}:setup-fixed`]), "fixed");
+    assert.equal(await git(root, ["ls-tree", "--name-only", commit, "unapproved.txt"]), "");
 });

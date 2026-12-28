@@ -4,7 +4,7 @@ status: accepted
 
 # Accept Git hook adjustments without revalidation
 
-Implementation checkpoints and all publication commits apply this decision. Approved worktree setup remains target behavior.
+Implementation checkpoints, all publication commits, and approved worktree setup apply this decision.
 
 ## Context and Constraints
 
@@ -54,5 +54,5 @@ Alternatives evaluated:
 - RunWield trusts Project hooks and the approved setup command as Project-owned code. A hook that makes a real code change
   gets published without review. The adjustment record is the only trace. If that risk becomes real, add a size or path
   limit on adjustments that sends larger changes to validation.
-- Edits that do not come from a hook still need validation: for example, edits by the user or an Agent after review.
+- Edits outside a hook or approved setup still need validation: for example, edits by the user or an Agent after review.
   RunWield re-runs validation for those edits in the same run. It does not pause.

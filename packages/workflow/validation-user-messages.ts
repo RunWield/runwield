@@ -67,6 +67,7 @@ export type ValidationMessageRequest =
     | { kind: "merge_dispatch" }
     | { kind: "publication_target_changed"; targetBranch: string; savedTargetBranch: string }
     | { kind: "publication_files_preserved"; path: string }
+    | { kind: "setup_history_moved_again"; path: string }
     | {
           kind: "publication_blocked";
           planName: string;
@@ -267,6 +268,8 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                     return exhaustiveStage;
                 }
             }
+        case "setup_history_moved_again":
+            return `Worktree setup moved Git history again. The staging checkout was preserved at ${request.path}. Correct worktree_setup_command before retrying.`;
         case "publication_files_preserved":
             return `Leftover files were saved at ${request.path}.`;
         case "publication_cleanup_incomplete": {

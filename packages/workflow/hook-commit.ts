@@ -79,21 +79,105 @@ async function runCommit(cwd: string, args: string[], signal?: AbortSignal) {
     }
 }
 
-export async function mergeTree(cwd: string, ours: string, theirs: string, signal?: AbortSignal) {
+async function calculateMergeTree(cwd: string, args: string[], signal?: AbortSignal) {
     const result = await captureForegroundProcess("git", {
         cwd,
         signal,
-        args: ["merge-tree", "--write-tree", "--no-messages", ours, theirs],
+        args: ["merge-tree", "--write-tree", "--no-messages", "-z", ...args],
     });
     signal?.throwIfAborted();
-    const output = decoder.decode(result.stdout).trim();
-    const treeId = /^[0-9a-f]{40}$/;
-    if (result.success && treeId.test(output)) return output;
-    // A conflict outputs a tree followed by unmerged index entries. Other failures can also exit 1.
-    if (result.code === 1 && treeId.test(output.split("\n", 1)[0])) return undefined;
+    const [tree, ...entries] = decoder.decode(result.stdout).split("\0").filter(Boolean);
+    if (/^[0-9a-f]{40}$/.test(tree)) {
+        if (result.success) return { tree, entries: [] };
+        if (result.code === 1 && entries.length) return { tree, entries };
+    }
     throw new Error(
-        decoder.decode(result.stderr).trim() || `Git could not compute the merge tree for ${ours} and ${theirs}.`,
+        decoder.decode(result.stderr).trim() || `Git could not compute the merge tree for ${args.join(" ")}.`,
     );
+}
+
+export async function mergeTree(cwd: string, ours: string, theirs: string, signal?: AbortSignal) {
+    const { tree, entries } = await calculateMergeTree(cwd, [ours, theirs], signal);
+    return entries.length ? undefined : tree;
+}
+
+export async function mergeTreeWithBase(
+    cwd: string,
+    baseTree: string,
+    oursTree: string,
+    theirsTree: string,
+    signal?: AbortSignal,
+) {
+    const { tree, entries } = await calculateMergeTree(cwd, [`--merge-base=${baseTree}`, oursTree, theirsTree], signal);
+    return entries.length ? undefined : tree;
+}
+
+export async function diffTreeFiles(cwd: string, fromTree: string, toTree: string, signal?: AbortSignal) {
+    return (
+        await executionGitWithSignal(
+            cwd,
+            signal,
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "--no-renames",
+            "-r",
+            "-z",
+            fromTree,
+            toTree,
+        )
+    )
+        .split("\0")
+        .filter(Boolean)
+        .sort();
+}
+
+export async function startMergeInStaging(
+    cwd: string,
+    theirs: string,
+    signal?: AbortSignal,
+    overlay?: { baseTree: string; theirsTree: string },
+) {
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    const result = await captureForegroundProcess("git", {
+        cwd,
+        signal,
+        args: ["merge", "--no-commit", "--no-ff", "--no-overwrite-ignore", "--", theirs],
+    });
+    signal?.throwIfAborted();
+    if (!result.success && (result.code !== 1 || !(await git("ls-files", "-u"))))
+        throw new Error(decoder.decode(result.stderr).trim() || `Could not start the merge at ${cwd}.`);
+    if (!overlay) return;
+    const ours = await captureWorktreeTree(cwd);
+    const { tree, entries } = await calculateMergeTree(
+        cwd,
+        [`--merge-base=${overlay.baseTree}`, ours, overlay.theirsTree],
+        signal,
+    );
+    // Keep Git's merge parents while installing the overlay's conflict stages and working files.
+    const originalEntries = await git("ls-files", "-u", "-z");
+    await git("read-tree", "--reset", "-u", tree);
+    if (originalEntries || entries.length) {
+        const staged = new Map<string, string[]>();
+        for (const entry of [...originalEntries.split("\0").filter(Boolean), ...entries]) {
+            const path = entry.slice(entry.indexOf("\t") + 1);
+            const stage = entry.split("\t", 1)[0].at(-1);
+            const prior = staged.get(path) ?? [];
+            staged.set(path, [...prior.filter((value) => value.split("\t", 1)[0].at(-1) !== stage), entry]);
+        }
+        const stdinText =
+            [...staged].flatMap(([path, records]) => [`0 ${"0".repeat(40)}\t${path}`, ...records]).join("\0") + "\0";
+        const update = await captureForegroundProcess("git", {
+            cwd,
+            signal,
+            args: ["update-index", "-z", "--index-info"],
+            stdinText,
+        });
+        if (!update.success)
+            throw new Error(
+                decoder.decode(update.stderr).trim() || `Could not install merge conflict entries at ${cwd}.`,
+            );
+    }
 }
 
 export interface HookCommitFold {
@@ -123,16 +207,11 @@ async function resultForTree(
     const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
     const committedTree = await git("rev-parse", `${commit}^{tree}`);
     if (committedTree === expectedTree) return { commit };
-    const files = (
-        await git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", expectedTree, committedTree)
-    )
-        .split("\0")
-        .filter(Boolean)
-        .sort();
+    const files = await diffTreeFiles(cwd, expectedTree, committedTree, signal);
     return { commit, adjustment: { site, files, expectedTree, committedTree } };
 }
 
-async function foldCommit(cwd: string, { commit, tree }: HookCommitFold, signal?: AbortSignal) {
+async function foldCommit(cwd: string, commit: string, tree: string, signal?: AbortSignal) {
     const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
     const original = await captureForegroundProcess("git", { cwd, signal, args: ["cat-file", "commit", commit] });
     if (!original.success)
@@ -157,6 +236,33 @@ async function foldCommit(cwd: string, { commit, tree }: HookCommitFold, signal?
     return folded;
 }
 
+interface ApplyTreeCheckpoint {
+    site: HookAdjustmentSite;
+    expectedTree: string;
+    save(fold: HookCommitFold): Promise<void>;
+}
+
+export async function applyTreeToCommit(
+    cwd: string,
+    commit: string,
+    targetTree: string,
+    signal?: AbortSignal,
+    checkpoint?: ApplyTreeCheckpoint,
+) {
+    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+    const currentTree = await git("rev-parse", `${commit}^{tree}`);
+    if (targetTree === currentTree) return commit;
+    await git("read-tree", "-m", "-u", currentTree, targetTree);
+    if (checkpoint)
+        await checkpoint.save({
+            site: checkpoint.site,
+            commit,
+            expectedTree: checkpoint.expectedTree,
+            tree: targetTree,
+        });
+    return await foldCommit(cwd, commit, targetTree, signal);
+}
+
 export async function commitThroughHooks(
     cwd: string,
     site: HookAdjustmentSite,
@@ -172,7 +278,7 @@ export async function commitThroughHooks(
         await git("add", "-A");
         const fold = { site, commit, expectedTree, tree: await git("write-tree") };
         await beforeFold?.(fold);
-        commit = await foldCommit(cwd, fold, signal);
+        commit = await foldCommit(cwd, fold.commit, fold.tree, signal);
     }
     return await resultForTree(cwd, site, commit, expectedTree, signal);
 }
@@ -199,6 +305,6 @@ export async function resumeHookCommitFold(
         throw new Error(`The pending hook adjustment changed. Its files are preserved at ${cwd}.`);
     if (!(await hookFoldMatchesHead(cwd, fold, head, signal)))
         throw new Error(`The pending hook adjustment commit changed. Its files are preserved at ${cwd}.`);
-    if (head === fold.commit) head = await foldCommit(cwd, fold, signal);
+    if (head === fold.commit) head = await foldCommit(cwd, fold.commit, fold.tree, signal);
     return await resultForTree(cwd, fold.site, head, fold.expectedTree, signal);
 }

@@ -126,6 +126,138 @@ test("CORE-VAL-9: rejected implementation checkpoint routes to Core repair and v
     );
 });
 
+test("CORE-PUB-17: failed execution setup repairs in Core before plans.start", async () => {
+    await withRuntimeCommandFixture(
+        "startup-setup-repair-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await writeFile(join(projectRoot, ".gitignore"), ".wld/\n");
+            await writeFile(join(projectRoot, "setup.sh"), "echo startup-out; echo startup-err >&2; exit 7\n");
+            await writeFile(join(projectRoot, "implementation.txt"), "before\n");
+            await git(projectRoot, ["add", "."]);
+            await git(projectRoot, ["commit", "-m", "Project baseline"]);
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const draft = await plans.write({ name: "startup setup", body: "# Plan\n\nUpdate implementation.txt." });
+            const approved = await plans.approve(draft.id, approvalHash(draft.body));
+            setExactProjectCustomSetting("worktree_setup_command", "sh setup.sh", projectRoot);
+            setExactProjectCustomSetting(
+                "verification_command",
+                "grep -qx implemented implementation.txt",
+                projectRoot,
+            );
+            setExactProjectCustomSetting("codereview", "none", projectRoot);
+            for (const key of ["autoGenerateWorkRecords", "autoMergePlansIntoTargetBranch"] as const)
+                await workflowExecutionPreferences.update(projectRoot, "project", {
+                    key,
+                    enabled: key === "autoMergePlansIntoTargetBranch",
+                });
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "startup-setup-repair");
+            const messages: string[] = [];
+            handle.runtime.subscribeSessionEvents(handle.adoptedSessionId, (event) => {
+                if (event.type === "system_status") messages.push(event.message);
+            });
+            try {
+                setModelResponseFactories([
+                    async (context) => {
+                        const input = JSON.stringify(context.messages);
+                        for (const text of ["sh setup.sh", "startup-out", "startup-err"])
+                            assert.ok(input.includes(text));
+                        const pending = (await plans.get(draft.id)).state;
+                        assert.equal(pending.status, "ready_for_work");
+                        assert.equal(pending.executionId, undefined);
+                        return fauxAssistantMessage(
+                            fauxToolCall("write", {
+                                path: "setup.sh",
+                                content: "printf 'installed\\n' > installed.txt\n",
+                            }),
+                        );
+                    },
+                    () => fauxAssistantMessage(fauxToolCall("task_completed", { message: "Fixed startup setup." })),
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("write", { path: "implementation.txt", content: "implemented\n" }),
+                        ),
+                    () => fauxAssistantMessage(fauxToolCall("task_completed", { message: "Updated implementation." })),
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("review_diff", { command: "show", path: "implementation.txt" }),
+                        ),
+                    () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "setup.sh" })),
+                    () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "installed.txt" })),
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                ]);
+                const result = await handle.runtime.executeApprovedPlan(handle.adoptedSessionId, {
+                    planName: approved.name,
+                    triageMeta: planTriage(approved),
+                });
+                const saved = await plans.get(draft.id);
+                assert.equal(saved.state.status, "verified", JSON.stringify({ result, messages }));
+                assert.equal(await git(projectRoot, ["show", "main:installed.txt"]), "installed");
+                assert.ok(messages.includes("Worktree setup adjusted: installed.txt."));
+                assert.ok(saved.state.publication.status === "published");
+                assert.deepEqual(
+                    saved.state.publication.hookAdjustments?.map(({ site, files }) => ({ site, files })),
+                    [{ site: "setup", files: ["installed.txt"] }],
+                );
+                assert.equal(saved.validationCounts?.ciRuns, 1);
+                assert.equal(saved.validationCounts?.fullReviews, 1);
+            } finally {
+                await handle.close();
+                await fixture.cleanup();
+            }
+        },
+    );
+});
+
+test("CORE-PUB-17: startup setup that moves HEAD pauses Core without starting the Plan", async () => {
+    await withRuntimeCommandFixture("startup-history-move-", async ({ homeDir, projectRoot }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await configureFixtureIdentity(projectRoot);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Project baseline"]);
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const draft = await plans.write({ name: "startup history move", body: "# Plan\n\nUpdate the project." });
+        const approved = await plans.approve(draft.id, approvalHash(draft.body));
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "git switch --detach HEAD && printf keep > history-proof.txt",
+            projectRoot,
+        );
+        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+        const handle = fixture.openRuntime("test", "startup-history-move");
+        const sessionId = handle.adoptedSessionId;
+        let prompted = false;
+        try {
+            handle.runtime.setInteractionAdapter(sessionId, {
+                async requestInteraction(request) {
+                    if (request.type !== "select" || !request.prompt?.includes("Worktree setup moved Git HEAD."))
+                        return { outcome: "canceled" };
+                    assert.deepEqual(
+                        request.options?.map(({ value }) => value),
+                        ["edit_command", "stop"],
+                    );
+                    const saved = await plans.get(draft.id);
+                    assert.equal(saved.state.status, "ready_for_work");
+                    assert.equal(saved.state.executionId, undefined);
+                    prompted = true;
+                    return { outcome: "selected", value: "stop" };
+                },
+            });
+            const result = await handle.runtime.executeApprovedPlan(sessionId, {
+                planName: approved.name,
+                triageMeta: planTriage(approved),
+            });
+            assert.ok("paused" in result && result.paused, JSON.stringify(result));
+            assert.ok(prompted);
+            assert.equal((await plans.get(draft.id)).state.executionId, undefined);
+        } finally {
+            await handle.close();
+            await fixture.cleanup();
+        }
+    });
+});
+
 test("an interrupted semantic repair resumes its saved Plan and worktree in one successor", async () => {
     await withRuntimeCommandFixture(
         "deferred-validation-repair-",
@@ -544,6 +676,81 @@ test("loading another Plan does not resume the Session's pending validation repa
             } finally {
                 await handle.close();
                 await fixture.cleanup();
+                await dispose();
+            }
+        },
+    );
+});
+
+test("CORE-PUB-17: a saved Core staging setup repair can continue before a merge exists", async () => {
+    await withRuntimeCommandFixture(
+        "staging-setup-repair-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            const { project, plans, planId, state, dispose } = await makePublicationOutcomeFixture(projectRoot);
+            const stage = join(project.path, "staging", planId);
+            await git(projectRoot, ["commit", "--allow-empty", "-m", "Advance landing without a conflict"]);
+            setExactProjectCustomSetting("verification_command", "true", projectRoot);
+            setExactProjectCustomSetting("codereview", "none", projectRoot);
+            setExactProjectCustomSetting("worktree_setup_command", "echo setup-needs-repair >&2; exit 7", projectRoot);
+            await workflowExecutionPreferences.update(projectRoot, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: false,
+            });
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "staging-setup-repair");
+            const sessionId = handle.adoptedSessionId;
+            try {
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" })),
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                    (context) => {
+                        assert.match(JSON.stringify(context.messages), /setup-needs-repair/);
+                        return fauxAssistantMessage(fauxText("May I update the staging setup command?"));
+                    },
+                ]);
+                const result = await handle.runtime.runValidation(sessionId, {
+                    planName: (await plans.get(planId)).name,
+                    executionContext: state,
+                });
+                assert.equal(result?.kind, "paused", JSON.stringify(result));
+                const saved = readValidationCheckpoint(await plans.get(planId));
+                assert.equal(saved?.publicationRepair?.setupPreMerge, true);
+                assert.equal(saved?.publicationRepair?.setupOutput, "setup-needs-repair");
+                setModelResponseFactories([
+                    (context) => {
+                        assert.match(JSON.stringify(context.messages), /May I update the staging setup command/);
+                        return fauxAssistantMessage(
+                            fauxToolCall("write", {
+                                path: ".wld/settings.json",
+                                content: JSON.stringify({
+                                    worktree_setup_command: "printf 'setup fixed\\n' > stage-proof.txt",
+                                }),
+                            }),
+                        );
+                    },
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("task_completed", { message: "Corrected the staging command." }),
+                        ),
+                ]);
+                assert.ok(
+                    (
+                        await handle.runtime.promptUserTurn(sessionId, {
+                            initialRequest: "Yes, fix the staging setup command.",
+                        })
+                    ).ok,
+                );
+                const plan = await plans.get(planId);
+                assert.ok(plan.state.publication.status === "published");
+                assert.equal(await git(projectRoot, ["show", "main:stage-proof.txt"]), "setup fixed");
+                assert.deepEqual(
+                    plan.state.publication.hookAdjustments?.map(({ site, files }) => ({ site, files })),
+                    [{ site: "setup", files: ["stage-proof.txt"] }],
+                );
+            } finally {
+                await handle.close();
+                await fixture.cleanup();
+                await git(projectRoot, ["worktree", "remove", "--force", stage]).catch(() => {});
                 await dispose();
             }
         },

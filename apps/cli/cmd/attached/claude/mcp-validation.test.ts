@@ -1,4 +1,7 @@
-import { openAttachedReviewRound, runAttachedOperation, saveAttachedReviewChat } from "@runwield/connect";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { activate, openAttachedReviewRound, runAttachedOperation, saveAttachedReviewChat } from "@runwield/connect";
 import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
@@ -13,7 +16,11 @@ import { attachedValidationFixture } from "../validation-test-fixture.ts";
 import { inspectSemantic } from "../delivery-test-fixture.ts";
 import { getWorktreeReviewDiff } from "@runwield/projects";
 import { parseDiffFiles, readReviewDiff } from "@runwield/workflow/review";
-import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
+import {
+    loadAttachedWorkflowRecord,
+    locateAttachedWorkflows,
+    writeAttachedWorkflowRecord,
+} from "@runwield/workflow/attached-record-store";
 import { CLI_PATH, EVIDENCE, projectFixture, spawnAttachedCli, submitReview } from "../attached-test-fixture.ts";
 import { type AttachedJsonObject, type AttachedOperationResult } from "@runwield/workflow/attached-operations";
 
@@ -39,6 +46,163 @@ for (const host of [
     { id: "claude-code", name: EVIDENCE.host, version: EVIDENCE.hostVersion },
     { id: "codex", name: "codex-mcp-client", version: "0.164.0-alpha.11.1" },
 ]) {
+    for (const moved of [false, true]) {
+        test(`CORE-PUB-17: ${moved ? "setup history changes pause" : "failed execution setup repairs"} in ${host.name} before plans.start`, async () => {
+            const root = await projectFixture.checkout();
+            const worker = new Client(host);
+            const transport = new StdioClientTransport({
+                command: process.execPath,
+                args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])),
+                cwd: root,
+                env: Object.fromEntries(
+                    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+                ),
+                stderr: "pipe",
+            });
+            try {
+                const { plans } = openPlanStore(await projects.open(root));
+                const plan = await plans.write({ name: "startup setup", body: "# Plan\n\nUpdate README.md." });
+                await plans.approve(plan.id, approvalHash(plan.body));
+                const activated = await activate({
+                    projectRoot: root,
+                    operationId: "activate-setup",
+                    evidence: { ...EVIDENCE, host: host.name, hostVersion: host.version },
+                    payload: { requestText: "Update README", hostRequestId: "setup" },
+                });
+                assert(activated.ok);
+                const workflowId = activated.workflow.workflowId;
+                const location = locateAttachedWorkflows(root);
+                const loaded = await loadAttachedWorkflowRecord(location, workflowId);
+                assert(loaded.status === "found");
+                const seeded = {
+                    ...loaded.record,
+                    revision: loaded.record.revision + 1,
+                    state: "plan_ready" as const,
+                    plan: { planId: plan.id, planName: plan.name },
+                };
+                assert(
+                    (await writeAttachedWorkflowRecord(location, seeded, loaded.record.revision)).status === "written",
+                );
+                setExactProjectCustomSetting(
+                    "worktree_setup_command",
+                    moved
+                        ? "git switch --detach HEAD && printf keep > history-proof.txt"
+                        : "echo startup-out; echo startup-err >&2; exit 7",
+                    root,
+                );
+                await worker.connect(transport);
+                const call = async (name: string, args: AttachedJsonObject = {}) => {
+                    const reply = await worker.callTool({ name, arguments: { workflowId, ...args } });
+                    const result: AttachedOperationResult = JSON.parse(JSON.stringify(reply.structuredContent));
+                    assert(result.ok, JSON.stringify(result));
+                    return result;
+                };
+                let current = (
+                    await call("start_execution", {
+                        expectedRevision: seeded.revision,
+                        operationId: "start",
+                        payload: {},
+                    })
+                ).workflow;
+                if (moved) {
+                    const decision = current.nextAction;
+                    assert(decision.kind === "validation");
+                    const instructions = await worker.callTool({
+                        name: "get_instructions",
+                        arguments: { workflowId, actionId: decision.actionId },
+                    });
+                    assertStringIncludes(JSON.stringify(instructions.structuredContent), '"key":"setup_moved_history"');
+                    const saved = await loadAttachedWorkflowRecord(location, workflowId);
+                    assert(saved.status === "found" && saved.record.setupRepair);
+                    assertEquals(
+                        await fsReadFile(join(saved.record.setupRepair.cwd, "history-proof.txt"), "utf8"),
+                        "keep",
+                    );
+                    const stopped = await call("validation_decision", {
+                        expectedRevision: current.revision,
+                        operationId: "stop-after-move",
+                        payload: { actionId: decision.actionId, answer: { outcome: "selected", value: "stop" } },
+                    });
+                    assertEquals(stopped.workflow.state, "plan_ready");
+                    assertEquals((await plans.get(plan.id)).state.status, "ready_for_work");
+                    assertEquals((await plans.get(plan.id)).state.executionId, undefined);
+                    return;
+                }
+                const repair = current.nextAction;
+                assert(repair.kind === "validation" && repair.request.kind === "repair");
+                const instructions = await worker.callTool({
+                    name: "get_instructions",
+                    arguments: { workflowId, actionId: repair.actionId },
+                });
+                assertStringIncludes(JSON.stringify(instructions.structuredContent), "startup-out");
+                assertStringIncludes(JSON.stringify(instructions.structuredContent), "startup-err");
+                const pending = (await plans.get(plan.id)).state;
+                assertEquals(pending.status, "ready_for_work");
+                assertEquals(pending.executionId, undefined);
+                await plans.unlock(await plans.lock(plan.id, "check setup lock"));
+                for (const inspectOnly of [true, false]) {
+                    const { workflow } = await call("status", { inspectOnly });
+                    assert(workflow.nextAction.kind === "validation");
+                    assertEquals(workflow.nextAction.actionId, repair.actionId);
+                }
+                await fsWriteFile(join(repair.request.cwd, "README.md"), "# Setup repair file\n");
+                const submit = async (name: string, payload: AttachedJsonObject = {}) => {
+                    const action = current.nextAction;
+                    assert(action.kind === "validation");
+                    current = (
+                        await call(name, {
+                            expectedRevision: current.revision,
+                            operationId: crypto.randomUUID(),
+                            payload: { actionId: action.actionId, ...payload },
+                        })
+                    ).workflow;
+                };
+                const diff = await call("review_diff", {
+                    expectedRevision: current.revision,
+                    operationId: "startup-diff",
+                    payload: { actionId: repair.actionId, command: "show", path: "README.md" },
+                });
+                assertStringIncludes(diff.diff?.text ?? "", "Setup repair file");
+                current = diff.workflow;
+                for (let round = 0; round < 2; round++)
+                    await submit("task_completed", { message: "Retry the setup command." });
+                const limit = current.nextAction;
+                assert(limit.kind === "validation");
+                const decision = await worker.callTool({
+                    name: "get_instructions",
+                    arguments: { workflowId, actionId: limit.actionId },
+                });
+                assertStringIncludes(JSON.stringify(decision.structuredContent), '"key":"setup_limit"');
+                await submit("validation_decision", { answer: { outcome: "selected", value: "continue" } });
+                await submit("task_completed", { message: "The command still needs correction." });
+                if (host.id === "codex") {
+                    await submit("validation_decision", { answer: { outcome: "selected", value: "stop" } });
+                    assertEquals(current.state, "plan_ready");
+                    assertEquals((await plans.get(plan.id)).state.executionId, undefined);
+                    assertEquals(
+                        await fsReadFile(join(repair.request.cwd, "README.md"), "utf8"),
+                        "# Setup repair file\n",
+                    );
+                    return;
+                }
+                await submit("validation_decision", { answer: { outcome: "selected", value: "edit_command" } });
+                const edit = current.nextAction;
+                assert(edit.kind === "validation");
+                const command = await worker.callTool({
+                    name: "get_instructions",
+                    arguments: { workflowId, actionId: edit.actionId },
+                });
+                assertStringIncludes(JSON.stringify(command.structuredContent), '"key":"setup_command"');
+                await submit("validation_decision", { answer: { outcome: "text", value: "true" } });
+                assertEquals(current.state, "implementing");
+                assert((await plans.get(plan.id)).state.executionId);
+            } finally {
+                await worker.close();
+                await fsRm(root, { recursive: true, force: true });
+            }
+        });
+    }
+
     test(`CORE-VAL-9: ${host.name} receives checkpoint repair over MCP and can retry or continue past the limit`, async () => {
         const fixture = await attachedValidationFixture({ implementationPending: true });
         const transport = new StdioClientTransport({

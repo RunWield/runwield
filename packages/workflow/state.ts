@@ -11,7 +11,7 @@ export type {
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
-import { type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
+import { type HookAdjustment, type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta {
@@ -85,6 +85,7 @@ export interface ValidationWorkflowState {
 
 /** Tracks the execution location, agent, collaboration choices, and validation state for one attempt. */
 export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
+    setupHookAdjustment?: HookAdjustment;
     project?: Project;
     writer?: PlanWriter;
     packageAttemptId?: string;

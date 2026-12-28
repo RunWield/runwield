@@ -77,6 +77,7 @@ export type PlanExecution =
           /** Target commit incorporated before execution, separate from the checkout baseline. */
           targetCommit?: string;
           landingBranch?: string;
+          setupHookAdjustment?: HookAdjustment;
           implementationCommit?: string;
           implementationHookAdjustment?: HookAdjustment;
       };
@@ -361,6 +362,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             )
                 throw new Error("This Plan cannot reset its execution worktree.");
             const {
+                setupHookAdjustment: _setupHookAdjustment,
                 implementationCommit: _implementationCommit,
                 implementationHookAdjustment: _implementationHookAdjustment,
                 ...baseline

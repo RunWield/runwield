@@ -88,7 +88,23 @@ export interface AcceptedOperation {
     acceptedAt: string;
 }
 
+export interface AttachedSetupRepair {
+    cwd: string;
+    baseBranch?: string;
+    command: string;
+    repairs: number;
+    repairGeneration: string;
+    localCommand: string | null;
+    expectedPlanRevision?: string;
+    reviewOperationId?: string;
+    phase: "repair" | "limit" | "command" | "moved_history";
+    output: string;
+    reason?: string;
+    exitCode?: number;
+}
+
 export interface AttachedWorkflowRecord {
+    setupRepair?: AttachedSetupRepair;
     /** Read-time execution root; omitted from persisted records and receipts. */
     currentProjectRoot?: string;
     validation?: AttachedValidationCheckpoint | null;

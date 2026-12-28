@@ -55,7 +55,17 @@ interface ValidationRepair {
     dispatched?: true;
 }
 
-interface PublicationRepair {
+export interface PublicationRepair {
+    setupReason?: string;
+    setupExitCode?: number;
+    setupOutput?: string;
+    setupCommand?: string;
+    setupFailureKind?: "rejected" | "moved_history";
+    setupPreMerge?: boolean;
+    setupHistoryRebuilds?: number;
+    setupPreservedPath?: string;
+    setupLocalCommand?: string | null;
+    retrySetupAfterRepair?: boolean;
     unresolvedCompletions?: number;
     generation: string;
     evidence: PublicationRepairEvidence;
@@ -63,6 +73,7 @@ interface PublicationRepair {
     commit?: string;
     hookAdjustments?: HookAdjustment[];
     hookOutput?: string;
+    foldSetupAdjustment?: HookAdjustment;
     fold?: HookCommitFold;
 }
 
@@ -73,6 +84,7 @@ export interface SealedSource {
 }
 
 export interface StagingMerge {
+    setupAdjustment?: HookAdjustment;
     targetHead: string;
     sourceCommit: string;
     commit?: string;
@@ -83,6 +95,7 @@ export interface StagingMerge {
 interface ImplementationCheckpointState {
     report?: string;
     hookOutput?: string;
+    foldSetupAdjustment?: HookAdjustment;
     fold?: HookCommitFold;
 }
 
