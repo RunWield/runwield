@@ -7,10 +7,6 @@ import {
     SHARED_SPACE_GONE_CODE,
     timingSafeEqual,
 } from "@runwield/plan-server/transport";
-import { openRemoteDatabase } from "./remote-db.ts";
-
-import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
-import type { DatabaseSync } from "@runwield/resources/sqlite";
 import type {
     CapabilityScope,
     CapabilityRecord,
@@ -20,7 +16,7 @@ import type {
     EncryptedCommentRecord,
     CommentStateChangePayload,
 } from "@runwield/plan-server/transport";
-import type { RemoteDatabase, OpenRemoteDatabaseOptions } from "./remote-db.ts";
+import type { RemoteDatabase, RemoteSqlHandle, RemoteSqlRow, RemoteSqlValue } from "./remote-sql.ts";
 
 export interface RemoteRetentionPolicy {
     days?: number;
@@ -34,10 +30,6 @@ export interface CreateRemoteWorkspaceAdapterOptions {
     database: RemoteDatabase;
     retention?: RemoteRetentionPolicy;
     clock: RemoteWorkspaceClock;
-}
-
-export interface OpenRemoteWorkspaceAdapterOptions extends OpenRemoteDatabaseOptions {
-    retention?: RemoteRetentionPolicy;
 }
 
 export interface CreateRemoteSharedSpaceInput {
@@ -85,8 +77,8 @@ export interface RemoteWorkspaceAdapter {
     close(): void;
 }
 
-// node:sqlite does not infer selected columns; these views follow the remote schema.
-interface RemoteSpaceRow extends Record<string, SQLOutputValue> {
+// SQLite drivers do not infer selected columns; these views follow the remote schema.
+interface RemoteSpaceRow extends RemoteSqlRow {
     id: string;
     plan_id: string;
     status: NonNullable<SharedSpaceMetadata["status"]>;
@@ -97,14 +89,14 @@ interface RemoteSpaceRow extends Record<string, SQLOutputValue> {
     expires_at: string | null;
 }
 
-interface RemoteRevisionRow extends Record<string, SQLOutputValue | undefined> {
+interface RemoteRevisionRow extends Record<string, RemoteSqlValue | undefined> {
     payload_ciphertext?: string;
     space_id: string;
     revision: number;
     created_at: string;
 }
 
-interface RemoteCommentRow extends Record<string, SQLOutputValue> {
+interface RemoteCommentRow extends RemoteSqlRow {
     id: string;
     space_id: string;
     revision: number;
@@ -378,17 +370,8 @@ export function createRemoteWorkspaceAdapter(options: CreateRemoteWorkspaceAdapt
     };
 }
 
-/** Production composition for the remote Workspace adapter. */
-export function openRemoteWorkspaceAdapter(options: OpenRemoteWorkspaceAdapterOptions = {}): RemoteWorkspaceAdapter {
-    return createRemoteWorkspaceAdapter({
-        database: openRemoteDatabase({ dbPath: options.dbPath }),
-        retention: options.retention,
-        clock: SYSTEM_REMOTE_WORKSPACE_CLOCK,
-    });
-}
-
 function replaySharedSpaceCreate(
-    db: DatabaseSync,
+    db: RemoteSqlHandle,
     input: CreateRemoteSharedSpaceInput,
     spaceId: string,
     reviewerHash: string,
@@ -423,7 +406,12 @@ function replaySharedSpaceCreate(
     );
 }
 
-async function verifyCapability(db: DatabaseSync, spaceId: string, capability: string, requiredScope: CapabilityScope) {
+async function verifyCapability(
+    db: RemoteSqlHandle,
+    spaceId: string,
+    capability: string,
+    requiredScope: CapabilityScope,
+) {
     getSpaceRow(db, spaceId);
     const presentedHash = await hashCapability(capability);
     const rows = db.prepare("SELECT scope, capability_hash FROM space_capabilities WHERE space_id = ?").all(spaceId);
@@ -438,7 +426,7 @@ async function verifyCapability(db: DatabaseSync, spaceId: string, capability: s
     throw new RemoteWorkspaceError("forbidden", "Capability is not authorized for this operation.", 403);
 }
 
-function getSpaceRow(db: DatabaseSync, spaceId: string): RemoteSpaceRow {
+function getSpaceRow(db: RemoteSqlHandle, spaceId: string): RemoteSpaceRow {
     const row = db
         .prepare(
             "SELECT id, plan_id, status, latest_revision, created_at, updated_at, closed_at, expires_at FROM shared_spaces WHERE id = ?",
@@ -448,7 +436,7 @@ function getSpaceRow(db: DatabaseSync, spaceId: string): RemoteSpaceRow {
     return row;
 }
 
-function getRevisionRow(db: DatabaseSync, spaceId: string, revision: number) {
+function getRevisionRow(db: RemoteSqlHandle, spaceId: string, revision: number) {
     const row = db
         .prepare(
             "SELECT space_id, revision, payload_ciphertext, created_at FROM space_revisions WHERE space_id = ? AND revision = ?",
@@ -458,7 +446,7 @@ function getRevisionRow(db: DatabaseSync, spaceId: string, revision: number) {
     return row;
 }
 
-function listRevisionMetadata(db: DatabaseSync, spaceId: string): RemoteRevisionMetadata[] {
+function listRevisionMetadata(db: RemoteSqlHandle, spaceId: string): RemoteRevisionMetadata[] {
     return db
         .prepare("SELECT space_id, revision, created_at FROM space_revisions WHERE space_id = ? ORDER BY revision")
         .all(spaceId)
@@ -466,12 +454,12 @@ function listRevisionMetadata(db: DatabaseSync, spaceId: string): RemoteRevision
 }
 
 function touchSpace(
-    db: DatabaseSync,
+    db: RemoteSqlHandle,
     spaceId: string,
     updatedAt: string,
     expiresAt: string | null,
     extraSet = "",
-    extraValues: SQLInputValue[] = [],
+    extraValues: RemoteSqlValue[] = [],
 ) {
     const prefix = extraSet ? `${extraSet}, ` : "";
     db.prepare(`UPDATE shared_spaces SET ${prefix}updated_at = ?, expires_at = ? WHERE id = ?`).run(

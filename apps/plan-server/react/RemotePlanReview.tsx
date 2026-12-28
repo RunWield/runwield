@@ -8,7 +8,6 @@ import {
     encryptJsonPayload,
     importContentKey,
     normalizeEncryptedPlanPayload,
-    parseCollaborationUrl,
 } from "@runwield/plan-server/transport";
 import { ThemeProvider } from "@plannotator/ui/components/ThemeProvider.tsx";
 import { TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
@@ -16,6 +15,7 @@ import { Viewer } from "@plannotator/ui/components/Viewer.tsx";
 import { RunWieldAnnotationToolstrip } from "@runwield/browser-review/react/RunWieldAnnotationToolstrip";
 import { extractFrontmatter, parseMarkdownToBlocks } from "@plannotator/ui/utils/parser.ts";
 import { AnnotationType } from "@plannotator/ui/types.ts";
+import { resolveRemoteReviewSession } from "./remote-review-session.ts";
 import { RemoteCommentPanel } from "./RemoteCommentPanel.tsx";
 import {
     buildRemoteCommentPayload,
@@ -26,9 +26,10 @@ import "@runwield/browser-review/react/plannotator.css";
 
 const DISPLAY_NAME_KEY = "runwield.remoteReview.displayName";
 
-export function RemotePlanReview({ spaceId }) {
+export function RemotePlanReview({ spaceId }: { spaceId?: string }) {
     const shellRef = useRef(null);
     const viewerHandleRef = useRef(null);
+    const [resolvedSpaceId, setResolvedSpaceId] = useState("");
     const [client, setClient] = useState(null);
     const [contentKey, setContentKey] = useState(null);
     const [role, setRole] = useState("reviewer");
@@ -68,8 +69,8 @@ export function RemotePlanReview({ spaceId }) {
     useEffect(() => {
         setDisplayName(localStorage.getItem(DISPLAY_NAME_KEY) || "");
         try {
-            const parsedUrl = parseCollaborationUrl(globalThis.location.href);
-            if (parsedUrl.spaceId !== spaceId) throw new Error("Collaboration URL does not match this Shared Space.");
+            const parsedUrl = resolveRemoteReviewSession(globalThis.location.href, spaceId);
+            setResolvedSpaceId(parsedUrl.spaceId);
             setRole(parsedUrl.role);
             setClient(
                 createCollaborationClient({
@@ -99,15 +100,15 @@ export function RemotePlanReview({ spaceId }) {
             setError("");
             setStatus("");
             try {
-                const metadata = await client.getSharedSpace(spaceId);
+                const metadata = await client.getSharedSpace(resolvedSpaceId);
                 const nextSpace = normalizeSpace(metadata);
                 const revisionNumber = targetRevision || nextSpace.latestRevision;
-                const revisionResponse = await client.getRevision(spaceId, revisionNumber);
+                const revisionResponse = await client.getRevision(resolvedSpaceId, revisionNumber);
                 const nextRevision = normalizeRevisionResponse(revisionResponse);
                 const decryptedPlan = normalizeEncryptedPlanPayload(
                     await decryptJsonPayload(nextRevision.payloadCiphertext, contentKey),
                 );
-                const commentResponse = await client.listComments(spaceId, revisionNumber);
+                const commentResponse = await client.listComments(resolvedSpaceId, revisionNumber);
                 const nextComments = await decryptComments(commentResponse, contentKey);
                 setSpace(nextSpace);
                 setSelectedRevision(revisionNumber);
@@ -120,7 +121,7 @@ export function RemotePlanReview({ spaceId }) {
                 setLoading(false);
             }
         },
-        [client, contentKey, spaceId],
+        [client, contentKey, resolvedSpaceId],
     );
 
     useEffect(() => {
@@ -172,7 +173,7 @@ export function RemotePlanReview({ spaceId }) {
         try {
             const payload = buildRemoteCommentPayload({ displayName, annotation });
             const ciphertext = await encryptJsonPayload(payload, contentKey);
-            await client.appendComment(spaceId, selectedRevision, { ciphertext });
+            await client.appendComment(resolvedSpaceId, selectedRevision, { ciphertext });
             setStatus("Encrypted comment saved.");
             await loadRevision(selectedRevision);
         } catch (caught) {
@@ -188,12 +189,12 @@ export function RemotePlanReview({ spaceId }) {
         setPendingCommentId(commentId);
         setError("");
         try {
-            const response = await client.setCommentState(spaceId, commentId, { action });
+            const response = await client.setCommentState(resolvedSpaceId, commentId, { action });
             const updated = normalizeCommentRecord(response?.comment || response);
             setComments((items) =>
                 items.map((item) => (item.id === commentId ? { ...item, resolved: updated.resolved } : item)),
             );
-            const metadata = await client.getSharedSpace(spaceId);
+            const metadata = await client.getSharedSpace(resolvedSpaceId);
             setSpace(normalizeSpace(metadata));
         } catch (caught) {
             setError(messageForFailure(caught));

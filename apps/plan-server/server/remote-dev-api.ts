@@ -1,8 +1,9 @@
 import type { APIContext } from "astro";
 import type { RemoteWorkspaceAdapter } from "./remote-adapter.ts";
 import process from "node:process";
-import { DEFAULT_REMOTE_MAX_REQUEST_BYTES, registerRemoteApiRoutes } from "../routes/remote-api.ts";
-import { openRemoteWorkspaceAdapter } from "./remote-adapter.ts";
+import { registerRemoteApiRoutes } from "../routes/remote-api.ts";
+import { openRemoteWorkspaceAdapter } from "./remote-db.ts";
+import { parseMaxRequestBytes, parseRetentionDays } from "./remote-config.ts";
 import { isRemoteDevelopmentModeEnabled } from "./remote-mode.ts";
 import { isAstroDevelopmentMode } from "@runwield/browser-review/server/astro-dev-mode";
 
@@ -108,22 +109,4 @@ function matchRoute(pattern: string, pathname: string) {
         else if (patternPart !== pathPart) return null;
     }
     return params;
-}
-
-function parseMaxRequestBytes(value: string | undefined) {
-    if (value === undefined || value.trim() === "") return DEFAULT_REMOTE_MAX_REQUEST_BYTES;
-    const bytes = Number(value);
-    if (!Number.isSafeInteger(bytes) || bytes < 1024 || bytes > 100 * 1024 * 1024) {
-        throw new Error("RUNWIELD_REMOTE_MAX_REQUEST_BYTES must be an integer from 1024 to 104857600.");
-    }
-    return bytes;
-}
-
-function parseRetentionDays(value: string | undefined) {
-    if (value === undefined || value.trim() === "" || value.trim() === "0") return undefined;
-    const days = Number(value);
-    if (!Number.isSafeInteger(days) || days < 1 || days > 3650) {
-        throw new Error("RUNWIELD_REMOTE_RETENTION_DAYS must be a positive integer number of days, or 0/unset.");
-    }
-    return days;
 }

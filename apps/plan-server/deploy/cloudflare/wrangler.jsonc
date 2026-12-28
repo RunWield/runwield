@@ -1,0 +1,20 @@
+{
+    "$schema": "./node_modules/wrangler/config-schema.json",
+    "name": "runwield-plan-server",
+    "main": "../../../../dist/plan-server-cloudflare/worker.js",
+    "compatibility_date": "2026-12-28",
+    "durable_objects": {
+        "bindings": [{ "name": "PLAN_SERVER_DO", "class_name": "PlanServerDurableObject" }]
+    },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlanServerDurableObject"] }],
+    "assets": {
+        "directory": "../../../../dist/plan-server-cloudflare/assets",
+        "binding": "ASSETS",
+        "html_handling": "none",
+        "run_worker_first": ["/api/*", "/p/*", "/healthz", "/readyz", "/"]
+    },
+    "vars": {
+        "RUNWIELD_REMOTE_MAX_REQUEST_BYTES": "5242880",
+        "RUNWIELD_REMOTE_RETENTION_DAYS": "0"
+    }
+}

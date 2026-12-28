@@ -1,18 +1,11 @@
-/** @module apps/plan-server/server/remote-db */
-
-import { DatabaseSync } from "@runwield/resources/sqlite";
+import { DatabaseSync, type SqliteRow } from "@runwield/resources/sqlite";
 import {
-    REMOTE_SCHEMA_V1_SQL,
-    REMOTE_SCHEMA_V2_SQL,
-    REMOTE_SCHEMA_V3_SQL,
-    REMOTE_SCHEMA_VERSION,
-} from "./remote-schema.ts";
-
-export interface RemoteDatabase {
-    handle: DatabaseSync;
-    close(): void;
-    transaction<T>(callback: () => T): T;
-}
+    createRemoteWorkspaceAdapter,
+    SYSTEM_REMOTE_WORKSPACE_CLOCK,
+    type RemoteRetentionPolicy,
+    type RemoteWorkspaceAdapter,
+} from "./remote-adapter.ts";
+import { runRemoteMigrations, type RemoteDatabase, type RemoteSqlRow, type RemoteSqlValue } from "./remote-sql.ts";
 
 export interface OpenRemoteDatabaseOptions {
     dbPath?: string;
@@ -20,16 +13,21 @@ export interface OpenRemoteDatabaseOptions {
 
 export function openRemoteDatabase(options: OpenRemoteDatabaseOptions = {}): RemoteDatabase {
     const db = new DatabaseSync(options.dbPath ?? ":memory:");
-    try {
-        db.exec("PRAGMA foreign_keys = ON");
-        if (options.dbPath && options.dbPath !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
-        runRemoteMigrations(db);
-    } catch (error) {
-        db.close();
-        throw error;
-    }
-    return {
-        handle: db,
+    const database: RemoteDatabase = {
+        handle: {
+            exec: (sql) => db.exec(sql),
+            prepare(sql) {
+                const statement = db.prepare(sql);
+                return {
+                    get: (...bindings) => {
+                        const row = statement.get(...bindings.map(toNativeBinding));
+                        return row && toRemoteRow(row);
+                    },
+                    all: (...bindings) => statement.all(...bindings.map(toNativeBinding)).map(toRemoteRow),
+                    run: (...bindings) => statement.run(...bindings.map(toNativeBinding)),
+                };
+            },
+        },
         close: () => db.close(),
         transaction(callback) {
             db.exec("BEGIN IMMEDIATE");
@@ -43,44 +41,42 @@ export function openRemoteDatabase(options: OpenRemoteDatabaseOptions = {}): Rem
             }
         },
     };
-}
-
-export function runRemoteMigrations(db: DatabaseSync): void {
-    db.exec("BEGIN IMMEDIATE");
     try {
-        db.exec(REMOTE_SCHEMA_V1_SQL);
-        const latestVersion = getLatestSchemaVersion(db);
-        if (latestVersion > REMOTE_SCHEMA_VERSION) {
-            throw new Error(
-                `Remote Workspace database schema ${latestVersion} is newer than supported schema ${REMOTE_SCHEMA_VERSION}.`,
-            );
-        }
-        recordMigration(db, 1);
-        if (latestVersion < 2) {
-            db.exec(REMOTE_SCHEMA_V2_SQL);
-            recordMigration(db, 2);
-        }
-        if (latestVersion < 3) {
-            db.exec(REMOTE_SCHEMA_V3_SQL);
-            recordMigration(db, 3);
-        }
-        db.exec("COMMIT");
+        db.exec("PRAGMA foreign_keys = ON");
+        if (options.dbPath && options.dbPath !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
+        runRemoteMigrations(database);
     } catch (error) {
-        db.exec("ROLLBACK");
+        db.close();
         throw error;
     }
+    return database;
 }
 
-function getLatestSchemaVersion(db: DatabaseSync): number {
-    const row = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    return Number(row?.version ?? 0);
+export interface OpenRemoteWorkspaceAdapterOptions extends OpenRemoteDatabaseOptions {
+    retention?: RemoteRetentionPolicy;
 }
 
-function recordMigration(db: DatabaseSync, version: number): void {
-    const row = db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get(version);
-    if (row) return;
-    db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(
-        version,
-        new Date().toISOString(),
-    );
+export function openRemoteWorkspaceAdapter(options: OpenRemoteWorkspaceAdapterOptions = {}): RemoteWorkspaceAdapter {
+    return createRemoteWorkspaceAdapter({
+        database: openRemoteDatabase({ dbPath: options.dbPath }),
+        retention: options.retention,
+        clock: SYSTEM_REMOTE_WORKSPACE_CLOCK,
+    });
+}
+
+function toNativeBinding(value: RemoteSqlValue) {
+    return value instanceof ArrayBuffer ? new Uint8Array(value) : value;
+}
+
+function toRemoteRow(row: SqliteRow): RemoteSqlRow {
+    const result: RemoteSqlRow = {};
+    for (const [name, value] of Object.entries(row)) {
+        result[name] =
+            value instanceof Uint8Array
+                ? new Uint8Array(value).buffer
+                : typeof value === "bigint"
+                  ? Number(value)
+                  : value;
+    }
+    return result;
 }
