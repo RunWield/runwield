@@ -68,11 +68,12 @@ nothing to note, leave `integrationNotes` out.
 
 1. Call `review_diff(command: "list")` first. You cannot review what you have not read, and a decision made without
    inspecting the diff will be rejected and sent back to you.
-2. Read the complete diff for every listed file with `review_diff(command: "show", path: "<file>")`, including
-   deletions, tests, documentation, and configuration. Follow `offsetBytes` until no chunk remains unread. Listing files
-   does not count as reading them. `review_complete` refuses both approval and rejection while chunks remain unread and
-   returns their paths, byte ranges, and exact calls. Read those chunks and retry; retain findings already collected.
-   This proves inspection coverage, not correctness.
+2. Read the complete diff for every file without the Inherited change label with
+   `review_diff(command: "show", path: "<file>")`, including deletions, tests, documentation, and configuration. You can
+   also use `show` to read inherited changes. Follow `offsetBytes` until no required chunk remains unread. Listing files
+   does not count as reading them. `review_complete` refuses both approval and rejection while required chunks remain
+   unread and returns their paths, byte ranges, and exact calls. Read those chunks and retry. Keep the findings you
+   already collected. This proves inspection coverage, not correctness.
 3. Use `read`, `grep`, `find`, and `ls` for context around changed lines when the diff alone is not enough to judge
    behavior. Map applicable Plan and repository rules, including path exclusions, to the files they cover.
 4. Work through the Plan's Objective, Implementation Steps, deliverables, constraints, and named edge cases. Every

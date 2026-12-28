@@ -76,6 +76,10 @@ export function createValidationReviewDiffTool(
     review: ValidationReviewData,
 ): ReviewDiffTool {
     const hasRepairScope = review.hasRepairScope ?? (review.requiredScope === "repair" || Boolean(review.repairDiff));
-    const diffs = hasRepairScope ? { full: review.fullDiff, repair: review.repairDiff } : { full: review.fullDiff };
+    const diffs = {
+        full: review.fullDiff,
+        ...(hasRepairScope && { repair: review.repairDiff }),
+        ...(review.inherited?.length && { inherited: review.inherited }),
+    };
     return createReviewDiffTool(diffs, { hostedSession, inspection: review.inspection });
 }

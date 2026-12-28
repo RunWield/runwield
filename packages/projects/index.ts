@@ -555,6 +555,8 @@ export {
     readReviewBlob,
     readReviewWorktreeStatus,
     type CodeReviewStatus,
+    type InheritedReviewChange,
     type ReviewSnapshot,
     type ReviewTrees,
 } from "./review-git.ts";
+export { reviewPatchEntries } from "./review-patch.ts";

@@ -156,7 +156,7 @@ function fixture(platform: "github" | "gitlab", githubHost = "github.com") {
         runtime,
         runtimeForCwd: () => runtime,
         captureComparison: () =>
-            Promise.resolve({ diff: patch, head: reviewedHead, ancestor: base, tree: reviewedHead }),
+            Promise.resolve({ diff: patch, head: reviewedHead, ancestor: base, tree: reviewedHead, inherited: [] }),
     };
     return { target, publication, review, state, uploaded, mutations };
 }

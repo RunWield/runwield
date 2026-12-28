@@ -3,13 +3,18 @@ import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
+import { reviewPatchEntries } from "./review-patch.ts";
 
 export class WorktreeReviewComparisonError extends Error {}
 export class WorktreeReviewTargetError extends WorktreeReviewComparisonError {}
 
+// Captured object IDs must retain the same content when replacement refs change.
+function reviewGitProcess(cwd: string, args: string[], env?: Record<string, string>) {
+    return captureForegroundProcess("git", { cwd, args: ["--no-replace-objects", ...args], env });
+}
+
 async function git(cwd: string, args: string[], env?: Record<string, string>) {
-    // Captured object IDs must retain the same content when replacement refs change.
-    const result = await captureForegroundProcess("git", { cwd, args: ["--no-replace-objects", ...args], env });
+    const result = await reviewGitProcess(cwd, args, env);
     const decoder = new TextDecoder();
     if (!result.success) throw new WorktreeReviewComparisonError(decoder.decode(result.stderr).trim());
     return decoder.decode(result.stdout);
@@ -32,10 +37,7 @@ async function reviewBase(cwd: string, target: string, explicitRef?: string) {
 }
 
 async function mergeBase(cwd: string, left: string, right: string): Promise<string | undefined> {
-    const result = await captureForegroundProcess("git", {
-        cwd,
-        args: ["--no-replace-objects", "merge-base", left, right],
-    });
+    const result = await reviewGitProcess(cwd, ["merge-base", left, right]);
     if (result.code === 1) return undefined;
     if (!result.success) throw new WorktreeReviewComparisonError(new TextDecoder().decode(result.stderr).trim());
     const ancestor = new TextDecoder().decode(result.stdout).trim();
@@ -135,7 +137,7 @@ function parseGitPorcelainStatus(text: string): CodeReviewStatus {
     };
 }
 
-export function diffTrees(cwd: string, base: string, tree: string) {
+function treeDiff(cwd: string, base: string, tree: string, options: string[]) {
     return git(cwd, [
         "diff",
         "--no-color",
@@ -144,15 +146,21 @@ export function diffTrees(cwd: string, base: string, tree: string) {
         "--no-relative",
         "--src-prefix=a/",
         "--dst-prefix=b/",
+        ...options,
         base,
         tree,
         "--",
     ]);
 }
 
+export function diffTrees(cwd: string, base: string, tree: string) {
+    return treeDiff(cwd, base, tree, []);
+}
+
 interface ReviewComparison {
     baseRef: string;
     initialTargetCommit?: string;
+    landedRef?: string;
     head: { kind: "worktree" } | { kind: "ref"; ref: string };
 }
 
@@ -161,9 +169,74 @@ export interface ReviewTrees {
     tree: string;
 }
 
+export interface InheritedReviewChange {
+    path: string;
+    sourcePath: string;
+    parent: string;
+}
+
 export interface ReviewSnapshot extends ReviewTrees {
     diff: string;
     head: string;
+    inherited: InheritedReviewChange[];
+}
+
+async function rawChanges(cwd: string, base: string, tree: string) {
+    const raw = await treeDiff(cwd, base, tree, ["--raw", "-z", "--no-abbrev", "--no-renames"]);
+    const changes = new Map<string, string>();
+    if (!raw) return changes;
+    const fields = raw.split("\0");
+    if (fields.pop() !== "" || fields.length % 2 !== 0 || raw.includes("\uFFFD"))
+        throw new Error("Unreadable Git raw diff.");
+    for (let i = 0; i < fields.length; i += 2) {
+        const header = /^:(\d{6} \d{6} [\da-f]+ [\da-f]+) [A-Z]\d*$/.exec(fields[i]);
+        const path = fields[i + 1];
+        if (!header || !path) throw new Error("Unreadable Git raw diff entry.");
+        changes.set(path, header[1]);
+    }
+    return changes;
+}
+
+async function classifyInherited(
+    cwd: string,
+    snapshot: ReviewTrees & { head: string; diff: string },
+    landedRef?: string,
+): Promise<InheritedReviewChange[]> {
+    if (!landedRef) return [];
+    const { ancestor, head, tree, diff } = snapshot;
+    try {
+        const landed = await revision(cwd, `${landedRef}^{commit}`);
+        const merges = await git(cwd, ["rev-list", "--merges", "--parents", `${ancestor}..${head}`]);
+        const parents = new Set(
+            merges
+                .trim()
+                .split("\n")
+                .flatMap((line) => line.split(" ").slice(2)),
+        );
+        if (!parents.size || (await git(cwd, ["rev-parse", "--is-shallow-repository"])).trim() !== "false") return [];
+        const candidateChanges = await rawChanges(cwd, ancestor, tree);
+        const inheritedPaths = new Map<string, string>();
+        for (const parent of parents) {
+            const contains = await reviewGitProcess(cwd, ["merge-base", "--is-ancestor", parent, landed]);
+            if (contains.code === 1 && !contains.stderr.byteLength) continue;
+            if (!contains.success) return [];
+            const base = await mergeBase(cwd, ancestor, parent);
+            if (!base) continue;
+            for (const [path, identity] of await rawChanges(cwd, base, parent)) {
+                if (candidateChanges.get(path) === identity && !inheritedPaths.has(path))
+                    inheritedPaths.set(path, parent);
+            }
+        }
+        if (!inheritedPaths.size) return [];
+        // Use the same rename detection as the patch. Both sides must match a proven import.
+        return reviewPatchEntries(diff).flatMap(({ path, sourcePath }) => {
+            const parent = inheritedPaths.get(path);
+            return parent && inheritedPaths.has(sourcePath) ? [{ path, sourcePath, parent }] : [];
+        });
+    } catch {
+        // Missing objects or unreadable Git output must leave all changes required.
+        return [];
+    }
 }
 
 export async function captureReviewCandidate(cwd: string, comparison: ReviewComparison): Promise<ReviewSnapshot> {
@@ -179,7 +252,8 @@ export async function captureReviewCandidate(cwd: string, comparison: ReviewComp
     });
     const ancestor = await reviewAncestor(cwd, current, head, comparison.initialTargetCommit);
     const tree = comparison.head.kind === "worktree" ? await captureWorktreeTree(cwd) : head;
-    return { head, ancestor, tree, diff: await diffTrees(cwd, ancestor, tree) };
+    const snapshot = { head, ancestor, tree, diff: await diffTrees(cwd, ancestor, tree) };
+    return { ...snapshot, inherited: await classifyInherited(cwd, snapshot, comparison.landedRef) };
 }
 
 export async function getReviewDiff(cwd: string, comparison: ReviewComparison): Promise<string> {

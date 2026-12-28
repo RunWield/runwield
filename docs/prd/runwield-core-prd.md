@@ -1342,18 +1342,25 @@ review decision returns control to the validation workflow.
 
 **Requirement: Review one proposed branch patch.** For Git execution, review sees the branch's proposed change relative
 to its recorded target branch: committed, staged, unstaged, and untracked work, with target-only changes excluded. The
-same patch supplies AI review, repair context, and Code Review, including after reload. Before-file text uses the same
-comparison base. Review follows the publication target's selected remote, not a stale local branch; local-only delivery
-uses the local target. A recorded remote target cannot silently become a local comparison if its remote is unavailable.
+same full patch supplies AI review, repair context, and Code Review, including after reload. Optional reads in AI review
+leave the patch unchanged. Before-file text uses the same comparison base. Review follows the publication target's
+selected remote, not a stale local branch; local-only delivery uses the local target. A recorded remote target cannot
+silently become a local comparison if its remote is unavailable.
 A missing target, missing execution commit, or unrelated history is a recoverable comparison failure.
 Review patches use one fixed format, independent of user Git settings for prefixes, colors, external diff programs, and relative paths.
 
 **Requirement: Read the change before deciding.** The Reviewer receives the approved Plan. Rounds one and two read the
-complete diff of every changed file; round two also verifies earlier findings. A later round reads a repair diff
-when one is available for the candidate; otherwise it reads the full diff. Each round assesses every open issue. An approval or rejection with unread parts returns those parts and the
-instructions to read them, in the same review. A non-empty patch with no readable file headers stops the review with a
-clear reason before a Reviewer runs; it does not count as an empty change and cannot receive approval. Reading new
-required diff bytes does not spend the repeated protocol-error allowance; the cumulative model-turn limit still applies.
+full diff; round two also verifies earlier findings. A later round reads a repair diff when one is available for the
+candidate; otherwise it reads the full diff. A full review must cover every changed file except those labeled
+**Inherited change**. RunWield adds the label only when Git proves that the file change came unchanged from a merged
+parent already on the Project's default branch. RunWield checks the origin tracking ref if it exists, or the local
+default branch otherwise. If RunWield cannot prove a change is inherited, the change stays required. Reading an
+inherited change is optional, and `review_diff show` still returns its full diff. Repair reviews require every file in
+the repair diff. Each round assesses every open issue. An approval or rejection with unread required parts returns
+those parts and the instructions to read them in the same review. A non-empty patch with no readable file headers stops
+the review with a clear reason before a Reviewer runs; it does not count as an empty change and cannot receive approval.
+Reading new required diff bytes does not spend the repeated protocol-error allowance; the cumulative model-turn limit
+still applies.
 In a live Session, an unchanged candidate keeps its Reviewer conversation and read receipts in the same validation
 generation and round. A changed candidate starts a fresh review context without restoring the automatic allowance.
 An unfinished Engineer repair remains with Engineer.
@@ -1398,9 +1405,16 @@ post-validation context, once. Review quality is judged by useful convergence an
   before-file reads) compare against the common ancestor closer to execution `HEAD`, excluding both upstream and
   local-only target commits without pausing or changing local branches. Unrelated target histories still stop review
   with a recoverable comparison error.
+- **CORE-REV-10** Given a full review of a candidate that merges commits already on the default branch, and a file
+  change that matches the imported parent's change exactly, the Reviewer sees the file labeled as an Inherited change.
+  The Reviewer can read it, and RunWield accepts a verdict without reading it.
+- **CORE-REV-11** Given the same merge with a conflict resolution and edits made after the merge, a verdict with
+  unread bytes in those files returns their read commands, and the review continues until they are read.
+- **CORE-REV-12** Given a merged parent that is not on the default branch, a missing default-branch ref, or a failed
+  inherited-change check, every changed file stays required, and non-merge candidates keep their current coverage.
 - Given a missing Plan requirement, the finding stays visible through repair until the Reviewer confirms the fix.
 - Given user Git settings that change diff prefixes, colors, external diff output, or relative paths, review lists every
-  changed file with its repository path and requires reading it.
+  changed file with its repository path. The same coverage rules apply.
 - Given a non-empty review patch with no readable file headers, the review round stops with a clear reason and no
   Reviewer approval is recorded.
 - Given an unread diff chunk, a verdict attempt returns its path and read command; the review continues and completes

@@ -1,4 +1,5 @@
 /** Host-neutral, read-only diff parsing and byte paging. */
+import { reviewPatchEntries, type InheritedReviewChange } from "@runwield/projects";
 import { readTextPage, type TextPage, type TextPageOptions } from "./text-page.ts";
 import type { ReviewDiffScope, ReviewDiffSpan } from "./state.ts";
 
@@ -9,15 +10,12 @@ export interface DiffHunkLines {
 }
 export interface DiffFileEntry {
     path: string;
+    sourcePath: string;
     changeType: DiffChangeType;
     byteLength: number;
     lineCount: number;
     hunkLines: DiffHunkLines;
     text: string;
-}
-interface DiffHeader {
-    bPath: string;
-    start: number;
 }
 export interface DiffReviewStats {
     changedFiles: number;
@@ -49,10 +47,12 @@ export interface DiffFileSummary {
 export interface DiffInspectionOptions {
     hasRepairScope?: boolean;
     scope?: ReviewDiffScope;
+    inherited?: InheritedReviewChange[];
 }
 export interface ReviewDiffTexts {
     full: string;
     repair?: string;
+    inherited?: InheritedReviewChange[];
 }
 export interface ReviewDiffParams extends TextPageOptions {
     command: string;
@@ -98,31 +98,14 @@ export function parseDiffFiles(diffText: string): DiffFileEntry[] {
     if (!diffText || !diffText.trim()) return [];
 
     const entries: DiffFileEntry[] = [];
-    const headerPattern = /^diff --git (?:"a\/(?:\\.|[^"])*"|a\/.*?) ("b\/(?:\\.|[^"])*"|b\/.*)$/gm;
-
-    // Collect header positions manually to split the diff into per-file chunks
-    const headers: DiffHeader[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = headerPattern.exec(diffText)) !== null) {
-        headers.push({ bPath: decodeDiffPath(match[1]).slice(2), start: match.index });
-    }
-
-    if (headers.length === 0) {
-        // No standard headers found; try simpler diff or return empty
-        return [];
-    }
-
-    for (let i = 0; i < headers.length; i++) {
-        const header = headers[i];
-        const end = i + 1 < headers.length ? headers[i + 1].start : diffText.length;
-        const chunk = diffText.slice(header.start, end);
+    for (const { path, sourcePath, move, start, end } of reviewPatchEntries(diffText)) {
+        const chunk = diffText.slice(start, end);
 
         // Determine change type from diff headers within this chunk
         let changeType: DiffChangeType = "modified";
         if (/^new file mode /m.test(chunk)) changeType = "added";
         else if (/^deleted file mode /m.test(chunk)) changeType = "deleted";
-        else if (/^rename from /m.test(chunk)) changeType = "renamed";
-        else if (/^copy from /m.test(chunk)) changeType = "copied";
+        else if (move) changeType = move === "rename" ? "renamed" : "copied";
 
         // Check for binary files
         if (/^Binary files /m.test(chunk)) {
@@ -140,7 +123,8 @@ export function parseDiffFiles(diffText: string): DiffFileEntry[] {
         }
 
         entries.push({
-            path: header.bPath,
+            path,
+            sourcePath,
             changeType,
             byteLength: new TextEncoder().encode(chunk).byteLength,
             lineCount: lines.length,
@@ -152,23 +136,19 @@ export function parseDiffFiles(diffText: string): DiffFileEntry[] {
     return entries;
 }
 
-function decodeDiffPath(path: string): string {
-    if (!path.startsWith('"')) return path;
-    const escapes = new Map([
-        ["a", "\x07"],
-        ["b", "\b"],
-        ["t", "\t"],
-        ["n", "\n"],
-        ["v", "\v"],
-        ["f", "\f"],
-        ["r", "\r"],
-    ]);
-    const bytes = (path.slice(1, -1).match(/\\[0-7]{3}|\\.|[^\\]+/g) || []).flatMap((part) => {
-        if (/^\\[0-7]{3}$/.test(part)) return [parseInt(part.slice(1), 8)];
-        const text = part.startsWith("\\") ? escapes.get(part.slice(1)) || part.slice(1) : part;
-        return Array.from(new TextEncoder().encode(text));
-    });
-    return new TextDecoder().decode(new Uint8Array(bytes));
+/** Match both sides of a patch entry; a lone rename or copy endpoint is not enough. */
+export function inheritedReviewParent(inherited: InheritedReviewChange[] = []) {
+    const paths = new Map<string, string>();
+    for (const { path, sourcePath, parent } of inherited) {
+        paths.set(path, parent);
+        if (!paths.has(sourcePath)) paths.set(sourcePath, parent);
+    }
+    return ({ path, sourcePath }: Pick<DiffFileEntry, "path" | "sourcePath">) =>
+        paths.has(sourcePath) ? paths.get(path) : undefined;
+}
+
+function inheritedLabel(parent: string) {
+    return `Inherited change from ${parent.slice(0, 7)} — reading optional`;
 }
 
 export function formatDiffFileSummary(entry: DiffFileEntry): string {
@@ -184,7 +164,7 @@ function formatByteSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatChangedFileList(entries: DiffFileEntry[]): string {
+export function formatChangedFileList(entries: DiffFileEntry[], inherited?: InheritedReviewChange[]): string {
     if (entries.length === 0) return "(no changed files detected)";
     const totalBytes = entries.reduce((sum, e) => sum + e.byteLength, 0);
     const totalAdded = entries.reduce((sum, e) => sum + e.hunkLines.added, 0);
@@ -196,8 +176,10 @@ export function formatChangedFileList(entries: DiffFileEntry[]): string {
         "",
     ];
 
+    const parentFor = inheritedReviewParent(inherited);
     for (const entry of entries) {
-        lines.push(formatDiffFileSummary(entry));
+        const parent = parentFor(entry);
+        lines.push(formatDiffFileSummary(entry) + (parent ? ` — ${inheritedLabel(parent)}` : ""));
     }
 
     return lines.join("\n");
@@ -265,6 +247,10 @@ export function listDiffFiles(entries: DiffFileEntry[], maxInlineBytes = 64 * 10
 export function buildDiffInspectionSection(diffText: string, options: DiffInspectionOptions = {}): string {
     const entries = parseDiffFiles(diffText);
     const scopeArg = options.scope === "repair" ? ', scope: "repair"' : "";
+    const inherited = options.scope === "repair" ? undefined : options.inherited;
+    const readingRule = inherited?.length
+        ? "every file without the Inherited change label in full"
+        : "every listed file";
     const totalBytes = entries.reduce((sum, entry) => sum + entry.byteLength, 0);
     const lines = [
         "### Changed Files",
@@ -273,13 +259,14 @@ export function buildDiffInspectionSection(diffText: string, options: DiffInspec
             totalBytes,
         )} across ${entries.length} file(s). It is not inlined here —` + " read it with `review_diff`.",
         "",
-        formatChangedFileList(entries),
+        formatChangedFileList(entries, inherited),
         "",
         "### How to Inspect",
         "",
         `1. Start with \`review_diff(command: "list"${scopeArg})\` to see everything in this scope.`,
-        `2. Read every listed file with \`review_diff(command: "show"${scopeArg}, path: "<file>")\`. Large per-file diffs come back in` +
-            " bounded chunks; page through them with `offsetBytes`.",
+        `2. Read ${readingRule} with \`review_diff(command: "show"${scopeArg}, path: "<file>")\`. Large per-file diffs come back in` +
+            " bounded chunks; page through them with `offsetBytes`." +
+            (inherited?.length ? " `show` still returns the full diff for inherited changes." : ""),
         "3. Use `read`, `grep`, `find`, and `ls` for surrounding context: the current contents around changed lines," +
             " related modules, type definitions, and tests the change touches.",
     ];
@@ -314,7 +301,8 @@ export function createReviewDiffReader(diffs: string | ReviewDiffTexts): ReviewD
         repair: parseDiffFiles(typeof diffs === "string" ? "" : diffs.repair || ""),
     };
     const hasRepairScope = typeof diffs !== "string" && typeof diffs.repair === "string";
-    return (params) => readParsedReviewDiff(entries, hasRepairScope, params);
+    const parentFor = inheritedReviewParent(typeof diffs === "string" ? undefined : diffs.inherited);
+    return (params) => readParsedReviewDiff(entries, hasRepairScope, parentFor, params);
 }
 
 /** Shared list/show protocol; adapters only publish events and record returned coverage. */
@@ -325,6 +313,7 @@ export function readReviewDiff(diffs: string | ReviewDiffTexts, params: ReviewDi
 function readParsedReviewDiff(
     entriesByScope: ReviewDiffEntries,
     hasRepairScope: boolean,
+    parentFor: ReturnType<typeof inheritedReviewParent>,
     params: ReviewDiffParams,
 ): ReviewDiffRead {
     const scope = params.scope === "repair" ? "repair" : "full";
@@ -350,18 +339,22 @@ function readParsedReviewDiff(
             "| Path | Change | Added | Removed | Size | Full diff available |",
             "|------|--------|-------|---------|------|---------------------|",
         ];
-        for (const s of summaries) {
+        let hasInherited = false;
+        for (const [i, s] of summaries.entries()) {
             const status = s.truncated ? `Trucated (max ${formatByteSize(64 * 1024)} shown)` : "Yes";
+            const parent = scope === "full" ? parentFor(entries[i]) : undefined;
+            if (parent) hasInherited = true;
             lines.push(
                 `| \`${s.path}\` | ${s.changeType} | ${s.hunkLines.added} | ${s.hunkLines.removed} | ${formatByteSize(
                     s.byteLength,
-                )} | ${status} |`,
+                )} | ${status}${parent ? ` — ${inheritedLabel(parent)}` : ""} |`,
             );
         }
         lines.push(
             "",
             `Use \`review_diff(command: "show", scope: "${scope}", path: "<file-path>")\` to read the diff for a specific file.`,
         );
+        if (hasInherited) lines.push("`show` still returns the full diff for inherited changes.");
         return { text: lines.join("\n"), details: listDetails, hasDiff: true };
     }
     if (params.command === "show") {

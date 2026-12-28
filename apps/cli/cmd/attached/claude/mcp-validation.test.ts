@@ -15,6 +15,7 @@ import { parseDiffFiles, readReviewDiff } from "@runwield/workflow/review";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import { CLI_PATH, EVIDENCE, projectFixture, spawnAttachedCli, submitReview } from "../attached-test-fixture.ts";
 import { type AttachedJsonObject, type AttachedOperationResult } from "@runwield/workflow/attached-operations";
+import { git } from "../../../../../test-support/git-test-fixture.ts";
 
 import process from "node:process";
 
@@ -22,6 +23,63 @@ for (const host of [
     { id: "claude-code", name: EVIDENCE.host, version: EVIDENCE.hostVersion },
     { id: "codex", name: "codex-mcp-client", version: "0.164.0-alpha.11.1" },
 ]) {
+    test(`CORE-REV-10: ${host.name} lists inherited changes through MCP and can approve without reading them`, async () => {
+        const fixture = await attachedValidationFixture({ command: "true" });
+        const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])),
+            cwd: fixture.root,
+            env: Object.fromEntries(
+                Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+            ),
+            stderr: "pipe",
+        });
+        const client = new Client(host);
+        try {
+            await git(fixture.root, ["switch", "-c", "imported"]);
+            await fsWriteFile(join(fixture.root, "inherited.ts"), "export const inherited = true;\n");
+            await git(fixture.root, ["add", "inherited.ts"]);
+            await git(fixture.root, ["commit", "-m", "Landed change"]);
+            await git(fixture.root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            await git(fixture.root, ["switch", "main"]);
+            await git(fixture.cwd, ["merge", "--no-ff", "--no-edit", "imported"]);
+
+            const started = await fixture.call("start_validation", await fixture.status());
+            assert(started.ok && started.workflow.nextAction.kind === "validation");
+            const { actionId } = started.workflow.nextAction;
+            let workflow = started.workflow;
+            await client.connect(transport);
+            const call = async (name: string, payload: AttachedJsonObject) => {
+                const response = await client.callTool({
+                    name,
+                    arguments: {
+                        workflowId: workflow.workflowId,
+                        operationId: crypto.randomUUID(),
+                        expectedRevision: workflow.revision,
+                        payload: { actionId, ...payload },
+                    },
+                });
+                const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
+                assert(result.ok, JSON.stringify(result));
+                workflow = result.workflow;
+                return result;
+            };
+            const listed = await call("review_diff", { command: "list", scope: "full" });
+            const parent = await git(fixture.root, ["rev-parse", "imported"]);
+            assertStringIncludes(
+                listed.diff?.text.split("\n").find((line) => line.includes("inherited.ts")) ?? "",
+                `Inherited change from ${parent.slice(0, 7)} — reading optional`,
+            );
+            await call("review_diff", { command: "show", scope: "full", path: "implementation.ts" });
+            const verdict = await call("review_complete", { approved: true });
+            assertEquals(verdict.workflow.nextAction.kind, "code_review");
+        } finally {
+            await client.close().catch(() => {});
+            await transport.close().catch(() => {});
+            await fixture.close();
+        }
+    });
+
     test(`${host.name} repair worker reads full diff through MCP without satisfying independent review coverage`, async () => {
         const fixture = await attachedValidationFixture();
         const transport = new StdioClientTransport({
