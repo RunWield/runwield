@@ -385,8 +385,8 @@ remains authoritative for product delivery and recovery.
 
 ### Supported customization boundary
 
-**Scope and maturity:** Target product promise. No surface shows support tiers yet. The factory and its recipes are
-planned work without a PRD; when that PRD exists, it inherits this boundary.
+**Scope and maturity:** Target product promise. No surface shows support tiers yet. Factory recipes are proposed in
+the [Factory PRD](runwield-factory-prd.md), which inherits this boundary.
 
 **Requirement: Make clear which experience RunWield supports.**
 
