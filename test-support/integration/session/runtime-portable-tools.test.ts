@@ -1,4 +1,10 @@
-import { fauxAssistantMessage, fauxText, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
+import {
+    fauxAssistantMessage,
+    fauxText,
+    fauxToolCall,
+    getCurrentSystemPrompt,
+    getCurrentTools,
+} from "@earendil-works/pi-ai";
 import { equal, ok } from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,9 +20,11 @@ test("portable provider turn receives real read tool bytes", async () => {
         await writeFile(join(projectRoot, "readme.txt"), marker);
         let sawToolBytes = false;
         let toolNames: string[] = [];
+        let systemPrompt = "";
         setModelResponseFactories([
             (context) => {
                 toolNames = getCurrentTools(context.messages).map((tool) => tool.name);
+                systemPrompt = getCurrentSystemPrompt(context.messages);
                 return fauxAssistantMessage(fauxToolCall("read", { path: "readme.txt" }));
             },
             (context) => {
@@ -40,7 +48,12 @@ test("portable provider turn receives real read tool bytes", async () => {
             await runtime.promptUserTurn(id, { initialRequest: "Read readme.txt." });
             equal(await runtime.getLastAssistantText(id), "Read completed.");
             ok(toolNames.includes("memory"), `memory extension is available: ${toolNames.join(", ")}`);
-            ok(toolNames.includes("code_search"), "code search extension is available to the provider");
+            ok(toolNames.includes("codemode"), "Codemode is available to the provider");
+            ok(!toolNames.includes("code_search"), "code search is not a direct tool when Codemode is active");
+            ok(
+                /<codemode>[\s\S]*### `code_search`[\s\S]*<\/codemode>/.test(systemPrompt),
+                "Codemode advertises code search",
+            );
             ok(sawToolBytes, "provider receives successful read result containing the real file bytes");
         } finally {
             await runtime.closeAllSessionsWhenIdle();

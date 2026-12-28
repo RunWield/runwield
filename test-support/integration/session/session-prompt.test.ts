@@ -704,7 +704,7 @@ test("runPrompt compacts Engineer before Pi's configured threshold", async () =>
     );
 });
 
-test("runPrompt sends fallback image markers without raw image content to text-only model", async () => {
+test("runPrompt sends fallback image markers and see_image instructions to a text-only model in Codemode only mode", async () => {
     await withRuntimeCommandFixture(
         "runprompt-text-image-fallback-",
         async (fixture) => {
@@ -715,7 +715,10 @@ test("runPrompt sends fallback image markers without raw image content to text-o
             await fsMkdir(join(fixture.projectRoot, ".wld"), { recursive: true });
             await fsWriteFile(
                 join(fixture.projectRoot, ".wld/settings.json"),
-                JSON.stringify({ visionFallback: { model: "runtime-command-fixture/vision" } }),
+                JSON.stringify({
+                    visionFallback: { model: "runtime-command-fixture/vision" },
+                    codemode: { mode: "only" },
+                }),
             );
             let modelRequest = "";
             fixture.setModelResponseFactory((context) => {
@@ -724,12 +727,17 @@ test("runPrompt sends fallback image markers without raw image content to text-o
             });
             const manager = SessionManager.create(fixture.projectRoot, join(fixture.homeDir, "sessions"));
             const built = await buildAgentSession({
-                agentName: "operator",
+                agentName: "engineer",
                 cwd: fixture.projectRoot,
-                toolNames: [],
+                toolNames: ["codemode"],
                 sessionManager: manager,
             });
             assertEquals(built.session.model?.input, ["text"]);
+            assertEquals(
+                built.effectiveToolDefinitions.some(({ name }) => name === "see_image"),
+                false,
+            );
+            assertEquals(built.session.getCallableToolNames().includes("see_image"), true);
             const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
 
             const images: ImageAttachment[] = [{ base64: "abc", mimeType: "image/png", ref: "attachment:123" }];
@@ -737,13 +745,15 @@ test("runPrompt sends fallback image markers without raw image content to text-o
             try {
                 await runPrompt({
                     ...built,
-                    agentName: "operator",
+                    agentName: "engineer",
                     userRequest: "please inspect",
-                    finalSystemPrompt: "system",
+                    finalSystemPrompt: built.promptState.text,
                     images,
                     nativeEvents: subscriber,
                 });
 
+                assertStringIncludes(modelRequest, "## Image Attachments");
+                assertStringIncludes(modelRequest, "await tools.see_image(");
                 assertStringIncludes(modelRequest, "please inspect\\n\\n[Image attached: attachment:123 image/png]");
                 assertEquals(modelRequest.includes("abc"), false);
                 assertEquals(

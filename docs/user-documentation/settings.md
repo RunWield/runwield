@@ -1288,9 +1288,8 @@ RunWield and Pi migrate a few older key shapes while loading settings:
 
 ## codemode
 
-Pi-backed Agents read `codemode` through the usual RunWield settings files; project fields override global fields.
-There is no separate codemode `.pi` configuration. Availability is controlled by the Agent's tool list, as described
-under [customization](customization.md#codemode).
+Use `codemode` in global or project settings to configure Pi-backed Agents. An Agent must include `codemode` in its
+tool list to use it. See [Codemode customization](customization.md#codemode).
 
 ```jsonc
 {
@@ -1301,6 +1300,21 @@ under [customization](customization.md#codemode).
 }
 ```
 
-`mode: "on"` keeps ordinary tool declarations alongside codemode. `"only"` presents callable tools through codemode,
-while workflow decisions remain directly declared. `inlineBudget` is the nonnegative estimated-token budget for inline
-tool declarations; `0` relies on script discovery. Neither setting expands tool authority.
+- `mode: "on"` (default): authorized `code_*`, `web_*`, and `git_*` tools run inside Codemode only. Other tools
+  remain directly available when authorized.
+- `mode: "only"`: other script-callable tools also move out of direct model requests. Workflow decisions stay direct.
+- `mode: "off"`: the Session does not offer Codemode. Authorized code, web, and Git tools are available directly.
+- `inlineBudget`: nonnegative estimated-token budget for inline declarations. The default is `3000`. Set `0` to
+  discover namespaced tools with `api()` instead.
+
+Each field uses the first valid value in this order:
+
+1. `modelPresets.<activeModelPreset>.agents.<agentName>.codemode`
+2. `agents.<agentName>.codemode`
+3. `modelPresets.<activeModelPreset>.codemode`
+4. Project `codemode`
+5. Global `codemode`
+6. Defaults
+
+To use direct calls with a local model, add `"codemode": { "mode": "off" }` to its model preset. Neither field adds
+tools to an Agent's allowed list.

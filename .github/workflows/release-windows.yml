@@ -202,6 +202,10 @@ jobs:
                   node --eval $probe
                   bun --eval $probe
                   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            - name: Install pinned Cymbal for source contract tests
+              if: matrix.phase == 'source'
+              shell: bash
+              run: bash scripts/install-ci-cymbal.sh
             - name: Run isolated source and Golden shard
               if: ${{ matrix.phase == 'source' && !cancelled() && steps.install.outcome == 'success' }}
               timeout-minutes: 40

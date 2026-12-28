@@ -1,4 +1,4 @@
-import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { defineTool, type AgentToolResult, type ToolExposure } from "@earendil-works/pi-coding-agent";
 import { toolRegistry, type GitDiffMode, type GitDiffScope, type GitDiffSummaryPayload } from "@runwield/tools";
 import { formatGitFailure, isUnbornHead, runReadOnlyGit, runReadOnlyGitPrefix, verifyGitRevision } from "./git-exec.ts";
 
@@ -7,6 +7,7 @@ const definition = gitDiffEntry.definition;
 
 interface GitDiffToolOptions {
     cwd: string;
+    exposure?: ToolExposure;
 }
 
 export interface GitDiffDetails {
@@ -29,9 +30,10 @@ export interface GitDiffDetails {
 
 type GitDiffToolResult = AgentToolResult<GitDiffDetails> & { isError?: boolean };
 
-export function createGitDiffTool({ cwd }: GitDiffToolOptions) {
+export function createGitDiffTool({ cwd, exposure = "direct" }: GitDiffToolOptions) {
     return defineTool<typeof definition.parameters, GitDiffDetails>({
         ...definition,
+        exposure,
         async execute(_toolCallId, params, signal): Promise<GitDiffToolResult> {
             const fallbackScope: GitDiffScope = params.scope ?? "unstaged";
             const fallbackMode: GitDiffMode = params.mode ?? "summary";
@@ -101,6 +103,7 @@ export function createGitDiffTool({ cwd }: GitDiffToolOptions) {
                     );
                     return {
                         content: [{ type: "text", text: JSON.stringify(summary) }],
+                        structuredContent: { mode: "summary", ...summary },
                         details: {
                             cwd,
                             scope: request.scope,
@@ -179,23 +182,17 @@ export function createGitDiffTool({ cwd }: GitDiffToolOptions) {
                     captureLimitBytes: gitDiffEntry.patchCaptureLimitBytes,
                 });
 
+                const { text, patch, ...pageDetails } = page;
+                const metadata = {
+                    scope: request.scope,
+                    ...(request.target !== undefined ? { target: request.target } : {}),
+                    ...pageDetails,
+                    captureTruncated,
+                };
                 return {
-                    content: [{ type: "text", text: page.text }],
-                    details: {
-                        cwd,
-                        scope: request.scope,
-                        mode: request.mode,
-                        ...(request.target !== undefined ? { target: request.target } : {}),
-                        truncated: page.truncated,
-                        totalBytes: page.totalBytes,
-                        offsetBytes: page.offsetBytes,
-                        returnedBytes: page.returnedBytes,
-                        nextOffsetBytes: page.nextOffsetBytes,
-                        skippedGenerated: page.skippedGenerated,
-                        excluded: page.excluded,
-                        omittedFiles: page.omittedFiles,
-                        captureTruncated,
-                    },
+                    content: [{ type: "text", text }],
+                    details: { cwd, mode: request.mode, ...metadata },
+                    structuredContent: { mode: "patch", patch, ...metadata },
                 };
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);

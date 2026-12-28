@@ -1,4 +1,4 @@
-import { toolRegistry, type WebTextResult } from "@runwield/tools";
+import { resolveToolExposure, toolRegistry } from "@runwield/tools";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { HelperBinaryExec } from "../helper-binary-exec.ts";
 
@@ -65,72 +65,94 @@ function formatFailure(exitCode: number, message: string, alternates: string[]):
     return `Error (exit ${exitCode}): ${message || "ketch returned no error text."}${alternatesText}`;
 }
 
-function formatWebSearch(raw: string, scrape: boolean, maxChars: number | undefined): WebTextResult {
-    const parsed = asArrayJson(parseJson(raw));
-    if (!parsed) return { text: text(raw), truncated: false };
-    const lines = parsed
-        .map((item) => {
-            const record = readRecord(item);
-            if (!record) return "";
-            if (scrape) {
-                const title = readString(record, "title");
-                const url = readString(record, "url");
-                const content = readString(record, "content") || readString(record, "markdown");
-                return [`## ${title || url || "Result"}`, url, "", content].filter((line) => line !== "").join("\n");
-            }
-            const title = readString(record, "title");
-            const url = readString(record, "url");
-            return [title, url].filter((part) => part !== "").join(" - ");
-        })
-        .filter((line) => line.trim().length > 0);
-    const formatted = text(lines.join("\n"));
-    if (!scrape) return { text: formatted, truncated: false };
-    return webSearch.limitText(formatted, maxChars);
+function resultRecords(raw: string) {
+    return asArrayJson(parseJson(raw))?.flatMap((item) => {
+        const record = readRecord(item);
+        return record ? [record] : [];
+    });
 }
 
-function formatWebFetch(raw: string, maxChars: number | undefined): WebTextResult {
-    const parsed = parseJson(raw);
-    const record = parsed ? readRecord(parsed) : null;
+function searchOutput(raw: string, scrape: boolean, maxChars: number = webFetch.maxOutputChars) {
+    const records = resultRecords(raw);
+    if (!records) return { text: text(raw), truncated: false };
+    const results = records.map((record) => ({
+        title: readString(record, "title"),
+        url: readString(record, "url"),
+        ...(scrape ? { content: readString(record, "content") || readString(record, "markdown") } : {}),
+    }));
+    const formatted = text(
+        results
+            .map(({ title, url, content }) =>
+                scrape
+                    ? [`## ${title || url || "Result"}`, url, content].filter(Boolean).join("\n")
+                    : [title, url].filter(Boolean).join(" - "),
+            )
+            .filter((line) => line.trim())
+            .join("\n"),
+    );
+    const limited = scrape ? webSearch.limitText(formatted, maxChars) : { text: formatted, truncated: false };
+    // Apply the same fused-output budget to the script data before serializing the result.
+    let remaining = maxChars;
+    const bounded = limited.truncated
+        ? results.flatMap(({ title, url, content }) => {
+              if (remaining <= 0) return [];
+              remaining -= `## ${title || url || "Result"}\n${url}\n`.length;
+              const excerpt = content?.slice(0, Math.max(0, remaining)) ?? "";
+              remaining -= excerpt.length + 1;
+              return [{ title, url, content: excerpt }];
+          })
+        : results;
+    return { ...limited, structuredContent: { results: bounded, truncated: limited.truncated } };
+}
+
+function fetchOutput(raw: string, url: string, maxChars: number = webFetch.maxOutputChars) {
+    const record = readRecord(parseJson(raw));
     const markdown = record ? readString(record, "markdown") : "";
-    return webFetch.limitText(text(markdown || raw), maxChars);
+    const limited = webFetch.limitText(text(markdown || raw), maxChars);
+    if (!record || typeof record.markdown !== "string") return limited;
+    const title = readString(record, "title");
+    return {
+        ...limited,
+        structuredContent: {
+            url: readString(record, "url") || url,
+            ...(title ? { title } : {}),
+            markdown: markdown.trim().slice(0, maxChars),
+            truncated: limited.truncated,
+        },
+    };
 }
 
-function formatWebCodeSearch(raw: string): string {
-    const parsed = asArrayJson(parseJson(raw));
-    if (!parsed) return text(raw);
-    const lines = parsed
-        .map((item) => {
-            const record = readRecord(item);
-            if (!record) return "";
-            const repo = readString(record, "repo");
-            const path = readString(record, "path");
-            const line = readString(record, "line");
-            const snippet = readString(record, "snippet");
-            const url = readString(record, "url");
-            const location = [repo, path, line ? `line ${line}` : ""].filter((part) => part !== "").join(" ");
-            return [location, snippet, url].filter((part) => part !== "").join("\n");
-        })
-        .filter((line) => line.trim().length > 0);
-    return text(lines.join("\n\n"));
+function codeSearchOutput(raw: string) {
+    const results = resultRecords(raw)?.map((record) => ({
+        repo: readString(record, "repo"),
+        path: readString(record, "path"),
+        line: typeof record.line === "number" ? record.line : readString(record, "line"),
+        snippet: readString(record, "snippet"),
+        url: readString(record, "url"),
+    }));
+    if (!results) return { text: text(raw) };
+    const lines = results.map(({ repo, path, line, snippet, url }) => {
+        const location = [repo, path, line !== "" ? `line ${line}` : ""].filter(Boolean).join(" ");
+        return [location, snippet, url].filter(Boolean).join("\n");
+    });
+    return { text: text(lines.filter((line) => line.trim()).join("\n\n")), structuredContent: { results } };
 }
 
-function formatWebDocsSearch(raw: string): string {
-    const parsed = asArrayJson(parseJson(raw));
-    if (!parsed) return text(raw);
-    const lines = parsed
-        .map((item) => {
-            const record = readRecord(item);
-            if (!record) return "";
-            const library = readString(record, "library");
-            const title = readString(record, "title");
-            const snippet = readString(record, "snippet");
-            return [library, title, snippet].filter((part) => part !== "").join("\n");
-        })
-        .filter((line) => line.trim().length > 0);
-    return text(lines.join("\n\n"));
+function docsSearchOutput(raw: string) {
+    const results = resultRecords(raw)?.map((record) => ({
+        library: readString(record, "library"),
+        title: readString(record, "title"),
+        snippet: readString(record, "snippet"),
+    }));
+    if (!results) return { text: text(raw) };
+    const lines = results.map(({ library, title, snippet }) => [library, title, snippet].filter(Boolean).join("\n"));
+    return { text: text(lines.filter((line) => line.trim()).join("\n\n")), structuredContent: { results } };
 }
 
-export function createKetchTools(host: KetchToolHost): ToolDefinition[] {
+const webCodeSearch = toolRegistry.get("web_code_search");
+const webDocsSearch = toolRegistry.get("web_docs_search");
+
+export function createKetchTools(host: KetchToolHost, { codemodeActive = false } = {}): ToolDefinition[] {
     async function runKetch(args: string[], signal?: AbortSignal) {
         try {
             return await host.exec("ketch", args, { cwd: host.cwd, signal });
@@ -146,6 +168,7 @@ export function createKetchTools(host: KetchToolHost): ToolDefinition[] {
     return [
         defineTool({
             ...webSearch.definition,
+            exposure: resolveToolExposure(webSearch.definition, codemodeActive),
             async execute(_id, params, signal) {
                 const args = ["search", "-b", params.backend || DEFAULT_WEB_SEARCH_BACKEND, "--json"];
                 const limit = numberArg(params.limit);
@@ -166,21 +189,24 @@ export function createKetchTools(host: KetchToolHost): ToolDefinition[] {
                             },
                         ],
                         details: params,
+                        isError: true,
                     };
                 }
-                const formatted = formatWebSearch(
+                const { text, truncated, ...structured } = searchOutput(
                     result.stdout || result.stderr || "",
                     Boolean(params.scrape),
                     params.maxChars,
                 );
                 return {
-                    content: [{ type: "text" as const, text: formatted.text }],
-                    details: { ...params, truncated: formatted.truncated },
+                    content: [{ type: "text" as const, text }],
+                    details: { ...params, truncated },
+                    ...structured,
                 };
             },
         }),
         defineTool({
             ...webFetch.definition,
+            exposure: resolveToolExposure(webFetch.definition, codemodeActive),
             async execute(_id, params, signal) {
                 const result = await runKetch(["scrape", params.url, "--json"], signal);
                 if (result.code !== 0) {
@@ -192,17 +218,24 @@ export function createKetchTools(host: KetchToolHost): ToolDefinition[] {
                             },
                         ],
                         details: params,
+                        isError: true,
                     };
                 }
-                const formatted = formatWebFetch(result.stdout || result.stderr || "", params.maxChars);
+                const { text, truncated, ...structured } = fetchOutput(
+                    result.stdout || result.stderr || "",
+                    params.url,
+                    params.maxChars,
+                );
                 return {
-                    content: [{ type: "text" as const, text: formatted.text }],
-                    details: { ...params, truncated: formatted.truncated },
+                    content: [{ type: "text" as const, text }],
+                    details: { ...params, truncated },
+                    ...structured,
                 };
             },
         }),
         defineTool({
-            ...toolRegistry.get("web_code_search").definition,
+            ...webCodeSearch.definition,
+            exposure: resolveToolExposure(webCodeSearch.definition, codemodeActive),
             async execute(_id, params, signal) {
                 const args = ["code", "-b", params.backend || DEFAULT_WEB_CODE_SEARCH_BACKEND, "--json"];
                 const limit = numberArg(params.limit);
@@ -220,21 +253,16 @@ export function createKetchTools(host: KetchToolHost): ToolDefinition[] {
                             },
                         ],
                         details: params,
+                        isError: true,
                     };
                 }
-                return {
-                    content: [
-                        {
-                            type: "text" as const,
-                            text: formatWebCodeSearch(result.stdout || result.stderr || ""),
-                        },
-                    ],
-                    details: params,
-                };
+                const { text, ...structured } = codeSearchOutput(result.stdout || result.stderr || "");
+                return { content: [{ type: "text" as const, text }], details: params, ...structured };
             },
         }),
         defineTool({
-            ...toolRegistry.get("web_docs_search").definition,
+            ...webDocsSearch.definition,
+            exposure: resolveToolExposure(webDocsSearch.definition, codemodeActive),
             async execute(_id, params, signal) {
                 const args = ["docs", "-b", DEFAULT_WEB_DOCS_SEARCH_BACKEND, "--json"];
                 const limit = numberArg(params.limit);
@@ -245,7 +273,11 @@ export function createKetchTools(host: KetchToolHost): ToolDefinition[] {
                 args.push(params.query);
                 const result = await runKetch(args, signal);
                 if (result.code === 5 && cleanKetchMessage(result).includes("ketch config set context7_api_key")) {
-                    return { content: [{ type: "text" as const, text: cleanKetchMessage(result) }], details: params };
+                    return {
+                        content: [{ type: "text" as const, text: cleanKetchMessage(result) }],
+                        details: params,
+                        isError: true,
+                    };
                 }
                 if (result.code !== 0) {
                     return {
@@ -256,17 +288,11 @@ export function createKetchTools(host: KetchToolHost): ToolDefinition[] {
                             },
                         ],
                         details: params,
+                        isError: true,
                     };
                 }
-                return {
-                    content: [
-                        {
-                            type: "text" as const,
-                            text: formatWebDocsSearch(result.stdout || result.stderr || ""),
-                        },
-                    ],
-                    details: params,
-                };
+                const { text, ...structured } = docsSearchOutput(result.stdout || result.stderr || "");
+                return { content: [{ type: "text" as const, text }], details: params, ...structured };
             },
         }),
     ];

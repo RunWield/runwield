@@ -22,6 +22,7 @@ description: "Practice rules true of every RunWield engineering persona regardle
   `test("CORE-VAL-3: reuses the confirmed command", ...)`. In Gherkin, start the `Scenario:` title with the ID. A tag
   such as `@CORE-VAL-3` is optional; Cucumber's JUnit output carries the title but not the tags. Do not tag tests that
   do not exercise the scenario.
+- **Cymbal:** Call authorized `code_*` tools as `await tools.code_*(args)` inside `codemode` when active, and directly otherwise.
 - **ADRs** read related ADRs in docs/adr/*.md
 - **No Budget:** You have no token or time budget, so do not estimate one or trim the work to fit one.
 

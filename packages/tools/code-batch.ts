@@ -10,23 +10,24 @@ export interface CodeBatchRead {
 }
 
 /** The status and truncation of an individual requested operation. */
-export interface CodeBatchItemDetails {
+export type CodeBatchItemDetails = {
     operation: CodeBatchOperation;
     status: "success" | "error";
     truncated: boolean;
-}
+};
 
 /** Machine-readable results in request order, including repeated operations. */
-export interface CodeBatchDetails {
+export type CodeBatchDetails = {
     operationCount: number;
     truncated: boolean;
     results: CodeBatchItemDetails[];
-}
+};
 
 /** The rendered batch, per-operation outcomes, and overall failure status. */
 export interface CodeBatchResult {
     text: string;
     details: CodeBatchDetails;
+    structuredContent: CodeBatchDetails & { results: (CodeBatchItemDetails & { text: string })[] };
     isError: boolean;
 }
 
@@ -67,9 +68,9 @@ function formatSection(read: CodeBatchRead, index: number, budget: number) {
     const available = budget - prefix.length;
     const truncated = body.length > available;
     const marker = "\n\n[Result truncated. Use a narrower code_show or code_outline request.]";
-    const text = prefix + (truncated ? body.slice(0, available - marker.length) + marker : body);
+    const excerpt = truncated ? body.slice(0, available - marker.length) + marker : body;
     const details: CodeBatchItemDetails = { operation, status, truncated };
-    return { text, details };
+    return { text: prefix + excerpt, details, excerpt };
 }
 
 export function reportCodeBatch(reads: readonly CodeBatchRead[]): CodeBatchResult {
@@ -79,12 +80,17 @@ export function reportCodeBatch(reads: readonly CodeBatchRead[]): CodeBatchResul
     const separator = "\n\n---\n\n";
     const budget = Math.floor((MAX_CODE_BATCH_OUTPUT_CHARS - separator.length * (reads.length - 1)) / reads.length);
     const sections = reads.map((read, index) => formatSection(read, index, budget));
+    const details: CodeBatchDetails = {
+        operationCount: reads.length,
+        truncated: sections.some((section) => section.details.truncated),
+        results: sections.map((section) => section.details),
+    };
     return {
         text: sections.map((section) => section.text).join(separator),
-        details: {
-            operationCount: reads.length,
-            truncated: sections.some((section) => section.details.truncated),
-            results: sections.map((section) => section.details),
+        details,
+        structuredContent: {
+            ...details,
+            results: sections.map(({ details, excerpt }) => ({ ...details, text: excerpt })),
         },
         isError: sections.every((section) => section.details.status === "error"),
     };

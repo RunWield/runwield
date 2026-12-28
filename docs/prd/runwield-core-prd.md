@@ -2172,13 +2172,21 @@ available. An unknown set name fails with source-specific guidance. `delegate_ag
 grant one delegation mode each. Guide saves ordinary Markdown or single-page HTML documents on explicit request.
 Guide generates [images](#image-generation) when configured. Plans, ADRs, and Work Records stay with their own workflows.
 
-**Requirement: Compose authorized tools with Codemode.** Pi-backed bundled root Agents expose codemode alongside
-ordinary tools across TUI, Workspace, and ACP. Custom Agents opt in or disable it through their effective tool lists.
-Delegated and isolated execution retains explicit ceilings and no inherited root MCP connection. Scripts discover only
-callable tools, preserve normal validation and guards, and cannot batch workflow decisions (`read_plan` is callable
-from scripts on Pi; `write_plan` stays direct-only). Presentation settings use
-RunWield's existing project-over-global precedence. External CLI backends keep direct tools; Connect retains host-owned
-model/tool execution. Codemode parity for those backends is deferred.
+**Requirement: Compose authorized tools with Codemode.** Pi-backed Agents can include `codemode` across TUI,
+Workspace, and ACP. When Codemode is active, authorized `code_*`, `web_*`, and `git_*` tools are callable only from
+scripts. The prompt's available tools list names them and points to their TypeScript declarations in `<codemode>`.
+The default inline budget is 3,000 estimated tokens. A budget of `0` uses namespace discovery with `api()`.
+Successful calls to these tools return typed results to scripts and readable text to direct callers. Failed calls
+reject in scripts with the tool's error message.
+
+`codemode.mode` defaults to `"on"`. `"only"` moves other script-callable tools out of direct model requests as well.
+`"off"`, an Agent tool list without `codemode`, or an external CLI backend keeps the authorized inspection tools
+available directly. Resolve `mode` and `inlineBudget` independently: active preset's Agent override, base Agent
+override, active preset, project, global, then defaults.
+
+Scripts discover only callable tools and retain normal validation and guards. `read_plan` is callable from scripts on
+Pi; `write_plan` and other workflow decisions stay direct. Delegates retain parent tool restrictions and do not inherit
+root MCP connections. Connect retains host-owned model and tool execution.
 
 Successful script stores follow Session branches and resume. Failed scripts discard pending stores, retain partial
 output, and do not roll back completed effects. Cancellation and worker admission preserve capacity until actual exit.
@@ -2188,6 +2196,17 @@ standalone packaged execution must both run the actual upstream worker and WASM.
 
 **Acceptance scenarios:**
 
+- **CORE-CODEMODE-1:** A default Pi Agent with Codemode lists its authorized code, web, and Git tools only for
+  scripts, provides all 17 inline declarations when authorized, and keeps them available to eligible delegates.
+  A budget of `0` lists these namespaces without inline declarations.
+- **CORE-CODEMODE-2:** An Agent without Codemode or using the Claude CLI backend sees its authorized inspection
+  tools as direct tools, without a Codemode-only pointer.
+- **CORE-CODEMODE-3:** A Session with an effective preset mode of `"off"` starts without Codemode and exposes its
+  authorized inspection tools directly. Agent overrides and inline budgets resolve independently.
+- **CORE-CODEMODE-4:** Scripts receive typed results from authorized code, web, and Git tools without parsing text.
+  Errors reject with the tool's message. Direct calls retain readable text.
+- **CORE-CODEMODE-5:** Tools excluded from an Agent's list are absent from its system prompt's tool lists and script
+  discovery and cannot run from a script.
 - Given authorized reads, one script combines parallel results and returns a filtered answer with nested activity.
 - Given a restricted Agent, scripts cannot discover or execute excluded writes, shell calls, or workflow decisions.
 - Given trusted MCP tools, root replacement and live discovery retain one connection and current authorization.
@@ -2391,8 +2410,9 @@ server-supported absolute arguments for deliberate laptop-checkout access.
 
 #### Built-in Git inspection tools (ID prefix: CORE-GIT)
 
-**Scope and maturity:** Current baseline. Both `git_status` and `git_diff` are exposed directly and in Codemode when
-active on a Session; conditional Codemode-only exposure with typed output schemas is deferred to a separate change.
+**Scope and maturity:** Current. When Codemode is active, `git_status` and `git_diff` are script-only and return
+typed objects. Other Sessions expose them directly. Direct status and summary calls retain compact JSON text;
+direct patch calls retain unified diff text and notices.
 
 **Requirement: Read-only structured Git status and diff inspection.** Core provides `git_status` and `git_diff` as
 built-in, read-only Custom Tools that run Git directly without a shell against the Session execution `cwd` (including
@@ -2434,8 +2454,8 @@ not protected workflow tools. `review_diff` stays the sole diff authority for Se
   `git_status` and `git_diff` return `isError: true` with an error message rather than an empty success payload.
 - **CORE-GIT-5:** `toolSets: [read]` expands to include `git_status` and `git_diff`; `ai-reviewer` and delegated
   read/write subagents receive them; `router`, `manual-qa`, and Semantic/Integration Review subagents exclude them;
-  Codemode scripts parse their JSON output and respect Agent tool restrictions; and the Claude CLI MCP bridge exposes
-  both tools under their exact names without `runwield_` aliasing.
+  Codemode scripts receive typed objects directly and respect Agent tool restrictions; direct calls keep their JSON
+  status and summary text, and the Claude CLI MCP bridge keeps both exact names without `runwield_` aliasing.
 - **CORE-GIT-6:** A layered Agent Definition override can remove `git_status` and `git_diff`, and both tools inspect
   the Session's linked Worktree `cwd` rather than the host process `cwd`.
 

@@ -6,9 +6,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 /** Keep upstream execution while attributing each auxiliary model request to its actual model. */
-export function createRunWieldCodemodeExtension(sessionManager: SessionManager): ExtensionFactory {
+export function createRunWieldCodemodeExtension(
+    sessionManager: SessionManager,
+    options?: Parameters<typeof createCodemodeExtension>[0],
+): ExtensionFactory {
     return (pi) =>
-        createCodemodeExtension()({
+        createCodemodeExtension(options)({
             ...pi,
             registerTool: (tool) =>
                 pi.registerTool({
