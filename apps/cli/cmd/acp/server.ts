@@ -1,5 +1,5 @@
 import type { AcpServerConnection, AcpTransport } from "@runwield/acp";
-import { connectAcpServer, WorkspacePlanConnection, WorkspaceProjectConnection, WorkspaceSessionConnection } from "@runwield/acp";
+import { connectAcpServer, WorkspacePlanConnection, WorkspaceProjectConnection, WorkspaceSessionConnection, WorkspaceWorkflowConnection } from "@runwield/acp";
 import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { getCommandDefinition, getSlashCommandDefinition, getSlashCommandDefinitions } from "../registry.ts";
 import { ProjectChoiceRequiredError } from "@runwield/projects";
@@ -53,7 +53,11 @@ export function startRunWieldAcpServer(
             execute: (text, runtime, sessionId) => executeSessionCommand(text, { runtime, sessionId }),
         });
         connection = connectAcpServer({
-            workspace: { projects, sessions, plans: new WorkspacePlanConnection(projects, sessions) },
+            workspace: {
+                projects, sessions,
+                plans: new WorkspacePlanConnection(projects, sessions),
+                workflow: new WorkspaceWorkflowConnection(projects, sessions),
+            },
             transport,
             runtime,
             async listSavedSessions(cwd) {

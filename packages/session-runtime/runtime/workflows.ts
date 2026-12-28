@@ -377,7 +377,7 @@ export class RuntimeWorkflows {
     }
 
     /** Deliberately open a saved Plan for a new review through the usual review tool. */
-    async reviewSavedPlan(sessionId: string, planId: string): Promise<RuntimeValidationResult> {
+    async reviewSavedPlan(sessionId: string, planId: string, expectedRevision?: string): Promise<RuntimeValidationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("Session not found.");
         const { submitPlanForReview } = await import("../plan-review-submission.ts");
@@ -392,7 +392,7 @@ export class RuntimeWorkflows {
                 const selected = await savedPlans(activeSession.cwd).get(planId);
                 if (
                     selected.archived ||
-                    planRevision(selected) !== planRevision(plan) ||
+                    planRevision(selected) !== (expectedRevision ?? planRevision(plan)) ||
                     !new Set<string>([
                         PlanStatuses.APPROVED,
                         PlanStatuses.READY_FOR_WORK,

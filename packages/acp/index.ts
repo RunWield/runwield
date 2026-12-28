@@ -26,3 +26,4 @@ export type { AcpModelOption } from "./model-options.ts";
 export { WorkspaceProjectConnection } from "./workspace-projects.ts";
 export { WorkspacePlanConnection } from "./workspace-plans.ts";
 export { listSessionPage, WorkspaceSessionConnection, type WorkspaceSessionCommandHost } from "./workspace-sessions.ts";
+export { WorkspaceWorkflowConnection } from "./workspace-workflow.ts";

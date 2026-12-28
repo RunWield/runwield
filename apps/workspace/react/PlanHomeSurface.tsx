@@ -2,6 +2,9 @@
 import { PlanStatuses } from "@runwield/plan-lifecycle/status";
 import { CodeFilePopout } from "@plannotator/ui/components/CodeFilePopout.tsx";
 import type { ReactNode } from "react";
+import type { DesktopWorkflowClient, DesktopWorkflowResults } from "../client/workflow-client.ts";
+import { PlanLifecycleControls, type PlanLifecycleChoice } from "./PlanLifecycleControls.tsx";
+import { usePlanWorkflow } from "./usePlanWorkflow.ts";
 import type { WorkspacePlanDocument } from "@runwield/owner-coordination/plan-presentation-contract";
 import type { PlanBodyEditorPlan } from "../islands/PlanBodyEditor.tsx";
 import { PlanBodyEditor } from "../islands/PlanBodyEditor.tsx";
@@ -41,8 +44,8 @@ function valueFromProgress(payload, progress, field) {
     return progress && Object.hasOwn(progress, field) ? progress[field] : payload[field];
 }
 
-function buildPresentation(payload, progress) {
-    return buildWorkflowPresentation({
+function buildPresentation(payload, progress, desktop) {
+    const presentation = buildWorkflowPresentation({
         planName: payload.title || payload.planName || payload.planId,
         epicName: payload.epicName || payload.parentPlan,
         intent: payload.classification,
@@ -67,6 +70,7 @@ function buildPresentation(payload, progress) {
         canResume: valueFromProgress(payload, progress, "canResume") === true,
         canRecover: Boolean(valueFromProgress(payload, progress, "canRecover")),
     });
+    return desktop ? { ...presentation, action: progress?.nextAction ?? null } : presentation;
 }
 
 interface PlanHomePayload {
@@ -78,6 +82,7 @@ interface PlanHomePayload {
     classification?: string;
     parentPlan?: string;
     returnLabel?: string;
+    children?: { id: string; title: string; href?: string }[];
 }
 
 interface PlanHomeDesktopHost {
@@ -87,6 +92,13 @@ interface PlanHomeDesktopHost {
     onReturn(): void;
     onSaved: PlanBodyEditorPlan["onSaved"];
     actions: ReactNode;
+    projectId: string;
+    workflow?: DesktopWorkflowClient;
+    workflowVisible: boolean;
+    workflowRefreshKey: string;
+    onWorkflowResult(result: DesktopWorkflowResults["act"]): void;
+    onOpenChild(planId: string): void;
+    reviewFallback?: ReactNode;
 }
 
 export function PlanHomeSurface({ payload, presentation = "standalone", desktop }: { payload: PlanHomePayload; presentation?: string; desktop?: PlanHomeDesktopHost }) {
@@ -146,9 +158,15 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
             setDocumentLoading(false);
         }
     }
-    const [progress, setProgress] = useState(null);
+    const [browserProgress, setProgress] = useState(null);
+    const desktopWorkflow = usePlanWorkflow({
+        client: desktop?.workflow, projectId: desktop?.projectId, planId: payload.planId,
+        visible: Boolean(desktop?.workflowVisible), refreshKey: desktop?.workflowRefreshKey,
+    });
+    const [lifecycleChoice, chooseLifecycle] = useState<PlanLifecycleChoice | null>(null);
+    const progress = desktop ? desktopWorkflow.progress : browserProgress;
     useEffect(() => {
-        if (!payload.progressApiUrl) return;
+        if (desktop || !payload.progressApiUrl) return;
         let cancelled = false;
         let inFlight = false;
         async function refresh() {
@@ -185,7 +203,33 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
               ? "The saved draft changed. Reload this page before starting a draft action."
               : "";
 
+    async function runDesktopAction(action) {
+        if (!desktopWorkflow.enabled || !progress) return;
+        const live = progress.liveDecision;
+        if (live) {
+            if (live.kind === "plan_review") desktop.onWorkflowResult({ kind: "review", planId: payload.planId, sessionId: live.sessionId, operationId: live.operationId, interactionId: live.interactionId });
+            else desktop.onWorkflowResult({ kind: "session", sessionId: live.sessionId, operationId: live.operationId, decision: live });
+            return;
+        }
+        if (action.kind === "open_session") {
+            if (progress.navigationSessionId) desktop.onWorkflowResult({ kind: "session", sessionId: progress.navigationSessionId });
+            return;
+        }
+        if (draftRevisionBlocker) throw new Error(draftRevisionBlocker);
+        if (action.kind === "resume_from_hold") {
+            chooseLifecycle("resume_from_hold");
+            return;
+        }
+        const draft = action.kind === "resume_planning" || action.kind === "review_draft";
+        const result = await desktopWorkflow.act({
+            action: action.kind, expectedRevision: displayedRevision,
+            sessionId: draft ? progress.draftSessionId : progress.workingSessionId,
+        });
+        desktop.onWorkflowResult(result);
+    }
+
     async function runAction(action) {
+        if (desktop) return runDesktopAction(action);
         const draft = action.kind === "resume_planning" || action.kind === "review_draft";
         if (draft && draftRevisionBlocker) throw new Error(draftRevisionBlocker);
         const actionPayload = {
@@ -231,7 +275,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
         }),
         [payload, progress, document],
     );
-    const workflow = useMemo(() => buildPresentation(payload, progress), [payload, progress]);
+    const workflow = useMemo(() => buildPresentation(payload, progress, Boolean(desktop)), [payload, progress, Boolean(desktop)]);
     const status = progress?.plan?.status || payload.status;
     const draft =
         status === PlanStatuses.DRAFT &&
@@ -240,7 +284,14 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
         !progress.degraded &&
         !progress.sessionState &&
         !["answer_agent", "review_plan", "review_code"].includes(workflow.action?.kind);
-    const guidance = progress?.refreshFailed
+    const workflowUnavailable = desktop && (!desktop.workflow || desktopWorkflow.state === "unsupported");
+    const guidance = workflowUnavailable
+        ? "Workflow actions need a newer runtime"
+        : desktop && desktopWorkflow.state === "failed"
+          ? "Plan progress could not be refreshed. Refresh the Plan and try again."
+          : desktop && desktopWorkflow.state === "loading"
+            ? "Loading Plan progress…"
+            : progress?.refreshFailed
         ? "Plan progress could not be refreshed. Reload this page and try again."
         : progress?.plan &&
             (payload.status === PlanStatuses.DRAFT || status === PlanStatuses.DRAFT) &&
@@ -300,6 +351,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
                             </button>
                         </div>
                         {desktop?.actions}
+                        {workflowUnavailable && desktop.reviewFallback}
                         <p role="status">
                             {documentLoading ? "Loading document…" : `Revision ${document.revision.slice(0, 12)}`}
                         </p>
@@ -341,17 +393,31 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
             onReturn={desktop?.onReturn}
             scrollKey={desktop ? `${desktop.workspaceKey}:${payload.planId}:${document?.resource}:${document?.revision}` : undefined}
             workflowSidebar={
-                desktop ? null : <WorkflowSidebar
-                    presentation={workflow}
+                <WorkflowSidebar
+                    presentation={desktop && !progress ? { ...workflow, stages: [], action: null, blocker: "" } : workflow}
                     embedded
-                    payload={{ ...payload, ...(progress || {}) }}
+                    payload={desktop ? {} : { ...payload, ...(progress || {}) }}
+                    semanticActions={Boolean(desktop)}
+                    actionsDisabled={desktop && (!desktopWorkflow.enabled || desktopWorkflow.pending)}
+                    onOpenChild={desktop?.onOpenChild}
+                    onAnswerAgent={desktop && desktopWorkflow.enabled && progress?.liveDecision?.kind === "question"
+                        ? () => void runDesktopAction({ kind: "answer_agent" }) : undefined}
+                    afterAction={desktop && progress && desktopWorkflow.state !== "unsupported" &&
+                        <PlanLifecycleControls progress={progress} expectedRevision={displayedRevision}
+                            busy={desktopWorkflow.pending} enabled={desktopWorkflow.enabled && !draftRevisionBlocker}
+                            choice={lifecycleChoice} choose={chooseLifecycle}
+                            submit={async (input) => {
+                                const result = await desktopWorkflow.act(input);
+                                desktop.onWorkflowResult(result);
+                                return result;
+                            }} />}
                     planHome={{
                         status:
                             status === payload.status && payload.statusLabel
                                 ? payload.statusLabel
                                 : status && status[0].toUpperCase() + status.slice(1).replaceAll("_", " "),
                         guidance,
-                        draft: draft
+                        draft: draft && (!desktop || (desktopWorkflow.enabled && !workflowUnavailable))
                             ? {
                                   agent: payload.type === "epic" ? "Architect" : "Planner",
                                   children: payload.children || [],
@@ -359,7 +425,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone", desktop 
                               }
                             : undefined,
                     }}
-                    onAction={runAction}
+                    onAction={!desktop || (desktopWorkflow.enabled && !workflowUnavailable) ? runAction : null}
                 />
             }
         />

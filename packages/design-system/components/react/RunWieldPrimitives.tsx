@@ -3,11 +3,11 @@ import { PANEL_ICON_PATHS } from "../../panel-icon.ts";
 import { RunWieldIconButton } from "./RunWieldIconButton.tsx";
 import * as Tabs from "@radix-ui/react-tabs";
 
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ComponentPropsWithRef, HTMLAttributes, ReactNode } from "react";
 
 export type RunWieldActionVariant = "primary" | "secondary" | "danger";
 
-export interface RunWieldButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface RunWieldButtonProps extends ComponentPropsWithRef<"button"> {
     variant?: RunWieldActionVariant;
 }
 

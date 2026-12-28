@@ -857,3 +857,44 @@ test("WS-PLAN-4: Plan home supplies links to its saved children in the same Proj
         assertEquals(await plans.get(second.id), second);
     });
 });
+
+test("held Plan without a Session resumes once for a repeated request", async () => {
+    await withRuntimeCommandFixture("workspace-held-receipt-", async ({ projectRoot: root }) => {
+        const project = await projects.open(root);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "held-receipt", body: "# Held receipt\n" });
+        const writer = await plans.lock(plan.id, "hold fixture");
+        const held = await plans.advance(writer, { type: "set_status", status: "on_hold" });
+        await plans.unlock(writer);
+        const body = JSON.stringify({ requestId: "same-resume", action: "resume_from_hold", expectedRevision: planRevision(held) });
+        let transitions = 0;
+        let revision = planRevision(held);
+        let original;
+        for (const requests of [2, 1]) {
+            const store = openOwnerCoordinationStore();
+            const { projectId } = store.projects.register({ root });
+            const service = new WorkspaceSessionContinuationService({ store });
+            try {
+                for (let repeat = 0; repeat < requests; repeat++) {
+                    const response = await ownerPlanContinuationApi({
+                        req: new Request("http://workspace.local/workflow", { method: "POST", body }),
+                        params: { projectId, planId: plan.id }, state: { store, sessionContinuation: service },
+                    });
+                    assertEquals(response.status, 200);
+                    const result = await response.json();
+                    original ??= result;
+                    assertEquals(result, original);
+                    const saved = await plans.getById(plan.id);
+                    assertEquals(saved.state.status, "draft");
+                    const current = planRevision(saved);
+                    if (current !== revision) transitions++;
+                    revision = current;
+                }
+            } finally {
+                await service.close();
+                store.close();
+            }
+        }
+        assertEquals(transitions, 1);
+    });
+});

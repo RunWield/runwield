@@ -390,6 +390,11 @@ negotiated client. Core binds a decision to the Project, Session, operation, int
 selected member. Ordinary ACP and TUI retain standalone review. Code Review and Artifact Review keep their existing
 transports. See the [Plans protocol contract](../desktop-workbench-contract.md#workspace-plans-protocol-version-1).
 
+Workflow v1 is a separate opt-in. It adds passive Plan progress, revision-bound workflow actions, and a read-only
+action receipt lookup. Every operation checks the admitted Project and any supplied Plan-to-Session association.
+Review Plan opens a review; only Approve & Run starts execution. Lifecycle actions share Core writer and worktree
+checks with or without a Session. See the [Workflow protocol contract](../desktop-workbench-contract.md#workspace-workflow-protocol-version-1).
+
 Negotiated standard `session/close` awaits Core settlement and returns evidence in Workspace response metadata.
 The version 1 `drain` extension takes an empty request and waits for all work this continuation owner owns, including
 retained Background Tasks. Both paths preserve another TUI/browser owner's observed work. Drain blocks dispatch and
@@ -444,6 +449,9 @@ History and negotiated load remain passive even for archived Sessions; model wor
 - **ACP-WORKSPACE-1:** An opted-in connection answers the displayed Plan review once. Stale or foreign evidence
   changes no Plan. A lost reply can be looked up without resubmitting the decision. An ordinary connection keeps
   standalone review.
+
+- **ACP-WORKSPACE-2:** A Workflow v1 client applies a workflow action once to the displayed Plan revision. A lost
+  reply can be resolved without replay, and an ordinary ACP connection keeps its existing behavior.
 
 - **Current development slice:** List Projects without a model or registration. Register/relink requires bound consent
   for protected directories before writes. Manage missing/disabled roots by ID; removal preserves files and history.

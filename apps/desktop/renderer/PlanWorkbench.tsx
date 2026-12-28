@@ -1,3 +1,4 @@
+import type { DesktopWorkflowClient, DesktopWorkflowResults } from "../../workspace/client/workflow-client.ts";
 import "./plan-workbench.css";
 import { useEffect, useState } from "react";
 import { RunWieldButton, RunWieldTabs } from "@runwield/design-system/components/react/RunWieldPrimitives";
@@ -19,6 +20,8 @@ interface PlanWorkbenchProps {
     projectId: string;
     projectLabel: string;
     plans: DesktopPlanClient;
+    workflow?: DesktopWorkflowClient;
+    workflowVisible: boolean;
     projects: DesktopProjectClient;
     ready: boolean;
     connectionId: string;
@@ -36,7 +39,7 @@ function errorText(error: Error | string) {
     return error instanceof Error ? error.message : String(error);
 }
 
-export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready, connectionId, reviewEpoch, openSession, openReview }: PlanWorkbenchProps) {
+export function PlanWorkbench({ projectId, projectLabel, plans, workflow, workflowVisible, projects, ready, connectionId, reviewEpoch, openSession, openReview }: PlanWorkbenchProps) {
     const [selected, setSelected] = useState("");
     const [view, setView] = useState<WorkspacePlanBoardView>("active");
     const [query, setQuery] = useState("");
@@ -130,10 +133,31 @@ export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready,
             }
             return { body: input.body, revision: result.revision, bodyHash: result.bodyHash };
         };
+        const onWorkflowResult = (result: DesktopWorkflowResults["act"]) => {
+            if (result.kind === "session") openSession(result.sessionId);
+            if (result.kind === "review") {
+                const { planId, sessionId, operationId, interactionId } = result;
+                openReview({ projectId, planId, sessionId, operationId, interactionId });
+            }
+            if (result.kind === "progress") {
+                const { status } = result.progress.plan;
+                setView(status === "on_hold" ? "onHold" : ["verified", "user_verified", "closed_without_verification"].includes(status)
+                    ? "closed" : "active");
+                setReload((old) => old + 1);
+            }
+        };
         return <div className="desktop-plan-home">
             {error && <p role="alert">{error}</p>}
-            <PlanHomeSurface key={selected} payload={{ ...plan, returnLabel: "Back to Plans" }} desktop={{
+            <PlanHomeSurface key={selected} payload={{ ...plan, children: children?.map((child) => ({ id: child.planId, title: child.title })), returnLabel: "Back to Plans" }} desktop={{
                 workspaceKey: projectId,
+                projectId, workflow,
+                workflowVisible: ready && workflowVisible && !refreshing,
+                workflowRefreshKey: version,
+                onWorkflowResult,
+                onOpenChild: choosePlan,
+                reviewFallback: (canReview || detail.review) && <RunWieldButton disabled={refreshing || busy} onClick={() => void startReview()}>
+                    {detail.review ? "Open Plan Review" : "Review Plan"}
+                </RunWieldButton>,
                 onReturn: () => choosePlan(""),
                 saveBody,
                 refreshDocument: () => setReload((old) => old + 1),
@@ -147,11 +171,8 @@ export function PlanWorkbench({ projectId, projectLabel, plans, projects, ready,
                 },
                 actions: <div className="desktop-plan-actions">
                     <span>{plan.statusLabel}</span>
-                    {(canReview || detail.review) && <RunWieldButton disabled={refreshing || busy} onClick={() => void startReview()}>
-                        {detail.review ? "Open Plan Review" : "Review Plan"}
-                    </RunWieldButton>}
                     {plan.parentPlanId && <RunWieldButton onClick={() => choosePlan(plan.parentPlanId)}>{plan.parentPlan || "Open parent Plan"}</RunWieldButton>}
-                    {!!children?.length && <>
+                    {(!workflow || plan.status !== "draft") && !!children?.length && <>
                         <RunWieldButton aria-expanded={childrenOpen} onClick={() => setChildrenOpen((old) => !old)}>Open a child Plan</RunWieldButton>
                         {childrenOpen && <div className="desktop-plan-children" onKeyDown={(event) => {
                             if (event.key === "Escape") setChildrenOpen(false);

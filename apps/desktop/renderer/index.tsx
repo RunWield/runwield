@@ -1,3 +1,4 @@
+import type { DesktopWorkflowClient } from "../../workspace/client/workflow-client.ts";
 import type { DesktopPlanClient } from "../../workspace/client/plan-client.ts";
 import type { DesktopWorkbenchClient } from "../../workspace/client/desktop-workbench.ts";
 import { createRoot } from "react-dom/client";
@@ -14,6 +15,7 @@ interface DesktopGlobals {
     runwieldWorkbench: DesktopWorkbenchClient;
     runwieldProjects: DesktopProjectClient;
     runwieldPlans: DesktopPlanClient;
+    runwieldWorkflow: DesktopWorkflowClient;
     runwieldSession: WorkspaceSessionClient;
     runwieldLinks: { open(href: string): Promise<void> };
 }
@@ -26,6 +28,7 @@ createRoot(root).render(
         sessions={desktop.runwieldSession}
         projects={desktop.runwieldProjects}
         plans={desktop.runwieldPlans}
+        workflow={desktop.runwieldWorkflow}
         workbench={desktop.runwieldWorkbench}
         initialNavigation={navigation}
     />,

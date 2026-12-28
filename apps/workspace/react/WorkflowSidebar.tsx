@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 
 import type { WorkflowPresentation, WorkflowPresentationAction } from "@runwield/workflow-presentation";
 
@@ -15,7 +15,7 @@ type DraftAction = { kind: DraftActionKind; label: string };
 interface DraftChild {
     id: string;
     title: string;
-    href: string;
+    href?: string;
 }
 
 interface WorkflowSidebarProps {
@@ -32,6 +32,10 @@ interface WorkflowSidebarProps {
             run: (action: DraftAction) => Promise<string | undefined>;
         };
     };
+    semanticActions?: boolean;
+    actionsDisabled?: boolean;
+    afterAction?: ReactNode;
+    onOpenChild?(planId: string): void;
     onAction?: ((action: WorkflowPresentationAction) => string | undefined | Promise<string | undefined>) | null;
     onOpenSession?: (() => void) | null;
     onAnswerAgent?: (() => void) | null;
@@ -72,6 +76,10 @@ export function WorkflowSidebar({
     embedded = false,
     planHome,
     onAction = null,
+    semanticActions = false,
+    actionsDisabled = false,
+    afterAction,
+    onOpenChild,
     onOpenSession = null,
     onAnswerAgent = null,
 }: WorkflowSidebarProps) {
@@ -100,7 +108,7 @@ export function WorkflowSidebar({
     const actionButton =
         onAction &&
         action &&
-        (["run", "resume", "recover", "resume_from_hold"].includes(action.kind) ||
+        (semanticActions || ["run", "resume", "recover", "resume_from_hold"].includes(action.kind) ||
             (action.kind === "review_plan" && !payload.reviewHref));
     const draft = planHome?.draft;
     function draftButton(kind: DraftActionKind, label: string) {
@@ -108,7 +116,8 @@ export function WorkflowSidebar({
             <button
                 className="rw-toolbar-button"
                 type="button"
-                aria-disabled={pending}
+                aria-disabled={pending || actionsDisabled}
+                disabled={actionsDisabled}
                 aria-busy={pending}
                 onClick={() => runAction(label, () => draft!.run({ kind, label }))}
             >
@@ -202,7 +211,8 @@ export function WorkflowSidebar({
                                     <ul aria-label="Child Plans">
                                         {draft.children.map((child) => (
                                             <li key={child.id}>
-                                                <a href={child.href}>{child.title}</a>
+                                                {onOpenChild ? <button type="button" className="rw-toolbar-button" onClick={() => onOpenChild(child.id)}>{child.title}</button>
+                                                    : <a href={child.href}>{child.title}</a>}
                                             </li>
                                         ))}
                                     </ul>
@@ -244,7 +254,7 @@ export function WorkflowSidebar({
                         <button
                             className="rw-toolbar-button"
                             type="button"
-                            disabled={pending}
+                            disabled={pending || actionsDisabled}
                             aria-busy={pending}
                             onClick={() => runAction(action.label, () => onAction!(action))}
                         >
@@ -257,6 +267,7 @@ export function WorkflowSidebar({
                     ) : null}
                 </section>
             ) : null}
+            {afterAction}
             {planHome?.guidance && (
                 <p className="session-surface-status" role="status">
                     {planHome.guidance}

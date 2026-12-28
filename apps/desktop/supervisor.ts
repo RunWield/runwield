@@ -12,7 +12,8 @@ import { DESKTOP_URL, SESSION_CHANNEL, validateDesktopRequest } from "./bridge.t
 import { PROJECT_CHANNEL, validateProjectRequest, type DesktopProjectRequest } from "./bridge.ts";
 import type { DesktopRequest } from "./bridge.ts";
 import { PLAN_CHANNEL, validatePlanRequest, type DesktopPlanEnvelope } from "./plan-bridge.ts";
-import { WORKSPACE_PLAN_OPERATIONS } from "@runwield/acp/workspace-contract";
+import { WORKFLOW_CHANNEL, validateWorkflowRequest, type DesktopWorkflowEnvelope } from "./workflow-bridge.ts";
+import { WORKSPACE_PLAN_OPERATIONS, WORKSPACE_WORKFLOW_OPERATIONS } from "@runwield/acp/workspace-contract";
 import {
     SAVED_CHANNEL,
     SAVED_OPERATIONS,
@@ -619,6 +620,18 @@ export async function startDesktopSupervisor({
                     return client.removeQueued(payload, payload.requestId!);
                 }
             }
+        });
+    }
+    for (const operation of WORKSPACE_WORKFLOW_OPERATIONS) {
+        ipcMain.handle(`${WORKFLOW_CHANNEL}${operation}`, (event, payload: DesktopWorkflowEnvelope) => {
+            trusted(event);
+            validateWorkflowRequest(operation, payload, view.connectionId);
+            if (view.connection !== "ready" || shutdown || recovering || restart)
+                throw new Error("Wait for the runtime connection. Workflow input was not sent.");
+            const { connectionId, projectId, ...input } = payload;
+            const context = readContexts.get(projectId);
+            if (!context || context.connectionId !== connectionId) throw new Error("This Project was not admitted.");
+            return client.workflowRequest(operation, { context, ...input });
         });
     }
     for (const operation of WORKSPACE_PLAN_OPERATIONS) {

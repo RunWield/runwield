@@ -1,3 +1,4 @@
+import type { DesktopWorkflowResults } from "../../workspace/client/workflow-client.ts";
 import type { PlanOperationResults } from "../../workspace/client/plan-client.ts";
 import { validateSessionInput, type SessionImageTransfer } from "@runwield/session-runtime/session-input-contract";
 import type {
@@ -20,6 +21,8 @@ import type { SessionQueuedDraft, WorkspaceSavedSessionClient } from "../../work
 import {
     WORKSPACE_EXTENSION,
     WORKSPACE_PLAN_PREFIX,
+    WORKSPACE_WORKFLOW_PREFIX,
+    type WorkspaceWorkflowOperation,
     type WorkspacePlanOperation,
     type WorkspaceCapability,
     type WorkspaceProjectContext,
@@ -248,6 +251,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
     private disposed = false;
     private readonly workspaceAdmission: boolean;
     private plansAvailable = false;
+    private workflowAvailable = false;
     private context: WorkspaceProjectContext | null = null;
     private selecting = false;
     private opening = false;
@@ -339,7 +343,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                 clientInfo: { name: "RunWield Workspace", version: "1" },
                 clientCapabilities: {
                     elicitation: { form: {} },
-                    ...(this.workspaceAdmission ? { _meta: { [WORKSPACE_EXTENSION]: { version: 1, plans: { version: 1 } } } } : {}),
+                    ...(this.workspaceAdmission ? { _meta: { [WORKSPACE_EXTENSION]: { version: 1, plans: { version: 1 }, workflow: { version: 1 } } } } : {}),
                 },
             });
             if (this.workspaceAdmission) {
@@ -355,6 +359,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                     throw new Error("The runtime does not support Workspace Project admission version 1.");
                 this.view.connectionId = workspace.connectionId;
                 this.plansAvailable = workspace.plans?.version === 1;
+                this.workflowAvailable = workspace.workflow?.version === 1;
             }
             const capabilities = result.agentCapabilities;
             const meta = capabilities?.sessionCapabilities?._meta?.runwield as RunWieldMetadata | undefined;
@@ -402,6 +407,17 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
         if (!this.plansAvailable) throw new Error("This runtime does not support Plans version 1.");
         if (request.context.connectionId !== this.view.connectionId) throw new Error("Stale Plan Project context.");
         return this.connection.agent.request(`${WORKSPACE_PLAN_PREFIX}${operation}`, request);
+    }
+    async workflowRequest<Operation extends WorkspaceWorkflowOperation, Input extends { context: WorkspaceProjectContext }>(
+        operation: Operation, request: Input,
+    ): Promise<DesktopWorkflowResults[Operation] | { kind: "unsupported" }> {
+        await this.ready();
+        if (request.context.connectionId !== this.view.connectionId) throw new Error("Stale Workflow Project context.");
+        if (!this.workflowAvailable) {
+            if (operation === "progress") return { kind: "unsupported" };
+            throw new Error("Workflow actions need a newer runtime");
+        }
+        return this.connection.agent.request(`${WORKSPACE_WORKFLOW_PREFIX}${operation}`, request);
     }
     async readProject(request: WorkspaceProjectRequest): Promise<WorkspaceOpenProjectResult> {
         await this.ready();

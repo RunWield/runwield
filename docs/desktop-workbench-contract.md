@@ -494,6 +494,47 @@ save nor Approve for Later starts execution or slicing. Core records the applica
 - The interactive TUI opened a separate, usable standalone Plan review at `/review/plan`. These checks cover source
   builds. They do not qualify installers or other operating systems.
 
+## Workspace Workflow protocol version 1
+
+Request `workflow: { version: 1 }` in Workspace initialization metadata. The runtime advertises the group only
+if it supports the requested version. Methods use `_dev.runwield/workspace/workflow/`. Unnegotiated calls fail
+with `workflow_not_negotiated`. Plans v1 and ordinary ACP are unchanged. On an older runtime, desktop keeps the last
+workflow stages, if available, and shows **Workflow actions need a newer runtime**. Plan reading, editing, and
+Plans v1 review remain available independently.
+
+Each request has the exact `context` from `projects/open`, a saved `planId`, and an optional durable `sessionId`.
+A supplied Session must belong to the admitted Project and be associated with the Plan. Identities are limited to
+128 bytes and the canonical root to 4096 bytes. A revision is 64 lowercase hexadecimal characters. Text fields allow
+up to 4 KiB; requests allow up to 16 KiB. Main validates the sender frame, Project, field names, and sizes before
+forwarding the named preload call.
+
+| Method | Additional fields | Result |
+| --- | --- | --- |
+| `progress` | None | Saved stages, current blocker, displayed revision, working Session, live decision if present, and lifecycle eligibility. The read changes no saved work and returns no URLs. |
+| `act` | `requestId`, `action`, `expectedRevision`, and action-specific fields | `session`, `review`, settled `progress`, `requires_confirmation` with warnings, `refused` with a code, or `unknown`. A review result includes the address for Plans v1. |
+| `resolveAction` | `requestId` | `recorded` with the result, `missing`, or `unknown`. The lookup does not accept input or start work. |
+
+`resume_planning` and `review_draft` use the saved draft and its displayed revision. `review_plan` opens a live review
+and does not authorize execution: the user chooses Approve & Run inside that review. `resume` and `recover` need a
+working Session. A waiting question or review takes priority over a new draft action. Desktop opens the owning
+Session for questions and Code Review. Integrated Code Review is a separate target.
+
+`put_on_hold` accepts `holdReason`. `resume_from_hold` can require a new request with `acceptResumeWarnings: true`.
+`user_verify` requires `userVerificationNote`, and `close_without_verification` requires
+`closedWithoutVerificationReason`. Core checks the current revision and writer and worktree evidence before changing
+the Plan. User Verification does not record RunWield verification. Desktop asks for confirmation in labelled
+in-app dialogs; Cancel sends no action.
+
+Business refusals include `stale_revision`, `writer_conflict`, `session_conflict`, `review_pending`,
+`worktree_missing`, `receipt_conflict`, and `action_unavailable`. Invalid requests or unavailable reads report
+`invalid_params`, `wrong_context`, `plan_not_found`, or `plan_unavailable` as applicable.
+
+A workflow receipt binds the Project, Plan, request ID, optional Session, displayed revision, action, and input.
+Identical requests return the recorded result. Different input under the same ID conflicts. Lifecycle actions with a
+Session also use the existing `plan_action` receipt; without a Session they reserve a Plan-scoped receipt before the
+write. Legacy browser receipt hashes remain readable. If a reply is lost, desktop looks up the original request ID.
+If Core cannot confirm the outcome, desktop asks the user to refresh and does not resend.
+
 ## Window lifetime, Quit, and recovery
 
 One main-process supervisor admits one desktop instance per user. A second launch focuses or recreates its window;
@@ -578,10 +619,10 @@ mapping owned by that child, not a callable endpoint.
 | Project/Session sidebar shell                                            | Core Project admission and Session history; `react/ProjectWorkbench.tsx`, `react/ProjectSidebar.tsx`                                                             | Project group, standard list, version 1 history                                                    | Five recent Sessions per Project, five-row Show more, independent retry, New Session and settings. Read contexts do not retarget bound work. Preserve expansion/scroll, collapse/resize and narrow overlay.                                 | 3                                         |
 | `/`, dashboard APIs, Plan navigation and dashboard stream                | Plan/Session/registry owners aggregated by `server/owner-dashboard.ts`; `routes/owner-api.ts`                                                                    | Proposed dashboard read/observe extension                                                          | Preserve incremental attention sections, Project progress and partial failures. Projection is not authority. An unavailable section is not an empty successful result.                                                                      | 7                                         |
 | Attention notifications and navigation                                   | Runtime attention evidence; `browser/workspace-notifications.ts`, `browser/session-tab-notifications.ts`                                                         | Proposed attention observation plus native host adapter                                            | Preserve notification policy and deliberate navigation. Permission denial does not block work. No fabricated completion or automatic external navigation.                                                                                   | 7; 4 lifetime                             |
-| Plan boards, details, closed/on-hold views and progress                  | `packages/plan-store/`, `packages/owner-coordination/plan-presentation.ts`, `server/plan-adapter.ts`                                  | Plans v1 reads; workflow progress remains a target                                                             | Show canonical state and evidence-based actions. Refuse unavailable resources and stale references; retain Plan-store abstraction.                                                                                                          | 5 boards; 6 progress                      |
-| Plan actions, edits and workflow launch                                  | `packages/workflow/plan-actions.ts`; `server/owner-plan-actions.ts`, `routes/owner-plan-continuation.ts`                                                         | Plans v1 guarded body save; workflow actions remain a target                                              | Preserve request hashes, durable receipts, writer admission and refresh/recovery outcomes. Duplicate requests cannot repeat effects.                                                                                                        | 5 editing; 6 execution                    |
+| Plan boards, details, closed/on-hold views and progress                  | `packages/plan-store/`, `packages/owner-coordination/plan-presentation.ts`, `server/plan-adapter.ts`                                  | Delivered: Plans v1 reads and Workflow v1 progress                                                             | Show canonical state and evidence-based actions. Refuse unavailable resources and stale references; retain Plan-store abstraction.                                                                                                          | 5 boards; 6a progress                      |
+| Plan actions, edits and workflow launch                                  | `packages/workflow/plan-actions.ts`; `server/owner-plan-actions.ts`, `routes/owner-plan-continuation.ts`                                                         | Delivered: Plans v1 body save and Workflow v1 actions                                              | Preserve request hashes, durable receipts, writer admission and refresh/recovery outcomes. Duplicate requests cannot repeat effects.                                                                                                        | 5 editing; 6a actions                    |
 | Integrated Plan Review and questions                                     | `packages/browser-review/react/PlanReviewSurface.tsx`, `server/session-continuation.ts`                                                                          | Plans v1 pending review, resources, and decisions                                                        | Retain revision-bound answers and review decisions. Reject stale decisions. Basic form elicitation is not integrated Plan Review parity.                                                                                                    | 5                                         |
-| Code Review, conversation, AI review and guide jobs                      | Core review/workflow owners through `packages/browser-review/routes/api/{review-handlers,review-agent-handlers,review-widget-handlers}.ts`                       | Proposed review-resource, decision and job-observation extensions                                  | Preserve candidate identity, discussion, progress, cancellation and receipts. A plain approval boolean cannot replace a durable review decision.                                                                                            | 6                                         |
+| Code Review, conversation, AI review and guide jobs                      | Core review/workflow owners through `packages/browser-review/routes/api/{review-handlers,review-agent-handlers,review-widget-handlers}.ts`                       | Proposed review-resource, decision and job-observation extensions                                  | Preserve candidate identity, discussion, progress, cancellation and receipts. A plain approval boolean cannot replace a durable review decision.                                                                                            | 6b                                        |
 | Artifact/document routes and search APIs                                 | Plan store, Work Records and Session manifests; `server/project-artifacts.ts`, `server/workspace-search.ts`                                                      | Proposed artifact/search extensions                                                                | Preserve Project/type filters and pagination. Search SQLite is rebuildable projection. Refuse traversal, wrong Project and unavailable sources.                                                                                             | 8                                         |
 | `/usage`, report APIs and command metrics                                | `packages/workflow/usage-reporting.ts`; `server/owner-usage.ts`, `routes/owner-session-api.ts`                                                                   | Proposed report/metrics operations                                                                 | Preserve filters, evidence links and deduplication. Standard per-Session usage updates do not supply portfolio-report parity.                                                                                                               | 9                                         |
 | `/usage/settings`, recording, exports, grants, credentials and clearing  | Existing settings/metrics owners; `server/owner-usage-settings.ts`                                                                                               | Proposed settings operations                                                                       | Preserve scoped approvals, confirmations and remote restrictions. Never send exporter credentials into renderer views/storage.                                                                                                              | 9                                         |
@@ -596,7 +637,7 @@ mapping owned by that child, not a callable endpoint.
 3. Provider-independent saved history, Archived Sessions, and full Session parity.
 4. Window and process lifetime.
 5. Plan editing and review.
-6. Workflow execution and Code Review.
+6. **6a:** Workflow actions and progress. **6b:** Integrated Code Review (`ffe6ef35-525f-4929-ae8b-5a36861c788f`).
 7. Attention and dashboard.
 8. Knowledge reading and search.
 9. Usage and export controls.

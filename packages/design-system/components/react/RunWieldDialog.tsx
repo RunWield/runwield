@@ -31,7 +31,7 @@ export function RunWieldDialog({
         >
             <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
             <Dialog.Portal>
-                <Dialog.Overlay className="rw-dialog-backdrop" />
+                {open && <div className="rw-dialog-backdrop" aria-hidden="true" />}
                 <div className="rw-dialog-positioner">
                     <Dialog.Content
                         className="rw-dialog-panel"

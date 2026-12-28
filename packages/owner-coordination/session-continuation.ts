@@ -595,6 +595,7 @@ interface StartPlanWorkflowHandoffOptions extends LegacyGenerationRequest {
     requestId: string;
     deviceId?: string | null;
     action?: string;
+    expectedRevision?: string;
     runwieldSessionId: string;
     projectId: string;
     planName: string;
@@ -612,6 +613,7 @@ interface StartSavedDraftActionOptions {
     runwieldSessionId?: string;
     action: "resume_planning" | "review_draft";
     expectedRevision: string;
+    waitForWriterDecision?: boolean;
 }
 
 type DraftDestination = { operationId: string; sessionUrl?: string; reviewUrl?: string };
@@ -2552,7 +2554,7 @@ export class SessionContinuationService {
                     };
                 }
             }
-            return await this.waitForDraftDestination(existing.operationId);
+            return await this.waitForDraftDestination(existing.operationId, options.waitForWriterDecision);
         }
         const project = openRegisteredWorkspaceProject(projectId, this.store.projects);
         const planStore = openPlanStore(project);
@@ -2635,10 +2637,11 @@ export class SessionContinuationService {
                     runwieldSessionId = this.runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId;
                     if (!runwieldSessionId)
                         throw new Error("A working Session could not be created. Refresh and try again.");
-                    await this.runtime.recordPlanAssociation(created.sessionId, {
+                    // The planning turn writes its own association before it starts.
+                    if (action === "review_draft") await this.runtime.recordPlanAssociation(created.sessionId, {
                         planId,
                         planName: plan.name,
-                        purpose: action === "resume_planning" ? "planning" : "review",
+                        purpose: "review",
                     });
                 } finally {
                     await this.runtime.closeSessionWhenIdle(created.sessionId);
@@ -2657,7 +2660,7 @@ export class SessionContinuationService {
                 false,
                 requestHash,
             );
-            return this.waitForDraftDestination(started.operationId);
+            return this.waitForDraftDestination(started.operationId, options.waitForWriterDecision);
         } finally {
             this.startingDraftPlans.delete(planKey);
             this.pendingCreateRequests.delete(key);
@@ -2669,11 +2672,14 @@ export class SessionContinuationService {
         return `/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}?operation=${encodeURIComponent(operationId)}`;
     }
 
-    private async waitForDraftDestination(operationId: string): Promise<DraftDestination> {
+    private async waitForDraftDestination(operationId: string, waitForWriterDecision = false): Promise<DraftDestination> {
         const ready = Promise.withResolvers<DraftDestination>();
         const unsubscribe = this.subscribeOperation(operationId, () => {
             const operation = this.operations.get(operationId);
             const interaction = operation?.liveInteraction;
+            // Workflow callers can answer writer admission in the Session while act waits for a destination.
+            if (waitForWriterDecision && operation?.status === "running" && !operation.planningReady &&
+                interaction && interaction.request.type !== "plan_review") return;
             if (
                 operation?.status === "running" &&
                 interaction?.request.type === "plan_review" &&
@@ -2831,9 +2837,12 @@ export class SessionContinuationService {
                     return;
                 }
                 const { plans } = openPlanStore(openRegisteredWorkspaceProject(options.projectId, this.store.projects));
-                const triageMeta = planTriage(await plans.get(planId));
+                const plan = await plans.get(planId);
+                if (options.expectedRevision !== undefined && planRevision(plan) !== options.expectedRevision)
+                    throw new Error("The saved Plan changed. Refresh before continuing.");
+                const triageMeta = planTriage(plan);
                 const result = review
-                    ? await this.runtime.reviewSavedPlan(sessionId, planId)
+                    ? await this.runtime.reviewSavedPlan(sessionId, planId, options.expectedRevision)
                     : status === PlanStatuses.READY_FOR_DECOMPOSITION
                       ? await this.runtime.runSlicerAgent(sessionId, {
                             planName: options.planName,

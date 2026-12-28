@@ -1,3 +1,6 @@
+import type { DesktopWorkflowClient } from "../workspace/client/workflow-client.ts";
+import type { WorkspaceWorkflowOperation } from "@runwield/acp/workspace-contract";
+import { WORKFLOW_CHANNEL, validateWorkflowRequest, type DesktopWorkflowRequest } from "./workflow-bridge.ts";
 import type { DesktopPlanClient } from "../workspace/client/plan-client.ts";
 import type { WorkspacePlanOperation } from "@runwield/acp/workspace-contract";
 import { PLAN_CHANNEL, validatePlanRequest, type DesktopPlanRequest } from "./plan-bridge.ts";
@@ -136,6 +139,17 @@ const plans: DesktopPlanClient = {
     resolveDecision: (request) => requestPlan("resolveDecision", request),
     reopenReview: (request) => requestPlan("reopenReview", request),
 };
+function requestWorkflow(operation: WorkspaceWorkflowOperation, request: DesktopWorkflowRequest) {
+    const { connectionId } = binding();
+    const payload = { ...request, connectionId };
+    validateWorkflowRequest(operation, payload, connectionId);
+    return ipcRenderer.invoke(`${WORKFLOW_CHANNEL}${operation}`, payload);
+}
+const workflow: DesktopWorkflowClient = {
+    progress: (request) => requestWorkflow("progress", request),
+    act: (request) => requestWorkflow("act", request),
+    resolveAction: (request) => requestWorkflow("resolveAction", request),
+};
 const newSessionListeners = new Set<() => void>();
 let pendingNewSession = false;
 const flushListeners = new Set<() => Promise<void>>();
@@ -180,6 +194,7 @@ if (process.isMainFrame) {
     contextBridge.exposeInMainWorld("runwieldWorkbench", workbench);
     contextBridge.exposeInMainWorld("runwieldProjects", projects);
     contextBridge.exposeInMainWorld("runwieldPlans", plans);
+    contextBridge.exposeInMainWorld("runwieldWorkflow", workflow);
     contextBridge.exposeInMainWorld("runwieldLinks", {
         open(href: string): Promise<void> {
             if (!navigator.userActivation.isActive) return Promise.reject(new Error("Activate a link to open it."));

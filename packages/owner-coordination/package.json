@@ -6,10 +6,13 @@
         ".": "./index.ts",
         "./crypto": "./crypto.ts",
         "./pairing": "./pairing.ts",
+        "./plan-action-receipts": "./plan-action-receipts.ts",
+        "./plan-actions": "./plan-actions.ts",
         "./plan-access": "./plan-access.ts",
         "./plan-presentation": "./plan-presentation.ts",
         "./plan-presentation-contract": "./plan-presentation-contract.ts",
         "./plan-presentation-actions": "./plan-presentation-actions.ts",
+        "./plan-progress": "./plan-progress.ts",
         "./plan-save-receipts": "./plan-save-receipts.ts",
         "./projects": "./owner-projects.ts",
         "./session-continuation": "./session-continuation.ts"
@@ -21,6 +24,7 @@
         "@runwield/plan-store": "workspace:*",
         "@runwield/browser-review": "workspace:*",
         "@runwield/workflow": "workspace:*",
+        "@runwield/workflow-presentation": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
         "@runwield/session-runtime": "workspace:*"

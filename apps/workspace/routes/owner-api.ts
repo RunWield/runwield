@@ -1,6 +1,5 @@
 /** @module ui/workspace/routes/owner-api */
 
-import { PlanStatuses } from "@runwield/plan-lifecycle";
 import {
     ProjectChoiceRequiredError,
     projects,
@@ -18,13 +17,13 @@ import {
     UsageSettingsError,
     type UsageSettingsRequest,
 } from "../server/owner-usage-settings.ts";
-import { loadPlanActionEvidence, type PlanActionRequest } from "@runwield/workflow/plan-actions";
+import type { PlanActionRequest } from "@runwield/workflow/plan-actions";
 import {
     DirectoryConfirmationRequired,
     type OwnerCoordinationStore,
     type RegisterProjectOptions,
 } from "@runwield/owner-coordination";
-import { findActivePlanOperation, type WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
+import type { WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
 import type { createWorkspaceSearchService } from "../server/workspace-search.ts";
 import type { OwnerConnectionRegistry } from "../server/owner-connections.ts";
 
@@ -42,19 +41,13 @@ import {
     saveWorkspacePlanBody,
     StaleWorkspacePlanBodyError,
 } from "../server/plan-adapter.ts";
-import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
-import {
-    draftSessionProjectionBlocker,
-    findAssociatedPlanSessions,
-    loadOwnerPlanProgress,
-    sessionProjection,
-} from "../server/owner-plan-progress.ts";
+import { isPlanLifecycleAction, runOwnerPlanAction, runPlanLifecycleAction } from "../server/owner-plan-actions.ts";
+import { loadOwnerPlanProgress } from "../server/owner-plan-progress.ts";
 import { loadOwnerDashboard, loadOwnerSidebar, subscribeOwnerDashboard } from "../server/owner-dashboard.ts";
 import {
     listOwnerProjects,
     requireOwnerProjectRoot,
     serializeOwnerProject,
-    sessionBelongsToOwnerProject,
 } from "../server/owner-projects.ts";
 import { ownerSecurityHeaders } from "../server/owner-origin.ts";
 import { reviewFileContentApi } from "@runwield/browser-review/routes/api/review-file-handlers";
@@ -612,100 +605,10 @@ export async function ownerProjectFileContentApi(ctx: OwnerRouteContext<OwnerSto
 export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSessionState, ProjectPlanParams>) {
     try {
         const url = new URL(ctx.req.url);
-        const requestedSessionId = url.searchParams.get("session");
         const { projectId, planId } = ctx.params;
-        const requestedSession = requestedSessionId ? ctx.state.store.getSessionById(requestedSessionId) : null;
-        const requestedAssociations =
-            requestedSession && sessionBelongsToOwnerProject(ctx.state.store, requestedSession, projectId)
-                ? ctx.state.store.listSessionPlanAssociations(requestedSession.runwieldSessionId, projectId)
-                : [];
-        const { historyId, currentId } = await findAssociatedPlanSessions(ctx.state.store, projectId, planId);
-        const runwieldSessionId =
-            requestedSession && requestedAssociations.some((entry) => entry.planId === planId)
-                ? requestedSession.runwieldSessionId
-                : historyId;
-        const progress = await loadOwnerPlanProgress(ctx.state.store, { projectId, planId, runwieldSessionId });
-        // A history link is not a Session selection. Without a selection, Core can consider all planning Sessions.
-        const draftSessionId =
-            progress.draftActions &&
-            requestedSession &&
-            !requestedSession.archivedAt &&
-            requestedAssociations.at(-1)?.planId === planId
-                ? requestedSession.runwieldSessionId
-                : undefined;
-        let draftBlocker = progress.draftBlocker;
-        for (const sessionId of new Set([draftSessionId, currentId])) {
-            if (!progress.draftActions || draftBlocker) break;
-            if (!sessionId) continue;
-            const projection =
-                sessionId === runwieldSessionId
-                    ? progress.session
-                    : await sessionProjection(ctx.state.store, projectId, planId, sessionId);
-            draftBlocker = draftSessionProjectionBlocker(projection);
-        }
-        const active = findActivePlanOperation(ctx.state.sessionContinuation, projectId, planId);
-        const live = active?.interaction;
-        const effectiveSessionId =
-            active?.runwieldSessionId || (progress.draftActions ? draftSessionId || currentId : runwieldSessionId);
-        const sessionHref = effectiveSessionId
-            ? `/projects/${encodeURIComponent(ctx.params.projectId)}/sessions/${encodeURIComponent(effectiveSessionId)}`
-            : "";
-        const continuable = Boolean(
-            !active &&
-            (effectiveSessionId ||
-                new Set<string>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK, PlanStatuses.ON_HOLD]).has(
-                    progress.plan.status,
-                )) &&
-            progress.overall?.state !== "completed" &&
-            !progress.degraded &&
-            [
-                PlanStatuses.APPROVED,
-                PlanStatuses.READY_FOR_WORK,
-                PlanStatuses.ON_HOLD,
-                PlanStatuses.IN_PROGRESS,
-                PlanStatuses.FAILED,
-                PlanStatuses.READY_FOR_DECOMPOSITION,
-                PlanStatuses.IMPLEMENTED,
-                "validated_ci",
-                PlanStatuses.REVIEWED,
-                "validated",
-            ].includes(progress.plan.status),
-        );
-        const canRecover = continuable && progress.overall?.state === "needs_attention";
-        const evidence =
-            progress.plan.status === PlanStatuses.ON_HOLD
-                ? await loadPlanActionEvidence(
-                      requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId),
-                      ctx.params.planId,
-                  )
-                : null;
-        return ownerJson({
-            ...progress,
-            sessionHref,
-            interactionHref:
-                live && sessionHref && live.request?.type !== "plan_review" && live.request?.type !== "code_review"
-                    ? `${sessionHref}?operation=${encodeURIComponent(active.operationId)}#interaction-${encodeURIComponent(live.interactionId)}`
-                    : "",
-            reviewHref: live?.request?.reviewUrl || "",
-            reviewKind:
-                live?.request?.type === "plan_review" ? "plan" : live?.request?.type === "code_review" ? "code" : "",
-            continueUrl: "",
-            planWorkflowUrl: effectiveSessionId
-                ? `/api/owner/projects/${encodeURIComponent(ctx.params.projectId)}/sessions/${encodeURIComponent(
-                      effectiveSessionId,
-                  )}/plan-workflow`
-                : `/api/owner/projects/${encodeURIComponent(ctx.params.projectId)}/plans/${encodeURIComponent(
-                      ctx.params.planId,
-                  )}/workflow`,
-            expectedRevision: evidence?.kind === "success" ? evidence.evidence.revision : progress.expectedRevision,
-            draftActions: progress.draftActions && !active && !draftBlocker,
-            draftBlocker,
-            draftSessionId,
-            sessionState: active ? "active" : "",
-            canRecover,
-            canResume: continuable,
-            canRun: false,
-        });
+        return ownerJson(await loadOwnerPlanProgress(ctx.state.store, {
+            projectId, planId, runwieldSessionId: url.searchParams.get("session"),
+        }, ctx.state.sessionContinuation));
     } catch (error) {
         return ownerErrorJson(error, 404);
     }
@@ -717,27 +620,25 @@ export async function ownerProjectPlanActionApi(ctx: OwnerRouteContext<OwnerDevi
         if (typeof body.requestId !== "string" || !body.requestId) {
             throw new Error("Plan action requestId is required.");
         }
-        if (typeof body.runwieldSessionId !== "string" || !body.runwieldSessionId) {
-            throw new Error("Plan action stable Session ID is required.");
-        }
-        const action = { ...(body.action || {}), planId: ctx.params.planId };
-        const { projectId } = ctx.params;
+        const action = { ...(body.action || {}), planId: ctx.params.planId } as PlanActionRequest;
+        const { projectId, planId } = ctx.params;
         const { runwieldSessionId, expectedGeneration } = body;
-        const hash = await requestHash({ projectId, runwieldSessionId, action });
-        const legacyRequestHash =
-            expectedGeneration === undefined
-                ? undefined
-                : await requestHash({ projectId, runwieldSessionId, expectedGeneration, action });
-        const result = await runOwnerPlanAction(ctx.state.store, {
-            projectId: ctx.params.projectId,
-            runwieldSessionId: body.runwieldSessionId,
-            deviceId: ctx.state.ownerDevice?.deviceId || null,
-            requestId: body.requestId,
-            requestHash: hash,
-            legacyRequestHash,
-            // Pass the empty fallback through the existing action service.
-            action: action as PlanActionRequest,
-        });
+        if (typeof runwieldSessionId !== "string" || !runwieldSessionId)
+            throw new Error("Plan action stable Session ID is required.");
+        const requestHashValue = await requestHash({ projectId, runwieldSessionId, action });
+        const legacyRequestHash = expectedGeneration === undefined ? undefined :
+            await requestHash({ projectId, runwieldSessionId, expectedGeneration, action });
+        const identity = {
+            projectId, requestId: body.requestId, deviceId: ctx.state.ownerDevice?.deviceId || null,
+            requestHash: requestHashValue, legacyRequestHash,
+        };
+        const result = isPlanLifecycleAction(action.action)
+            ? await runPlanLifecycleAction(ctx.state.store, {
+                ...action, ...identity, planId, runwieldSessionId, action: action.action, evidence: action,
+            })
+            : await runOwnerPlanAction(ctx.state.store, {
+                ...identity, runwieldSessionId, action,
+            });
         return ownerJson(sanitizeOwnerPlanValue(result.body), result.status);
     } catch (error) {
         return ownerErrorJson(error);

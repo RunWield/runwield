@@ -54,12 +54,14 @@ function inspectPath(target: DesktopTarget, path: string): void {
         if (
             contract ||
             name === "packages/session-runtime/session-input-contract.ts" ||
+            name === "packages/acp/workspace-contract.ts" ||
             [
                 "apps/desktop/preload.ts",
                 "apps/desktop/bridge.ts",
                 "apps/desktop/saved-session-bridge.ts",
                 "apps/desktop/draft-bridge.ts",
                 "apps/desktop/plan-bridge.ts",
+                "apps/desktop/workflow-bridge.ts",
             ].includes(name)
         )
             return;

@@ -1,3 +1,5 @@
+import { runWorkspaceResumeCheck, type ResumeCheck } from "@runwield/owner-coordination/plan-actions";
+export { runWorkspaceResumeCheck, type ResumeCheck } from "@runwield/owner-coordination/plan-actions";
 import type { OwnerProjects } from "@runwield/owner-coordination";
 import { readWorkspacePlan } from "@runwield/owner-coordination/plan-access";
 import {
@@ -15,14 +17,12 @@ import {
     statusOption,
     writeWorkspacePlanBody,
     type WorkspacePlanDetailOptions,
-    type WorkspacePlanMetadata,
     type WorkspacePlanSummary,
 } from "@runwield/owner-coordination/plan-presentation";
 import { PlanStatuses, initialState, transition, type PlanState } from "@runwield/plan-lifecycle";
 import { openPlanStore, type ProgressEvent } from "@runwield/plan-store";
 import { openWorkspaceProject, openRegisteredWorkspaceProject } from "@runwield/owner-coordination/projects";
 import {
-    checkPlanResume,
     executePlanAction,
     loadPlanActionEvidence,
     type PlanActionName,
@@ -98,21 +98,6 @@ export async function saveWorkspacePlanBody(
     const project = openWorkspaceProject(cwd);
     await writeWorkspacePlanBody(project, planId, body, expectedBodyHash, expectedRevision, allowProjectPlan);
     return await loadProjectWorkspaceDetail(project, planId, {});
-}
-
-export interface ResumeCheck {
-    ok: boolean;
-    warnings: string[];
-    failures: string[];
-    message: string;
-}
-
-export async function runWorkspaceResumeCheck(
-    cwd: string,
-    attrs: Pick<WorkspacePlanMetadata, "planId" | "status" | "heldFromStatus">,
-): Promise<ResumeCheck> {
-    if (!attrs.planId) throw new Error("A Plan ID is required for the Resume Check.");
-    return await checkPlanResume(openWorkspaceProject(cwd), attrs.planId);
 }
 
 export interface WorkspaceLifecycleRequest {
@@ -240,8 +225,6 @@ export async function applyWorkspaceLifecycleAction(
     if (request.action === PLAN_LIFECYCLE_ACTIONS.RESUME_FROM_HOLD) {
         resumeCheck = await runWorkspaceResumeCheck(cwd, {
             planId,
-            status: current.state.status,
-            heldFromStatus: current.state.heldFromStatus ?? undefined,
         });
         if (!resumeCheck.ok || (resumeCheck.warnings.length && !request.acceptResumeWarnings)) {
             return { blocked: true, status: 409, body: { error: resumeCheck.message, resumeCheck } };

@@ -33,6 +33,7 @@ export interface WorkspaceCapability {
     projects: WorkspaceProjectCapability;
     sessions?: WorkspaceSessionCapability;
     plans?: { version: 1 };
+    workflow?: { version: 1 };
 }
 
 export const WORKSPACE_PLAN_PREFIX = "_dev.runwield/workspace/plans/";
@@ -368,3 +369,110 @@ export interface WorkspaceResolveSubmissionRequest {
 }
 export type WorkspaceSubmissionResolution =
     import("@runwield/session-runtime/session-submission-contract").SubmissionResolution;
+
+export const WORKSPACE_WORKFLOW_PREFIX = "_dev.runwield/workspace/workflow/";
+export const WORKSPACE_WORKFLOW_OPERATIONS = ["progress", "act", "resolveAction"] as const;
+export type WorkspaceWorkflowOperation = (typeof WORKSPACE_WORKFLOW_OPERATIONS)[number];
+export const WORKSPACE_WORKFLOW_ACTIONS = [
+    "resume_planning", "review_draft", "review_plan", "resume", "recover",
+    "put_on_hold", "resume_from_hold", "user_verify", "close_without_verification",
+] as const;
+export type WorkspaceWorkflowAction = (typeof WORKSPACE_WORKFLOW_ACTIONS)[number];
+
+export interface WorkflowPlanIdentity {
+    planId: string;
+    sessionId?: string;
+}
+export interface WorkflowActionIdentity extends WorkflowPlanIdentity {
+    requestId: string;
+}
+export interface WorkflowActionInput extends WorkflowActionIdentity {
+    action: WorkspaceWorkflowAction;
+    expectedRevision: string;
+    holdReason?: string;
+    acceptResumeWarnings?: boolean;
+    userVerificationNote?: string;
+    closedWithoutVerificationReason?: string;
+}
+export interface WorkspaceWorkflowRequests {
+    progress: WorkflowPlanIdentity & { context: WorkspaceProjectContext };
+    act: WorkflowActionInput & { context: WorkspaceProjectContext };
+    resolveAction: WorkflowActionIdentity & { context: WorkspaceProjectContext };
+}
+export type WorkspaceWorkflowRefusalCode =
+    | "invalid_params" | "workflow_not_negotiated" | "plan_not_found" | "plan_unavailable"
+    | "stale_revision" | "wrong_context" | "writer_conflict" | "session_conflict" | "review_pending"
+    | "worktree_missing" | "requires_confirmation" | "receipt_conflict" | "action_unavailable";
+export type WorkspaceWorkflowProgress = import("@runwield/owner-coordination/plan-presentation-contract").PlanProgress;
+export type WorkspaceWorkflowDecision = import("@runwield/owner-coordination/plan-presentation-contract").PlanLiveDecision;
+export interface WorkspaceWorkflowRefusal {
+    kind: "refused";
+    code: WorkspaceWorkflowRefusalCode;
+    message: string;
+}
+export type WorkspaceWorkflowActionResult =
+    | { kind: "session"; sessionId: string; operationId?: string; decision?: WorkspaceWorkflowDecision }
+    | ({ kind: "review" } & Omit<WorkspacePlanReviewAddress, "context">)
+    | { kind: "progress"; progress: WorkspaceWorkflowProgress }
+    | { kind: "requires_confirmation"; code: "requires_confirmation"; warnings: string[]; message: string }
+    | WorkspaceWorkflowRefusal
+    | { kind: "unknown" };
+export type WorkspaceWorkflowResolution =
+    | { kind: "recorded"; result: WorkspaceWorkflowActionResult }
+    | { kind: "missing" }
+    | { kind: "unknown" };
+export interface WorkspaceWorkflowResults {
+    progress: WorkspaceWorkflowProgress;
+    act: WorkspaceWorkflowActionResult;
+    resolveAction: WorkspaceWorkflowResolution;
+}
+
+const workflowIdentity = ["planId", "sessionId"];
+const workflowReceipt = [...workflowIdentity, "requestId"];
+const workflowActionFields = {
+    put_on_hold: "holdReason", resume_from_hold: "acceptResumeWarnings",
+    user_verify: "userVerificationNote", close_without_verification: "closedWithoutVerificationReason",
+} as const;
+
+export function isWorkflowText(value: WorkspaceJson | undefined, limit: number, allowEmpty = false): value is string {
+    // Check length first so a bad IPC argument does not require a large allocation.
+    return typeof value === "string" && value.length <= limit && !value.includes("\0") &&
+        (allowEmpty || Boolean(value.trim())) && new TextEncoder().encode(value).byteLength <= limit;
+}
+
+/** Validate the shared fields before either transport admits the Project. */
+export function validateWorkflowFields(
+    operation: WorkspaceWorkflowOperation,
+    input: WorkspaceJsonRecord,
+    envelopeKeys: string[],
+) {
+    if (!isWorkflowText(input.planId, 128) ||
+        (input.sessionId !== undefined && !isWorkflowText(input.sessionId, 128))) return false;
+    const keys = operation === "progress" ? workflowIdentity : workflowReceipt;
+    if (operation !== "progress" && !isWorkflowText(input.requestId, 128)) return false;
+    if (operation !== "act") return Object.keys(input).every((key) => keys.includes(key) || envelopeKeys.includes(key));
+    if (!WORKSPACE_WORKFLOW_ACTIONS.some((action) => action === input.action) ||
+        typeof input.expectedRevision !== "string" || !/^[a-f0-9]{64}$/.test(input.expectedRevision)) return false;
+    let extra: string | undefined;
+    switch (input.action) {
+        case "put_on_hold":
+            extra = workflowActionFields.put_on_hold;
+            if (input.holdReason !== undefined && !isWorkflowText(input.holdReason, 4096, true)) return false;
+            break;
+        case "resume_from_hold":
+            extra = workflowActionFields.resume_from_hold;
+            if (input.acceptResumeWarnings !== undefined && typeof input.acceptResumeWarnings !== "boolean") return false;
+            break;
+        case "user_verify":
+            extra = workflowActionFields.user_verify;
+            if (!isWorkflowText(input.userVerificationNote, 4096)) return false;
+            break;
+        case "close_without_verification":
+            extra = workflowActionFields.close_without_verification;
+            if (!isWorkflowText(input.closedWithoutVerificationReason, 4096)) return false;
+            break;
+    }
+    return Object.keys(input).every((key) =>
+        key === "action" || key === "expectedRevision" || key === extra || keys.includes(key) || envelopeKeys.includes(key),
+    );
+}

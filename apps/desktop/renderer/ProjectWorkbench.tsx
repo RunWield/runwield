@@ -1,3 +1,4 @@
+import type { DesktopWorkflowClient } from "../../workspace/client/workflow-client.ts";
 import type { DesktopPlanClient, PlanReviewAddress } from "../../workspace/client/plan-client.ts";
 import { PlanWorkbench } from "./PlanWorkbench.tsx";
 import { PlanReviewWorkbench } from "./PlanReviewWorkbench.tsx";
@@ -21,9 +22,10 @@ interface ProjectWorkbenchProps {
     sessions: WorkspaceSessionClient;
     workbench?: DesktopWorkbenchClient;
     plans?: DesktopPlanClient;
+    workflow?: DesktopWorkflowClient;
     initialNavigation?: DesktopNavigation;
 }
-export function ProjectWorkbench({ projects, sessions, workbench, plans, initialNavigation }: ProjectWorkbenchProps) {
+export function ProjectWorkbench({ projects, sessions, workbench, plans, workflow, initialNavigation }: ProjectWorkbenchProps) {
     const saved = "readProject" in sessions ? (sessions as WorkspaceSavedSessionClient) : null;
     const [collapsed, setCollapsed] = useState(() => {
         if (initialNavigation) return initialNavigation.collapsed;
@@ -511,7 +513,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, initial
                 </section>
                 {plans && planProject && <PlanWorkbench key={planProject} projectId={planProject}
                     projectLabel={rows.find((row) => row.projectId === planProject)?.displayName || rows.find((row) => row.projectId === planProject)?.rootLabel || "Project"}
-                    plans={plans} projects={projects} ready={view?.connection === "ready" && !restartingRuntime} connectionId={view?.connectionId || ""}
+                    plans={plans} workflow={workflow} workflowVisible={!review} projects={projects} ready={view?.connection === "ready" && !restartingRuntime} connectionId={view?.connectionId || ""}
                     reviewEpoch={reviewEpoch}
                     openSession={(sessionId) => void navigate(planProject, sessionId)} openReview={(address) => void openReview(address)} />}
                 <div className="project-session" hidden={!selected || Boolean(settings) || Boolean(planProject)}>

@@ -12,10 +12,12 @@
         "@agentclientprotocol/sdk": "2.15.0",
         "@runwield/browser-review": "workspace:*",
         "@runwield/owner-coordination": "workspace:*",
+        "@runwield/plan-store": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/parsing": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
         "@runwield/resources": "workspace:*",
-        "@runwield/session-runtime": "workspace:*"
+        "@runwield/session-runtime": "workspace:*",
+        "@runwield/workflow": "workspace:*"
     }
 }

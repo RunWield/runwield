@@ -1348,9 +1348,15 @@ button.danger-action:disabled {
     transform: rotate(1deg) scale(1.015);
 }
 
+/* Keep the backdrop and scroll lock in CSS so dialogs work under the desktop CSP. */
+body:has(.rw-dialog-panel) {
+    overflow: hidden;
+}
+
 .rw-dialog-backdrop {
     background: var(--rw-page-bg);
     inset: 0;
+    pointer-events: auto;
     position: fixed;
     z-index: 50;
 }

@@ -195,17 +195,7 @@ export {
     type ValidationProgressRecord,
 } from "./validation-progress.ts";
 
-/** Progress evidence from a stored attempt or a live Session. */
-export interface WorkflowProgressFact {
-    kind: "validation_checkpoint" | "publication" | "registry" | "session";
-    phase?: string | null;
-    state?: string | null;
-    status?: string | null;
-    repairKind?: string | null;
-    updatedAt?: string | null;
-    failure?: boolean | null;
-    message?: string | null;
-}
+export type { WorkflowProgressFact } from "./progress-fact.ts";
 
 /** Distinguish a saved Plan run from the standalone Quick Fix sentinel. */
 export function isPlanExecutionWorkflow(workflow: ActiveExecutionWorkflow | null | undefined): boolean {

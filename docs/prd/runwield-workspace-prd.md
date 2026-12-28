@@ -215,6 +215,11 @@ runtime authority remains in [Core Session continuity](runwield-core-prd.md#sess
 - **WS-DESKTOP-7:** Edit a writable saved body from Plan Home and save explicitly against its displayed revision.
   A competing change refuses the save and keeps the unsent draft at its original base.
 
+- **WS-DESKTOP-8:** Open or refresh a saved Plan to see the same workflow stages, blocker, and next action as the
+  browser. Reads change no saved work. A live decision opens the review or owning Session in the same window.
+- **WS-DESKTOP-9:** Put an eligible Plan on hold, resume it, mark it User Verified, or close it without verification
+  from Plan Home, with or without a Session. Core records one transition. Repeated and stale requests cannot add one.
+
 - Launch without a Project argument and see Projects. Open Project offers a native directory picker; cancellation
   makes no registration write. Review the path and optional name, then Link Project. An optional development
   `--project` supplies a candidate through the same Core checks, not authorization.
@@ -261,7 +266,8 @@ and restored drafts/navigation. A focused rerun verified the history-read repair
 a separate native retry verified actual Stay open and Stop and quit sheet choices, no exit during suspended-runtime
 settlement, canonical receipts, OS Command-N/W/Q, Dock activation, second-launch reopening, and byte-identical restored
 image/draft/queue intent without provider replay. This is macOS source-build evidence, not installed-app or three-platform
-qualification. Integrated Code Review, workflow actions and progress, dashboard/attention navigation, in-app provider setup, browser retirement, updater installation, and
+qualification. The current desktop source includes Plan Home workflow progress and actions. Integrated Code Review,
+dashboard/attention navigation, in-app provider setup, browser retirement, updater installation, and
 installed-platform qualification remain with their sibling Plans. An unattended service and remote runtime remain future scope.
 
 Automated native and shared-DOM evidence and a manual macOS arm64 real-provider check are recorded in the
@@ -392,7 +398,9 @@ Manual board moves record the owner's choices without claiming automated review 
 externally started or completed work, close without verification, or hold work. Failure and hold offer recovery or
 resume. Plan, Epic, and filtered-view links survive renaming. Local links need a running Workspace, and sharing access
 stays explicit. Lifecycle rules follow [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle). Child
-navigation and cards within each status column keep the saved child order through filename changes.
+navigation and cards within each status column keep the saved child order through filename changes. Desktop Plan Home
+keeps Put on hold, Resume from hold, Mark as User Verified, and Close without verification when the local browser board
+retires. The desktop action dialogs do not require a working Session.
 Top-level board and sidebar priorities and dashboard activity-date sorting remain unchanged.
 
 **Requirement: Browse without hidden Project changes.** Opening the board or a Plan leaves saved work intact
@@ -1331,10 +1339,10 @@ Workspace preserves the draft and shows the current review.
 - Given an internal failure, the workflow stays active while RunWield repairs it, outside Recently Finished.
 - **WS-PLAN-1:** Given an idle draft with no working Session, Plan home offers draft actions after progress loads. A
   finished Plan without a Session has no action card. Sessions still link to Plan home. Live review and question links
-  take priority over draft actions.
+  take priority over draft actions. Desktop uses the same priority and opens the destination in its own window.
 - **WS-PLAN-2:** Given an imported Epic or fresh Sequence or Planned Change, Resume planning opens its associated Session
   with Architect or Planner and asks before editing. A safe idle Session can be reused. Retrying the same request does
-  not create another Session or turn.
+  not create another Session or turn. The desktop client uses the same continuation rule.
 - **WS-PLAN-3:** Given an idle draft, Review Plan opens the current saved text at its revision, without a model turn or
   approval. A stale answer cannot approve. An explicit later decision follows Core's approval rules. Desktop opens
   the same review composition and returns to the working Session after Approve for Later.
@@ -1343,7 +1351,8 @@ Workspace preserves the draft and shows the current review.
   have no picker.
 - **WS-PLAN-5:** Given stale input, a conflicting Session, a declined takeover or a missing worktree, Workspace starts no
   unauthorized work and keeps the saved Plan. A refused action or missing destination shows a recovery message next to
-  the action. Accepted actions open the returned Session or live review.
+  the action. Accepted actions open the returned Session or live review. Desktop applies the same checks and resolves
+  a lost action reply without replay.
 
 ### Durable knowledge search
 

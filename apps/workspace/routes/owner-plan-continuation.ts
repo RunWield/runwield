@@ -1,8 +1,7 @@
 /** Plan-scoped continuation entry points, including Plans without a working Session. */
 
-import { executePlanAction, loadPlanActionEvidence, type PlanActionRequest } from "@runwield/workflow/plan-actions";
-import { loadRegisteredWorkspaceDetail, runWorkspaceResumeCheck } from "../server/plan-adapter.ts";
-import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
+import { loadRegisteredWorkspaceDetail } from "../server/plan-adapter.ts";
+import { runPlanLifecycleAction } from "../server/owner-plan-actions.ts";
 import { findAssociatedPlanSessions } from "../server/owner-plan-progress.ts";
 import { requireOwnerProjectRoot } from "../server/owner-projects.ts";
 import {
@@ -36,7 +35,7 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
         if (typeof body.requestId !== "string" || !body.requestId || body.requestId.length > 128) {
             throw new Error("Plan action requestId is required.");
         }
-        const root = requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
+        requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
         const projectId = ctx.params.projectId;
         if (body.action === "resume_planning" || body.action === "review_draft") {
             if (
@@ -68,45 +67,28 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
                 202,
             );
         }
-        const plan = await loadRegisteredWorkspaceDetail(projectId, ctx.state.store.projects, ctx.params.planId);
         if (body.action === "resume_from_hold") {
-            const evidence = await loadPlanActionEvidence(root, plan.planId);
-            if (evidence.kind !== "success") throw new Error(evidence.message);
-            const check = await runWorkspaceResumeCheck(root, plan.attrs);
-            if (check.failures.length) return ownerJson({ error: check.failures.join(" "), resumeCheck: check }, 409);
-            if (check.warnings.length && body.acceptResumeWarnings !== true) {
-                return ownerJson({ error: check.message, requiresConfirmation: true, resumeCheck: check }, 409);
-            }
             if (!body.expectedRevision) throw new Error("Plan revision is required. Refresh and try again.");
-            const action: PlanActionRequest = {
-                planId: plan.planId,
-                action: /** @type {const} */ "resume_from_hold",
-                expectedRevision: body.expectedRevision,
-                expectedStatus: evidence.evidence.status,
-                expectedWorktree: evidence.evidence.worktree,
+            const { planId } = ctx.params;
+            const runwieldSessionId = ctx.params.runwieldSessionId ||
+                (await findAssociatedPlanSessions(ctx.state.store, projectId, planId)).historyId || undefined;
+            const response = await runPlanLifecycleAction(ctx.state.store, {
+                projectId, planId, runwieldSessionId, requestId: body.requestId,
+                deviceId: ctx.state.ownerDevice?.deviceId || null,
+                action: body.action, expectedRevision: body.expectedRevision,
                 acceptResumeWarnings: body.acceptResumeWarnings,
-            };
-            const sessionId =
-                ctx.params.runwieldSessionId ||
-                (await findAssociatedPlanSessions(ctx.state.store, ctx.params.projectId, plan.planId)).historyId;
-            if (sessionId) {
-                const result = await runOwnerPlanAction(ctx.state.store, {
-                    projectId: ctx.params.projectId,
-                    runwieldSessionId: sessionId,
-                    deviceId: ctx.state.ownerDevice?.deviceId || null,
-                    requestId: body.requestId,
-                    requestHash: JSON.stringify({ action }),
-                    legacyRequestHash:
-                        body.expectedGeneration === undefined
-                            ? undefined
-                            : JSON.stringify({ action, generation: body.expectedGeneration }),
-                    action,
-                });
-                return ownerJson(result.body, result.status);
+                browserResume: { expectedGeneration: body.expectedGeneration },
+            });
+            const { result } = response.body;
+            if (result.kind === "resume_blocked" || result.kind === "requires_confirmation") {
+                return ownerJson({
+                    error: result.message, resumeCheck: result.resumeCheck,
+                    ...(result.kind === "requires_confirmation" && { requiresConfirmation: true }),
+                }, 409);
             }
-            const result = await executePlanAction(root, action);
-            return ownerJson({ result }, result.kind === "success" ? 200 : 409);
+            return ownerJson(response.body, runwieldSessionId ? response.status : result.kind === "success" ? 200 : 409);
         }
+        const plan = await loadRegisteredWorkspaceDetail(projectId, ctx.state.store.projects, ctx.params.planId);
         if (body.action !== "review_plan") throw new Error("This Plan action is unavailable.");
         const result = await ctx.state.sessionContinuation.startSavedPlanReview({
             requestId: body.requestId,

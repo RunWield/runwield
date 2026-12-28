@@ -1,5 +1,7 @@
 @import "../../../packages/browser-review/static/workspace-styles/board.css";
 @import "../../../packages/browser-review/static/workspace-styles/plan-detail.css";
+@import "../../../packages/browser-review/static/workspace-styles/session-layout.css";
+@import "../../../packages/browser-review/static/workspace-styles/workflow.css";
 
 .desktop-plan-board {
     padding: var(--rw-space-panel);
@@ -63,4 +65,9 @@
 
 .desktop-plan-review .rw-plannotator-plan-layout {
     grid-template-rows: minmax(0, 1fr);
+}
+
+.rw-plan-lifecycle-field {
+    display: grid;
+    gap: var(--rw-space-tight);
 }

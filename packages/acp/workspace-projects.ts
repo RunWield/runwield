@@ -64,13 +64,17 @@ export class WorkspaceProjectConnection {
     get plansNegotiated(): boolean {
         return this.negotiatedPlans && !this.rejected;
     }
+    get workflowNegotiated(): boolean {
+        return this.negotiatedWorkflow && !this.rejected;
+    }
     private negotiatedPlans = false;
+    private negotiatedWorkflow = false;
     private initialized = false;
     private negotiated = false;
     private rejected = false;
     private readonly connectionId = crypto.randomUUID();
     private readonly planAdmissions = new Map<string, string>();
-    initialize(capabilities: WorkspaceJson | undefined, supportsPlans = false): WorkspaceCapability | null {
+    initialize(capabilities: WorkspaceJson | undefined, supportsPlans = false, supportsWorkflow = false): WorkspaceCapability | null {
         const input = capabilities ? record(capabilities) : {};
         const extension = input._meta ? record(input._meta)[WORKSPACE_EXTENSION] : undefined;
         if (this.initialized && (this.negotiated || extension !== undefined))
@@ -87,8 +91,11 @@ export class WorkspaceProjectConnection {
         this.rejected = false;
         const plans = record(extension).plans;
         this.negotiatedPlans = supportsPlans && !!plans && record(plans).version === 1;
+        const workflow = record(extension).workflow;
+        this.negotiatedWorkflow = supportsWorkflow && !!workflow && record(workflow).version === 1;
         return {
             version: 1,
+            ...(this.negotiatedWorkflow ? { workflow: { version: 1 } } : {}),
             ...(this.negotiatedPlans ? { plans: { version: 1 } } : {}),
             connectionId: this.connectionId,
             projects: { version: 1 },
@@ -202,7 +209,7 @@ export class WorkspaceProjectConnection {
             if (operation === "open" && projectId) {
                 const canonicalRoot = this.root(store, projectId);
                 const registration = store.projects.get(projectId);
-                if (this.plansNegotiated && registration) this.planAdmissions.set(projectId, registration.updatedAt);
+                if ((this.plansNegotiated || this.workflowNegotiated) && registration) this.planAdmissions.set(projectId, registration.updatedAt);
                 return { context: { connectionId: this.connectionId, projectId, canonicalRoot } };
             }
             if (operation === "remove" && projectId) {

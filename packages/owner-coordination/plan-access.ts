@@ -1,3 +1,4 @@
+import type { PlanSessionProjection } from "./plan-presentation-contract.ts";
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import type { Plan, PlanStore } from "@runwield/plan-store";
 import { readSavedTranscriptSegments } from "@runwield/session-runtime/transcript";
@@ -56,19 +57,6 @@ export async function findAssociatedPlanSessions(store: OwnerCoordinationStore, 
 }
 
 type SessionProjectionStore = Pick<OwnerCoordinationStore, "projects" | "getSessionById" | "readSessionManifest">;
-interface SafeSessionSegment {
-    ordinal: number;
-    kind: string;
-    label: string;
-    current: boolean;
-}
-export interface PlanSessionProjection {
-    runwieldSessionId: string;
-    displayName: string;
-    projectionState: "ok" | "degraded";
-    segments: SafeSessionSegment[];
-}
-
 export async function readPlanSessionProjection(
     store: SessionProjectionStore,
     projectId: string,

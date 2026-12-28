@@ -40,6 +40,7 @@
         "./review-target": "./review-target.ts",
         "./routing": "./routing.ts",
         "./segment-handoff": "./segment-handoff.ts",
+        "./progress-fact": "./progress-fact.ts",
         "./state": "./state.ts",
         "./usage-reporting": "./usage-reporting.ts",
         "./validation-attempt": "./validation-attempt.ts",
