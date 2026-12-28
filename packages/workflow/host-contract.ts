@@ -78,6 +78,7 @@ export interface EpicContinuation {
 export type WorkflowValidationResult = {
     kind: "verified" | "paused" | "failed" | "validation_repair_handoff" | "host_request";
     hostRequest?: ValidationHostRequest;
+    preservedFiles?: string[];
     workRecord?: WorkRecord;
     planName: string;
     projectRoot: string;

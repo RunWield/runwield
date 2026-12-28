@@ -133,7 +133,12 @@ import {
     writeAttachedWorkflowRecord,
 } from "@runwield/workflow/attached-record-store";
 import { getLockHostname, isLockHolderGone } from "@runwield/resources/locks";
-import { type HostValidationReport, sameHostIdentity, ValidationHostRejected } from "@runwield/workflow/host-contract";
+import {
+    type HostValidationReport,
+    type ValidationHostResume,
+    sameHostIdentity,
+    ValidationHostRejected,
+} from "@runwield/workflow/host-contract";
 import { readReviewDiff, type ReviewDiffTexts } from "@runwield/workflow/review";
 import { resolveAttachedRoleInstructions } from "./role-instructions.ts";
 import { attachedHost, type AttachedHostId } from "./hosts.ts";
@@ -2935,16 +2940,18 @@ export async function runValidationOperation(
     let resume = checkpoint.resume;
     if (operation === "start_validation" && checkpoint.request && !resume && !checkpoint.operationId) {
         let fresh = true;
-        if (checkpoint.request.kind === "reviewer") {
+        const request = checkpoint.request;
+        const probe: ValidationHostResume | undefined =
+            request.kind === "reviewer"
+                ? { kind: "reviewer", identity: request.identity, outcome: null, coverage: [] }
+                : request.kind === "decision"
+                  ? { kind: "decision", identity: request.identity, answer: { outcome: "unsupported" } }
+                  : request.kind === "repair"
+                    ? { kind: "task_completed", identity: request.identity, report: "Check request freshness." }
+                    : undefined;
+        if (probe) {
             try {
-                await (
-                    await reopenAttachedAttempt(current)
-                ).preflightHostValidation({
-                    kind: "reviewer",
-                    identity: checkpoint.request.identity,
-                    outcome: null,
-                    coverage: [],
-                });
+                await (await reopenAttachedAttempt(current)).preflightHostValidation(probe, { signal: options.signal });
             } catch {
                 fresh = false;
             }

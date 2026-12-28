@@ -839,6 +839,10 @@ execution checkout. After the fix, RunWield runs validation and review again. Fo
 reintegration, or conflict-repair seal, the Engineer gets the Git hook output in the saved staging checkout.
 RunWield preserves the merge parents and retries publication within the existing repair limit.
 
+**Validate new execution edits in the same run.** If an edit outside a Git hook changes the execution worktree,
+RunWield checks the updated candidate in the same run. It does not reuse CI results, AI review, or Code Review approval
+from the previous candidate. If CI changes the worktree again after one automatic retry, RunWield pauses.
+
 **Open saved progress and continue the same work.** I can open a Plan by ID and see its saved execution,
 validation, and publication status without changing the Plan or checking a remote. I can read the Plan
 from another client or [take over the work](#one-writer-per-plan). A missing worktree can pause execution
@@ -1182,6 +1186,10 @@ setup in staging. If setup fails, is canceled, or changes HEAD, the index, proje
 RunWield stops before committing or publishing. RunWield keeps the checkout and reports the problem and the checkout
 path. Publication skips setup and setup prompts when it can fast-forward, confirm delivery, or publish an existing commit.
 
+**Save stray staging files and continue publication.** RunWield saves files outside a recorded resolution before
+resetting its publication checkout. It reports where it saved the files and continues in the same run. RunWield keeps
+recorded resolutions and leaves the user's landing checkout untouched by staging recovery.
+
 **Preserve files during cleanup.** RunWield confirms that the published commits are on the current target
 before cleaning up. If it cannot confirm delivery, it keeps the remaining files. If files remain after
 Git detaches the worktree, RunWield saves them in a named folder and reports its location. I choose whether
@@ -1213,6 +1221,8 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
   and does not run the hooks again.
 - **CORE-PUB-15** When a commit hook rejects a publication commit, RunWield sends the hook output to repair in the
   checkout where the hook ran. RunWield does not report a merge conflict for a hook rejection.
+- **CORE-PUB-16** When a hook leaves stray files in the staging checkout, RunWield saves them at a reported location
+  and continues publication in the same run.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in

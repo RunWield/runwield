@@ -23,6 +23,8 @@ import { executionLocation } from "./workflow-source.ts";
 
 export { effectiveDeliveryBranch, verifyPublication } from "./publication-receipt.ts";
 
+export class PublicationSourceChanged extends Error {}
+
 export interface PublicationOptions {
     signal?: AbortSignal;
     expectedTree?: string;
@@ -31,6 +33,7 @@ export interface PublicationOptions {
     stagingMerge?: StagingMerge;
     onSourceSealed?(source: SealedSource): Promise<Plan>;
     onStagingMerge?(merge: StagingMerge): Promise<Plan>;
+    onPreservedFiles?(path: string): Promise<Plan>;
     remote?: PublicationRemote;
     repair?: PublicationRepairReceipt;
     setupInteraction?: ExecutionSetupInteraction;
@@ -70,12 +73,14 @@ async function sealSource(
         return result;
     }
     if ((await captureWorktreeTree(cwd)) !== expectedTree)
-        throw new Error("The implementation changed after review. Validate the current work before publishing.");
+        throw new PublicationSourceChanged(
+            "The implementation changed after review. Validate the current work before publishing.",
+        );
     let result: SealedSource = { commit: head };
     if ((await executionGit(cwd, "rev-parse", `${head}^{tree}`)) !== expectedTree) {
         await executionGit(cwd, "add", "-A", "--", ".");
         if ((await executionGit(cwd, "write-tree")) !== expectedTree)
-            throw new Error("The staged changes differ from the reviewed work.");
+            throw new PublicationSourceChanged("The staged changes differ from the reviewed work.");
         result = await commitThroughHooks(cwd, "source_seal", expectedTree, ["commit", "-m", `Complete ${name}`], {
             signal,
             beforeFold: (fold) => save({ commit: fold.commit, fold }),
@@ -113,7 +118,9 @@ async function assertSealedSource(cwd: string, sourceCommit: string, expectedTre
         (await captureWorktreeTree(cwd)) !== expectedTree ||
         (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all"))
     )
-        throw new Error("The reviewed worktree changed during publication. Its files are preserved.");
+        throw new PublicationSourceChanged(
+            "The reviewed worktree changed during publication. Its files are preserved.",
+        );
 }
 
 interface PlanPublicationRepair {
@@ -125,6 +132,7 @@ interface PlanPublicationRepair {
     setupInteraction?: ExecutionSetupInteraction;
     fold?: HookCommitFold;
     beforeFold?(fold: HookCommitFold): Promise<void>;
+    onPreservedFiles?(path: string): void | Promise<void>;
 }
 
 async function publicationRepairInput({
@@ -134,6 +142,7 @@ async function publicationRepairInput({
     expectedTree,
     signal,
     setupInteraction,
+    onPreservedFiles,
 }: PlanPublicationRepair) {
     const location = await executionLocation(project, plan);
     if (location.executionMode !== "worktree")
@@ -147,6 +156,7 @@ async function publicationRepairInput({
         ...destination,
         signal,
         setupInteraction,
+        onPreservedFiles,
         sourceCommit: evidence.sourceCommit,
         assertSource,
     };
@@ -218,6 +228,7 @@ export async function publishValidatedPlan(
         stagingMerge,
         onSourceSealed,
         onStagingMerge,
+        onPreservedFiles,
     }: PublicationOptions = {},
 ): Promise<Plan> {
     const { plans, plan } = await checkedPlan(project, writer, executionId, expectedApprovalHash);
@@ -277,7 +288,9 @@ export async function publishValidatedPlan(
             expectedHead &&
             (await executionGit(location.executionCwd, "rev-parse", "HEAD^{commit}")) !== expectedHead
         )
-            throw new Error("The execution branch changed after review. Validate the updated work before publishing.");
+            throw new PublicationSourceChanged(
+                "The execution branch changed after review. Validate the updated work before publishing.",
+            );
         const sourceCommit =
             repair?.evidence.sourceCommit ??
             (await sealSource(location.executionCwd, plan.name, expectedTree, sealedSource, saveSource, signal)).commit;
@@ -291,6 +304,10 @@ export async function publishValidatedPlan(
             repair,
             stagingMerge,
             onStagingMerge: saveStage,
+            async onPreservedFiles(path) {
+                await assertCurrent();
+                if (onPreservedFiles) revision = planRevision(await onPreservedFiles(path));
+            },
             setupInteraction,
             async assertCurrent() {
                 await assertCurrent();
@@ -306,6 +323,7 @@ export async function publishValidatedPlan(
         if (
             !signal?.aborted &&
             !(
+                error instanceof PublicationSourceChanged ||
                 error instanceof PublicationConflict ||
                 error instanceof HookRejected ||
                 error instanceof PublicationReintegrationRequired

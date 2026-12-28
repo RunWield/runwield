@@ -26,7 +26,7 @@ import {
 import { complete, hostRequest } from "./testing/validation-host-fixture.ts";
 
 test("two unresolved completions persist across processes without offering a third repair", async (t) => {
-    const { repair, processTurn, store, planId, root, target } = await beforeConflict(t);
+    const { repair, processTurn, store, planId, root, target, cwd } = await beforeConflict(t);
     const first = await processTurn(complete(repair));
     assert.equal(first.kind, "paused");
     const second = hostRequest(await processTurn(), "repair");
@@ -43,6 +43,12 @@ test("two unresolved completions persist across processes without offering a thi
     assert.equal((await store.plans.get(planId)).state.publication.status, "failed");
     assert.equal(await git(root, ["rev-parse", "main"]), target);
     assert.match(await git(repair.cwd, ["ls-files", "-u"]), /implementation.ts/);
+
+    await writeFile(join(cwd, "implementation.ts"), "export const value = 4; // new candidate after repair limit\n");
+    const reviewer = hostRequest(await processTurn(), "reviewer");
+    assert.match(reviewer.fullDiff, /new candidate after repair limit/);
+    assert.equal((await store.plans.get(planId)).validationCounts?.ciRuns, 2);
+    assert.equal(await git(root, ["rev-parse", "main"]), target);
 });
 
 test("CORE-PUB-12: publication retries only the accepted merge commit after a push rejection", async (t) => {
@@ -73,7 +79,7 @@ test("CORE-PUB-12: publication retries only the accepted merge commit after a pu
     assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", replacement]), `${target} ${source}`);
     const refused = await processTurn();
     assert.equal(refused.kind, "paused");
-    assert.match(refused.reason, /accepted publication repair changed/);
+    assert.match(refused.reason, /staging checkout is no longer at the accepted repair commit/);
     assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), target);
     assert.equal(await readFile(join(repair.cwd, "implementation.ts"), "utf8"), replacementBody);
 
@@ -92,12 +98,14 @@ test("a changed source leaves a staged publication repair available without publ
     await git(repair.cwd, ["add", "implementation.ts"]);
     await writeFile(join(cwd, "implementation.ts"), "replaced implementation\n");
     const staleSource = await processTurn(complete(repair));
-    assert.equal(staleSource.kind, "paused");
-    assert.match(staleSource.reason, /reviewed worktree changed/);
+    assert.equal(staleSource.kind, "failed");
     assert.equal(await git(root, ["rev-parse", "main"]), target);
     assert.equal(await readFile(join(repair.cwd, "implementation.ts"), "utf8"), resolved);
 
-    assert.equal((await store.plans.get(planId)).state.publication.status, "failed");
+    const reviewer = hostRequest(await processTurn(), "reviewer");
+    assert.match(reviewer.fullDiff, /\+replaced implementation/);
+    assert.equal((await store.plans.get(planId)).validationCounts?.ciRuns, 2);
+    assert.equal(await git(root, ["rev-parse", "main"]), target);
 });
 
 test("publication carries staged conflict resolutions forward when the remote landing branch advances", async (t) => {

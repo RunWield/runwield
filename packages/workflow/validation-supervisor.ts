@@ -71,12 +71,14 @@ import {
     inspectPlanPublicationRepair,
     preparePlanPublicationRepair,
     publishValidatedPlan,
+    PublicationSourceChanged,
 } from "./publication.ts";
 import {
     PublicationConflict,
     PublicationHookRejected,
     PublicationReintegrationRequired,
     PublicationRepairIncomplete,
+    preserveSupersededPublicationStage,
 } from "./isolated-publication.ts";
 import { hookFoldMatchesHead, HookRejected, type HookAdjustment } from "./hook-commit.ts";
 import { executionGit } from "./execution-git.ts";
@@ -102,6 +104,8 @@ type ValidationSource = Awaited<ReturnType<typeof readValidationPlan>>;
 type Candidate = ReviewSnapshot | { diff: string; tree?: undefined; head?: undefined; ancestor?: undefined };
 
 const running = new Set<string>();
+
+class CandidateChangedDuringDispatch extends Error {}
 
 async function getLocation(source: ValidationSource, ref: ValidationPlanReference): Promise<Location> {
     const location = await executionLocation(source.project, source.plan);
@@ -230,13 +234,17 @@ async function expandRequest(
             : undefined;
     const sealedTree = expectedSealedSourceTree(checkpoint);
     if (request.kind === "repair" && checkpoint.publicationRepair && sealedTree) {
-        const { evidence } = checkpoint.publicationRepair;
-        const stage = await inspectPlanPublicationRepair({
-            ...source,
-            evidence,
-            expectedTree: sealedTree,
-        });
-        return { ...request, cwd: stage.cwd };
+        try {
+            const stage = await inspectPlanPublicationRepair({
+                ...source,
+                evidence: checkpoint.publicationRepair.evidence,
+                expectedTree: sealedTree,
+            });
+            return { ...request, cwd: stage.cwd };
+        } catch (error) {
+            if (error instanceof PublicationSourceChanged) return undefined;
+            throw error;
+        }
     }
     const location = await getLocation(source, ref);
     if (request.kind === "repair") return { ...request, cwd: location.executionCwd };
@@ -308,12 +316,13 @@ export async function readValidationHostRepairDiff(
     const sealedTree = checkpoint && expectedSealedSourceTree(checkpoint);
     if (checkpoint?.publicationRepair && sealedTree) {
         const { evidence } = checkpoint.publicationRepair;
-        const stage = await inspectPlanPublicationRepair({
-            ...source,
-            evidence,
-            expectedTree: sealedTree,
-        });
-        return await executionGit(stage.cwd, "diff", "--no-ext-diff", "--no-textconv", evidence.targetHead, "--");
+        try {
+            const stage = await inspectPlanPublicationRepair({ ...source, evidence, expectedTree: sealedTree });
+            return await executionGit(stage.cwd, "diff", "--no-ext-diff", "--no-textconv", evidence.targetHead, "--");
+        } catch (error) {
+            if (error instanceof PublicationSourceChanged) throw new ValidationHostRejected();
+            throw error;
+        }
     }
     return (await candidate(await getLocation(source, ref))).diff;
 }
@@ -516,6 +525,12 @@ async function runSteps(
         detail,
         recordedAt: new Date().toISOString(),
     });
+    const onPreservedFiles = async (path: string) => {
+        await attempt.save({
+            deliveryEvidence: [...checkpoint().deliveryEvidence, evidence("publication-preserved", "Preserved", path)],
+        });
+        report(buildValidationUserMessage({ kind: "publication_files_preserved", path }), "merge", "merge", "running");
+    };
     const afterSemanticReview = (): Partial<ValidationAttemptCheckpoint> => {
         const mode = getCodeReviewMode(project.root);
         if (mode === "none") {
@@ -728,8 +743,16 @@ async function runSteps(
     const spend = (operation: ExtraValidationOperation, operations = checkpoint().extraOperations) =>
         operations?.filter((remaining) => remaining !== operation);
 
-    async function recheckChangedCandidate() {
+    async function recheckChangedCandidate(completion?: { id: string; generation: string }) {
         digest = undefined;
+        if (checkpoint().publicationRepair || checkpoint().stagingMerge?.fold) {
+            const path = await preserveSupersededPublicationStage({
+                project,
+                planId: attempt.plan.id,
+                signal: publicationContext.signal,
+            });
+            if (path) await onPreservedFiles(path);
+        }
         if (attempt.plan.state.status === PlanStatuses.REVIEWED)
             await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
         await attempt.save({
@@ -744,11 +767,27 @@ async function runSteps(
             codeReview: undefined,
             sealedSource: undefined,
             stagingMerge: undefined,
+            publicationRepair: undefined,
             ciFailure: undefined,
             extraOperations: undefined,
+            ...(completion && {
+                lastSettledOperationId: completion.id,
+                repairCompletedOperationId: completion.generation,
+            }),
         });
+        codeReview.conversation = undefined;
+        codeReview.history.length = 0;
     }
 
+    async function clearSessionRepair() {
+        const active = session?.getActiveWorkflow();
+        if (active?.validationRepairGeneration) {
+            session?.setActiveWorkflow({ ...active, validationRepairGeneration: undefined });
+            await session?.restoreExecutionAgentAfterRepair?.();
+        }
+    }
+
+    let retriedChangingCI = false;
     while (true) {
         await attempt.assertCurrent();
         const saved = checkpoint();
@@ -908,10 +947,15 @@ async function runSteps(
                     outcome: ci.timedOut ? "timed_out" : failed ? "failed" : "succeeded",
                 });
                 if (snapshot.kind === "failed") throw snapshot.error;
-                if (!unchanged)
-                    return pause(
-                        "The execution worktree changed while the validation command ran. Run it again on the updated work.",
-                    );
+                if (!unchanged) {
+                    if (retriedChangingCI)
+                        return pause(
+                            "The execution worktree changed while the validation command ran. Run it again on the updated work.",
+                        );
+                    retriedChangingCI = true;
+                    await recheckChangedCandidate();
+                    continue;
+                }
                 if (reason) report(reason, "ci", "ci", "failed");
                 else report("The Project validation command passed.", "ci", "ci", "passed");
                 break;
@@ -967,10 +1011,10 @@ async function runSteps(
                       ? response.answer
                       : undefined;
                 await attempt.assertCurrent();
-                if (!sameCandidate(await candidate(await getExecution()), saved))
-                    return pause(
-                        "The work changed during the validation decision. Load the Plan to check the updated work.",
-                    );
+                if (!sameCandidate(await candidate(await getExecution()), saved)) {
+                    await recheckChangedCandidate();
+                    break;
+                }
                 if (followUp) {
                     if (answer?.outcome !== "text" || answer.canceled || !answer.value?.trim())
                         return stop("No follow-up instructions were sent.", "paused", {
@@ -1095,8 +1139,10 @@ async function runSteps(
                       ? validateReviewerResponse(request, response, saved.ledger)
                       : undefined;
                 await attempt.assertCurrent();
-                if (!sameCandidate(await candidate(execution), saved))
-                    return stop("The work changed while the Reviewer was reviewing it. Run validation again.");
+                if (!sameCandidate(await candidate(execution), saved)) {
+                    await recheckChangedCandidate();
+                    break;
+                }
                 if (!outcome)
                     return pause(
                         (response?.kind === "reviewer" && response.failure?.message) ||
@@ -1230,8 +1276,10 @@ async function runSteps(
                       ? response.answer
                       : undefined;
                 await attempt.assertCurrent();
-                if (!sameCandidate(await candidate(execution), saved))
-                    return stop("The work changed during code review. Run validation again.");
+                if (!sameCandidate(await candidate(execution), saved)) {
+                    await recheckChangedCandidate();
+                    break;
+                }
                 if (!answer || answer.outcome === "unsupported") return stop(answer?.message || pendingMessage);
                 if (offer) {
                     if (
@@ -1342,8 +1390,7 @@ async function runSteps(
                         });
                     }
                     if (execution.executionMode === "worktree" && updated.diff === fullDiff) {
-                        if (!sameCandidate(updated, saved))
-                            await attempt.save({ tree: updated.tree, head: updated.head, ancestor: updated.ancestor });
+                        if (!sameCandidate(updated, saved)) await recheckChangedCandidate();
                         break;
                     }
                     if (outcome.outcome === "completed" && outcome.taskReport.completed) {
@@ -1409,7 +1456,7 @@ async function runSteps(
                     }
                     if (!sameCandidate(await candidate(execution), expected)) {
                         await recheckChangedCandidate();
-                        throw new Error("The work changed before repair started. Run validation on the updated work.");
+                        throw new CandidateChangedDuringDispatch();
                     }
                     const { trigger, operationId } = repair;
                     await attempt.save(
@@ -1452,56 +1499,65 @@ async function runSteps(
                         outcome: "ongoing",
                     });
                 };
-                if (!reportedCompletion && session) {
-                    const request = {
-                        userRequest: repair.prompt,
-                        cwd: execution.executionCwd,
-                        repairGeneration: repair.generation,
-                    };
-                    if (session.runSavedRepairTurn) {
-                        completed = await session.runSavedRepairTurn({ ...request, beforeDispatch: markDispatched });
-                        if (!completed) {
-                            const context = { cwd: request.cwd, repairGeneration: request.repairGeneration };
-                            const handoff: ValidationRepairHandoff =
-                                repair.trigger === "review"
-                                    ? { ...context, kind: "semantic_repair", diffText: current?.diff ?? "" }
-                                    : { ...context, kind: "validation_repair", step: "repair" };
-                            return {
-                                ...result,
-                                kind: "validation_repair_handoff",
-                                reason: repair.reason,
-                                validationRepairHandoff: handoff,
-                            };
+                try {
+                    if (!reportedCompletion && session) {
+                        const request = {
+                            userRequest: repair.prompt,
+                            cwd: execution.executionCwd,
+                            repairGeneration: repair.generation,
+                        };
+                        if (session.runSavedRepairTurn) {
+                            completed = await session.runSavedRepairTurn({
+                                ...request,
+                                beforeDispatch: markDispatched,
+                            });
+                            if (!completed) {
+                                const context = { cwd: request.cwd, repairGeneration: request.repairGeneration };
+                                const handoff: ValidationRepairHandoff =
+                                    repair.trigger === "review"
+                                        ? { ...context, kind: "semantic_repair", diffText: current?.diff ?? "" }
+                                        : { ...context, kind: "validation_repair", step: "repair" };
+                                return {
+                                    ...result,
+                                    kind: "validation_repair_handoff",
+                                    reason: repair.reason,
+                                    validationRepairHandoff: handoff,
+                                };
+                            }
+                        } else {
+                            await markDispatched();
+                            completed = await session.runIndependentRepairTurn({
+                                ...request,
+                                kind: "validation",
+                                agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
+                            });
                         }
-                    } else {
-                        await markDispatched();
-                        completed = await session.runIndependentRepairTurn({
-                            ...request,
-                            kind: "validation",
-                            agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
-                        });
+                        if (!completed.completed)
+                            return pause(completed.blockerText || "The repair did not report completion.");
+                        repairReport = completed.report;
+                    } else if (!reportedCompletion) {
+                        const request: Extract<ValidationHostRequest, { kind: "repair" }> = {
+                            ...(saved.pending?.kind === "repair"
+                                ? saved.pending
+                                : {
+                                      kind: "repair",
+                                      identity: { ...identity(), repairGeneration: repair.generation },
+                                      role: "reviewer-feedback-engineer",
+                                      repairGeneration: repair.generation,
+                                      prompt: repair.prompt,
+                                  }),
+                            cwd: execution.executionCwd,
+                        };
+                        await markDispatched(request);
+                        if (!digest || response?.kind !== "task_completed") return requestResult(request);
+                        if (!response.report.trim())
+                            throw new ValidationHostRejected("Provide the completed repair report.");
+                        repairReport = response.report;
                     }
-                    if (!completed.completed)
-                        return pause(completed.blockerText || "The repair did not report completion.");
-                    repairReport = completed.report;
-                } else if (!reportedCompletion) {
-                    const request: Extract<ValidationHostRequest, { kind: "repair" }> = {
-                        ...(saved.pending?.kind === "repair"
-                            ? saved.pending
-                            : {
-                                  kind: "repair",
-                                  identity: { ...identity(), repairGeneration: repair.generation },
-                                  role: "reviewer-feedback-engineer",
-                                  repairGeneration: repair.generation,
-                                  prompt: repair.prompt,
-                              }),
-                        cwd: execution.executionCwd,
-                    };
-                    await markDispatched(request);
-                    if (!digest || response?.kind !== "task_completed") return requestResult(request);
-                    if (!response.report.trim())
-                        throw new ValidationHostRejected("Provide the completed repair report.");
-                    repairReport = response.report;
+                } catch (error) {
+                    if (!(error instanceof CandidateChangedDuringDispatch)) throw error;
+                    await clearSessionRepair();
+                    break;
                 }
                 try {
                     await attempt.save({
@@ -1545,15 +1601,19 @@ async function runSteps(
                 const sealedTree = expectedSealedSourceTree(saved);
                 if (!repair || !sealedTree) return stop("The saved publication repair evidence is missing.");
                 const unresolved = repair.unresolvedCompletions ?? 0;
-                if (unresolved >= publicationRepairLimit) return pause(exhaustedRepairs);
                 const inputs = {
                     ...source(),
                     evidence: repair.evidence,
                     expectedTree: sealedTree,
                     ...publicationContext,
+                    onPreservedFiles,
                 };
                 let stage;
                 try {
+                    if (unresolved >= publicationRepairLimit) {
+                        await inspectPlanPublicationRepair(inputs);
+                        return pause(exhaustedRepairs);
+                    }
                     const currentRepair = repair;
                     stage = await preparePlanPublicationRepair(
                         {
@@ -1564,6 +1624,14 @@ async function runSteps(
                         () => attempt.assertCurrent(),
                     );
                 } catch (error) {
+                    if (error instanceof PublicationSourceChanged) {
+                        if (digest) throw new ValidationHostRejected();
+                        await recheckChangedCandidate(
+                            repairCompletionId ? { id: repairCompletionId, generation: repair.generation } : undefined,
+                        );
+                        await clearSessionRepair();
+                        break;
+                    }
                     if (!(error instanceof HookRejected)) throw error;
                     await attempt.save({ publicationRepair: { ...repair, hookOutput: error.output } });
                     break;
@@ -1700,6 +1768,17 @@ async function runSteps(
                     reportHookAdjustment(adjustment);
                 } catch (error) {
                     try {
+                        if (error instanceof PublicationSourceChanged) {
+                            if (digest) throw new ValidationHostRejected();
+                            await recheckChangedCandidate(
+                                reportedCompletion
+                                    ? { id: repairCompletionId, generation: repair.generation }
+                                    : undefined,
+                            );
+                            completed?.completionClaim?.settle();
+                            await clearSessionRepair();
+                            break;
+                        }
                         if (!(error instanceof PublicationRepairIncomplete || error instanceof HookRejected))
                             throw error;
                         const unresolvedCompletions = unresolved + 1;
@@ -1770,6 +1849,10 @@ async function runSteps(
                         expectedHead: saved.head,
                         sealedSource: saved.sealedSource,
                         stagingMerge: saved.stagingMerge,
+                        async onPreservedFiles(path) {
+                            await onPreservedFiles(path);
+                            return attempt.plan;
+                        },
                         async onSourceSealed(sealedSource) {
                             await attempt.save({ sealedSource });
                             reportHookAdjustment(sealedSource.adjustment);
@@ -1789,6 +1872,10 @@ async function runSteps(
                             : undefined,
                     });
                 } catch (error) {
+                    if (error instanceof PublicationSourceChanged) {
+                        await recheckChangedCandidate();
+                        break;
+                    }
                     if (error instanceof HookRejected && !(error instanceof PublicationHookRejected)) {
                         const { tree, head, ancestor } = await candidate(await getExecution());
                         const patch = {
@@ -1977,6 +2064,9 @@ async function runSteps(
                     ...result,
                     kind: "verified",
                     reason: reportWarning,
+                    preservedFiles: saved.deliveryEvidence
+                        .filter(({ kind }) => kind === "publication-preserved")
+                        .map(({ detail }) => detail),
                     workRecord: hostRecording?.record,
                     ...(attempt.plan.parentId && {
                         epicContinuation: {

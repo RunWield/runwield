@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
@@ -81,6 +81,7 @@ export interface StagedPublicationInput extends PublicationTarget {
     repair?: PublicationRepairReceipt;
     stagingMerge?: StagingMerge;
     onStagingMerge?(merge: StagingMerge): Promise<void>;
+    onPreservedFiles?(path: string): void | Promise<void>;
     setupInteraction?: ExecutionSetupInteraction;
     assertCurrent(): Promise<void>;
 }
@@ -452,6 +453,175 @@ async function mergeSource(stage: string) {
     }
 }
 
+async function newPreservedStagingDirectory({ project, planId }: Pick<PublicationTarget, "project" | "planId">) {
+    const parent = join(project.path, "staging-preserved", planId);
+    await assertContainedPath(project.path, parent);
+    await mkdir(parent, { recursive: true, mode: 0o700 });
+    return await mkdtemp(join(parent, `${Date.now()}-`));
+}
+
+/** Keep a superseded resolution and its Git index together, without resetting either. */
+export async function preserveSupersededPublicationStage(
+    input: Pick<PublicationTarget, "project" | "planId" | "signal">,
+) {
+    const { project, planId, signal } = input;
+    if (!(await stagingExists(project, planId))) return;
+    const stage = stagingPath(project, planId);
+    if ((await executionGit(stage, "rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD")
+        throw new Error(`The publication checkout is no longer detached. Its files are preserved at ${stage}.`);
+    const saved = join(await newPreservedStagingDirectory(input), "checkout");
+    await executionGitWithSignal(project.root, signal, "worktree", "move", "--", stage, saved);
+    return saved;
+}
+
+async function preserveAndResetStagingStrays(input: StagedPublicationInput, stage: string, expectedHead: string) {
+    const { signal } = input;
+    const git = (...args: string[]) => executionGitWithSignal(stage, signal, ...args);
+    const readGitBytes = async (...args: string[]) => {
+        const result = await captureForegroundProcess("git", { cwd: stage, signal, args });
+        if (!result.success)
+            throw new Error(new TextDecoder().decode(result.stderr).trim() || `git ${args[0]} failed at ${stage}.`);
+        return result.stdout;
+    };
+    const decoder = new TextDecoder("utf8", { fatal: true, ignoreBOM: true });
+    const readStatus = async () =>
+        decoder.decode(await readGitBytes("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"));
+    const expectedTree = await git("rev-parse", `${expectedHead}^{tree}`);
+    let status = await readStatus();
+    const worktreeTree = await captureWorktreeTree(stage);
+    if ((await mergeSource(stage)) !== undefined)
+        throw new Error(`A merge is still in progress. Its files are preserved at ${stage}.`);
+    if (!status && worktreeTree === expectedTree) return;
+    if (!status) {
+        const refresh = await captureForegroundProcess("git", {
+            cwd: stage,
+            signal,
+            args: ["update-index", "-q", "--really-refresh"],
+        });
+        if (!refresh.success && refresh.code !== 1)
+            throw new Error(new TextDecoder().decode(refresh.stderr).trim() || "Git could not refresh staging.");
+        status = await readStatus();
+    }
+    const indexTree = await git("write-tree");
+    const entries = status.split("\0").filter(Boolean);
+    const paths = new Set(entries.map((entry) => entry.slice(3)));
+    let hiddenTrackedEdit = false;
+    if (worktreeTree !== expectedTree) {
+        // A refresh can still miss edits with unchanged stat data.
+        const changed = decoder.decode(
+            await readGitBytes("diff-tree", "-r", "--no-renames", "--name-only", "-z", expectedTree, worktreeTree),
+        );
+        for (const path of changed.split("\0").filter(Boolean)) {
+            if (!paths.has(path)) hiddenTrackedEdit = true;
+            paths.add(path);
+        }
+    }
+    const missingStaged = new Set(entries.filter((entry) => /^[AM]D /.test(entry)).map((entry) => entry.slice(3)));
+    const preserved = await newPreservedStagingDirectory(input);
+    let copied = false;
+    for (const path of paths) {
+        const from = join(stage, path);
+        const to = join(preserved, path);
+        await assertContainedPath(stage, dirname(from));
+        await assertContainedPath(preserved, to);
+        const stat = await lstat(from, { throwIfNoEntry: false });
+        if (!stat && !missingStaged.has(path)) continue;
+        await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+        if (stat?.isSymbolicLink()) await symlink(await readlink(from, { encoding: "buffer" }), to);
+        else if (stat?.isFile()) await copyFile(from, to);
+        else if (!stat) {
+            const entry = await git("--literal-pathspecs", "ls-files", "--stage", "-z", "--", path);
+            const blob = /^(100644|100755|120000) ([a-f0-9]+) 0\t/.exec(entry);
+            if (!blob) throw new Error(`Git could not find the staged file ${from}.`);
+            const contents = await readGitBytes("cat-file", "blob", blob[2]!);
+            if (blob[1] === "120000") await symlink(Buffer.from(contents), to);
+            else await writeFile(to, contents, { mode: blob[1] === "100755" ? 0o700 : 0o600 });
+        } else if (stat.isDirectory()) {
+            // File-to-directory replacements appear as a deletion plus separate entries for the new files.
+            if (entries.some((entry) => entry.slice(3) === path && entry[1] === "D")) {
+                if (
+                    await git(
+                        "--literal-pathspecs",
+                        "ls-files",
+                        "--others",
+                        "--ignored",
+                        "--exclude-standard",
+                        "-z",
+                        "--",
+                        path,
+                    )
+                )
+                    throw new Error(`Reset would remove ignored files under ${from}. Staging was not reset.`);
+                continue;
+            }
+            throw new Error(`Cannot save the staging directory ${from} as a stray file.`);
+        } else throw new Error(`Cannot save the staging file ${from}.`);
+        copied = true;
+    }
+    if (!copied) await writeFile(join(preserved, "git-status.txt"), `${entries.join("\n")}\n`);
+    if (indexTree !== expectedTree && indexTree !== worktreeTree) {
+        // Keep the index version as well when staged bytes differ from the files on disk.
+        const metadata = await mkdtemp(join(preserved, ".index-"));
+        const patch = await readGitBytes(
+            "diff",
+            "--binary",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            expectedTree,
+            indexTree,
+        );
+        await writeFile(join(metadata, "staged.patch"), patch);
+    }
+    await input.assertCurrent();
+    if (
+        (await git("rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD" ||
+        (await git("rev-parse", "HEAD")) !== expectedHead ||
+        (await mergeSource(stage)) !== undefined ||
+        (await readStatus()) !== status ||
+        (await git("write-tree")) !== indexTree ||
+        (await captureWorktreeTree(stage)) !== worktreeTree
+    )
+        throw new Error(`Staging changed while saving its files. Check ${stage} and ${preserved}.`);
+    // Reset can also trust stale stat data. Put the hidden bytes in the index so Git replaces them.
+    if (hiddenTrackedEdit) await git("add", "--renormalize", "--", ".");
+    await git("reset", "--hard", expectedHead);
+    // Clean only paths already saved. Reset may change the rules in .gitignore.
+    const untracked = entries.filter((entry) => entry.startsWith("?? ")).map((entry) => entry.slice(3));
+    if (untracked.length) await git("--literal-pathspecs", "clean", "-fd", "--", ...untracked);
+    if (
+        (await readStatus()) ||
+        (await captureWorktreeTree(stage)) !== expectedTree ||
+        (await mergeSource(stage)) !== undefined
+    )
+        throw new Error(`Could not clean staging at ${stage}. Leftover files were saved at ${preserved}.`);
+    await input.onPreservedFiles?.(preserved);
+}
+
+async function assertResetKeepsIgnoredFiles(stage: string, current: string, target: string) {
+    const ignored = (await executionGit(stage, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"))
+        .split("\0")
+        .filter(Boolean);
+    if (!ignored.length) return;
+    const written = await executionGit(
+        stage,
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--diff-filter=AMT",
+        current,
+        target,
+    );
+    for (const path of written.split("\0").filter(Boolean)) {
+        const blocker = ignored.find(
+            (file) => file === path || file.startsWith(`${path}/`) || path.startsWith(`${file}/`),
+        );
+        if (blocker)
+            throw new Error(`Restoring the landing commit would overwrite the ignored file ${join(stage, blocker)}.`);
+    }
+}
+
 async function mergeNeedsCommit(cwd: string, target: string, source: string, signal?: AbortSignal) {
     // Staging is detached and merges an exact commit, so no branch merge options or tag policy apply.
     const decoder = new TextDecoder();
@@ -494,13 +664,6 @@ async function prepareStagingCommit(input: StagedPublicationInput, cwd: string, 
                 )
                     throw new Error(
                         `The publication checkout or merge parents changed. Its files are preserved at ${cwd}.`,
-                    );
-                if (
-                    mergeHead === undefined &&
-                    (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all"))
-                )
-                    throw new Error(
-                        `The publication checkout has unfinished changes. Its files are preserved at ${cwd}.`,
                     );
             },
         },
@@ -562,10 +725,9 @@ export async function preparePublicationRepair(
         (await stagingExists(project, planId)) &&
         (await executionGit(cwd, "rev-parse", "--abbrev-ref", "HEAD")) === "HEAD" &&
         (await executionGit(cwd, "rev-parse", "HEAD")) === repair.previousRepairCommit &&
-        (await mergeSource(cwd)) === undefined &&
-        !(await executionGit(cwd, "status", "--porcelain", "--untracked-files=all")) &&
-        (await captureWorktreeTree(cwd)) === (await executionGit(cwd, "rev-parse", "HEAD^{tree}"))
+        (await mergeSource(cwd)) === undefined
     ) {
+        await preserveAndResetStagingStrays(input, cwd, repair.previousRepairCommit);
         if (!(await gitContains(cwd, repair.targetHead, repair.previousRepairCommit)))
             await prepareStagingCommit(input, cwd, repair.previousRepairCommit);
         const expectedTree = await mergeTree(cwd, repair.previousRepairCommit, repair.targetHead, signal);
@@ -707,12 +869,33 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
         commit = result.commit;
     }
     await reportConflict(input, landing, stage);
-    if (
-        (await mergeSource(stage)) !== undefined ||
-        (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
-    )
-        throw new Error(`The publication checkout has unfinished changes. ${preserved}`);
-    if (commit === targetHead && !saved) {
+    if ((await mergeSource(stage)) !== undefined) throw new Error(`A merge is still in progress. ${preserved}`);
+    const commitChanged = `The landing branch or reviewed source changed. ${preserved}`;
+    if (saved?.commit && !saved.fold && commit !== saved.commit) throw new Error(commitChanged);
+    if (saved && !saved.commit && !result && commit !== targetHead) throw new Error(commitChanged);
+    if (!result) {
+        await preserveAndResetStagingStrays(input, stage, commit);
+        if (
+            !saved &&
+            commit !== targetHead &&
+            !(commit === sourceCommit && (await gitContains(stage, targetHead, commit))) &&
+            (await executionGit(stage, "show", "-s", "--format=%P", commit)) !== `${targetHead} ${sourceCommit}`
+        ) {
+            await input.assertCurrent();
+            if (
+                (await executionGit(stage, "rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD" ||
+                (await executionGit(stage, "rev-parse", "HEAD")) !== commit ||
+                (await mergeSource(stage)) !== undefined ||
+                (await executionGit(stage, "status", "--porcelain", "--untracked-files=all")) ||
+                (await captureWorktreeTree(stage)) !== (await executionGit(stage, "rev-parse", `${commit}^{tree}`))
+            )
+                throw new Error(`Staging changed before restoring the landing commit. ${preserved}`);
+            await assertResetKeepsIgnoredFiles(stage, commit, targetHead);
+            await executionGitWithSignal(stage, signal, "reset", "--hard", targetHead);
+            commit = targetHead;
+        }
+    }
+    if (commit === targetHead && !result && !saved?.commit) {
         const needsCommit = await mergeNeedsCommit(stage, targetHead, sourceCommit, signal);
         if (needsCommit) {
             await prepareStagingCommit(input, stage, targetHead);
@@ -792,13 +975,10 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             // A push may have succeeded before its receipt was saved. Never send it again in that case.
             if (!createRemote && (await gitContains(project.root, repair.commit, targetHead))) return repair.commit;
             const checkout = await readPublicationRepairCheckout(project, planId, repair.evidence);
-            if (
-                checkout.merging ||
-                checkout.head !== repair.commit ||
-                (await captureWorktreeTree(stage)) !== (await executionGit(stage, "rev-parse", "HEAD^{tree}")) ||
-                (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
-            )
-                throw new Error(`The accepted publication repair changed. Its files are preserved at ${stage}.`);
+            if (checkout.merging || checkout.head !== repair.commit)
+                throw new Error(
+                    `The staging checkout is no longer at the accepted repair commit ${repair.commit}. Its files are preserved at ${stage}.`,
+                );
             if (createRemote && !repair.evidence.createRemote)
                 throw new Error(`The upstream branch was removed. The publication repair is preserved at ${stage}.`);
             if (targetHead !== repair.evidence.targetHead) {
@@ -816,6 +996,7 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
                     });
                 }
             }
+            await preserveAndResetStagingStrays(input, stage, repair.commit);
         }
         const stagedCommit = input.stagingMerge?.commit;
         if (

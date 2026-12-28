@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,7 +12,10 @@ import { executePlanAction, loadPlanActionEvidence, preparePlanWorktreeReset } f
 import { parseDeliveryReport } from "./delivery-report.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import {
+    ValidationHostRejected,
     ValidationHostShutdown,
+    type IsolatedAgentSessionOutcome,
+    type IsolatedAgentSessionRequest,
     type ValidationHostRequest,
     type ValidationHostResume,
     type WorkflowValidationResult,
@@ -26,7 +29,8 @@ import {
 } from "./validation-supervisor.ts";
 import { CI_REPAIR_CYCLES } from "./validation-policy.ts";
 import { workflowSegmentHandoffs } from "./segment-handoff.ts";
-import { planTriage } from "./state.ts";
+import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
+import type { ValidationLoopPorts } from "./validation-types.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
 
 async function fixture(t: TestContext, command: string) {
@@ -797,7 +801,7 @@ function publicationHooks(root: string, git: (cwd: string, ...args: string[]) =>
         writeFile(join(hooks, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o755 });
 }
 
-async function conflictRepairWithHook(t: TestContext, hook: string, sourceHook?: string) {
+async function conflictRepairWithHook(t: TestContext, hook: string, sourceHook?: string, bare?: string) {
     const fixture = await gitValidationFixture(t);
     const { root, git, plans, plan, workspace, args } = fixture;
     setExactProjectCustomSetting("codereview", "always", root);
@@ -809,6 +813,13 @@ async function conflictRepairWithHook(t: TestContext, hook: string, sourceHook?:
     await writeFile(join(root, "source.txt"), "landing\n");
     git(root, "commit", "-qam", "Advance landing");
     const target = git(root, "rev-parse", "HEAD");
+    if (bare) {
+        await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+        git(root, "clone", "--bare", ".", bare);
+        git(root, "remote", "add", "origin", bare);
+        git(root, "fetch", "origin");
+        git(root, "branch", "--set-upstream-to=origin/main", "main");
+    }
     const install = publicationHooks(root, git);
     setExactProjectCustomSetting("worktree_setup_command", "true", root);
     if (sourceHook) {
@@ -1703,3 +1714,304 @@ for (const interrupted of [false, true]) {
         }
     });
 }
+
+function coreValidation(cwd: string) {
+    const statuses: string[] = [];
+    const reviewed: string[] = [];
+    let active: ActiveExecutionWorkflow | null = null;
+    const onReview = { run: () => {} };
+    function runReviewer<K extends IsolatedAgentSessionRequest["kind"]>(
+        request: Extract<IsolatedAgentSessionRequest, { kind: K }>,
+    ): Promise<Extract<IsolatedAgentSessionOutcome, { kind: K }>>;
+    function runReviewer(request: IsolatedAgentSessionRequest): Promise<IsolatedAgentSessionOutcome> {
+        assert.equal(request.kind, "reviewer");
+        reviewed.push(request.review.fullDiff);
+        onReview.run();
+        return Promise.resolve({
+            kind: "reviewer",
+            outcome: "completed",
+            usedDiffTool: false,
+            trustedOpaqueMcpReview: true,
+            reviewOutcome: { outcome: "approved", approved: true, feedback: "", findings: [], advisories: [] },
+        });
+    }
+    const ports: ValidationLoopPorts = {
+        git: projectGit,
+        localCI: { run: () => Promise.resolve({ kind: "completed", exitCode: 0, output: "" }) },
+        session: {
+            cwd,
+            assertLive() {},
+            getActiveWorkflow: () => active,
+            setActiveWorkflow(next) {
+                active = next;
+            },
+            releaseActiveAgent() {},
+            rememberPosition() {},
+            clearPosition() {},
+            getCurrentProgress: () => undefined,
+            setCurrentProgress() {},
+            emitStatus(message) {
+                statuses.push(message);
+            },
+            emitAssistantMessage() {},
+            requestInteraction: () => Promise.resolve({ outcome: "approved" }),
+            registerActiveInteraction() {},
+            unregisterActiveInteraction() {},
+            runIndependentRepairTurn: () => assert.fail("Unexpected repair"),
+            continueLastRepairTurn: () => assert.fail("Unexpected repair continuation"),
+            runIsolatedAgentSession: runReviewer,
+            getAgentDisplayName: (name) => name,
+            handoffVerifiedPublication: async () => {},
+            runPostVerificationHandoffs: async () => {},
+        },
+    };
+    const runtime = { kind: "core" as const, session: ports.session, bindPorts: () => ports };
+    return { ports, runtime, statuses, reviewed, onReview };
+}
+
+async function directDelivery(root: string) {
+    await workflowExecutionPreferences.update(root, "project", {
+        key: "autoMergePlansIntoTargetBranch",
+        enabled: true,
+    });
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+}
+
+test("CORE-PUB-16: Staging preserves hook strays and proceeds on the same attempt", async (t) => {
+    const { root, project, git, plans, plan, args } = await gitValidationFixture(t);
+    await directDelivery(root);
+    const { runtime, statuses } = coreValidation(root);
+    await publicationHooks(root, git)(
+        "post-checkout",
+        `printf 'stray tracked\n' > source.txt
+printf 'stray untracked\n' > stray.txt`,
+    );
+    const result = await runValidationAttempt({ ...args, runtime });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(result.preservedFiles?.length, 1);
+    const path = result.preservedFiles![0]!;
+    assert.ok(path.startsWith(join(project.path, "staging-preserved", plan.id) + "/"));
+    assert.ok(statuses.includes(`Leftover files were saved at ${path}.`));
+    const saved = await plans.get(plan.id);
+    const json = await plans.deliveryReport(plan.id);
+    assert.ok(json);
+    const report = parseDeliveryReport(json);
+    assert.ok(report?.rows.find(({ label }) => label === "Merge")?.detail.includes(path));
+    assert.equal(await readFile(join(path, "source.txt"), "utf8"), "stray tracked\n");
+    assert.equal(await readFile(join(path, "stray.txt"), "utf8"), "stray untracked\n");
+    assert.equal(git(root, "show", "main:source.txt"), "after");
+    assert.equal(git(root, "ls-tree", "main", "stray.txt"), "");
+    assert.equal(saved.validationCounts?.ciRuns, 1);
+});
+
+for (const driftAt of [
+    "code review",
+    "offer",
+    "CI limit",
+    "reviewer",
+    "repair dispatch",
+    "CI",
+    "repeated CI",
+    "publish",
+    "publish HEAD",
+] as const) {
+    test(`An edit after Code Review re-enters validation in the same run: ${driftAt}`, async (t) => {
+        const { root, git, plans, workspace, plan, args } = await gitValidationFixture(t);
+        await directDelivery(root);
+        setExactProjectCustomSetting("codereview", driftAt === "offer" ? "ask" : "always", root);
+        const { ports, runtime, reviewed, onReview } = coreValidation(root);
+        const before = git(root, "rev-parse", "main");
+        const codeReviews: string[] = [];
+        let ciRuns = 0;
+        let changed = false;
+        let staleOffer = false;
+        function drift() {
+            assert.equal(git(root, "rev-parse", "main"), before);
+            if (driftAt === "publish HEAD") git(workspace.path, "commit", "--allow-empty", "-qm", "Concurrent commit");
+            else writeFileSync(join(workspace.path, "source.txt"), `new candidate ${ciRuns}\n`);
+            changed = true;
+        }
+        if (driftAt === "repeated CI") await workflowValidationCommand.save(root, "printf 'again\\n' >> source.txt");
+        ports.localCI.run = async () => {
+            ciRuns++;
+            if (driftAt === "repeated CI") {
+                const checked = await workflowValidationCommand.run({
+                    cwd: workspace.path,
+                    settingsPolicy: "exact-project",
+                });
+                assert.notEqual(checked.kind, "command_missing");
+                if (checked.kind === "command_missing") throw new Error("Missing test verification command.");
+                changed = true;
+                return checked;
+            }
+            if (driftAt === "CI" && !changed) drift();
+            return {
+                kind: "completed",
+                output: "",
+                exitCode: !changed && (driftAt === "CI limit" || driftAt === "repair dispatch") ? 1 : 0,
+            };
+        };
+        onReview.run = () => {
+            if (driftAt === "reviewer" && !changed) drift();
+        };
+        ports.session.requestInteraction = (interaction) => {
+            if (interaction.type === "code_review") {
+                codeReviews.push(interaction._meta?.diffText ?? "");
+                if (driftAt === "code review" && !changed) drift();
+                return Promise.resolve({ outcome: "approved" });
+            }
+            if (driftAt === "CI limit" && !changed) {
+                drift();
+                return Promise.resolve({ outcome: "selected", value: "stop" });
+            }
+            assert.equal(driftAt, "offer");
+            if (!changed) {
+                drift();
+                staleOffer = true;
+                return Promise.resolve({ outcome: "selected", value: "skip" });
+            }
+            return Promise.resolve({ outcome: "selected", value: "open" });
+        };
+        ports.session.runSavedRepairTurn = async (request) => {
+            if (driftAt === "repair dispatch") drift();
+            await request.beforeDispatch?.();
+            assert.notEqual(driftAt, "repair dispatch", "Stale repair dispatched");
+            return { completed: true, report: "Attempted the CI repair." };
+        };
+        ports.session.emitStatus = (message) => {
+            if (
+                (driftAt === "publish" || driftAt === "publish HEAD") &&
+                !changed &&
+                message.startsWith("Publishing the validated")
+            )
+                drift();
+        };
+        const result = await runValidationAttempt({ ...args, runtime });
+        assert.ok(changed);
+        const saved = await plans.get(plan.id);
+        assert.equal(saved.validationCounts?.ciRuns, driftAt === "CI limit" ? CI_REPAIR_CYCLES + 2 : 2);
+        if (driftAt === "repeated CI") {
+            assert.equal(result.kind, "paused");
+            assert.match(result.reason ?? "", /changed while the validation command ran/);
+            assert.equal(reviewed.length, 0);
+            assert.equal(git(root, "rev-parse", "main"), before);
+        } else {
+            assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+            assert.equal(codeReviews.length, ["code review", "publish", "publish HEAD"].includes(driftAt) ? 2 : 1);
+            assert.equal(
+                reviewed.length,
+                ["offer", "code review", "publish", "publish HEAD", "reviewer"].includes(driftAt) ? 2 : 1,
+            );
+            assert.equal(staleOffer, driftAt === "offer");
+            const landed = git(root, "show", "main:source.txt");
+            assert.equal(landed, driftAt === "publish HEAD" ? "after" : `new candidate ${ciRuns - 1}`);
+            assert.ok(reviewed.at(-1)?.includes(`+${landed}`));
+            assert.ok(codeReviews.at(-1)?.includes(`+${landed}`));
+        }
+        if (driftAt === "repair dispatch") assert.equal(saved.validationCounts?.ciRepairs ?? 0, 0);
+    });
+}
+
+test("superseded publication repair rejects stale host evidence and keeps the original staged resolution", async (t) => {
+    const { repair, advance, complete, git, root, workspace, args, project, plan, target, source } =
+        await conflictRepairWithHook(t, "true");
+    await writeFile(join(workspace.path, "source.txt"), "landing\n");
+    await assert.rejects(readValidationHostRepairDiff({ ...args, identity: repair.identity }), ValidationHostRejected);
+    assert.equal((await complete(repair)).kind, "failed");
+    assert.equal(git(root, "rev-parse", "main"), target);
+    assert.equal(git(repair.cwd, "rev-parse", "MERGE_HEAD"), source);
+    assert.equal(git(repair.cwd, "show", ":source.txt"), "resolved");
+    assert.match(request(await advance(), "reviewer").fullDiff, /\+landing/);
+    const parent = join(project.path, "staging-preserved", plan.id);
+    const [saved] = await readdir(parent);
+    assert.ok(saved);
+    assert.equal(git(join(parent, saved, "checkout"), "show", ":source.txt"), "resolved");
+});
+
+test("live publication repair settles completion and revalidates before publishing a new candidate", async (t) => {
+    const { git, root, workspace, args, source, plans, plan } = await conflictRepairWithHook(t, "true");
+    await directDelivery(root);
+    const { runtime, ports, reviewed } = coreValidation(root);
+    const operations: string[] = [];
+    ports.session.restoreExecutionAgentAfterRepair = () => {
+        operations.push("restore");
+        return Promise.resolve();
+    };
+    ports.session.runIndependentRepairTurn = async () => {
+        await writeFile(join(workspace.path, "source.txt"), "landing\n");
+        return {
+            completed: true,
+            report: "Staged the resolution.",
+            completionClaim: { settle: () => operations.push("settle"), release: () => operations.push("release") },
+        };
+    };
+    const result = await runValidationAttempt({ ...args, runtime });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.deepEqual(operations, ["settle", "restore"]);
+    assert.equal(ports.session.getActiveWorkflow()?.validationRepairGeneration, undefined);
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRuns, 2);
+    assert.match(reviewed[0] ?? "", /\+landing/);
+    const preserved = result.preservedFiles?.[0];
+    assert.ok(preserved);
+    assert.equal(git(preserved, "rev-parse", "MERGE_HEAD"), source);
+    assert.equal(git(preserved, "show", ":source.txt"), "resolved");
+    assert.equal(git(root, "show", "main:source.txt"), "landing");
+});
+
+test("CORE-PUB-16: a push retry preserves staging strays and delivers the accepted resolution", async (t) => {
+    const remote = await mkdtemp(join(tmpdir(), "runwield-staging-remote-"));
+    t.after(() => rm(remote, { recursive: true, force: true }));
+    const bare = join(remote, "origin.git");
+    const { git, repair, complete, advance, target, source, saved } = await conflictRepairWithHook(
+        t,
+        "true",
+        undefined,
+        bare,
+    );
+    const hook = join(bare, "hooks", "pre-receive");
+    await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    assert.equal(git(repair.cwd, "rev-parse", "MERGE_HEAD"), source);
+    assert.equal(git(repair.cwd, "show", ":source.txt"), "resolved");
+    const failed = await complete(repair);
+    assert.equal(failed.kind, "paused");
+    assert.match(failed.reason ?? "", /pre-receive hook declined/);
+    const accepted = git(repair.cwd, "rev-parse", "HEAD");
+    await mkdir(join(repair.cwd, ".wld"), { recursive: true });
+    await writeFile(join(repair.cwd, ".wld", "dependency"), "installed\n");
+    await writeFile(join(repair.cwd, "source.txt"), "stray after rejection\n");
+    await rm(hook);
+    const retried = await advance();
+    assert.equal(retried.kind, "verified", retried.reason ?? "Expected verified delivery.");
+    const preserved = retried.preservedFiles?.[0];
+    assert.ok(preserved);
+    assert.equal(await readFile(join(preserved, "source.txt"), "utf8"), "stray after rejection\n");
+    assert.equal(await readFile(join(repair.cwd, ".wld", "dependency"), "utf8"), "installed\n");
+    assert.equal(git(repair.cwd, "status", "--porcelain"), "");
+    assert.equal(git(bare, "rev-parse", "main"), accepted);
+    assert.equal(git(bare, "show", "-s", "--format=%P", "main"), `${target} ${source}`);
+    assert.equal(git(bare, "show", "main:source.txt"), "resolved");
+    assert.equal((await saved()).validationCounts?.ciRuns, 1);
+});
+
+test("CORE-PUB-16: an unavailable preservation path leaves staging unchanged", async (t) => {
+    const { root, project, git, plan, args } = await gitValidationFixture(t);
+    await directDelivery(root);
+    const { runtime, statuses } = coreValidation(root);
+    const target = git(root, "rev-parse", "main");
+    const stage = join(project.path, "staging", plan.id);
+    const parent = join(project.path, "staging-preserved");
+    await mkdir(parent);
+    await writeFile(join(parent, plan.id), "cannot create directory\n");
+    await publicationHooks(root, git)(
+        "post-checkout",
+        `printf 'stray tracked\n' > source.txt
+printf 'stray untracked\n' > stray.txt`,
+    );
+    const paused = await runValidationAttempt({ ...args, runtime });
+    assert.equal(paused.kind, "paused");
+    assert.ok(!statuses.some((message) => message.startsWith("Leftover files were saved")));
+    assert.equal(git(root, "rev-parse", "main"), target);
+    assert.equal(git(stage, "rev-parse", "HEAD"), target);
+    assert.equal(await readFile(join(stage, "source.txt"), "utf8"), "stray tracked\n");
+    assert.equal(await readFile(join(stage, "stray.txt"), "utf8"), "stray untracked\n");
+});

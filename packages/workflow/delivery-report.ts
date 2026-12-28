@@ -7,7 +7,10 @@ import type { ScenarioEvidence, ScenarioEvidenceRow } from "./scenario-evidence.
 import type { TriageMeta } from "./state.ts";
 import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 
-export type DeliveryEvidenceKind = "ci" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision";
+import { buildValidationUserMessage } from "./validation-user-messages.ts";
+
+export type DeliveryEvidenceKind =
+    "ci" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision" | "publication-preserved";
 
 /** Receipts can include kinds written by other RunWield versions. */
 export interface DeliveryEvidenceEntry {
@@ -399,12 +402,19 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
                   ? "Not applicable"
                   : "Evidence unavailable",
             tone: confirmed ? "success" : "neutral",
-            detail: confirmed
-                ? `Published commit confirmed on ${landingBranch}.` +
-                  (readyForMerge
-                      ? ` Merge ${landingBranch} into ${intendedTarget}, or open a PR to ${intendedTarget}.`
-                      : "")
-                : "A completed status alone is not proof of a merge.",
+            detail: [
+                confirmed
+                    ? `Published commit confirmed on ${landingBranch}.` +
+                      (readyForMerge
+                          ? ` Merge ${landingBranch} into ${intendedTarget}, or open a PR to ${intendedTarget}.`
+                          : "")
+                    : "A completed status alone is not proof of a merge.",
+                ...(input.evidence?.entries ?? [])
+                    .filter(({ kind }) => kind === "publication-preserved")
+                    .map(({ detail }) =>
+                        buildValidationUserMessage({ kind: "publication_files_preserved", path: detail }),
+                    ),
+            ].join(" "),
         },
         { label: "Work Record", ...workRecordDetails[missingRecordPath ? "unavailable" : workRecordOutcome] },
     ];

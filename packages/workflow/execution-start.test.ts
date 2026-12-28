@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, readlink, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
@@ -11,7 +11,7 @@ import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
 import { finishPlanPublication, publishValidatedPlan, verifyPublication } from "./publication.ts";
-import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
+import { preparePublicationRepair, publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
 import type { StagingMerge } from "./validation-attempt.ts";
@@ -1045,7 +1045,7 @@ exec git "$@"
                 process.execPath,
                 [
                     "-e",
-                    `import { publishExecutionWorktreeIsolated } from ${JSON.stringify(new URL("./isolated-publication.ts", import.meta.url).href)};
+                    `import { preparePublicationRepair, publishExecutionWorktreeIsolated } from ${JSON.stringify(new URL("./isolated-publication.ts", import.meta.url).href)};
 process.env.RUNWIELD_TEST_PID = String(process.pid);
 await publishExecutionWorktreeIsolated({ ...${JSON.stringify(input)}, assertCurrent: async () => {} });`,
                 ],
@@ -1326,6 +1326,7 @@ printf 'formatted\n' > source.txt
         );
         const saved: { merge?: StagingMerge } = {};
         let stop = interruptFold;
+        const preserved: string[] = [];
         const publish = () =>
             publishExecutionWorktreeIsolated({
                 project,
@@ -1333,6 +1334,9 @@ printf 'formatted\n' > source.txt
                 sourceCommit,
                 landingBranch: "main",
                 stagingMerge: saved.merge,
+                onPreservedFiles(path) {
+                    preserved.push(path);
+                },
                 onStagingMerge(merge) {
                     saved.merge = merge;
                     if (merge.fold && stop) return Promise.reject(new Error("Interrupted after saving the fold"));
@@ -1367,9 +1371,12 @@ printf 'formatted\n' > source.txt
             expect(git(cwd, "rev-parse", "main")).toBe(target);
             expect(original).toBeDefined();
             git(stage, "checkout", "--detach", original!);
+            await writeFile(join(stage, "stray.txt"), "stray after merge\n");
         }
         const landed = await publish();
         expect(saved.merge?.fold).toBeUndefined();
+        if (!interruptFold)
+            expect(await readFile(join(preserved[0]!, "stray.txt"), "utf8")).toBe("stray after merge\n");
         expect(saved.merge?.adjustment).toEqual({
             site: "staging_merge",
             files: ["source.txt"],
@@ -1394,4 +1401,154 @@ test("publication creates hook-running commits only through the shared hook modu
             expect(command).toMatch(/["']merge["'],\s*["']--ff-only["']/);
         }
     }
+});
+
+test("staging saves checkout hook files and staged-only entries before merging", async () => {
+    const { cwd, project } = await fixture(true);
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "reviewed\n");
+    git(cwd, "commit", "-qam", "Source");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    const hooks = join(cwd, ".git", "hooks");
+    git(cwd, "config", "core.hooksPath", hooks);
+    const planId = crypto.randomUUID();
+    await writeFile(
+        join(hooks, "post-checkout"),
+        `#!/bin/sh
+set -eu
+printf 'stray\n' >> source.txt
+printf 'index only\n' > index-only.txt
+git add index-only.txt
+rm index-only.txt
+printf 'staged version\n' > two-versions.txt
+git add two-versions.txt
+printf 'working version\n' > two-versions.txt
+ln -s ../outside stray-link
+`,
+        { mode: 0o755 },
+    );
+    const preserved: string[] = [];
+    await expect(
+        publishExecutionWorktreeIsolated({
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        }),
+    ).resolves.toBe(sourceCommit);
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]).toStartWith(join(project.path, "staging-preserved", planId));
+    expect(await readFile(join(preserved[0]!, "source.txt"), "utf8")).toBe("before\nstray\n");
+    expect(await readFile(join(preserved[0]!, "index-only.txt"), "utf8")).toBe("index only\n");
+    expect(await readlink(join(preserved[0]!, "stray-link"))).toBe("../outside");
+    expect(await readFile(join(preserved[0]!, "two-versions.txt"), "utf8")).toBe("working version\n");
+    const metadata = (await readdir(preserved[0]!)).find((name) => name.startsWith(".index-"));
+    expect(await readFile(join(preserved[0]!, metadata!, "staged.patch"), "utf8")).toContain("+staged version\n");
+    expect(git(cwd, "show", "main:source.txt")).toBe("reviewed");
+    expect(git(join(project.path, "staging", planId), "status", "--porcelain")).toBe("");
+});
+
+test("a superseded staging commit does not block publication or lose a tracked edit hidden by Git's cache", async () => {
+    const { cwd, project } = await fixture(true);
+    git(cwd, "config", "core.trustctime", "false");
+    const target = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "reviewed\n");
+    git(cwd, "commit", "-qam", "Current candidate");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    const planId = crypto.randomUUID();
+    const stage = join(project.path, "staging", planId);
+    const previous = git(cwd, "commit-tree", `${target}^{tree}`, "-p", target, "-m", "Superseded candidate");
+    git(cwd, "worktree", "add", "--detach", stage, previous);
+    const file = join(stage, "source.txt");
+    const time = new Date("2000-01-01T00:00:00Z");
+    await utimes(file, time, time);
+    git(stage, "update-index", "--refresh");
+    await writeFile(file, "hidden\n");
+    await utimes(file, time, time);
+    expect(git(stage, "status", "--porcelain")).toBe("");
+    const preserved: string[] = [];
+    expect(
+        await publishExecutionWorktreeIsolated({
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        }),
+    ).toBe(sourceCommit);
+    expect(await readFile(join(preserved[0]!, "source.txt"), "utf8")).toBe("hidden\n");
+    expect(await readFile(file, "utf8")).toBe("reviewed\n");
+    expect(git(stage, "status", "--porcelain")).toBe("");
+});
+
+test("repair reintegration saves stray files without replacing the previous repair", async () => {
+    const { cwd, project } = await fixture(true);
+    const previousTarget = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "source\n");
+    git(cwd, "commit", "-qam", "Source");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    await writeFile(join(cwd, "new.txt"), "new landing file\n");
+    git(cwd, "add", "new.txt");
+    git(cwd, "commit", "-qm", "Advance landing");
+    const targetHead = git(cwd, "rev-parse", "HEAD");
+    const previousRepairCommit = git(
+        cwd,
+        "commit-tree",
+        `${sourceCommit}^{tree}`,
+        "-p",
+        previousTarget,
+        "-p",
+        sourceCommit,
+        "-m",
+        "Accepted repair",
+    );
+    const planId = crypto.randomUUID();
+    const stage = join(project.path, "staging", planId);
+    git(cwd, "worktree", "add", "--detach", stage, previousRepairCommit);
+    await writeFile(join(stage, "untracked.txt"), "reintegration stray\n");
+    const preserved: string[] = [];
+    const result = await preparePublicationRepair(
+        {
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        },
+        { landingBranch: "main", targetHead, sourceCommit, previousRepairCommit, createRemote: false },
+    );
+    expect(result.merging).toBe(false);
+    expect(git(stage, "show", "-s", "--format=%P", result.head)).toBe(`${previousRepairCommit} ${targetHead}`);
+    expect(git(stage, "show", "HEAD:source.txt")).toBe("source");
+    expect(await readFile(join(preserved[0]!, "untracked.txt"), "utf8")).toBe("reintegration stray\n");
+    expect(git(stage, "status", "--porcelain")).toBe("");
+});
+
+test("retired publication errors are absent and the staging-recovery scenario is documented", async () => {
+    const directory = new URL("./", import.meta.url);
+    for (const file of await readdir(directory, { recursive: true })) {
+        if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+        const source = await Bun.file(new URL(file, directory)).text();
+        expect(source).not.toMatch(
+            /changed while committing|changed while sealing|accepted publication repair changed|publication checkout has unfinished changes/,
+        );
+    }
+    const prd = await Bun.file(new URL("../../docs/prd/runwield-core-prd.md", import.meta.url)).text();
+    expect(prd).toContain("#delivery-and-publication");
+    for (let id = 10; id <= 16; id++) expect(prd).toContain(`**CORE-PUB-${id}**`);
 });
