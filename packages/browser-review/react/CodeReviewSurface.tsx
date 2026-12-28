@@ -5,12 +5,24 @@ import { useReviewSource } from "./review-source.ts";
 import { useReviewSemantic } from "./review-semantic.ts";
 import { useReviewRevision } from "./use-review-revision.ts";
 import { updateReviewInteractionUrl } from "../browser/review-navigation.ts";
+import * as Popover from "@radix-ui/react-popover";
+import { RunWieldIconButton } from "@runwield/design-system/components/react/RunWieldIconButton";
 import { RunWieldMenu, RunWieldMenuItem } from "@runwield/design-system/components/react/RunWieldMenu";
 import { animateSidebarUpdate } from "@runwield/design-system/components/react/sidebar-motion";
 import { RunWieldPanelToggle, RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { RunWieldSegmentedControl } from "@runwield/design-system/components/react/RunWieldSegmentedControl";
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import mermaid from "mermaid";
 import { GuideView } from "@plannotator/guide-viewer/GuideView.tsx";
 import { GuideHostProvider } from "@plannotator/guide-viewer/host.tsx";
@@ -279,6 +291,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [aiReviewJob, setAiReviewJob] = useState(null);
     const [aiReviewRunning, setAiReviewRunning] = useState(false);
     const [aiReviewMessage, setAiReviewMessage] = useState("");
+    const [aiReviewSucceeded, setAiReviewSucceeded] = useState(false);
     const aiReviewRunRef = useRef(null);
     const currentPatchRef = useRef(activeRawPatch);
     currentPatchRef.current = activeRawPatch;
@@ -455,20 +468,23 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const generateGuide = useCallback(async () => {
         if (guideGenerating) return false;
         setGuideError("");
+        setGuideJob(null);
         setGuideGenerating(true);
         const revision = String(sourceRevision);
         try {
             if (initialPayload.mode === "dev") {
-                await new Promise((resolve) => globalThis.setTimeout(resolve, 300));
+                if (initialPayload.devGuideJobRunning) setGuideJob(initialPayload.devGuideJobRunning);
+                await pause(initialPayload.devGuideJobRunning ? 3000 : 300);
                 if (initialPayload.devGuideFailure) throw new Error(initialPayload.devGuideFailure);
-                if (!initialPayload.guidedReviewFixture) throw new Error("No dev Guided Review fixture is configured.");
+                const fixture = initialPayload.devGuideResult || initialPayload.guidedReviewFixture;
+                if (!fixture) throw new Error("No dev Guided Review fixture is configured.");
                 const job = initialPayload.devGuideJobDone || {
                     id: "dev-guide",
                     provider: "guide",
                     status: "done",
                     label: "Guided Review Explainer",
                 };
-                setDisplayedGuide({ guide: initialPayload.guidedReviewFixture, job, revision });
+                setDisplayedGuide({ guide: fixture, job, revision });
                 setGuideJob(job);
                 return true;
             }
@@ -538,11 +554,21 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         const run = { id: null, patch: activeRawPatch, canceled: false };
         aiReviewRunRef.current = run;
         setAiReviewRunning(true);
+        setAiReviewSucceeded(false);
         setAiReviewMessage("");
         setAiReviewJob(null);
         const headers = { "content-type": "application/json", "x-runwield-review-token": initialPayload.token };
         const tokenQuery = `token=${encodeURIComponent(initialPayload.token)}`;
         try {
+            if (initialPayload.mode === "dev" && initialPayload.devAiReviewJob) {
+                setAiReviewJob({ ...initialPayload.devAiReviewJob, status: "running" });
+                await pause(3000);
+                if (!reviewMountedRef.current || run.canceled) return;
+                setAiReviewJob({ ...initialPayload.devAiReviewJob, status: "done" });
+                setAiReviewMessage("AI review found no issues · spec: no spec");
+                setAiReviewSucceeded(true);
+                return;
+            }
             const launch = await fetch(`/api/agents/jobs?${tokenQuery}`, {
                 method: "POST",
                 headers,
@@ -593,6 +619,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 ? `AI review · Standards ${counts.standards} · Spec ${counts.spec} · Tests ${counts.tests}`
                 : "AI review found no issues";
             setAiReviewMessage(`${summary} · spec: ${result.specSource || "no spec"}`);
+            setAiReviewSucceeded(true);
         } catch (error) {
             if (reviewMountedRef.current && !run.canceled) setAiReviewMessage(error.message || "AI review failed");
         } finally {
@@ -1517,6 +1544,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 aiReviewAvailable={aiReviewAvailable}
                                 aiReviewRunning={aiReviewRunning}
                                 aiReviewJob={aiReviewJob}
+                                aiReviewSucceeded={aiReviewSucceeded}
                                 aiReviewMessage={aiReviewMessage}
                                 onAiReview={aiReviewRunning ? cancelAiReview : runAiReview}
                                 guideReady={guideReady}
@@ -1524,8 +1552,9 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 guideGenerating={guideGenerating}
                                 guideProviderAvailable={guideProviderAvailable}
                                 guideJob={guideJob}
-                                guideCapabilities={guideCapabilities}
-                                guidePolicy={guidePolicy}
+                                guideError={guideError}
+                                guideMoved={Boolean(displayedGuide?.guide?.moved)}
+                                guideCapabilitiesKnown={guideCapabilitiesKnown}
                                 onToggleGuide={async () => {
                                     if (!guideReady && !(await generateGuide())) return;
                                     animateSidebarUpdate(() => {
@@ -1927,6 +1956,69 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }
 }
 
+function ReviewStatusPanel({ children, label, details, running, succeeded }) {
+    const [open, setOpen] = useState(running);
+    const [wasRunning, setWasRunning] = useState(running);
+    if (running !== wasRunning) {
+        setWasRunning(running);
+        setOpen(running || !succeeded);
+    }
+    const anchorRef = useRef(null);
+    const [sideOffset, setSideOffset] = useState(4);
+    useLayoutEffect(() => {
+        if (!open) return;
+        const anchor = anchorRef.current;
+        const toolbar = anchor.closest(".rw-code-diff-toolbar");
+        // Keep the panel below every toolbar row when the controls wrap.
+        const measure = () =>
+            setSideOffset(4 + toolbar.getBoundingClientRect().bottom - anchor.getBoundingClientRect().bottom);
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(anchor);
+        observer.observe(toolbar);
+        return () => observer.disconnect();
+    }, [open]);
+    const triggerLabel = `${open ? "Hide" : "Show"} ${label} details`;
+    return (
+        <Popover.Root open={open} onOpenChange={setOpen}>
+            <Popover.Anchor ref={anchorRef} className="rw-review-status-group">
+                {children}
+                <Popover.Trigger asChild>
+                    <RunWieldIconButton
+                        className="rw-review-status-trigger"
+                        aria-label={triggerLabel}
+                        title={triggerLabel}
+                    >
+                        <svg
+                            aria-hidden="true"
+                            width="16"
+                            height="16"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                        >
+                            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+                            <circle cx="12" cy="12" r="3" />
+                        </svg>
+                    </RunWieldIconButton>
+                </Popover.Trigger>
+            </Popover.Anchor>
+            <Popover.Content
+                className="rw-review-status-panel"
+                aria-label={`${label} details`}
+                align="start"
+                sideOffset={sideOffset}
+                collisionPadding={8}
+                onOpenAutoFocus={(event) => event.preventDefault()}
+                onCloseAutoFocus={(event) => event.preventDefault()}
+            >
+                {details}
+            </Popover.Content>
+        </Popover.Root>
+    );
+}
+
 function DiffStyleToggle({
     diffStyle,
     onChange,
@@ -1939,6 +2031,7 @@ function DiffStyleToggle({
     aiReviewAvailable,
     aiReviewRunning,
     aiReviewJob,
+    aiReviewSucceeded,
     aiReviewMessage,
     onAiReview,
     guideReady,
@@ -1946,18 +2039,24 @@ function DiffStyleToggle({
     guideGenerating,
     guideProviderAvailable,
     guideJob,
-    guideCapabilities,
-    guidePolicy,
+    guideError,
+    guideMoved,
+    guideCapabilitiesKnown,
     onToggleGuide,
     globalCommentButtonRef,
     onToggleGlobalComment,
 }) {
+    const guideStatusJob = guideJob || (guideGenerating && { status: "running", provider: "guide" });
+    const disclosure = "Starts an extra LLM call";
+    const guideStatus = guideStatusJob
+        ? formatGuideStatus(guideStatusJob)
+        : guideCapabilitiesKnown && !guideProviderAvailable
+          ? "Guided Review provider unavailable"
+          : disclosure;
+    const guideMessage = guideError || (!guideGenerating && guideMoved && "Guided Review is for an older diff");
+    const aiStatusJob = aiReviewJob || (aiReviewRunning && { status: "running", provider: "ai-review" });
     return (
-        <div
-            className="rw-review-toolbar rw-code-diff-toolbar"
-            aria-label="Diff view options"
-            data-ai-review={aiReviewAvailable || undefined}
-        >
+        <div className="rw-review-toolbar rw-code-diff-toolbar" aria-label="Diff view options">
             <div className="rw-review-toolbar-edge rw-review-toolbar-edge-left rw-code-diff-left-controls">
                 <div className="rw-code-diff-sidebar-restore rw-code-diff-sidebar-restore-left">
                     {!fileTreeOpen && (
@@ -1973,7 +2072,12 @@ function DiffStyleToggle({
                         />
                     )}
                 </div>
-                <div className="rw-guide-actions">
+                <ReviewStatusPanel
+                    label="Guided Review"
+                    details={[guideMessage, guideStatus].filter(Boolean).join(" · ")}
+                    running={guideGenerating}
+                    succeeded={guideJob?.status === "done" && !guideMessage}
+                >
                     <button
                         className="rw-toolbar-button"
                         type="button"
@@ -1993,12 +2097,23 @@ function DiffStyleToggle({
                             "Generate guided review"
                         )}
                     </button>
-                    <span className="rw-guide-cost-note">
-                        {formatGuideStatus(guideJob, guideCapabilities, guidePolicy)}
-                    </span>
-                </div>
+                </ReviewStatusPanel>
                 {aiReviewAvailable && (
-                    <div className="rw-guide-actions">
+                    <ReviewStatusPanel
+                        label="AI review"
+                        running={aiReviewRunning}
+                        succeeded={aiReviewSucceeded}
+                        details={
+                            <span role="status">
+                                {[
+                                    aiReviewMessage || (!aiStatusJob && disclosure),
+                                    aiStatusJob && formatGuideStatus(aiStatusJob),
+                                ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                            </span>
+                        }
+                    >
                         <button
                             className="rw-toolbar-button"
                             type="button"
@@ -2007,15 +2122,7 @@ function DiffStyleToggle({
                         >
                             {aiReviewRunning ? "Cancel" : "Run AI Review"}
                         </button>
-                        <span className="rw-guide-cost-note" role="status">
-                            {[
-                                aiReviewMessage || (!aiReviewJob && "extra LLM call · manual"),
-                                aiReviewJob && formatGuideStatus(aiReviewJob, null, {}),
-                            ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                        </span>
-                    </div>
+                    </ReviewStatusPanel>
                 )}
             </div>
             <div className="rw-review-toolbar-edge rw-review-toolbar-edge-right rw-code-diff-layout-controls">
@@ -2070,18 +2177,12 @@ function DiffStyleToggle({
     );
 }
 
-function formatGuideStatus(job, capabilities, policy) {
-    if (job) {
-        const elapsed = typeof job.elapsedMs === "number" ? `${(job.elapsedMs / 1000).toFixed(1)}s` : "elapsed pending";
-        const model =
-            [job.providerName || job.engine || job.provider, job.model].filter(Boolean).join("/") || "provider unknown";
-        const usage = formatGuidedReviewUsageStatus(job);
-        return `${job.status} · ${model} · ${elapsed} · ${usage.tokens} · ${usage.cost}`;
-    }
-    if (capabilities && !capabilities.available) {
-        return "Guided Review provider unavailable · configure provider to make the extra LLM call";
-    }
-    return `extra LLM call · ${policy.reasons?.join(", ") || policy.mode || "manual"} · cost unavailable until run`;
+function formatGuideStatus(job) {
+    const elapsed = typeof job.elapsedMs === "number" ? `${(job.elapsedMs / 1000).toFixed(1)}s` : "elapsed pending";
+    const model =
+        [job.providerName || job.engine || job.provider, job.model].filter(Boolean).join("/") || "provider unknown";
+    const usage = formatGuidedReviewUsageStatus(job);
+    return `${job.status} · ${model} · ${elapsed} · ${usage.tokens} · ${usage.cost}`;
 }
 
 function pause(milliseconds) {

@@ -1535,9 +1535,10 @@ lifecycle and Delivery Evidence as they are. The validation gate is owned by
   command.
 
 **Requirement: Discuss and edit without a Plan.** The Code Review page provides Guided Review and chat with Engineer.
-One saved Engineer Session serves the review and can be resumed. Branch and PR reviews create or reuse a review
-worktree at the first Engineer request; uncommitted review uses the current checkout. Users direct Engineer commits and
-pushes.
+The Guided Review details button (eye icon) opens a status panel at any time. The panel shows the pre-run LLM-call
+disclosure and available run details. It opens when generation starts and closes on success. One saved Engineer Session
+serves the review and can be resumed. Branch and PR reviews create or reuse a review worktree at the first Engineer
+request; uncommitted review uses the current checkout. Users direct Engineer commits and pushes.
 
 **Requirement: Refresh the selected Git source.** Reload reads the latest local patch from the current checkout,
 selected branch, or existing review worktree, according to the review source. A PR or MR without a review worktree
@@ -1562,13 +1563,15 @@ before accepting a decision. Source reads use that pair without creating a revie
 
 **Requirement: Draft annotations with AI review.** Standalone Code Review offers a manual **Run AI Review** control
 beside Guided Review. It discloses the additional LLM call, supports cancellation, and shows elapsed time, model,
-usage, and cost when available. It runs the bundled `review` skill (including project overrides), not Semantic Review,
-with sequential Standards, Spec, and Tests passes. It finds the spec without asking; without a spec, it grades no
-invented requirements. Findings become ordinary editable, deletable annotations labeled **AI review**, with their axis
+usage, and cost when available. The disclosure and details appear in a status panel that opens when the run starts.
+The toolbar details button (eye icon) opens the panel at any time. The run uses the bundled `review` skill (including
+project overrides), not Semantic Review, with sequential Standards, Spec, and Tests passes. It finds the spec without
+asking; without a spec, it grades no invented requirements. Findings become ordinary editable, deletable annotations labeled **AI review**, with their axis
 and blocking or advisory severity in the text. Line annotations must fit a diff hunk on the cited side; other findings
-fall back to file or general annotations and retain their cited location. Completion shows per-axis counts and the spec
-source, or reports no issues. Reruns replace only unedited AI annotations. Results from an older patch add nothing.
-Validation-time Code Review does not offer this control.
+fall back to file or general annotations and retain their cited location. On success, the panel closes. Reopen the
+panel to see per-axis counts and the spec source, or a report that the review found no issues. Reruns replace only
+unedited AI annotations. Results from an older patch add nothing. Validation-time Code Review does not offer this
+control.
 
 **Requirement: Protect review work.** Closing the review publishes nothing. On completion, cancellation, or
 interruption, RunWield closes its Sessions and removes only its own clean worktrees whose HEAD equals upstream. Dirty

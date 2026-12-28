@@ -1027,13 +1027,8 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
 }
 
 .rw-code-diff-left-controls {
-    flex: 1 1 24rem;
+    flex: 1 1 auto;
     flex-wrap: wrap;
-    align-items: flex-start;
-}
-
-.rw-code-diff-toolbar[data-ai-review] .rw-code-diff-left-controls {
-    flex-basis: 100%;
 }
 
 .rw-code-diff-sidebar-restore {
@@ -1485,30 +1480,29 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     clip: rect(0 0 0 0);
     white-space: nowrap;
 }
-.rw-guide-actions {
-    display: flex;
-    min-width: 0;
+.rw-review-status-group {
+    display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
+    gap: 0.25rem;
 }
 
-.rw-code-diff-toolbar .rw-guide-actions {
-    flex: 1 1 16rem;
-    align-items: flex-start;
+.rw-review-status-trigger[aria-expanded="true"] {
+    background: var(--rw-surface-muted);
+    color: var(--rw-text-strong);
 }
 
-.rw-code-diff-toolbar .rw-guide-actions > button {
-    flex-shrink: 0;
-}
-
-.rw-guide-cost-note {
-    color: var(--muted-foreground);
-    font-size: 0.72rem;
-}
-
-.rw-code-diff-toolbar .rw-guide-cost-note {
-    flex-basis: 100%;
+.rw-review-status-panel {
+    z-index: 60;
+    max-width: min(22rem, var(--radix-popover-content-available-width));
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-panel);
+    background: var(--rw-surface-raised);
+    color: var(--rw-text);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--rw-page-bg) 60%, transparent);
+    font-size: 0.75rem;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
 
