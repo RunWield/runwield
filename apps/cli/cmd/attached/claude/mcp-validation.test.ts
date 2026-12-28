@@ -46,8 +46,10 @@ for (const host of [
     { id: "claude-code", name: EVIDENCE.host, version: EVIDENCE.hostVersion },
     { id: "codex", name: "codex-mcp-client", version: "0.164.0-alpha.11.1" },
 ]) {
-    for (const moved of [false, true]) {
-        test(`CORE-PUB-17: ${moved ? "setup history changes pause" : "failed execution setup repairs"} in ${host.name} before plans.start`, async () => {
+    for (const mode of ["repairs and reaches the limit", "resumes on task_completed", "pauses after a history move"]) {
+        const moved = mode === "pauses after a history move";
+        const resumes = mode === "resumes on task_completed";
+        test(`CORE-PUB-17: execution setup ${mode} in ${host.name}`, async () => {
             const root = await projectFixture.checkout();
             const worker = new Client(host);
             const transport = new StdioClientTransport({
@@ -83,9 +85,13 @@ for (const host of [
                 assert(
                     (await writeAttachedWorkflowRecord(location, seeded, loaded.record.revision)).status === "written",
                 );
+                const repairFile = resumes && host.id === "claude-code";
+                const failure = "echo startup-out; echo startup-err >&2; exit 7";
                 const setupCommand = moved
                     ? "git switch --detach HEAD && printf keep > history-proof.txt"
-                    : "echo startup-out; echo startup-err >&2; exit 7";
+                    : repairFile
+                      ? `grep -qx '# Setup repair file' README.md || { ${failure}; }`
+                      : failure;
                 setExactProjectCustomSetting("worktree_setup_command", setupCommand, root);
                 await worker.connect(transport);
                 const call = async (name: string, args: AttachedJsonObject = {}) => {
@@ -165,6 +171,21 @@ for (const host of [
                 });
                 assertStringIncludes(diff.diff?.text ?? "", "Setup repair file");
                 current = diff.workflow;
+                if (resumes) {
+                    if (!repairFile)
+                        setExactProjectCustomSetting(
+                            "worktree_setup_command",
+                            "grep -qx '# Setup repair file' README.md",
+                            repair.request.cwd,
+                        );
+                    await submit("task_completed", { message: "Fixed setup in the checkout." });
+                    assertEquals(current.state, "implementing");
+                    assert(current.nextAction.kind === "implementation");
+                    const started = (await plans.get(plan.id)).state;
+                    assertEquals(started.status, "in_progress");
+                    assert(started.executionId);
+                    return;
+                }
                 for (let round = 0; round < 2; round++)
                     await submit("task_completed", { message: "Retry the setup command." });
                 const limit = current.nextAction;

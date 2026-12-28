@@ -1008,7 +1008,25 @@ export async function preparePublicationRepair(
             overlay = error.evidence.setupOverlay;
         }
     }
-    const stage = await readPublicationRepairCheckout(project, planId, repair);
+    let stage = await readPublicationRepairCheckout(project, planId, repair);
+    if (
+        !result &&
+        repair.previousRepairCommit &&
+        !stage.merging &&
+        !input.repairSetup?.commit &&
+        input.repairSetup?.hookOutput === undefined &&
+        !repair.setupOverlay
+    ) {
+        result = await resumeMergedSetup(
+            input,
+            cwd,
+            repairParents(repair),
+            "repair_reintegration",
+            stage.head,
+            beforeFold,
+        );
+        if (result) stage = { ...stage, head: result.commit };
+    }
     if (
         result &&
         (stage.head !== result.commit ||
@@ -1190,50 +1208,63 @@ async function reportConflict(input: StagedPublicationInput, landing: Landing, s
         throw new PublicationConflict(await repairEvidence(input, landing), stage);
 }
 
-async function resumeOverlappingStagingSetup(
+async function resumeMergedSetup(
     input: StagedPublicationInput,
     cwd: string,
-    targetHead: string,
+    [ours, theirs]: [string, string],
+    site: "staging_merge" | "repair_reintegration",
     commit: string,
+    beforeFold?: (fold: HookCommitFold, setupAdjustment?: HookAdjustment) => Promise<void>,
 ) {
-    const { sourceCommit, signal, onStagingMerge } = input;
+    const { signal } = input;
     const receipt = await workflowExecutionSetup.readReadyReceipt(cwd);
     const setup = receipt?.adjustment;
-    if (
-        !setup ||
-        receipt.targetCommit !== targetHead ||
-        !(await overlappingSetupFiles(cwd, targetHead, sourceCommit, setup, signal)).length
-    )
-        return;
+    if (!setup || receipt.targetCommit !== ours) return;
 
-    // The ready receipt predates Git's merge commit and survives until the fold is saved.
+    // Only a receipt from before the merge can prove edits missing from Git's merge commit.
     const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
-    const base = await git("rev-parse", `${targetHead}^{tree}`);
-    const expected = await mergeTree(cwd, targetHead, sourceCommit, signal);
+    const base = await git("rev-parse", `${ours}^{tree}`);
+    if (setup.expectedTree !== base && site === "repair_reintegration") return;
+    const expected = await mergeTree(cwd, ours, theirs, signal);
+    if (!expected && site === "repair_reintegration") return;
     const combined = expected && (await mergeTreeWithBase(cwd, base, expected, setup.committedTree, signal));
     const headTree = await git("rev-parse", `${commit}^{tree}`);
     const index = await git("write-tree");
+    const working = await captureWorktreeTree(cwd);
+    const unconfirmed = `Could not confirm the pending staging setup adjustment. Its files are preserved at ${cwd}.`;
     if (
         setup.expectedTree !== base ||
         !expected ||
         !combined ||
         (headTree !== expected && headTree !== combined) ||
-        (index !== headTree && index !== combined) ||
-        (await captureWorktreeTree(cwd)) !== index
+        (headTree === combined && (index !== combined || working !== combined))
     )
-        throw new Error(`Could not confirm the pending staging setup adjustment. Its files are preserved at ${cwd}.`);
+        throw new Error(unconfirmed);
+    // Git may have left some setup edits unstaged. Neither the index nor the files may add an unrelated edit.
+    for (const tree of new Set([index, working])) {
+        if (
+            tree !== expected &&
+            tree !== combined &&
+            (await mergeTreeWithBase(cwd, expected, tree, combined, signal)) !== combined
+        )
+            throw new Error(unconfirmed);
+    }
     const setupAdjustment = await worktreeSetupAdjustment(cwd, expected, combined, signal);
     await input.assertCurrent();
-    await assertResetKeepsIgnoredFiles(cwd, headTree, combined);
+    await assertResetKeepsIgnoredFiles(cwd, working, combined);
+    if (index !== working) {
+        await restoreMergeIndex(cwd, working);
+        await git("update-index", "--refresh");
+    }
     commit = await applyTreeToCommit(
         cwd,
         commit,
         combined,
         signal,
-        onStagingMerge && {
-            site: "staging_merge",
+        beforeFold && {
+            site,
             expectedTree: combined,
-            save: (fold) => onStagingMerge({ targetHead, sourceCommit, fold, setupAdjustment }),
+            save: (fold) => beforeFold(fold, setupAdjustment),
         },
     );
     return { commit, setupAdjustment };
@@ -1276,7 +1307,14 @@ async function stageSource(input: StagedPublicationInput, landing: Landing, stag
         commit !== targetHead &&
         (await executionGit(stage, "show", "-s", "--format=%P", commit)) === `${targetHead} ${sourceCommit}`
     ) {
-        result = await resumeOverlappingStagingSetup(input, stage, targetHead, commit);
+        result = await resumeMergedSetup(
+            input,
+            stage,
+            [targetHead, sourceCommit],
+            "staging_merge",
+            commit,
+            onStagingMerge && ((fold, setupAdjustment) => onStagingMerge({ ...merge, fold, setupAdjustment })),
+        );
         if (result) {
             commit = result.commit;
             expectedTree = result.setupAdjustment?.committedTree;

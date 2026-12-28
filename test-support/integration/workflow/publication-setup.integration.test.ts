@@ -176,14 +176,15 @@ for (const mode of [
                 : "#!/bin/sh\nmkdir -p .wld; echo ran >> .wld/hook-runs\n",
             { mode: 0o700 },
         );
+        const interrupted = mode === "survive interruption after Git commits";
+        const extraEdit = interrupted ? "; printf 'extra setup\\n' > extra.txt" : "";
         setExactProjectCustomSetting(
             "worktree_setup_command",
-            `printf '%s' '${shared.replace(conflict ? "one" : "six", "setup")}' > shared.txt`,
+            `printf '%s' '${shared.replace(conflict ? "one" : "six", "setup")}' > shared.txt${extraEdit}`,
             root,
         );
         const adjustments: string[] = [];
         const hooks = join(root, ".git", "hooks");
-        const interrupted = mode === "survive interruption after Git commits";
         if (interrupted) await writeFile(join(hooks, "post-merge"), '#!/bin/sh\nkill -TERM "$PPID"\n', { mode: 0o700 });
         const publishOptions: Partial<StagedPublicationInput> = {
             sourceCommit,
@@ -240,7 +241,8 @@ for (const mode of [
                 shared.replace("one", "reviewed").replace("six", "setup").trim(),
             );
             assert.equal(await readFile(hookRuns, "utf8"), "ran\n");
-            assert.deepEqual(adjustments, ["shared.txt"]);
+            if (interrupted) assert.equal(await git(root, ["show", "main:extra.txt"]), "extra setup");
+            assert.deepEqual(adjustments, interrupted ? ["extra.txt", "shared.txt"] : ["shared.txt"]);
             return;
         }
         const repair = await outcome.then(
@@ -264,6 +266,37 @@ for (const mode of [
         assert.equal(await git(root, ["show", "main:shared.txt"]), "resolved both");
     });
 }
+
+test("CORE-PUB-17: non-overlapping staging setup edits survive interruption after Git commits", async (t) => {
+    const { root, stage, source, publish } = await publicationFixture(t);
+    await diverge(root);
+    const target = await git(root, ["rev-parse", "HEAD"]);
+    setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' > setup.txt", root);
+    const hook = join(root, ".git", "hooks", "post-merge");
+    await writeFile(hook, '#!/bin/sh\nkill -TERM "$PPID"\n', { mode: 0o700 });
+    await assert.rejects(publish());
+    assert.equal(await git(stage, ["show", "-s", "--format=%P", "HEAD"]), `${target} ${source}`);
+    assert.equal(await git(stage, ["ls-tree", "--name-only", "HEAD", "setup.txt"]), "");
+    assert.equal(await readFile(join(stage, "setup.txt"), "utf8"), "setup\n");
+    await git(stage, ["merge", "--quit"]);
+    await unlink(hook);
+
+    const adjustments: string[] = [];
+    const preserved: string[] = [];
+    await publish({
+        onStagingMerge(merge) {
+            if (merge.commit) adjustments.push(...(merge.setupAdjustment?.files ?? []));
+            return Promise.resolve();
+        },
+        onPreservedFiles(path) {
+            preserved.push(path);
+        },
+    });
+    assert.equal(await git(root, ["ls-tree", "--name-only", "main", "setup.txt"]), "setup.txt");
+    assert.equal(await git(root, ["show", "main:setup.txt"]), "setup");
+    assert.deepEqual(adjustments, ["setup.txt"]);
+    assert.deepEqual(preserved, []);
+});
 
 for (const state of ["unchanged", "with a stray", "with missing setup edits"]) {
     const stray = state === "with a stray";

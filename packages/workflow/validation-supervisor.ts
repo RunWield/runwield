@@ -2174,6 +2174,7 @@ async function runSteps(
                             evidence: error.evidence,
                             hookOutput: error instanceof PublicationHookRejected ? error.output : undefined,
                             generation: randomUUID(),
+                            setupHistoryRebuilds: saved.publicationRepair?.setupHistoryRebuilds,
                             hookAdjustments:
                                 error instanceof PublicationReintegrationRequired
                                     ? saved.publicationRepair?.hookAdjustments

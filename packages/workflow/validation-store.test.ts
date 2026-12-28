@@ -1257,6 +1257,74 @@ test("CORE-PUB-17: reintegration rebuilds after setup moves HEAD and records the
     assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${pending.evidence.previousRepairCommit} ${next}`);
 });
 
+test("CORE-PUB-17: reintegration recovers overlapping setup after Git commits", async (t) => {
+    const { root, git, repair, complete, advance, saved, install } = await conflictRepairWithHook(t, "true");
+    await writeFile(join(root, ".gitignore"), "landing-edit\n.ci-cache/\n.wld/\n");
+    git(root, "commit", "-qam", "Advance landing before reintegration");
+    const target = git(root, "rev-parse", "main");
+    setExactProjectCustomSetting(
+        "worktree_setup_command",
+        "git rev-parse -q --verify MERGE_HEAD >/dev/null || printf 'setup-edit\\n' >> .gitignore",
+        root,
+    );
+    await install("post-merge", 'if test "$(git rev-parse --abbrev-ref HEAD)" = HEAD; then kill -TERM "$PPID"; fi');
+    await complete(repair);
+    const pending = readValidationCheckpoint(await saved())?.publicationRepair;
+    assert.ok(pending?.evidence.previousRepairCommit);
+    assert.equal(
+        git(repair.cwd, "show", "-s", "--format=%P", "HEAD"),
+        `${pending.evidence.previousRepairCommit} ${target}`,
+    );
+    assert.doesNotMatch(git(repair.cwd, "show", "HEAD:.gitignore"), /setup-edit/);
+    assert.equal(git(root, "rev-parse", "main"), target);
+    git(repair.cwd, "merge", "--quit");
+
+    request(await advance(), "recorder");
+    const { publication } = (await saved()).state;
+    assert.ok(publication.status === "published");
+    assert.equal(git(root, "show", "main:.gitignore"), "landing-edit\n.ci-cache/\n.wld/\nsetup-edit");
+    assert.equal(git(root, "show", "main:source.txt"), "resolved");
+    assert.deepEqual(
+        publication.hookAdjustments?.map(({ site, files }) => ({ site, files })),
+        [{ site: "setup", files: [".gitignore"] }],
+    );
+    assert.equal(publication.hookAdjustments?.[0]?.committedTree, git(root, "rev-parse", "main^{tree}"));
+});
+
+test("CORE-PUB-17: a second setup history move pauses after conflict repair enters reintegration", async (t) => {
+    const { root, git, approve, review, saved, advance } = await reviewedPublication(t, "staging_merge");
+    await writeFile(join(root, "source.txt"), "conflicting landing edit\n");
+    git(root, "commit", "-qam", "Add landing conflict");
+    setExactProjectCustomSetting(
+        "worktree_setup_command",
+        `if git rev-parse -q --verify MERGE_HEAD >/dev/null; then exit 0; fi
+        if ! test -f setup-fixed || git rev-parse -q --verify HEAD^2 >/dev/null; then
+            printf 'preserved\\n' > history-proof.txt
+            git update-ref --no-deref HEAD HEAD^
+        fi`,
+        root,
+    );
+    const setup = request(await approve(review), "repair");
+    assert.match(setup.prompt, /moved Git HEAD/);
+    await writeFile(join(setup.cwd, "setup-fixed"), "fixed\n");
+    const conflict = request(await advance(finishRepair(setup)), "repair");
+    assert.match(conflict.prompt, /merge conflicts/);
+    await writeFile(join(conflict.cwd, "source.txt"), "resolved\n");
+    git(conflict.cwd, "add", "source.txt");
+    git(root, "commit", "--allow-empty", "-qm", "Advance landing during conflict repair");
+    const target = git(root, "rev-parse", "main");
+
+    const stopped = await advance(finishRepair(conflict));
+    assert.equal(stopped.kind, "paused");
+    assert.match(stopped.reason ?? "", /moved Git history again.*staging-preserved/);
+    const pending = readValidationCheckpoint(await saved())?.publicationRepair;
+    assert.equal(pending?.setupHistoryRebuilds, 2);
+    assert.ok(pending?.setupPreservedPath);
+    assert.ok(stopped.reason?.includes(pending.setupPreservedPath));
+    assert.equal(await readFile(join(pending.setupPreservedPath, "history-proof.txt"), "utf8"), "preserved\n");
+    assert.equal(git(root, "rev-parse", "main"), target);
+});
+
 function assertPublishedHook(plan: Plan, site: string) {
     assert.equal(plan.state.status, "verified");
     const publication = plan.state.publication;
