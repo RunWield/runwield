@@ -21,19 +21,19 @@
         },
         {
             "skill": "skills/review/SKILL.md",
-            "skillHash": "3e532feb6e3dc00a04a33a10056be33c4a1303daf51762372faac1cdb72e85df",
+            "skillHash": "848180535f76bee050c6c74f6d175c3b82e7fecdd70bb12f92a14c62ab377a70",
             "supportFiles": [
                 {
                     "path": "skills/review/github.md",
-                    "hash": "96b55ecf0cb83bf4984557fb5258c72386e2202326e88ec19424efaef9d05339"
+                    "hash": "63927735aaf91cc442dd8e34031505b9f27c60f410f19424acf2cb83c06609e6"
                 },
                 {
                     "path": "skills/review/gitlab.md",
-                    "hash": "c5d8ab40d04bfcdfb4370e362fe2dd5025a2586d77a20e9a9d226da908721cd1"
+                    "hash": "5740aec5bf19b32ee78a3a85b298449ed0821b77eccdf5f3a61dae639e59764c"
                 },
                 {
                     "path": "skills/review/pull-requests.md",
-                    "hash": "e13f8d7df3c94cec17f3a4f384ce0799c38737e180271fdd4d3c9d07302b7799"
+                    "hash": "ea72edcf48c4b2b0709c5f03aa07daf6cc0f28d8f75536ca2f79f506937e4ee6"
                 }
             ]
         },

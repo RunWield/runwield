@@ -205,14 +205,14 @@ test("edit_docs accepts absolute Markdown paths", async () => {
     }
 });
 
-test("write_docs rejects non-.md suffixes before creating files", async () => {
+test("DOCHTML-2: write_docs rejects unsupported extensions before creating files", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     try {
         const tool = createWriteDocsToolDefinition(dir);
         for (const path of ["report.txt", "report.markdown", "report.mdx", "report"]) {
             const result = await executeTool(tool, { path, content: "should not write" });
             assertEquals(result.isError, true);
-            assertMatch(toolText(result), /only Markdown \.md files/i);
+            assertMatch(toolText(result), /only Markdown \(\.md\) or HTML \(\.html, \.htm\) files/i);
             let exists = true;
             try {
                 await fsStat(join(dir, path));
@@ -227,20 +227,18 @@ test("write_docs rejects non-.md suffixes before creating files", async () => {
     }
 });
 
-test("edit_docs rejects non-.md suffixes before changing files", async () => {
+test("DOCHTML-2: edit_docs rejects unsupported extensions before changing files", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     try {
-        const filePath = join(dir, "notes.txt");
-        await fsWriteFile(filePath, "alpha\n");
         const tool = createEditDocsToolDefinition(dir);
-        const result = await executeTool(tool, {
-            path: "notes.txt",
-            oldText: "alpha",
-            newText: "beta",
-        });
-        assertEquals(result.isError, true);
-        assertMatch(toolText(result), /only Markdown \.md files/i);
-        assertEquals(await fsReadFile(filePath, "utf8"), "alpha\n");
+        for (const path of ["notes.txt", "notes.mdx", "notes.xhtml"]) {
+            const filePath = join(dir, path);
+            await fsWriteFile(filePath, "alpha\n");
+            const result = await executeTool(tool, { path, oldText: "alpha", newText: "beta" });
+            assertEquals(result.isError, true, path);
+            assertMatch(toolText(result), /only Markdown \(\.md\) or HTML \(\.html, \.htm\) files/i);
+            assertEquals(await fsReadFile(filePath, "utf8"), "alpha\n", path);
+        }
     } finally {
         await fsRm(dir, { recursive: true });
     }
