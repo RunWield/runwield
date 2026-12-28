@@ -89,6 +89,10 @@ identity, and issue identity, even if a name changes.
   don't accumulate a backlog. Disabling the schedule prevents future selections.
 - **Duplicate requests.** If two admissions race for one issue, only one run may claim it. Keep completed claims
   so leaving `test` on the issue doesn't trigger another comment. An empty batch stays empty on retry.
+- **Acting again on the same item.** Factory acts only on authorized input. To run an item again, for example after
+  an issue is edited, someone with access to the input must do that input's own re-admission action. On GitHub this
+  means removing and adding the label again. Other inputs define their own action. Factory never acts again on an
+  item just because its content changed.
 
 ### From a report to a result
 
@@ -114,14 +118,14 @@ specifies. A `QUICK_FIX` result grants no authority to implement a fix.
 publication link. Distinguish a failed attempt from a failed run. A saved routing decision and a pending comment
 must be visible separately. Give the owner a reason and a safe next action when automatic recovery stops.
 
-| Interruption                                          | Required outcome                                                                                                |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| The controller restarts after selecting ten issues    | Resume that selection. Each issue keeps its run identity.                                                       |
-| The worker process or pod dies before saving a report | A replacement can repeat read-only reasoning on the same input.                                                 |
-| The worker dies after saving a report                 | Reuse the report. Resume only unfinished delivery.                                                              |
-| GitHub accepted the comment but the reply was lost    | Check the target, authenticated author, operation marker, and exact content. Recover the matching comment link. |
-| The worker can't tell whether the comment was posted  | Show publication as pending and keep checking. Never post again on the strength of a timeout.                   |
-| A credential expires                                  | Identify the access that needs repair without exposing it. Resume from saved progress once access returns.      |
+| Interruption                                          | Required outcome                                                                                                                                                      |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The controller restarts after selecting ten issues    | Resume that selection. Each issue keeps its run identity.                                                                                                             |
+| The worker process or pod dies before saving a report | A replacement can repeat read-only reasoning on the same input.                                                                                                       |
+| The worker dies after saving a report                 | Reuse the report. Resume only unfinished delivery.                                                                                                                    |
+| GitHub accepted the comment but the reply was lost    | Check the target, authenticated author, operation marker, and exact content. Recover the matching comment link.                                                       |
+| The worker can't tell whether the comment was posted  | Show publication as pending and keep checking. If no matching comment appears after a wait, post again at least once. A rare duplicate is better than a stuck result. |
+| A credential expires                                  | Identify the access that needs repair without exposing it. Resume from saved progress once access returns.                                                            |
 
 Recovery covers process crashes and pod deaths with storage intact. A repeated model call can cost money and
 produce a different answer before a report is saved. Host failure, power loss, disk loss, and moving a running
@@ -156,8 +160,9 @@ show the current revision for reconsideration. A timeout or missing client never
 - **Quick Fix.** Implement a bounded issue directly, run CI, review, repair, and open a PR. Hand back work that
   outgrows a Quick Fix. Never weaken approval rules or edit operating instructions to pass a gate.
 - **AFK Quick Fix.** A Quick Fix may merge with nobody watching only when the owner turns on automatic merge for
-  that repository or label. It is off by default. Keep the label for truly quick, obvious bug fixes or very small
-  changes; each team decides how much risk it accepts. Two gates stay in place: the AI review rejects a change that
+  an input. It is off by default. Each input type defines the constraint that marks work as AFK; on GitHub this is
+  an issue label, and other inputs use their own mechanism. Use it only for truly quick, obvious bug fixes or very
+  small changes; each team decides how much risk it accepts. Two gates stay in place: the AI review rejects a change that
   grew past its routing summary, and the repository's own rules (required checks, branch protection, required
   reviewers) decide the merge. RunWield adds no second AI review.
 
@@ -224,8 +229,10 @@ deleted before saving their reports. Both recovered. An extra wake found nothing
 deleted. This small exercise gives no production reliability estimate.
 
 1. **First release.** Demonstrate a full batch with more than ten eligible issues, overlapping wakes, a crash at
-   each recovery boundary, and lost GitHub acknowledgements. Require zero duplicate comments, zero unauthorized
-   writes, and an inspectable outcome for every selected issue. Track how often an owner must intervene.
+   each recovery boundary, and lost GitHub acknowledgements. Require zero duplicate comments when the acknowledgement
+   is recoverable, zero unauthorized writes, and an inspectable outcome for every selected issue. Count duplicates from
+   the retry after an uncertain publication; if they are frequent, improve recovery. Track how often an owner must
+   intervene.
 2. **Complete implementation workflow.** Follow one request through a confirmed PR, inspect its retained evidence,
    and retrieve an explicitly saved lesson in a second run. Measure manual handoffs and time to a reviewable PR.
    We have no baseline for those measures yet.
@@ -234,8 +241,10 @@ deleted. This small exercise gives no production reliability estimate.
 
 **Questions for review**
 
-- When should the owner be able to request fresh triage of an edited issue that already has a completed claim?
-- What evidence should let an owner resolve an uncertain publication if GitHub never returns a matching comment?
+- **Resolved:** fresh triage of an edited issue needs the input's own re-admission action by someone with access (see
+  Selecting work).
+- **Resolved:** after an uncertain publication with no matching comment, Factory posts again at least once after a
+  wait. Delivering the result is worth a rare duplicate (see Recovery the owner can verify).
 - **Resolved:** the two implementation reviews are the ones `wld` runs today: the AI review and the owner's Code
   Review, in the review page or on the PR. An AFK Quick Fix replaces Code Review with the repository's own merge
   rules (see Implementation and delivery).
