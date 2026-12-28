@@ -1,6 +1,7 @@
 {
     "$schema": "./node_modules/wrangler/config-schema.json",
     "name": "runwield-plan-server",
+    "routes": [{ "pattern": "plans.runwield.dev", "custom_domain": true }],
     "main": "../../../../dist/plan-server-cloudflare/worker.js",
     "compatibility_date": "2026-12-28",
     "durable_objects": {
