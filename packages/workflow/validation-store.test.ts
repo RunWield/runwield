@@ -1154,6 +1154,33 @@ git add source.txt`,
     );
 });
 
+test("CORE-PUB-22: a clean staging merge runs pre-merge-commit and pre-commit once each", async (t) => {
+    const { root, git, target, source, install, approve, review, saved } = await reviewedPublication(
+        t,
+        "staging_merge",
+    );
+    const hookNames = ["pre-merge-commit", "pre-commit"];
+    for (const hook of hookNames) {
+        const counter = join(root, ".git", `${hook}-runs`);
+        await install(hook, `printf '1\\n' >> '${counter}'\nprintf '${hook}\\n' >> source.txt\ngit add source.txt`);
+    }
+
+    request(await approve(review), "recorder");
+    assert.match(git(root, "show", "main:source.txt"), /\npre-merge-commit\npre-commit$/);
+    assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${target} ${source}`);
+    const { publication } = (await saved()).state;
+    assert.equal(publication.status, "published");
+    assert.deepEqual(publication.hookAdjustments, [
+        {
+            site: "staging_merge",
+            files: ["source.txt"],
+            expectedTree: git(root, "merge-tree", "--write-tree", "--no-messages", target, source),
+            committedTree: git(root, "rev-parse", "main^{tree}"),
+        },
+    ]);
+    for (const hook of hookNames) assert.equal(await readFile(join(root, ".git", `${hook}-runs`), "utf8"), "1\n");
+});
+
 test("CORE-PUB-17: overlapping setup and hook edits publish in one commit", async (t) => {
     const { root, git, review, approve, install, saved } = await reviewedPublication(
         t,
@@ -1309,21 +1336,28 @@ test("CORE-PUB-17: repeated staging setup failures pause at the publication repa
     assert.equal(git(second.cwd, "rev-parse", "HEAD"), target);
 });
 
-async function reintegrationHook(t: TestContext, hook: string) {
+async function reintegrationHook(
+    t: TestContext,
+    hook: string,
+    hookName: "pre-commit" | "pre-merge-commit" = "pre-commit",
+) {
     const fixture = await conflictRepairWithHook(t, "true");
     const { git, root, target, install } = fixture;
     // Move the landing tip during the repair commit, without changing the landing working files.
     const next = git(root, "commit-tree", `${target}^{tree}`, "-p", target, "-m", "New landing tip");
+    // Only the hook under test should remain installed for the clean reintegration.
     await install(
         "pre-commit",
         `if test "$(git rev-parse HEAD)" = ${target}; then
             git update-ref refs/heads/main ${next} ${target}
             printf 'repair formatted\\n' > source.txt
             git add source.txt
+            ${hookName === "pre-merge-commit" ? 'unlink "$0"' : ""}
         else
-            ${hook}
+            ${hookName === "pre-commit" ? hook : "true"}
         fi`,
     );
+    if (hookName === "pre-merge-commit") await install(hookName, hook);
     return { ...fixture, next };
 }
 
@@ -1732,38 +1766,49 @@ for (const exhaust of [false, true]) {
 }
 
 for (const site of ["staging_merge", "repair_reintegration"] as const) {
-    test(`CORE-PUB-15: rejected ${site} gives staging repair the Git output and original index`, async (t) => {
-        const integration = site === "repair_reintegration" ? await reintegrationHook(t, rejectingHook) : undefined;
-        const staging = site === "staging_merge" ? await reviewedPublication(t, site) : undefined;
-        if (staging) await staging.install("pre-commit", rejectingHook);
-        const fixture = integration ?? staging;
-        assert.ok(fixture);
-        const { git, root, project, plan, advance, saved, install } = fixture;
-        const repair = request(
-            integration ? await integration.complete(integration.repair) : await staging!.approve(staging!.review),
-            "repair",
-        );
-        const cwd = join(project.path, "staging", plan.id);
-        assertHookRepair(repair, cwd);
-        const checkpoint = readValidationCheckpoint(await saved());
-        assert.equal(checkpoint?.publicationRepair?.unresolvedCompletions ?? 0, 0);
-        assert.equal(git(cwd, "ls-files", "-u"), "");
-        assert.equal(await readFile(join(cwd, "source.txt"), "utf8"), "rejected change\n");
-        const head = git(cwd, "rev-parse", "HEAD");
-        const mergeHead = git(cwd, "rev-parse", "MERGE_HEAD");
-        assert.equal(mergeHead, integration?.next ?? fixture.source);
-        assert.equal(git(cwd, "write-tree"), git(cwd, "merge-tree", "--write-tree", "--no-messages", head, mergeHead));
-        await install("pre-commit", "true");
-        await writeFile(join(cwd, "source.txt"), "repaired\n");
-        git(cwd, "add", "source.txt");
-        request(await advance(finishRepair(repair)), "recorder");
-        assert.equal(git(root, "show", "main:source.txt"), "repaired");
-        assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${head} ${mergeHead}`);
-        const published = await saved();
-        assert.equal(published.state.status, "verified");
-        assert.equal(published.validationCounts?.ciRuns, 1);
-        assert.equal(published.validationCounts?.fullReviews, 1);
-    });
+    for (const hookName of ["pre-commit", "pre-merge-commit"] as const) {
+        const rejection =
+            hookName === "pre-commit"
+                ? `CORE-PUB-15: rejected ${site}`
+                : `CORE-PUB-22: rejected ${hookName} at ${site}`;
+        test(`${rejection} gives staging repair the Git output and original index`, async (t) => {
+            const integration =
+                site === "repair_reintegration" ? await reintegrationHook(t, rejectingHook, hookName) : undefined;
+            const staging = site === "staging_merge" ? await reviewedPublication(t, site) : undefined;
+            if (staging) await staging.install(hookName, rejectingHook);
+            const fixture = integration ?? staging;
+            assert.ok(fixture);
+            const { git, root, project, plan, advance, saved, install } = fixture;
+            const repair = request(
+                integration ? await integration.complete(integration.repair) : await staging!.approve(staging!.review),
+                "repair",
+            );
+            const cwd = join(project.path, "staging", plan.id);
+            assertHookRepair(repair, cwd);
+            assert.equal(git(root, "rev-parse", "main"), integration?.next ?? fixture.target);
+            const checkpoint = readValidationCheckpoint(await saved());
+            assert.equal(checkpoint?.publicationRepair?.unresolvedCompletions ?? 0, 0);
+            assert.equal(git(cwd, "ls-files", "-u"), "");
+            assert.equal(await readFile(join(cwd, "source.txt"), "utf8"), "rejected change\n");
+            const head = git(cwd, "rev-parse", "HEAD");
+            const mergeHead = git(cwd, "rev-parse", "MERGE_HEAD");
+            assert.equal(mergeHead, integration?.next ?? fixture.source);
+            assert.equal(
+                git(cwd, "write-tree"),
+                git(cwd, "merge-tree", "--write-tree", "--no-messages", head, mergeHead),
+            );
+            await install(hookName, "true");
+            await writeFile(join(cwd, "source.txt"), "repaired\n");
+            git(cwd, "add", "source.txt");
+            request(await advance(finishRepair(repair)), "recorder");
+            assert.equal(git(root, "show", "main:source.txt"), "repaired");
+            assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${head} ${mergeHead}`);
+            const published = await saved();
+            assert.equal(published.state.status, "verified");
+            assert.equal(published.validationCounts?.ciRuns, 1);
+            assert.equal(published.validationCounts?.fullReviews, 1);
+        });
+    }
 }
 
 test("ordinary validation cannot publish a reviewed Epic", async (t) => {

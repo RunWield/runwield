@@ -1193,12 +1193,12 @@ requires a conflict repair, RunWield continues verification and publication once
 If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
 
 **Publish after successful Git hook edits.** This rule covers implementation checkpoints, source seals, clean staging
-merges, repair reintegration, conflict-repair seals, and approved worktree setup. RunWield finishes staging merges
-with `git commit`. Git runs `pre-commit` and does not run `pre-merge-commit`. RunWield publishes the adjusted commit
-with the same parents and records the changed files and both trees in the publication receipt. Files that commit hooks
-leave, before or after the commit, are part of the recorded Hook Adjustment. RunWield adds these files without running
-the hooks again. RunWield does not repeat CI or AI review or ask for new Code Review approval for a recorded Hook
-Adjustment.
+merges, repair reintegration, conflict-repair seals, and approved worktree setup. Before RunWield finishes a clean staging
+or reintegration merge with `git commit`, it runs the Project's `pre-merge-commit` hook, and `git commit` then runs
+`pre-commit`. A conflict-repair seal runs `pre-commit` only. RunWield publishes the adjusted commit with the same parents
+and records the changed files and both trees in the publication receipt. Files that commit hooks leave, before or after
+the commit, are part of the recorded Hook Adjustment. RunWield adds these files without running the hooks again.
+RunWield does not repeat CI or AI review or ask for new Code Review approval for a recorded Hook Adjustment.
 
 **Prepare staging before a publication commit.** RunWield uses the Project's approved
 [worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
@@ -1258,6 +1258,9 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
   staged resolution.
 - **CORE-PUB-21** When startup setup needs a command in Connect, including after I stop at the repair limit, RunWield
   asks me to confirm or correct the command and keeps my changes.
+- **CORE-PUB-22** When RunWield finishes a clean staging or reintegration merge, it runs the Project's
+  `pre-merge-commit` hook before the commit and `pre-commit` during it. A rejection from either hook starts a staging
+  repair with the hook output. Edits from either hook are recorded in the Hook Adjustment.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in

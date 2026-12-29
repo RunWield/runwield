@@ -45,30 +45,32 @@ async function diverge(root: string) {
     await git(root, ["commit", "-m", "Advance landing"]);
 }
 
-for (const policy of ["diverged", "merge.ff=false"]) {
-    test(`CORE-PUB-10: a staging merge hook uses dependencies installed in its own checkout (${policy})`, async (t) => {
-        const { root, cwd, stage, source, publish } = await publicationFixture(t);
-        if (policy === "diverged") await diverge(root);
-        else {
-            await git(root, ["config", "merge.ff", "false"]);
-            await git(root, ["config", "--add", "merge.ff", "invalid"]);
-        }
-        const target = await git(root, ["rev-parse", "main"]);
-        setExactProjectCustomSetting("worktree_setup_command", installDependency, root);
-        await writeFile(join(root, ".git", "hooks", "pre-commit"), dependencyHook, { mode: 0o700 });
+for (const hookName of ["pre-commit", "pre-merge-commit"]) {
+    for (const policy of ["diverged", "merge.ff=false"]) {
+        test(`CORE-PUB-10: a staging merge hook uses dependencies installed in its own checkout (${hookName}, ${policy})`, async (t) => {
+            const { root, cwd, stage, source, publish } = await publicationFixture(t);
+            if (policy === "diverged") await diverge(root);
+            else {
+                await git(root, ["config", "merge.ff", "false"]);
+                await git(root, ["config", "--add", "merge.ff", "invalid"]);
+            }
+            const target = await git(root, ["rev-parse", "main"]);
+            setExactProjectCustomSetting("worktree_setup_command", installDependency, root);
+            await writeFile(join(root, ".git", "hooks", hookName), dependencyHook, { mode: 0o700 });
 
-        const commit = await publish();
-        assert.equal(await git(root, ["rev-parse", "main"]), commit);
-        assert.equal(await git(root, ["show", "-s", "--format=%P", commit]), `${target} ${source}`);
-        assert.equal(await git(root, ["show", "main:implementation.ts"]), "export const value = 1; // implemented");
-        if (policy === "diverged") assert.equal(await git(root, ["show", "main:incoming.txt"]), "landing change");
-        assert.equal(
-            (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
-            await git(stage, ["rev-parse", "--absolute-git-dir"]),
-        );
-        for (const checkout of [root, cwd])
-            await assert.rejects(readFile(join(checkout, ".wld", "dependency")), { code: "ENOENT" });
-    });
+            const commit = await publish();
+            assert.equal(await git(root, ["rev-parse", "main"]), commit);
+            assert.equal(await git(root, ["show", "-s", "--format=%P", commit]), `${target} ${source}`);
+            assert.equal(await git(root, ["show", "main:implementation.ts"]), "export const value = 1; // implemented");
+            if (policy === "diverged") assert.equal(await git(root, ["show", "main:incoming.txt"]), "landing change");
+            assert.equal(
+                (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
+                await git(stage, ["rev-parse", "--absolute-git-dir"]),
+            );
+            for (const checkout of [root, cwd])
+                await assert.rejects(readFile(join(checkout, ".wld", "dependency")), { code: "ENOENT" });
+        });
+    }
 }
 
 test("CORE-PUB-12: fast-forward publication skips staging setup", async (t) => {

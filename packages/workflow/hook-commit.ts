@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { HookAdjustment, HookAdjustmentSite } from "@runwield/plan-lifecycle";
 import { captureWorktreeTree } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
+import { executionGit } from "./execution-git.ts";
 import { executionGitWithSignal } from "./publication-receipt.ts";
 
 export type { HookAdjustment, HookAdjustmentSite } from "@runwield/plan-lifecycle";
@@ -292,6 +293,21 @@ export async function commitThroughHooks(
         commit = await foldCommit(cwd, fold.commit, fold.tree, signal);
     }
     return await resultForTree(cwd, site, commit, expectedTree, signal);
+}
+
+/** Run the clean-merge hook before Git runs the commit hooks. */
+export async function commitCleanMerge(
+    cwd: string,
+    site: "staging_merge" | "repair_reintegration",
+    expectedTree: string,
+    options: HookCommitOptions,
+): Promise<HookCommitResult> {
+    await runCommit(cwd, ["hook", "run", "--ignore-missing", "pre-merge-commit"], options.signal);
+    return await commitThroughHooks(cwd, site, expectedTree, ["commit", "--no-edit"], options);
+}
+
+export async function runPostMergeHook(cwd: string): Promise<void> {
+    await executionGit(cwd, "hook", "run", "--ignore-missing", "post-merge", "--", "0");
 }
 
 export async function hookFoldMatchesHead(cwd: string, fold: HookCommitFold, head: string, signal?: AbortSignal) {

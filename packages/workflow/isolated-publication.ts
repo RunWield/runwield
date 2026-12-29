@@ -6,6 +6,7 @@ import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwie
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
 import {
+    commitCleanMerge,
     commitThroughHooks,
     createCommitWithTree,
     diffTreeFiles,
@@ -14,6 +15,7 @@ import {
     mergeTree,
     mergeTreeWithBase,
     resumeHookCommitFold,
+    runPostMergeHook,
     startMergeInStaging,
     type HookAdjustment,
     type HookCommitFold,
@@ -384,7 +386,7 @@ async function publishLocal(input: StagedPublicationInput, targetRef: string, ta
     }
     // Like a native fast-forward, run the hook after releasing Git's locks. It cannot veto publication.
     try {
-        await executionGit(cwd, "hook", "run", "--ignore-missing", "post-merge", "--", "0");
+        await runPostMergeHook(cwd);
     } catch (error) {
         console.warn(`Could not run the post-merge hook at ${cwd}: ${String(error)}`);
     }
@@ -827,7 +829,7 @@ async function finishStagingMerge(
     const [ours, theirs] = repairParents(evidence);
     await input.assertCurrent();
     try {
-        const result = await commitThroughHooks(cwd, site, expectedTree, ["commit", "--no-edit"], {
+        const result = await commitCleanMerge(cwd, site, expectedTree, {
             signal,
             beforeFold: (fold) => beforeFold?.(fold, setupAdjustment) ?? Promise.resolve(),
         });
