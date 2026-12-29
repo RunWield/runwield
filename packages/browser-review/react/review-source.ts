@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-type DesktopReviewSource = (query: Record<string, string>) => Promise<import("@runwield/acp/workspace-contract").WorkspaceJsonRecord>;
+type DesktopReviewSource = (query: Record<string, string>) => Promise<import("@runwield/acp/workspace-contract").WorkspaceCodeReviewResults["readFile"]>;
 
 export function useReviewSource(token: string | undefined, revision: string | number, readable: boolean, desktopRead?: DesktopReviewSource) {
     return useMemo(() => {

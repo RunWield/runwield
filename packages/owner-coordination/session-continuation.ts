@@ -64,7 +64,7 @@ import {
 } from "@runwield/browser-review/routes/api/review-agent-handlers";
 import type { DisplayedReviewSource } from "@runwield/browser-review/routes/api/review-file-handlers";
 import { capturePlanReview } from "@runwield/session-runtime/plan-review";
-import { loadReviewFeedbackImages } from "@runwield/browser-review/routes/api/review-image-handlers";
+import { loadReviewFeedbackImages, storeReviewFeedbackImage } from "@runwield/browser-review/routes/api/review-image-handlers";
 import { executionLocation } from "@runwield/workflow/plan-actions";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 
@@ -82,6 +82,7 @@ import {
     appendLiveSessionEvent,
     projectLiveSessionInfo,
 } from "@runwield/session-runtime/live/projection";
+import { canonicalJson } from "@runwield/resources/canonical-json";
 import { createHash } from "node:crypto";
 import { getMergedCustomSetting, isMascotEnabled, refreshNativeSettings } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
@@ -226,6 +227,7 @@ function safeCodeReviewReference(request: RuntimeInteractionRequest) {
         guidedReview: meta.guidedReview,
         guideAvailable: Boolean(meta.sourceTrees && meta.executionCwd && meta.targetBranch && rawPatch),
         conversationEvents,
+        conversationTurns: conversation?.conversationTurns ?? [],
         gitRef: `RunWield workflow diff: ${planName}`,
         planName,
         planTitle,
@@ -573,22 +575,84 @@ interface StartContinuationOptions extends CreateSessionOptions, LegacyGeneratio
     runwieldSessionId: string;
 }
 
-interface AnswerInteractionOptions {
+interface CodeReviewDecisionNote {
+    file?: string;
+    line?: number;
+    endLine?: number;
+    side?: "old" | "new";
+    text: string;
+    originalCode?: string;
+    suggestedCode?: string;
+    imageIndexes?: number[];
+}
+
+interface CodeReviewDecision {
+    documentRevision: string;
+    kind: "approved" | "feedback" | "conversationTurn";
+    message?: string;
+    annotations?: CodeReviewDecisionNote[];
+    editSuggestions?: CodeReviewDecisionNote[];
+    images?: { name: string; mimeType: string; base64: string }[];
+}
+
+function codeReviewAnswer(decision: CodeReviewDecision): RuntimeInteractionResponse {
+    const { documentRevision, kind, message, annotations, editSuggestions, images } = decision;
+    return {
+        outcome: kind === "approved" ? "accepted" : "selected",
+        _meta: {
+            documentRevision,
+            approved: kind === "approved",
+            conversationTurn: kind === "conversationTurn",
+            feedback: message,
+            annotations: [...(annotations ?? []), ...(editSuggestions ?? [])].map((note) => ({ ...note })),
+            images,
+        },
+    };
+}
+
+async function storeCodeReviewAnswerImages(root: string, meta: RuntimeInteractionResponseMetadata) {
+    if (!meta.images?.length) return;
+    const stored: ReviewImageReference[] = [];
+    try {
+        for (const image of meta.images) {
+            if (!("base64" in image) || !image.name) throw new Error("Invalid review image content.");
+            const path = await storeReviewFeedbackImage(Buffer.from(image.base64, "base64"), image.mimeType);
+            stored.push({ path, name: image.name });
+        }
+        meta.annotations = meta.annotations?.map(({ imageIndexes, ...note }) => ({
+            ...note,
+            ...(Array.isArray(imageIndexes) && {
+                images: imageIndexes.map((index) => {
+                    const image = typeof index === "number" ? stored[index] : undefined;
+                    if (!image) throw new Error("Invalid review image reference.");
+                    return { path: image.path, name: image.name, number: Number(index) + 1 };
+                }),
+            }),
+        }));
+        const loaded = await loadReviewFeedbackImages(root, stored);
+        if (loaded.length !== stored.length) throw new Error("Could not load all stored review images.");
+        meta.images = loaded;
+    } catch (error) {
+        await Promise.all(stored.map(({ path }) => fs.rm(path, { force: true })));
+        throw error;
+    }
+}
+
+interface InteractionAnswerAddress {
     deviceId?: string | null;
     projectId: string;
     operationId: string;
     interactionId: string;
     runwieldSessionId?: string | null;
     requestId: string;
-    response: unknown;
     requirePlanDocumentRevision?: boolean;
-    codeReviewEvidence?: {
-        input: string;
-        prepareImages(): Promise<NonNullable<RuntimeInteractionResponseMetadata["images"]>>;
-    };
     planReviewEvidence?: { planId: string; memberId: string; stateRevision: string };
     selection?: WorkspaceLiveSelection;
 }
+
+type AnswerInteractionOptions = InteractionAnswerAddress & (
+    { response: unknown; codeReviewDecision?: never } | { codeReviewDecision: CodeReviewDecision; response?: never }
+);
 
 interface GetLivePlanReviewOptions {
     projectId: string;
@@ -2074,11 +2138,12 @@ export class SessionContinuationService {
         if (options.runwieldSessionId && options.runwieldSessionId !== runwieldSessionId) {
             throw new Error("Interaction Session does not match the live Workspace operation.");
         }
+        const answerResponse = options.codeReviewDecision ? codeReviewAnswer(options.codeReviewDecision) : options.response;
         const requestHash = stableHash({
             kind: "interaction_answer",
             operationId: options.operationId,
             interactionId: options.interactionId,
-            response: options.codeReviewEvidence?.input ?? options.response,
+            response: options.codeReviewDecision ? canonicalJson(JSON.stringify(options.codeReviewDecision)) : answerResponse,
             ...(options.planReviewEvidence && { display: options.planReviewEvidence }),
         });
         const request = {
@@ -2099,7 +2164,7 @@ export class SessionContinuationService {
                 return readCompletedInteractionAnswer(existing.resultBody);
             if (existing?.status === "conflict" || existing?.status === "failed")
                 throw new Error(existing.errorMessage || "Live Workspace interaction is not available.");
-            if (existing && (options.planReviewEvidence || options.codeReviewEvidence)) return { status: "unknown" };
+            if (existing && (options.planReviewEvidence || options.codeReviewDecision)) return { status: "unknown" };
             if ((!operation?.liveInteraction || operation.remote) && this.store.getSessionById(runwieldSessionId)) {
                 if (operation?.remote) await this.refreshOperation(options.operationId);
                 else await this.refreshExactRemoteOperation(options.projectId, runwieldSessionId, options.operationId);
@@ -2129,9 +2194,9 @@ export class SessionContinuationService {
                 reviewInteractionId: options.interactionId,
                 planId: options.planReviewEvidence.planId,
             };
-            let response = acceptedInteractionResponse(options.response);
+            let response = acceptedInteractionResponse(answerResponse);
             const { request: interaction } = operation.liveInteraction;
-            if (options.codeReviewEvidence && interaction.type !== "code_review")
+            if (options.codeReviewDecision && interaction.type !== "code_review")
                 throw new Error("Live Workspace interaction is not a Code Review.");
             const planReview = interaction.planReview;
             const display = options.planReviewEvidence;
@@ -2251,8 +2316,8 @@ export class SessionContinuationService {
                 if (response._meta?.documentRevision !== revision)
                     throw new Error("The diff changed. Reload Code Review and review the latest changes.");
             }
-            if (options.codeReviewEvidence && response._meta)
-                response._meta.images = await options.codeReviewEvidence.prepareImages();
+            if (options.codeReviewDecision && response._meta)
+                await storeCodeReviewAnswerImages(requireOwnerProjectRoot(this.store, options.projectId), response._meta);
             const display = options.planReviewEvidence;
             const conversation = display && response._meta?.conversationTurn
                 ? this.getRuntimeInteraction(options.operationId, options.interactionId)?._meta?.reviewConversation
@@ -2264,7 +2329,7 @@ export class SessionContinuationService {
             const resultBody = display ? {
                 ...result, reviewOperationId: options.operationId, reviewInteractionId: options.interactionId,
                 planId: display.planId, conversationTurn: response._meta?.conversationTurn === true, ...discussion,
-            } : options.codeReviewEvidence ? {
+            } : options.codeReviewDecision ? {
                 ...result, reviewOperationId: options.operationId, reviewInteractionId: options.interactionId,
                 conversationTurn: response._meta?.conversationTurn === true,
             } : result;
@@ -2442,15 +2507,15 @@ export class SessionContinuationService {
                 refresh.initialTargetCommit,
             );
             const status = await readReviewWorktreeStatus(refresh.cwd, snapshot.tree);
-            if (
-                this.codeReviewRefreshContexts.get(key) !== refresh ||
-                this.operations.get(options.operationId)?.status !== "running"
-            )
-                return null;
+            const operation = this.operations.get(options.operationId);
+            const pending = operation?.liveInteraction;
+            if (this.codeReviewRefreshContexts.get(key) !== refresh || operation?.status !== "running" ||
+                pending?.interactionId !== options.interactionId || !pending.request.codeReview) return null;
             if (sequence > (refresh.publishedRefresh ?? 0)) {
                 const revision = stableHash([snapshot.diff, snapshot.ancestor, snapshot.tree]);
                 if (refresh.display?.revision !== revision) {
                     refresh.display = { trees: snapshot, revision, rawPatch: snapshot.diff };
+                    Object.assign(pending.request.codeReview, { documentRevision: revision, rawPatch: snapshot.diff, sourceReadable: true });
                     if (refresh.guideAgent)
                         Object.assign(refresh.guideAgent.reviewPayload, {
                             documentRevision: revision,
@@ -2477,7 +2542,7 @@ export class SessionContinuationService {
                     documentRevision,
                     sourceReadable: Boolean(refresh?.display),
                     guideAvailable: Boolean(refresh?.display && rawPatch),
-                    planContent: refresh?.planContent,
+                    planContent: this.getRuntimeInteraction(options.operationId, options.interactionId)?._meta?.planContent,
                     targetBranch: refresh?.targetBranch,
                     reviewStatus,
                 },

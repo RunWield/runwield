@@ -23,6 +23,7 @@ export interface ReviewAnnotationDecision {
     text?: string;
     comment?: string;
     images?: ReviewImageDecision[];
+    includedInFeedback?: boolean;
 }
 
 export interface ReviewDecisionBody {

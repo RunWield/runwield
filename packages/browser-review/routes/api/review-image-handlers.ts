@@ -81,9 +81,9 @@ async function storeReviewImage(bytes: Uint8Array, extension: string) {
     return path;
 }
 
-export function storeReviewFeedbackImage(bytes: Uint8Array, mimeType: string, limit: number) {
+export function storeReviewFeedbackImage(bytes: Uint8Array, mimeType: string) {
     const extension = [...IMAGE_CONTENT_TYPES].find(([, type]) => type === mimeType)?.[0];
-    if (!extension || !hasValidImageMagic(bytes, extension) || bytes.byteLength > limit)
+    if (!extension || !hasValidImageMagic(bytes, extension) || bytes.byteLength > MAX_REVIEW_IMAGE_BYTES)
         throw new Error("Invalid review image content.");
     return storeReviewImage(bytes, extension);
 }

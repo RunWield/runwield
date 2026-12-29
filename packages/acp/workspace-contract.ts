@@ -512,7 +512,12 @@ export interface WorkspaceCodeReviewReceipt extends WorkspaceCodeReviewAddress {
 export interface WorkspaceCodeReviewAnnotation {
     file?: string;
     line?: number;
+    endLine?: number;
+    side?: "old" | "new";
     text: string;
+    originalCode?: string;
+    suggestedCode?: string;
+    imageIndexes?: number[];
 }
 
 export interface WorkspaceCodeReviewImage {
@@ -533,7 +538,7 @@ export interface WorkspaceCodeReviewDecision extends WorkspaceCodeReviewReceipt 
 export interface WorkspaceCodeReviewRequests {
     read: WorkspaceCodeReviewRead;
     readFile: WorkspaceCodeReviewFile;
-    readImage: WorkspaceCodeReviewSource;
+    readImage: WorkspaceCodeReviewSource & { side: "old" | "new" };
     decide: WorkspaceCodeReviewDecision;
     resolveDecision: WorkspaceCodeReviewReceipt;
 }
@@ -559,6 +564,13 @@ export interface WorkspaceCodeReviewEvent {
     delta: string;
 }
 
+export interface WorkspaceCodeReviewTurn {
+    turnId: string;
+    message: string;
+    reply?: string;
+    sentContext?: { annotations: number; attachments: number; suggestions: number };
+}
+
 export interface WorkspaceCodeReviewDisplay {
     interactionId: string;
     documentRevision: string;
@@ -570,13 +582,33 @@ export interface WorkspaceCodeReviewDisplay {
     sourceReadable: boolean;
     reviewStatus?: WorkspaceCodeReviewStatus;
     conversationEvents: WorkspaceCodeReviewEvent[];
+    conversationTurns?: WorkspaceCodeReviewTurn[];
     agentLabel: string;
     targetBranch?: string;
 }
 
+export interface WorkspaceCodeReviewFileContent {
+    oldContent: string | null;
+    newContent: string | null;
+    filepath: string;
+    contents: string | null;
+    codeFile: boolean;
+}
+
+export interface WorkspaceCodeReviewDefinitions {
+    definitions: {
+        kind: "definition" | "reference";
+        confidence: "likely" | "possible";
+        filePath: string;
+        line: number;
+        column: number;
+        snippet: string;
+    }[];
+}
+
 export interface WorkspaceCodeReviewResults {
     read: WorkspaceCodeReviewDisplay | { status: "pending" };
-    readFile: WorkspaceJsonRecord;
+    readFile: WorkspaceCodeReviewFileContent | WorkspaceCodeReviewDefinitions;
     readImage: { mimeType: string; base64: string; headers: Record<string, string> };
     decide: { status: "accepted" | "unknown" };
     resolveDecision: { status: "accepted" | "unknown" };
@@ -623,14 +655,30 @@ export function validCodeReviewRequest(operation: WorkspaceCodeReviewOperation, 
         (value.language === undefined || codeReviewText(value.language, 128));
     if (value.kind !== "approved" && value.kind !== "feedback" && value.kind !== "conversationTurn") return false;
     if (value.message !== undefined && !codeReviewText(value.message, CODE_REVIEW_TEXT_LIMIT, true)) return false;
+    const utf8 = new TextEncoder();
+    let textBytes = typeof value.message === "string" ? utf8.encode(value.message).byteLength : 0;
+    const imageCount = Array.isArray(value.images) ? value.images.length : 0;
     for (const notes of [value.annotations, value.editSuggestions]) {
         if (notes === undefined) continue;
-        if (!Array.isArray(notes) || notes.length > 2000 || !notes.every((note) =>
-            codeReviewExact(note, ["file", "line", "text"]) && codeReviewText(note.text, CODE_REVIEW_TEXT_LIMIT, true) &&
-            (note.file === undefined || codeReviewText(note.file, 1024)) &&
-            (note.line === undefined || (typeof note.line === "number" && Number.isSafeInteger(note.line) && note.line > 0)))) return false;
+        if (!Array.isArray(notes) || notes.length > 2000) return false;
+        for (const note of notes) {
+            if (!codeReviewExact(note, ["file", "line", "endLine", "side", "text", "originalCode", "suggestedCode", "imageIndexes"]) ||
+                !codeReviewText(note.text, CODE_REVIEW_TEXT_LIMIT, true) ||
+                (note.file !== undefined && !codeReviewText(note.file, 1024)) ||
+                (note.line !== undefined && (typeof note.line !== "number" || !Number.isSafeInteger(note.line) || note.line < 1)) ||
+                (note.endLine !== undefined && (typeof note.line !== "number" || typeof note.endLine !== "number" ||
+                    !Number.isSafeInteger(note.endLine) || note.endLine < note.line)) ||
+                (note.side !== undefined && note.side !== "old" && note.side !== "new") ||
+                (note.imageIndexes !== undefined && (!Array.isArray(note.imageIndexes) || note.imageIndexes.length > imageCount ||
+                    !note.imageIndexes.every((index) => typeof index === "number" && Number.isSafeInteger(index) && index >= 0 && index < imageCount)))) return false;
+            for (const text of [note.text, note.originalCode, note.suggestedCode]) {
+                if (text === undefined) continue;
+                if (!codeReviewText(text, CODE_REVIEW_TEXT_LIMIT, true)) return false;
+                textBytes += utf8.encode(text).byteLength;
+            }
+            if (textBytes > CODE_REVIEW_TEXT_LIMIT) return false;
+        }
     }
-    if (new TextEncoder().encode(JSON.stringify([value.message, value.annotations, value.editSuggestions])).byteLength > CODE_REVIEW_TEXT_LIMIT) return false;
     return value.images === undefined || (Array.isArray(value.images) && value.images.length <= 10 && value.images.every((image) => {
         if (!codeReviewExact(image, ["name", "mimeType", "base64"]) || !codeReviewText(image.name, 1024) ||
             typeof image.mimeType !== "string" || !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(image.mimeType) ||

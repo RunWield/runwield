@@ -1,5 +1,5 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
-import { desktopReviewImages, desktopReviewNotes, uploadDesktopReviewImage } from "./desktop-code-review.ts";
+import { desktopReviewDecision, uploadDesktopReviewImage } from "./desktop-code-review.ts";
 import { RunWieldPanelIcon, RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { ReviewDefinition, useReviewDefinition } from "./ReviewDefinition.tsx";
 import { useReviewImageViews } from "./review-image-views.tsx";
@@ -13,7 +13,7 @@ import { animateSidebarUpdate } from "@runwield/design-system/components/react/s
 import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { RunWieldSegmentedControl } from "@runwield/design-system/components/react/RunWieldSegmentedControl";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import mermaid from "mermaid";
 import { GuideView } from "@plannotator/guide-viewer/GuideView.tsx";
 import { GuideHostProvider } from "@plannotator/guide-viewer/host.tsx";
@@ -91,11 +91,25 @@ function writeLocalPreference(key, value) {
     }
 }
 
+function desktopDraftKey(scope, interactionId, revision) {
+    return `runwield-review-draft:${JSON.stringify([scope, interactionId, revision])}`;
+}
+
+function readLocalRecord(key) {
+    try { return JSON.parse(readLocalPreference(key) || "{}"); }
+    catch { return {}; }
+}
+
+function saveDesktopDraft(key, revision, annotations) {
+    if (annotations.length) globalThis.localStorage.setItem(key, JSON.stringify({ revision: String(revision), annotations }));
+    else globalThis.localStorage.removeItem(key);
+}
+
 function readReviewDraft(key, revision, postedIds, desktop) {
     if (!key) return [];
     try {
         const saved = JSON.parse((desktop ? globalThis.localStorage : globalThis.sessionStorage).getItem(key));
-        if (saved?.revision !== String(revision) || !Array.isArray(saved.annotations)) return [];
+        if (!Array.isArray(saved?.annotations) || (revision !== undefined && saved.revision !== String(revision))) return [];
         const posted = new Set(postedIds);
         return saved.annotations.filter((annotation) => !posted.has(annotation.id));
     } catch {
@@ -172,9 +186,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [sourceReadable, setSourceReadable] = useState(initialPayload.sourceReadable);
     const sourceRevision = documentRevision ?? reviewRevision;
     const [activeInteractionId, setActiveInteractionId] = useState(initialPayload.interactionId || "");
-    const readDesktopFile = useCallback((query) => desktop.readFile(activeInteractionId, documentRevision, query), [desktop, activeInteractionId, documentRevision]);
-    const readDesktopImage = useCallback((input) => desktop.readImage(activeInteractionId, documentRevision, input), [desktop, activeInteractionId, documentRevision]);
-    const reviewSource = useReviewSource(initialPayload.token, sourceRevision, sourceReadable, desktop && readDesktopFile);
+    const desktopFileReader = desktop?.readFile;
+    const desktopImageReader = desktop?.readImage;
+    const readDesktopFile = useCallback((query) => desktopFileReader(activeInteractionId, documentRevision, query), [desktopFileReader, activeInteractionId, documentRevision]);
+    const readDesktopImage = useCallback((input) => desktopImageReader(activeInteractionId, documentRevision, input), [desktopImageReader, activeInteractionId, documentRevision]);
+    const reviewSource = useReviewSource(initialPayload.token, sourceRevision, sourceReadable, desktopFileReader && readDesktopFile);
     const semanticProps = useReviewSemantic(reviewSource, sourceRevision, desktop?.assetOrigin);
     const [activeReviewStatus, setActiveReviewStatus] = useState(initialPayload.reviewStatus || null);
     const files = useMemo(() => parseDiffToFiles(activeRawPatch), [activeRawPatch]);
@@ -189,18 +205,30 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         document.title = codeReviewHeading;
     }, [codeReviewHeading]);
     const highlightingReady = useCodeReviewHighlighting(files);
-    const preferenceKey = desktop && `runwield-code-review-ui:${desktop.draftScope}:${sourceRevision}`;
-    const initialPreferences = useRef(null);
-    if (initialPreferences.current === null) {
-        try { initialPreferences.current = JSON.parse(readLocalPreference(preferenceKey) || "{}"); }
-        catch { initialPreferences.current = {}; }
-    }
-    const [activeFileIndex, setActiveFileIndex] = useState(() => Math.max(0, files.findIndex((file) => file.path === initialPreferences.current.file)));
-    const draftScope = desktop ? `${desktop.recoveryScope}:${sourceRevision}` : initialPayload.operationStatusUrl || initialPayload.token;
-    const draftKey = draftScope && initialPayload.mode !== "dev" ? `runwield-review-draft:${draftScope}` : null;
-    const [annotations, setAnnotations] = useState(() =>
-        readReviewDraft(draftKey, sourceRevision, initialPayload.standaloneReview?.postedAnnotationIds, desktop),
-    );
+    const preferenceKeyFor = (interactionId, revision) => `runwield-code-review-ui:${JSON.stringify([desktop.draftScope, interactionId, revision])}`;
+    const preferenceKey = desktop && preferenceKeyFor(activeInteractionId, sourceRevision);
+    const [initialPreferences] = useState(() => desktop ? readLocalRecord(preferenceKey) : {});
+    const [activeFileIndex, setActiveFileIndex] = useState(() => Math.max(0, files.findIndex((file) => file.path === initialPreferences.file)));
+    const draftScope = initialPayload.operationStatusUrl || initialPayload.token;
+    const draftKey = desktop ? desktopDraftKey(desktop.draftScope, activeInteractionId, sourceRevision)
+        : draftScope && initialPayload.mode !== "dev" ? `runwield-review-draft:${draftScope}` : null;
+    const recoveryKey = desktop && `runwield-review-recovery:${desktop.recoveryScope}:${sourceRevision}`;
+    const handoffKey = desktop && `runwield-review-handoff:${desktop.draftScope}`;
+    const [draftTransfer] = useState(() => {
+        if (!desktop || readLocalPreference(draftKey)) return null;
+        const handoff = readLocalPreference(handoffKey);
+        if (handoff && handoff !== draftKey && readLocalPreference(handoff)) return { key: handoffKey, sourceKey: handoff };
+        const recovery = readLocalRecord(recoveryKey);
+        if (recovery.connectionId && recovery.connectionId !== desktop.openedConnectionId &&
+            recovery.sourceKey !== draftKey && readLocalPreference(recovery.sourceKey))
+            return { key: recoveryKey, sourceKey: recovery.sourceKey };
+        return null;
+    });
+    const [annotations, setAnnotations] = useState(() => draftTransfer
+        ? readReviewDraft(draftTransfer.sourceKey, undefined, undefined, desktop)
+        : readReviewDraft(draftKey, sourceRevision, initialPayload.standaloneReview?.postedAnnotationIds, desktop));
+    const currentAnnotations = useRef(annotations);
+    currentAnnotations.current = annotations;
     const editSuggestions = useConfigValue("editSuggestions") === true;
     const addSuggestionsForFile = useCallback((filePath, hunks) => {
         const additions = editHunksToAnnotations(filePath, hunks);
@@ -219,12 +247,12 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [compactLayout, setCompactLayout] = useState(false);
     const imageViews = useReviewImageViews(files, sourceReadable ? String(sourceRevision) : undefined, compactLayout, desktop && readDesktopImage);
-    const [fileTreeOpen, setFileTreeOpen] = useState(() => initialPreferences.current.filesOpen ?? true);
+    const [fileTreeOpen, setFileTreeOpen] = useState(() => initialPreferences.filesOpen ?? true);
     useEffect(() => {
         const media = globalThis.matchMedia("(max-width: 980px)");
         const syncLayout = () => {
             setCompactLayout(media.matches);
-            if (media.matches && initialPreferences.current.filesOpen === undefined) setFileTreeOpen(false);
+            if (media.matches && initialPreferences.filesOpen === undefined) setFileTreeOpen(false);
         };
         syncLayout();
         media.addEventListener("change", syncLayout);
@@ -239,7 +267,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [compactLayout, annotationsOpen]);
     const [rightSidebarView, setRightSidebarView] = useState(queuedConversation ? "agent" : "annotations");
     useEffect(() => {
-        if (queuedConversation) setAnnotationsOpen(initialPreferences.current.annotationsOpen ?? true);
+        if (queuedConversation) setAnnotationsOpen(initialPreferences.annotationsOpen ?? true);
     }, [queuedConversation]);
     const [submitting, setSubmitting] = useState(null);
     const [submitted, setSubmitted] = useState(null);
@@ -247,13 +275,17 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     useEffect(() => {
         if (!draftKey) return;
         try {
-            const storage = desktop ? globalThis.localStorage : globalThis.sessionStorage;
-            if (submitted || annotations.length === 0) storage.removeItem(draftKey);
-            else
-                storage.setItem(
-                    draftKey,
-                    JSON.stringify({ revision: String(sourceRevision), annotations }),
-                );
+            if (desktop) {
+                saveDesktopDraft(draftKey, sourceRevision, submitted ? [] : annotations);
+                if (draftTransfer && readLocalPreference(draftTransfer.sourceKey)) {
+                    globalThis.localStorage.removeItem(draftTransfer.key);
+                    globalThis.localStorage.removeItem(draftTransfer.sourceKey);
+                }
+                if (!submitted && annotations.length) writeLocalPreference(recoveryKey,
+                    JSON.stringify({ connectionId: desktop.openedConnectionId, sourceKey: draftKey }));
+            }
+            else if (submitted || annotations.length === 0) globalThis.sessionStorage.removeItem(draftKey);
+            else globalThis.sessionStorage.setItem(draftKey, JSON.stringify({ revision: String(sourceRevision), annotations }));
             setDraftError("");
         } catch {
             if (!submitted && annotations.length > 0) setDraftError("Unable to save review drafts in this browser.");
@@ -295,7 +327,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const aiReviewRunRef = useRef(null);
     const currentPatchRef = useRef(activeRawPatch);
     currentPatchRef.current = activeRawPatch;
-    const [conversationMessages, setConversationMessages] = useState([]);
+    const [conversationMessages, setConversationMessages] = useState(() => desktop ? desktopConversationMessages(initialPayload) : []);
     const [conversationComposer, setConversationComposer] = useState("");
     const [conversationContextAttached, setConversationContextAttached] = useState(false);
     const [excludedQueueTypes, setExcludedQueueTypes] = useState([]);
@@ -327,9 +359,9 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const filePanelResizeRef = useRef(null);
     const globalCommentButtonRef = useRef(null);
     const allFilesHostRef = useRef(null);
-    const navigationLockRef = useRef(null);
+    const navigationLockRef = useRef(desktop ? initialPreferences.file : null);
     const configuredDiffStyle = useConfigValue("diffStyle") || "split";
-    const [diffStyle, setLocalDiffStyle] = useState(() => initialPreferences.current.style || getInitialDiffStyle());
+    const [diffStyle, setLocalDiffStyle] = useState(() => initialPreferences.style || (desktop ? configuredDiffStyle : getInitialDiffStyle()));
     const diffOverflow = "wrap";
     const diffIndicators = useConfigValue("diffIndicators") || "bars";
     const diffLineDiffType = useConfigValue("diffLineDiffType") || "word-alt";
@@ -340,9 +372,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const diffFontSize = useConfigValue("diffFontSize") || undefined;
     const setDiffStyle = useCallback((style) => {
         setLocalDiffStyle(style);
-        writeLocalPreference(DIFF_STYLE_STORAGE_KEY, style);
-        configStore.setLocal("diffStyle", style);
-    }, []);
+        if (!desktop) {
+            writeLocalPreference(DIFF_STYLE_STORAGE_KEY, style);
+            configStore.setLocal("diffStyle", style);
+        }
+    }, [Boolean(desktop)]);
     const selectFileGroupBy = useCallback((groupBy: FileGroupBy) => {
         setStoredFileGroupBy(groupBy);
         writeLocalPreference(FILE_GROUP_BY_STORAGE_KEY, groupBy);
@@ -351,16 +385,38 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const statusGroupingAvailable = Boolean(activeReviewStatus);
     const fileGroupBy = storedFileGroupBy === "status" && !statusGroupingAvailable ? "none" : storedFileGroupBy;
     const currentFile = files[activeFileIndex] || files[0] || null;
-    const [allCollapsed, setAllCollapsed] = useState(() => initialPreferences.current.allCollapsed === true);
+    const selectedFilePath = useRef(currentFile?.path);
+    selectedFilePath.current = currentFile?.path;
+    const [allCollapsed, setAllCollapsed] = useState(() => initialPreferences.allCollapsed === true);
+    const collapseAll = useRef(null);
+    const registerCollapseAll = useCallback((toggle) => { collapseAll.current = toggle; }, []);
+    const [fileCollapse, setFileCollapse] = useState(() => initialPreferences.fileCollapse || {});
+    const [fileRestore, setFileRestore] = useState(() => initialPreferences.file
+        ? { filePath: initialPreferences.file, token: 0, preserveCollapse: true } : null);
+    const diffLayoutKey = [diffStyle, diffOverflow, diffIndicators, diffLineDiffType, diffShowLineNumbers,
+        diffShowBackground, diffExpandUnchanged, diffFontFamily, diffFontSize].join("|");
     useEffect(() => {
         if (preferenceKey) writeLocalPreference(preferenceKey, JSON.stringify({
-            file: currentFile?.path, style: diffStyle, filesOpen: fileTreeOpen, annotationsOpen, allCollapsed,
+            file: currentFile?.path, style: diffStyle, filesOpen: fileTreeOpen, annotationsOpen, allCollapsed, fileCollapse,
         }));
-    }, [preferenceKey, currentFile?.path, diffStyle, fileTreeOpen, annotationsOpen, allCollapsed]);
-    useEffect(() => {
-        if (!desktop || !initialPreferences.current.file) return;
-        setFileNavigationTarget({ id: `restore:${initialPreferences.current.file}`, filePath: initialPreferences.current.file });
+    }, [preferenceKey, currentFile?.path, diffStyle, fileTreeOpen, annotationsOpen, allCollapsed, fileCollapse]);
+    const rememberFileCollapse = useCallback((filePath, collapsed) => {
+        setFileCollapse((saved) => ({ ...saved, [filePath]: collapsed }));
     }, []);
+    const restoreDesktopFile = useCallback((file) => {
+        navigationLockRef.current = file?.path ?? null;
+        setFileRestore((previous) => file ? { filePath: file.path, token: (previous?.token ?? 0) + 1, preserveCollapse: true } : null);
+    }, []);
+    useLayoutEffect(() => {
+        if (desktop) restoreDesktopFile(currentFile);
+    }, [diffLayoutKey]);
+    const unlockNavigation = useCallback(() => { navigationLockRef.current = null; }, []);
+    useEffect(() => {
+        if (!desktop || !fileRestore) return;
+        // A scroll clamped at the end of the diff may never report the requested file.
+        const unlock = globalThis.setTimeout(unlockNavigation, 150);
+        return () => globalThis.clearTimeout(unlock);
+    }, [Boolean(desktop), fileRestore, unlockNavigation]);
     const sections = useMemo(() => buildReviewSections(files, activeReviewStatus), [files, activeReviewStatus]);
     const stagedFiles = useMemo(
         () =>
@@ -395,19 +451,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         conversationContextAttached && annotations.length > 0
             ? `${annotations.length} code ${annotations.length === 1 ? "annotation" : "annotations"} attached`
             : undefined;
-    const queueItems = [
-        {
-            type: "annotations",
-            label: "annotations",
-            count: annotations.filter((item) => !isEditSuggestion(item) && hasAnnotationNote(item)).length,
-        },
-        {
-            type: "attachments",
-            label: "attachments",
-            count: annotations.reduce((count, item) => count + (item.images?.length || 0), 0),
-        },
-        { type: "suggestions", label: "edit suggestions", count: annotations.filter(isEditSuggestion).length },
-    ].map((item) => ({ ...item, included: !excludedQueueTypes.includes(item.type) }));
+    const queueItems = reviewContextItems({
+        annotations: annotations.filter((item) => !isEditSuggestion(item) && hasAnnotationNote(item)).length,
+        attachments: annotations.reduce((count, item) => count + (item.images?.length || 0), 0),
+        suggestions: annotations.filter(isEditSuggestion).length,
+    }).map((item) => ({ ...item, included: !excludedQueueTypes.includes(item.type) }));
     const guidePolicy = initialPayload.guidedReview || {
         mode: "auto",
         autoStart: false,
@@ -426,8 +474,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
 
     useEffect(() => {
         // Read again after hydration: SSR cannot see this browser's saved layout.
-        setLocalDiffStyle(readStoredDiffStyle() || configuredDiffStyle);
-    }, [configuredDiffStyle]);
+        if (!desktop) setLocalDiffStyle(readStoredDiffStyle() || configuredDiffStyle);
+    }, [configuredDiffStyle, Boolean(desktop)]);
 
     useEffect(() => {
         if (activeFileIndex < files.length) return;
@@ -719,18 +767,20 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             navigationLockRef.current = file.path;
             setActiveFileIndex(index);
             setPendingSelection(null);
-            setFileNavigationTarget(buildFileNavigationTarget(file));
+            if (desktop) restoreDesktopFile(file);
+            else setFileNavigationTarget(buildFileNavigationTarget(file));
         },
-        [files],
+        [files, Boolean(desktop), restoreDesktopFile],
     );
 
     const handleVisibleFileChange = useCallback(
         (filePath) => {
             if (navigationLockRef.current && navigationLockRef.current !== filePath) return;
+            if (desktop && filePath === fileRestore?.filePath) navigationLockRef.current = null;
             const index = files.findIndex((file) => file.path === filePath);
             if (index >= 0) setActiveFileIndex(index);
         },
-        [files],
+        [files, Boolean(desktop), fileRestore],
     );
 
     useEffect(() => {
@@ -938,7 +988,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }
 
     function buildReviewPayload() {
-        const workflowAnnotations = toWorkflowAnnotations(annotations);
+        const workflowAnnotations = toWorkflowAnnotations(annotations, Boolean(feedbackMarkdown));
         return {
             ...reviewRevisionFields,
             feedback: feedbackMarkdown,
@@ -1085,14 +1135,12 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             ? (desktop ? exportReviewFeedback(sentAnnotations) || "Review attachments" : exportReviewFeedbackWithImages(sentAnnotations))
             : "";
         const contextLabel = queuedConversation
-            ? queueItems
-                  .filter((item) => item.included && item.count > 0)
-                  .map((item) => `${item.count} ${item.label}`)
-                  .join(", ")
+            ? formatReviewContext(queueItems.filter((item) => item.included))
             : attachedContextLabel || `${annotations.length} code annotations attached`;
         if ((!message && !attachedFeedback) || agentWorking) return;
         const userMessageId = `user-${crypto.randomUUID()}`;
         const agentMessageId = `agent-${crypto.randomUUID()}`;
+        let desktopAccepted = false;
         let eventStartIndex = 0;
         let conversationRevision = 0;
         let conversationEventStartIndex = 0;
@@ -1117,17 +1165,26 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         try {
             if (desktop) {
                 const requestId = await sendDesktopDecision("conversationTurn", message, sentAnnotations);
+                desktopAccepted = true;
+                const remaining = removeSentAnnotations(currentAnnotations.current, sentAnnotations);
+                currentAnnotations.current = remaining;
+                try {
+                    saveDesktopDraft(draftKey, sourceRevision, remaining);
+                    if (remaining.length) writeLocalPreference(handoffKey, draftKey);
+                } catch {
+                    setDraftError("Unable to save the remaining review notes.");
+                }
+                setAnnotations(remaining);
+                setExcludedQueueTypes([]);
                 while (reviewMountedRef.current) {
                     const next = await desktop.read(activeInteractionId, requestId);
+                    if (!reviewMountedRef.current) return;
                     if ("status" in next) {
                         await pause(750);
                         continue;
                     }
-                    const events = next.conversationEvents;
-                    const offset = desktopConversationOffset.current;
-                    desktopConversationOffset.current = events.length;
-                    applyAgentRevision({ ...next, reply: collectArtifactConversationReply(events, offset).text,
-                        agentMessageId, sentAnnotations });
+                    setConversationMessages(desktopConversationMessages(next));
+                    applyAgentRevision(next);
                     break;
                 }
                 return;
@@ -1155,7 +1212,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                           agentLabel,
                           artifactKind: "code",
                       }),
-                annotations: toWorkflowAnnotations(sentAnnotations),
+                annotations: toWorkflowAnnotations(sentAnnotations, Boolean(attachedFeedback)),
                 conversationTurn: true,
             });
 
@@ -1199,7 +1256,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 sentAnnotations,
             });
         } catch (caught) {
-            if (desktop) setConversationComposer((current) => current || message);
+            if (desktop && !desktopAccepted) setConversationComposer((current) => current || message);
             setAgentError(caught instanceof Error ? caught.message : String(caught));
         } finally {
             setAgentWorking(false);
@@ -1290,7 +1347,28 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     function applyAgentRevision(options) {
         if (options.reply) upsertAgentReply(options.agentMessageId, options.reply);
         const nextFiles = parseDiffToFiles(options.rawPatch);
-        const nextFileIndex = nextFiles.findIndex((file) => file.path === currentFile?.path);
+        let selectedPath = desktop ? selectedFilePath.current : currentFile?.path;
+        if (desktop && (options.interactionId !== activeInteractionId || options.documentRevision !== documentRevision)) {
+            const preferences = readLocalRecord(preferenceKeyFor(options.interactionId, options.documentRevision));
+            selectedPath = preferences.file ?? selectedPath;
+            if (preferences.style !== undefined) setLocalDiffStyle(preferences.style);
+            if (preferences.filesOpen !== undefined) setFileTreeOpen(preferences.filesOpen);
+            if (preferences.annotationsOpen !== undefined) setAnnotationsOpen(preferences.annotationsOpen);
+            if (preferences.allCollapsed !== undefined) setAllCollapsed(preferences.allCollapsed);
+            if (preferences.fileCollapse !== undefined) setFileCollapse(preferences.fileCollapse);
+            const destination = desktopDraftKey(desktop.draftScope, options.interactionId, options.documentRevision);
+            if (readLocalPreference(handoffKey) === draftKey) {
+                try {
+                    saveDesktopDraft(destination, options.documentRevision, currentAnnotations.current);
+                    globalThis.localStorage.removeItem(draftKey);
+                    globalThis.localStorage.removeItem(handoffKey);
+                } catch {
+                    setDraftError("Unable to move the remaining review notes.");
+                }
+            }
+            restoreDesktopFile(nextFiles.find((file) => file.path === selectedPath));
+        }
+        const nextFileIndex = nextFiles.findIndex((file) => file.path === selectedPath);
         setActiveFileIndex(nextFileIndex < 0 ? 0 : nextFileIndex);
         setActiveRawPatch(options.rawPatch);
         if (typeof options.sourceReadable === "boolean") setSourceReadable(options.sourceReadable);
@@ -1329,18 +1407,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }
 
     function clearSentAnnotations(sentAnnotations) {
-        const sent = new Map(sentAnnotations.map((item) => [item.id, item]));
-        setAnnotations((items) =>
-            items.flatMap((item) => {
-                const delivered = sent.get(item.id);
-                if (!delivered) return [item];
-                const remaining = hasAnnotationNote(delivered) ? withoutAnnotationNote(item) : { ...item };
-                remaining.images = (item.images || []).filter(
-                    (image) => !delivered.images?.some((sentImage) => sentImage.path === image.path),
-                );
-                return hasAnnotationInput(remaining) ? [remaining] : [];
-            }),
-        );
+        setAnnotations((items) => removeSentAnnotations(items, sentAnnotations));
         setExcludedQueueTypes([]);
     }
 
@@ -1499,6 +1566,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                         <FileTreeIcon />
                                         <span>Files</span>
                                     </h2>
+                                    {desktop && files.length > 0 && (
+                                        <RunWieldButton onClick={() => collapseAll.current?.()}>
+                                            {files.every((file) => fileCollapse[file.path] ?? allCollapsed) ? "Expand all diffs" : "Collapse all diffs"}
+                                        </RunWieldButton>
+                                    )}
                                     <RunWieldIconButton
                                         className="rw-code-file-sidebar-close"
                                         type="button"
@@ -1597,6 +1669,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 {guide && (
                                     <div
                                         className="rw-code-review-retained-view"
+                                    onWheelCapture={desktop ? unlockNavigation : undefined}
+                                    onTouchMoveCapture={desktop ? unlockNavigation : undefined}
                                         hidden={!guideOpen}
                                         inert={Boolean(definition.target)}
                                         data-guide-away={definition.target ? "true" : undefined}
@@ -1650,29 +1724,26 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 <div
                                     ref={allFilesHostRef}
                                     className="rw-code-review-retained-view"
+                                    onWheelCapture={desktop ? unlockNavigation : undefined}
+                                    onTouchMoveCapture={desktop ? unlockNavigation : undefined}
                                     hidden={Boolean(guideOpen && guide)}
                                 >
                                     {files.length > 0 ? (
                                         <AllFilesCodeView
-                                            key={[
-                                                diffStyle,
-                                                diffOverflow,
-                                                diffIndicators,
-                                                diffLineDiffType,
-                                                diffShowLineNumbers,
-                                                diffShowBackground,
-                                                diffExpandUnchanged,
-                                                diffFontFamily,
-                                                diffFontSize,
-                                            ].join("|")}
+                                            key={desktop ? `${preferenceKey}:${diffLayoutKey}` : diffLayoutKey}
                                             files={accordionFiles}
-                                            mountCollapsed={desktop ? initialPreferences.current.allCollapsed : undefined}
+                                            mountCollapsed={desktop ? allCollapsed : undefined}
+                                            initialFileCollapse={desktop ? fileCollapse : undefined}
+                                            annotationDraftScope={desktop ? draftKey : undefined}
+                                            registerCollapseAllToggle={desktop ? registerCollapseAll : undefined}
                                             onCollapseAllPressed={desktop ? setAllCollapsed : undefined}
+                                            onFileCollapsedChange={desktop ? rememberFileCollapse : undefined}
+                                            fileScrollTarget={desktop ? fileRestore : undefined}
                                             {...imageViews}
                                             {...semanticProps}
                                             minimap
                                             compactTouchLayout={compactLayout}
-                                            enableEditSuggestions={desktop || editSuggestions}
+                                            enableEditSuggestions={desktop ? Boolean(semanticProps.fetchFileContent) : editSuggestions}
                                             onAddSuggestionsForFile={addSuggestionsForFile}
                                             onAddEditorCommentForFile={addEditorCommentForFile}
                                             diffStyle={diffStyle}
@@ -1896,8 +1967,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                         <CommentPopover
                             anchorEl={globalCommentButtonRef.current}
                             contextText="Code review"
-                            key={editingGlobalComment?.id || "new-global"}
-                            draftKey={editingGlobalComment ? undefined : `code-review:${initialPayload.token}:global`}
+                            key={editingGlobalComment?.id || (desktop ? draftKey : "new-global")}
+                            draftKey={editingGlobalComment ? undefined : desktop ? `${draftKey}:global` : `code-review:${initialPayload.token}:global`}
                             initialText={editingGlobalComment?.text || ""}
                             allowImages={!editingGlobalComment}
                             isGlobal
@@ -1935,13 +2006,12 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             </TooltipProvider>
         </ThemeProvider>
     );
-    const desktopConversationOffset = useRef(initialPayload.conversationEvents?.length ?? 0);
     useEffect(() => {
         if (!desktop?.refreshEpoch) return;
         let live = true;
         void desktop.read(activeInteractionId).then((next) => {
             if (live && !("status" in next)) {
-                desktopConversationOffset.current = next.conversationEvents.length;
+                if (!agentWorking) setConversationMessages(desktopConversationMessages(next));
                 applyAgentRevision(next);
                 setError("");
                 setAgentError("");
@@ -1954,8 +2024,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
 
     async function sendDesktopDecision(kind, message, notes) {
         const requestId = crypto.randomUUID();
-        const input = { kind, message, annotations: desktopReviewNotes(notes.filter((note) => !isEditSuggestion(note))),
-            editSuggestions: desktopReviewNotes(notes.filter(isEditSuggestion)), images: desktopReviewImages(notes) };
+        const input = desktopReviewDecision(kind, message, notes);
         await desktop.decide(activeInteractionId, documentRevision, requestId, input);
         return requestId;
     }
@@ -2526,13 +2595,49 @@ function withoutAnnotationNote(annotation) {
     return anchor;
 }
 
-function toWorkflowAnnotations(annotations) {
+function removeSentAnnotations(annotations, sentAnnotations) {
+    const sent = new Map(sentAnnotations.map((item) => [item.id, item]));
+    return annotations.flatMap((item) => {
+        const delivered = sent.get(item.id);
+        if (!delivered) return [item];
+        const remaining = hasAnnotationNote(delivered) ? withoutAnnotationNote(item) : { ...item };
+        remaining.images = (item.images || []).filter(
+            (image) => !delivered.images?.some((sentImage) => sentImage.path === image.path),
+        );
+        return hasAnnotationInput(remaining) ? [remaining] : [];
+    });
+}
+
+function reviewContextItems(counts) {
+    return [
+        { type: "annotations", label: "annotations", count: counts.annotations },
+        { type: "attachments", label: "attachments", count: counts.attachments },
+        { type: "suggestions", label: "edit suggestions", count: counts.suggestions },
+    ];
+}
+
+function formatReviewContext(items) {
+    return items.filter(({ count }) => count > 0).map(({ count, label }) => `${count} ${label}`).join(", ");
+}
+
+function desktopConversationMessages(display) {
+    const turns = display.conversationTurns?.map((turn) => ({
+        ...turn,
+        contextLabel: turn.sentContext && formatReviewContext(reviewContextItems(turn.sentContext)),
+    }));
+    return mergeSavedReviewMessages([], turns?.length
+        ? { turns, events: [] }
+        : { turns: [], events: display.conversationEvents ?? [] });
+}
+
+function toWorkflowAnnotations(annotations, includedInFeedback = false) {
     return annotations.map((annotation) => ({
         ...annotation,
         file: annotation.filePath,
         path: annotation.filePath,
         line: annotation.lineStart,
         comment: annotation.text || "",
+        ...(includedInFeedback && { includedInFeedback }),
     }));
 }
 

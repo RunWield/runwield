@@ -1,10 +1,8 @@
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
-import { isReviewTreePath } from "@runwield/projects";
+import { isReviewTreePath, WorktreeReviewComparisonError } from "@runwield/projects";
 import { readReviewSnapshotFile, readReviewSnapshotImage } from "@runwield/browser-review/routes/api/review-file-handlers";
-import { loadReviewFeedbackImages, storeReviewFeedbackImage } from "@runwield/browser-review/routes/api/review-image-handlers";
-import { rm } from "node:fs/promises";
-import { CODE_REVIEW_IMAGE_LIMIT, validCodeReviewRequest, type WorkspaceCodeReviewOperation, type WorkspaceCodeReviewRefusalCode, type WorkspaceCodeReviewRequests } from "./workspace-contract.ts";
+import { validCodeReviewRequest, type WorkspaceCodeReviewOperation, type WorkspaceCodeReviewRefusalCode, type WorkspaceCodeReviewRequests, type WorkspaceCodeReviewResults } from "./workspace-contract.ts";
 import { parseWorkspaceRequest, type WorkspaceProjectConnection } from "./workspace-projects.ts";
 import type { WorkspaceSessionConnection } from "./workspace-sessions.ts";
 
@@ -58,7 +56,10 @@ export class WorkspaceCodeReviewConnection {
                 if (!interaction || interaction.interactionId === interactionId) return { status: "pending" };
                 address.interactionId = interaction.interactionId;
             }
-            const live = await owner.getLiveCodeReview(address);
+            const live = await owner.getLiveCodeReview(address).catch((error) => {
+                if (!(error instanceof WorktreeReviewComparisonError)) throw error;
+                refuse("review_unavailable", "The worktree comparison is unavailable.");
+            });
             if (!live) refuse("review_unavailable", "This Code Review is no longer waiting.");
             const { guidedReview: _guide, guideAvailable: _available, planId: _planId, ...display } = live.request.codeReview;
             const result = { interactionId: live.interactionId, ...display };
@@ -69,45 +70,16 @@ export class WorkspaceCodeReviewConnection {
         if (operation === "decide") {
             const decision: WorkspaceCodeReviewRequests["decide"] = JSON.parse(json);
             const { documentRevision, kind, message, annotations, editSuggestions, images, requestId } = decision;
-            const notes = [...(annotations ?? []), ...(editSuggestions ?? [])].map(({ file, line, text }) => ({ file, line, text }));
-            if (kind !== "approved" && !message?.trim() && !notes.length && !images?.length)
+            if (kind !== "approved" && !message?.trim() && !annotations?.length && !editSuggestions?.length && !images?.length)
                 refuse("invalid_params", "Enter a message or attach feedback.");
             try {
                 return await owner.answerInteraction({
                     ...address, requestId,
-                    codeReviewEvidence: { input: JSON.stringify([
-                        documentRevision, kind, message,
-                        annotations?.map(({ file, line, text }) => [file, line, text]),
-                        editSuggestions?.map(({ file, line, text }) => [file, line, text]),
-                        images?.map(({ name, mimeType, base64 }) => [name, mimeType, base64]),
-                    ]), prepareImages: async () => {
-                        if (!images?.length) return [];
-                        const stored: { path: string; name: string }[] = [];
-                        try {
-                            for (const image of images) {
-                                try {
-                                    const path = await storeReviewFeedbackImage(Buffer.from(image.base64, "base64"), image.mimeType, CODE_REVIEW_IMAGE_LIMIT);
-                                    stored.push({ path, name: image.name });
-                                } catch (error) {
-                                    if (error instanceof Error && error.message === "Invalid review image content.")
-                                        refuse("invalid_params", error.message);
-                                    throw error;
-                                }
-                            }
-                            const loaded = await loadReviewFeedbackImages(context.canonicalRoot, stored);
-                            if (loaded.length !== stored.length) refuse("review_unavailable", "Could not read the attached review images.");
-                            return loaded;
-                        } finally {
-                            await Promise.all(stored.map(({ path }) => rm(path, { force: true })));
-                        }
-                    } },
-                    response: { outcome: kind === "approved" ? "accepted" : "selected", _meta: {
-                        documentRevision, approved: kind === "approved", conversationTurn: kind === "conversationTurn",
-                        feedback: message, annotations: notes,
-                    } },
+                    codeReviewDecision: { documentRevision, kind, message, annotations, editSuggestions, images },
                 });
             } catch (error) {
                 if (!(error instanceof Error) || error instanceof RequestError) throw error;
+                if (error.message === "Invalid review image content.") refuse("invalid_params", error.message);
                 if (error.message.startsWith("Operation request id was reused")) refuse("receipt_conflict", error.message);
                 if (error.message.startsWith("The diff changed")) refuse("stale_review", error.message);
                 if (error.message.startsWith("Interaction Session does not match")) refuse("wrong_review_context", error.message);
@@ -127,16 +99,18 @@ export class WorkspaceCodeReviewConnection {
         }
         if (operation === "readFile") {
             const result = await readReviewSnapshotFile(params, source, undefined, SOURCE_LIMIT);
-            if (result.status === 200) {
+            if (result.status === 200 && !("error" in result.body)) {
                 if ("oldContent" in result.body && result.body.oldContent === null && result.body.newContent === null)
                     refuse("outside_review", "This file is not in the displayed tree.");
-                return bounded(result.body, SOURCE_LIMIT);
+                return bounded<WorkspaceCodeReviewResults["readFile"]>(result.body, SOURCE_LIMIT);
             }
             return this.sourceFailure(result.status);
         }
         const result = await readReviewSnapshotImage(params, source, undefined, false, SOURCE_LIMIT);
         if (result.status !== 200 || !(result.body instanceof Uint8Array)) return this.sourceFailure(result.status);
-        return bounded({ mimeType: new Headers(result.headers).get("content-type"), base64: Buffer.from(result.body).toString("base64"), headers: result.headers }, SOURCE_LIMIT);
+        const mimeType = new Headers(result.headers).get("content-type");
+        if (!mimeType) refuse("review_unavailable", "The review image has no content type.");
+        return bounded({ mimeType, base64: Buffer.from(result.body).toString("base64"), headers: result.headers }, SOURCE_LIMIT);
     }
 
     private sourceFailure(status: number): never {

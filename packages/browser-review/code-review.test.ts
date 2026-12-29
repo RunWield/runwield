@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
-import { runCodeReview } from "./code-review.ts";
+import { formatCodeReviewAnnotations, runCodeReview } from "./code-review.ts";
 import type { BrowserPort } from "@runwield/resources/browser";
 import { createScriptedReviewBrowser } from "../../test-support/browser-review/scripted-review-browser.ts";
 
@@ -44,6 +44,30 @@ test("runCodeReview serves the real review surface and loads submitted image byt
         assertEquals(scriptedBrowser.urls.length, 1);
         assertStringIncludes(scriptedBrowser.urls[0], "/review/code?token=");
         assertEquals(reviewUrl, scriptedBrowser.urls[0]);
+    } finally {
+        await fsRm(projectRoot, { recursive: true });
+    }
+});
+
+test("runCodeReview does not repeat an annotation marked as included in feedback", async () => {
+    const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-code-review-marked-"));
+    const feedback = "Use the attached reference. Compare with the fixture.";
+    const scriptedBrowser = createScriptedReviewBrowser("feedback", {
+        approved: false,
+        feedback,
+        annotations: [{ filePath: "src/a.js", lineStart: 1, text: "Compare with the fixture.", includedInFeedback: true }],
+    });
+    try {
+        const result = await runCodeReview({
+            planName: "marked-review",
+            diffText: "diff --git a/src/a.js b/src/a.js\n+change",
+            executionCwd: projectRoot,
+            browser: scriptedBrowser.browser,
+        });
+
+        assertEquals(result.feedback, feedback);
+        assertEquals(result.annotations.length, 1);
+        assertEquals(formatCodeReviewAnnotations(result.annotations), "");
     } finally {
         await fsRm(projectRoot, { recursive: true });
     }

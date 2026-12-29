@@ -67,6 +67,7 @@ test("Workspace Code Review live interaction keeps planTitle in its payload", as
                 diffText: "diff --git a/change.ts b/change.ts\n+change",
                 planName: "show-plan-title",
                 planTitle: "Readable Plan Title",
+                planContent: "# Readable Plan Title\n\nPlan body without a worktree.",
             },
         },
         async ({ service, reference }) => {
@@ -74,6 +75,8 @@ test("Workspace Code Review live interaction keeps planTitle in its payload", as
 
             assertEquals(liveReview?.request?.codeReview?.planTitle, "Readable Plan Title");
             assertEquals(liveReview?.request?.codeReview?.planName, "show-plan-title");
+            assertEquals(liveReview?.request?.codeReview?.sourceReadable, false);
+            assertEquals(liveReview?.request?.codeReview?.planContent, "# Readable Plan Title\n\nPlan body without a worktree.");
         },
     );
 });

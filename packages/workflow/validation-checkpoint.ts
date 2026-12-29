@@ -1,5 +1,5 @@
 import type { ValidationRecoveryClass, ValidationOperation } from "./validation-operational-errors.ts";
-import type { ValidationInteractionRequest } from "./host-contract.ts";
+import type { ReviewFeedbackImage, ValidationInteractionRequest } from "./host-contract.ts";
 export const VALIDATION_CHECKPOINT_VERSION = 2;
 
 export type ValidationCheckpointPhase = "mechanical" | "semantic" | "delivery";
@@ -25,6 +25,7 @@ export interface PendingHostRepair {
     identity: ValidationRepairIdentity;
     repairGeneration: string;
     prompt: string;
+    images?: ReviewFeedbackImage[];
     cwd: string;
     role: "reviewer-feedback-engineer";
 }

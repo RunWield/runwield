@@ -553,6 +553,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, workflo
         </div>
         {codeReviews && codeReview && <CodeReviewWorkbench client={codeReviews} address={codeReview}
             available={view?.codeReviewAvailable === true} connected={view?.connection === "ready"}
+            connectionId={view?.connectionId || ""}
             onReturn={returnFromCodeReview} onFinish={returnFromCodeReview} />}
         {plans && review && <PlanReviewWorkbench plans={plans} address={review} connected={view?.connection === "ready"}
             onReturn={() => {

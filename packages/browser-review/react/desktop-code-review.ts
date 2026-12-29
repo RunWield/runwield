@@ -8,25 +8,35 @@ interface ReviewImageAttachment {
 }
 interface ReviewNote {
     filePath?: string;
+    scope?: "general" | "file" | "line";
     lineStart?: number;
+    lineEnd?: number;
+    side?: "old" | "new";
     text?: string;
     suggestedCode?: string;
+    originalCode?: string;
     images?: ReviewImageAttachment[];
 }
 
-export function desktopReviewNotes(notes: ReviewNote[]): WorkspaceCodeReviewAnnotation[] {
-    return notes.flatMap(({ filePath, lineStart, text, suggestedCode }) => {
-        const message = suggestedCode === undefined ? text : [text, `Suggested code:\n${suggestedCode}`].filter(Boolean).join("\n\n");
-        return message?.trim() ? [{ file: filePath || undefined, line: lineStart || undefined, text: message }] : [];
-    });
-}
-
-export function desktopReviewImages(notes: ReviewNote[]): WorkspaceCodeReviewImage[] {
-    return notes.flatMap((note) => (note.images ?? []).map(({ path, name }) => {
-        const data = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z\d+/=]+)$/.exec(path);
-        if (!data) throw new Error("Attach the image again before sending the review.");
-        return { mimeType: data[1], base64: data[2], name: name || "Review image" };
-    }));
+export function desktopReviewDecision(kind: ReviewDecisionInput["kind"], message: string, notes: ReviewNote[]): ReviewDecisionInput {
+    const annotations: WorkspaceCodeReviewAnnotation[] = [];
+    const editSuggestions: WorkspaceCodeReviewAnnotation[] = [];
+    const images: WorkspaceCodeReviewImage[] = [];
+    for (const { filePath, scope, lineStart, lineEnd, side, text, originalCode, suggestedCode, images: attachments } of notes) {
+        const imageIndexes = attachments?.map(({ path, name }) => {
+            const data = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z\d+/=]+)$/.exec(path);
+            if (!data) throw new Error("Attach the image again before sending the review.");
+            return images.push({ mimeType: data[1], base64: data[2], name: name || "Review image" }) - 1;
+        });
+        const file = scope === "general" ? undefined : filePath || undefined;
+        const line = file && scope !== "file" ? lineStart : undefined;
+        const note = { file, line,
+            endLine: line === undefined ? undefined : lineEnd, side: line === undefined ? undefined : side,
+            text: text ?? "", originalCode, suggestedCode, imageIndexes };
+        if (originalCode !== undefined || suggestedCode !== undefined) editSuggestions.push(note);
+        else if (text?.trim() || imageIndexes?.length) annotations.push(note);
+    }
+    return { kind, message, annotations, editSuggestions, images };
 }
 
 export function uploadDesktopReviewImage(file: File): Promise<{ path: string; originalName: string }> {

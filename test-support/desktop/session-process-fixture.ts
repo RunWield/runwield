@@ -9,7 +9,7 @@ import { Writable } from "node:stream";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import type { InterviewQuestion } from "@runwield/tools";
 import { AcpWorkspaceSessionClient } from "../../apps/desktop/acp/workspace-session-client.ts";
-import { WORKSPACE_EXTENSION, type WorkspaceJsonRecord } from "@runwield/acp/workspace-contract";
+import type { WorkspaceJsonRecord } from "@runwield/acp/workspace-contract";
 import type { SessionBinding, SessionClientView } from "../../apps/workspace/client/session-client.ts";
 
 interface ProviderContent {
@@ -250,8 +250,8 @@ export async function makeSessionProcessFixture() {
         provider,
         sourceCliPath,
         bunExecutable: process.execPath,
-        launch: (workspaceAdmission = false, omitCodeReview = false) => {
-            const runtime = launchSessionProcess(project, env, workspaceAdmission, omitCodeReview);
+        launch: (workspaceAdmission = false) => {
+            const runtime = launchSessionProcess(project, env, workspaceAdmission);
             runtimes.push(runtime);
             return runtime;
         },
@@ -286,6 +286,7 @@ export interface SessionProcess {
     delayNextResponse(method: string): DelayedWireResponse;
     requestRaw(method: string, params: WorkspaceJsonRecord): Promise<WireMethod>;
     sentMethods: string[];
+    notifications: WireMethod[];
     child: ChildProcessWithoutNullStreams;
     client: AcpWorkspaceSessionClient;
     view: () => SessionClientView;
@@ -294,7 +295,7 @@ export interface SessionProcess {
     wait: (predicate: (view: SessionClientView) => boolean) => Promise<void>;
     shutdown: () => Promise<void>;
 }
-function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspaceAdmission = false, omitCodeReview = false): SessionProcess {
+function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspaceAdmission = false): SessionProcess {
     const child = spawn(process.execPath, [sourceCliPath, "acp"], {
         cwd: project,
         env,
@@ -306,6 +307,7 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
     });
     const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
     const sentMethods: string[] = [];
+    const notifications: WireMethod[] = [];
     let pendingWire = "";
     const wireDecoder = new TextDecoder();
     const requests = new Map<string | number, string>();
@@ -323,13 +325,7 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
                     sentMethods.push(frame.method);
                     if (frame.id !== undefined) requests.set(frame.id, frame.method);
                 }
-                if (omitCodeReview && frame.method === "initialize") {
-                    const capabilities = frame.params?.clientCapabilities as WorkspaceJsonRecord | undefined;
-                    const meta = capabilities?._meta as WorkspaceJsonRecord | undefined;
-                    const workspace = meta?.[WORKSPACE_EXTENSION] as WorkspaceJsonRecord | undefined;
-                    if (workspace) delete workspace.codeReview;
-                    controller.enqueue(Buffer.from(`${JSON.stringify(frame)}\n`));
-                } else controller.enqueue(Buffer.from(line));
+                controller.enqueue(Buffer.from(line));
                 pendingWire = pendingWire.slice(boundary + 1);
             }
         },
@@ -355,6 +351,7 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
                         const line = pending.slice(0, boundary + 1);
                         pending = pending.slice(boundary + 1);
                         const frame: WireMethod = JSON.parse(line);
+                        if (frame.method && frame.id === undefined) notifications.push(frame);
                         const raw = !frame.method && frame.id !== undefined ? rawResponses.get(frame.id) : undefined;
                         if (raw && frame.id !== undefined) {
                             rawResponses.delete(frame.id);
@@ -421,6 +418,7 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
             return gate;
         },
         sentMethods,
+        notifications,
         child,
         client,
         view: () => current,

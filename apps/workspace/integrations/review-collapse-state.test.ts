@@ -1,38 +1,38 @@
 import { readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { reviewEditorSource } from "../../../scripts/plannotator-review-source.ts";
 import { assertEquals, assertStringIncludes, assertThrows } from "../../../test-support/assertions.ts";
-import { reviewCollapseStatePlugin } from "./review-collapse-state.ts";
 
-const component = new URL(
-    "../../../third_party/plannotator/packages/review-editor/components/AllFilesCodeView.tsx",
-    import.meta.url,
-);
+const plannotator = new URL("../../../third_party/plannotator/", import.meta.url);
+const component = fileURLToPath(new URL("packages/review-editor/components/AllFilesCodeView.tsx", plannotator));
+const plannotatorPath = fileURLToPath(plannotator);
 
 test("review build adapts the pinned component without changing its source", async () => {
     const source = await fsReadFile(component, "utf8");
-    const result = reviewCollapseStatePlugin().transform(source, component.pathname);
+    const result = reviewEditorSource(plannotatorPath, component, source);
     if (!result) throw new Error("Review component must be adapted.");
-    assertStringIncludes(result.code, "rememberedCollapse.current.set(filePath, collapsed)");
-    assertStringIncludes(result.code, "rememberedCollapse.get(file.path) ?? (seedCollapsed");
-    assertStringIncludes(result.code, "identity.items.every(item => item.collapsed === true)");
+    assertStringIncludes(result, "rememberedCollapse.current.set(filePath, collapsed)");
+    assertStringIncludes(result, "rememberedCollapse.get(file.path) ?? (seedCollapsed");
+    assertStringIncludes(result, "identity.items.every(item => item.collapsed === true)");
     assertEquals(await fsReadFile(component, "utf8"), source);
 });
 
 test("review build accepts a CRLF checkout of the pinned component", async () => {
     const source = (await fsReadFile(component, "utf8")).replaceAll("\r\n", "\n");
-    const plugin = reviewCollapseStatePlugin();
-    assertEquals(plugin.transform(source.replaceAll("\n", "\r\n"), component.pathname),
-        plugin.transform(source, component.pathname));
+    assertEquals(reviewEditorSource(plannotatorPath, component, source.replaceAll("\n", "\r\n")),
+        reviewEditorSource(plannotatorPath, component, source));
 });
 
 test("review build leaves other components unchanged", () => {
-    assertEquals(reviewCollapseStatePlugin().transform("export const other = 1;", "/other.tsx"), null);
+    const other = fileURLToPath(new URL("packages/review-editor/components/Other.tsx", plannotator));
+    assertEquals(reviewEditorSource(plannotatorPath, other, "export const other = 1;"), undefined);
 });
 
 test("review build rejects an incompatible upstream component", () => {
     assertThrows(
-        () => reviewCollapseStatePlugin().transform("export const changed = 1;", component.pathname),
+        () => reviewEditorSource(plannotatorPath, component, "export const changed = 1;"),
         Error,
-        "no longer matches",
+        "The pinned Plannotator source changed",
     );
 });

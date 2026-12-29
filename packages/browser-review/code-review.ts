@@ -158,9 +158,8 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function formatCodeReviewAnnotations(annotations: CodeReviewAnnotation[]): string {
-    if (annotations.length === 0) return "";
-
     return annotations
+        .filter((annotation) => annotation.includedInFeedback !== true)
         .map((annotation, index) => {
             const file = annotation.file || annotation.path || annotation.filePath || "unknown file";
             const line = typeof annotation.line === "number" ? `:${annotation.line}` : "";

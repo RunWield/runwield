@@ -1,8 +1,75 @@
 diff --git a/packages/review-editor/components/AllFilesCodeView.tsx b/packages/review-editor/components/AllFilesCodeView.tsx
-index b30aa14a9f..346f02f7c5 100644
 --- a/packages/review-editor/components/AllFilesCodeView.tsx
 +++ b/packages/review-editor/components/AllFilesCodeView.tsx
-@@ -1074,7 +1074,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+@@ -387,6 +387,7 @@
+    * expandedGeneratedFiles. Fires only for paths in generatedFiles. */
+   onGeneratedFileCollapsedChange?: (filePath: string, collapsed: boolean) => void;
+   prUrl?: string;
++  annotationDraftScope?: string;
+   prDiffScope?: string;
+   // Search (P6). The raw-patch index lives in App (useReviewSearch); these feed
+   // the per-item <mark> application + scrollTo navigation over the recycled DOM.
+@@ -433,7 +434,7 @@
+    *  links. The token lets repeated requests for the same path fire again;
+    *  `lines` (new side, 1-based) scroll to and flash those lines instead of
+    *  the file's top. */
+-  fileScrollTarget?: { filePath: string; token: number; lines?: { start: number; end: number } } | null;
++  fileScrollTarget?: { filePath: string; token: number; lines?: { start: number; end: number }; preserveCollapse?: boolean } | null;
+   // Which left panel drives the item order: 'tree' (folders-first visual
+   // order), 'kind' (the tree split into Code / Tests / Generated blocks) or
+   // 'list' (files array verbatim — the sections view's order).
+@@ -452,6 +453,7 @@
+    * changes therefore do not alter CodeView's key; a true outer remount captures
+    * the shell's latest value. */
+   mountCollapsed?: boolean;
++  initialFileCollapse?: Readonly<Record<string, boolean>>;
+   /** Restore an inner CodeView position after an outer virtualized shell remounts. */
+   initialScrollPosition?: number;
+   /** Persist the current inner CodeView position outside this component. */
+@@ -679,6 +681,7 @@
+   prDiffScope: string | undefined,
+   patchHashes: string[],
+   seedCollapsed: boolean,
++  rememberedCollapse: ReadonlyMap<string, boolean>,
+   generatedFiles: Set<string> | undefined,
+   expandedGeneratedFiles: Set<string> | undefined,
+   contextNotes: readonly ContextNoteAnchor[] = EMPTY_CONTEXT_NOTES,
+@@ -735,8 +738,8 @@
+     // Generated files (#1317) seed collapsed like GitHub's diff view, unless
+     // the user already expanded them this session. A view-state seed only —
+     // the item carries the full fileDiff either way.
+-    const seedFileCollapsed = seedCollapsed
+-      || (generatedFiles?.has(file.path) === true && expandedGeneratedFiles?.has(file.path) !== true);
++    const seedFileCollapsed = rememberedCollapse.get(file.path) ?? (seedCollapsed
++      || (generatedFiles?.has(file.path) === true && expandedGeneratedFiles?.has(file.path) !== true));
+     items.push({
+       id,
+       type: 'diff',
+@@ -1005,6 +1008,7 @@
+   expandedGeneratedFiles,
+   onGeneratedFileCollapsedChange,
+   prUrl,
++  annotationDraftScope,
+   prDiffScope,
+   searchQuery = '',
+   searchMatches = [],
+@@ -1023,6 +1027,7 @@
+   onCollapseAllPressed,
+   defaultCollapsed,
+   mountCollapsed,
++  initialFileCollapse,
+   initialScrollPosition = 0,
+   onScrollPositionChange,
+   onFileCollapsedChange,
+@@ -1054,6 +1059,7 @@
+   onAddEditorCommentForFile,
+ }) => {
+   const mountCollapsedRef = useRef(mountCollapsed);
++  const rememberedCollapse = useRef(new Map(Object.entries(initialFileCollapse ?? {})));
+   const seedCollapsed = mountCollapsedRef.current ?? defaultCollapsed;
+   const guideMount = mountCollapsedRef.current !== undefined;
+ 
+@@ -1074,7 +1080,7 @@
    // theme pair in step with the UI theme.
    const workerPoolReady = useIsWorkerPoolReadyOrDisabled();
    useWorkerPoolThemeSync(pierreTheme.syntaxTheme);
@@ -11,7 +78,7 @@ index b30aa14a9f..346f02f7c5 100644
    const scrollRef = useRef<HTMLDivElement>(null);
    const engagedRef = useRef(false);
    const readingRef = useRef<Reading | null>(null);
-@@ -1098,7 +1098,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+@@ -1098,7 +1104,7 @@
      pageScrollRef.current = el && scrollsWithPageRef.current ? scrollWithPage(el) : null;
    }, []);
    // Every named jump goes through the handle; with the page as the scroller it says so first.
@@ -20,7 +87,25 @@ index b30aa14a9f..346f02f7c5 100644
      viewerRef.current =
        viewer && scrollsWithPageRef.current
          ? {
-@@ -1737,7 +1737,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+@@ -1279,6 +1285,9 @@
+   // ref handed through the render slot — NOT by querying the recycled/portaled
+   // header DOM (CodeView reuses header elements, so a DOM lookup is unreliable).
+   const [fileCommentAnchor, setFileCommentAnchor] = useState<{ el: HTMLElement; filePath: string } | null>(null);
++  const fileCommentDraftKey = fileCommentAnchor ? (annotationDraftScope
++    ? JSON.stringify([annotationDraftScope, 'file', fileCommentAnchor.filePath])
++    : `file:${prUrl ?? ''}:${prDiffScope ?? ''}:${fileCommentAnchor.filePath}`) : undefined;
+   // Per-file-comment-button ref map so the `c` keyboard shortcut can anchor the
+   // popover without DOM querying. Eagerly populated/cleared by FileHeader's
+   // fileCommentButtonRef callback as header slots mount/unmount (clicking also
+@@ -1368,6 +1377,7 @@
+       prDiffScope,
+       patchHashes,
+       seedCollapsed === true,
++      rememberedCollapse.current,
+       generatedFiles,
+       expandedGeneratedRef.current,
+       contextNotesRef.current,
+@@ -1737,7 +1747,7 @@
    const routeSelectionToToolbar = useCallback(
      (range: SelectedLineRange, filePath: string) => {
        if (activeFilePath === filePath) {
@@ -29,7 +114,7 @@ index b30aa14a9f..346f02f7c5 100644
        } else {
          pendingToolbarRange.current = range;
          setActiveFilePath(filePath);
-@@ -1769,7 +1769,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+@@ -1769,7 +1779,8 @@
    // selection.
    useEffect(() => {
      if (pendingToolbarRange.current && activePatch) {
@@ -39,7 +124,80 @@ index b30aa14a9f..346f02f7c5 100644
        pendingToolbarRange.current = null;
      }
    }, [activeFilePath, activePatch]);
-@@ -4756,7 +4757,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+@@ -1979,7 +1990,7 @@
+ 
+   // Reset the global collapse toggle when the file set changes — items re-seed
+   // with the current default on CodeView remount.
+-  useEffect(() => setAllCollapsed(seedCollapsed === true), [identity.items, seedCollapsed]);
++  useEffect(() => setAllCollapsed(identity.items.every(item => item.collapsed === true)), [identity.items]);
+ 
+   // Re-derive the collapse-all mirror from live item state after any
+   // per-file toggle. Matters most for commit diffs (seeded all-collapsed):
+@@ -2000,6 +2011,7 @@
+     syncHeaderMetrics(itemId);
+     const filePath = itemIdToFilePath.get(itemId);
+     if (!filePath) return;
++    rememberedCollapse.current.set(filePath, collapsed);
+     onFileCollapsedChange?.(filePath, collapsed);
+     // Generated files (#1317): let the owner track explicit expansion so it
+     // survives remounts. Every collapse mutation funnels through here —
+@@ -2403,6 +2415,7 @@
+     fileSetKeyRef,
+     reviewBaseRef,
+     reviewSnapshotIdRef,
++    fetchFileContentRef,
+     annotationsRef,
+     onAddSuggestions: onAddSuggestionsForFile,
+     onSelectionAnnotation: onAddEditorCommentForFile ? setSelectionAnnotationRequest : undefined,
+@@ -3959,9 +3972,13 @@
+     else readerScrolledRef.current = true;
+     onScrollPositionChange?.(position);
+     if (scrollReportRafRef.current != null) return;
++    // CodeView notifies before scheduling its render. After a jump, the old
++    // virtual window can still contain none of the files at the new position.
+     scrollReportRafRef.current = requestAnimationFrame(() => {
+-      scrollReportRafRef.current = null;
+-      reportVisibleFile();
++      scrollReportRafRef.current = requestAnimationFrame(() => {
++        scrollReportRafRef.current = null;
++        reportVisibleFile();
++      });
+     });
+   });
+ 
+@@ -4071,13 +4088,13 @@
+     engage();
+     const itemId = filePathToItemId.get(fileScrollTarget.filePath);
+     if (itemId == null) return;
+-    const { lines } = fileScrollTarget;
++    const { lines, preserveCollapse } = fileScrollTarget;
+     let stopJump: (() => void) | undefined;
+     const raf = requestAnimationFrame(() => {
+       const handle = viewerRef.current;
+       const item = handle?.getItem(itemId);
+       if (handle == null || item == null) return;
+-      if (item.collapsed === true) {
++      if (!preserveCollapse && item.collapsed === true) {
+         item.collapsed = false;
+         item.version = (item.version ?? 0) + 1;
+         handle.updateItem(item);
+@@ -4095,13 +4112,13 @@
+         return;
+       }
+       toFileTop();
+-      revealOnArrival(itemId);
++      if (!preserveCollapse) revealOnArrival(itemId);
+     });
+     return () => {
+       cancelAnimationFrame(raf);
+       stopJump?.();
+     };
+-  }, [fileScrollTarget?.filePath, fileScrollTarget?.token, fileSetKey, filePathToItemId, syncAllCollapsedMirror, reportFileCollapsed, engage]);
++  }, [fileScrollTarget?.filePath, fileScrollTarget?.token, fileScrollTarget?.preserveCollapse, fileSetKey, filePathToItemId, syncAllCollapsedMirror, reportFileCollapsed, engage]);
+ 
+   // --- Selected-annotation highlight + navigation ----------------------------
+ 
+@@ -4756,7 +4773,7 @@
    // The host's line marks: buttons inside each file's shadow root, so only a view of one file can say which file's lines.
    const lineMarksCss = lineMarks.length > 0 ? HOST_LINE_MARKS_CSS : '';
  
@@ -48,7 +206,7 @@ index b30aa14a9f..346f02f7c5 100644
      () => ({
        themeType: pierreTheme.type,
        unsafeCSS: `${scrollsWithPage ? `${pierreTheme.css}${SCROLLS_WITH_PAGE_CSS}${flushFiles ? FLUSH_FILES_CSS : STUCK_HEADER_LINE_CSS}` : pierreTheme.css}${powerUpActive ? powerUpCss(powerUpMotion, diffIndicators ?? 'bars') : ''}${lineMarksCss}`,
-@@ -4792,10 +4793,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+@@ -4792,10 +4809,10 @@
            __devOnlyValidateItemHeights: true,
          }),
        onLineSelectionEnd(range, context) {
@@ -61,7 +219,7 @@ index b30aa14a9f..346f02f7c5 100644
        },
        // P7: token code navigation. CodeView appends the owning-item context as
        // the final arg to every shared callback (same as the selection/gutter
-@@ -4807,13 +4808,13 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+@@ -4807,13 +4824,13 @@
          // (no data-char) and token events never fire. Enable it explicitly.
          useTokenTransformer: true,
          onTokenClick(props, event, context) {
@@ -78,8 +236,39 @@ index b30aa14a9f..346f02f7c5 100644
          },
        }),
        // P5: lazily augment an item with full file content when it enters the
+@@ -4944,7 +4961,7 @@
+       {diffOverflow !== 'wrap' && <DiffBottomBar root={scrollEl} />}
+       {minimapOn && (
+         <CodeViewMinimap
+-          key={fileSetKey}
++          key={`minimap:${fileSetKey}`}
+           getViewer={getMinimapViewer}
+           getScrollElement={getMinimapScroller}
+           items={identity.items}
+@@ -4977,6 +4994,7 @@
+         ref={toolbarHostRef}
+         patch={activePatch}
+         filePath={activeFilePath ?? ''}
++        annotationDraftScope={annotationDraftScope}
+         isFocused={true}
+         onLineSelection={onLineSelection}
+         onAddAnnotation={handleAddAnnotation}
+@@ -4993,11 +5011,11 @@
+ 
+       {!readOnly && fileCommentAnchor && onAddFileCommentForFile && (
+         <CommentPopover
+-          key={`file:${prUrl ?? ''}:${prDiffScope ?? ''}:${fileCommentAnchor.filePath}`}
++          key={fileCommentDraftKey}
+           anchorEl={fileCommentAnchor.el}
+           contextText={fileCommentAnchor.filePath.split('/').pop() || fileCommentAnchor.filePath}
+           isGlobal={false}
+-          draftKey={`file:${prUrl ?? ''}:${prDiffScope ?? ''}:${fileCommentAnchor.filePath}`}
++          draftKey={fileCommentDraftKey}
+           onSubmit={(text, images) => {
+             onAddFileCommentForFile(fileCommentAnchor.filePath, text, images);
+             setFileCommentAnchor(null);
 diff --git a/packages/review-editor/components/CallFlowRawView.tsx b/packages/review-editor/components/CallFlowRawView.tsx
-index 352b9b05a4..a3672cf53f 100644
+index 352b9b05a..a3672cf53 100644
 --- a/packages/review-editor/components/CallFlowRawView.tsx
 +++ b/packages/review-editor/components/CallFlowRawView.tsx
 @@ -70,7 +70,7 @@ export function CallFlowRawView({
@@ -92,7 +281,7 @@ index 352b9b05a4..a3672cf53f 100644
    const searchTriggerRef = useRef<HTMLButtonElement>(null);
    const selectSearchInputRef = useRef(false);
 diff --git a/packages/review-editor/components/FileTree.tsx b/packages/review-editor/components/FileTree.tsx
-index dd17c6ea7c..a17bfae8a1 100644
+index dd17c6ea7..a17bfae8a 100644
 --- a/packages/review-editor/components/FileTree.tsx
 +++ b/packages/review-editor/components/FileTree.tsx
 @@ -463,7 +463,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
@@ -104,8 +293,35 @@ index dd17c6ea7c..a17bfae8a1 100644
        onChange={(value) => onSearchChange?.(value)}
        onKeyDown={(event) => {
          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+diff --git a/packages/review-editor/components/ToolbarHost.tsx b/packages/review-editor/components/ToolbarHost.tsx
+--- a/packages/review-editor/components/ToolbarHost.tsx
++++ b/packages/review-editor/components/ToolbarHost.tsx
+@@ -30,6 +30,7 @@
+ interface ToolbarHostProps {
+   patch: string;
+   filePath: string;
++  annotationDraftScope?: string;
+   isFocused: boolean;
+   onLineSelection: (range: SelectedLineRange | null) => void;
+   onAddAnnotation: (
+@@ -69,6 +70,7 @@
+   {
+     patch,
+     filePath,
++    annotationDraftScope,
+     isFocused,
+     onLineSelection,
+     onAddAnnotation,
+@@ -86,6 +88,7 @@
+   const toolbar = useAnnotationToolbar({
+     patch,
+     filePath,
++    annotationDraftScope,
+     isFocused,
+     onLineSelection,
+     onAddAnnotation,
 diff --git a/packages/review-editor/edit/pierreEditAdapter.ts b/packages/review-editor/edit/pierreEditAdapter.ts
-index a2df3f0bc9..18c374ed5f 100644
+index a2df3f0bc..18c374ed5 100644
 --- a/packages/review-editor/edit/pierreEditAdapter.ts
 +++ b/packages/review-editor/edit/pierreEditAdapter.ts
 @@ -18,15 +18,15 @@
@@ -152,7 +368,7 @@ index a2df3f0bc9..18c374ed5f 100644
  /** Test-only: reset module state so load-order tests are deterministic. */
  export function __resetPierreEditForTests(): void {
 diff --git a/packages/review-editor/edit/useEditSession.ts b/packages/review-editor/edit/useEditSession.ts
-index ad5c215621..22f3f0aaa9 100644
+index ad5c21562..b64738fc2 100644
 --- a/packages/review-editor/edit/useEditSession.ts
 +++ b/packages/review-editor/edit/useEditSession.ts
 @@ -4,7 +4,7 @@ import { processFile } from '@pierre/diffs';
@@ -164,7 +380,7 @@ index ad5c215621..22f3f0aaa9 100644
  import type { CodeAnnotation, DiffAnnotationMetadata } from '@plannotator/ui/types';
  import type { DiffFile } from '../types';
  import { isContentConsistentWithPatch } from '../utils/patchConsistency';
-@@ -99,7 +99,7 @@ export interface EditSelectionComment {
+@@ -99,11 +99,12 @@ export interface EditSelectionComment {
  
  interface UseEditSessionParams {
    enabled: boolean;
@@ -173,7 +389,12 @@ index ad5c215621..22f3f0aaa9 100644
    itemIdToFileRef: React.RefObject<Map<string, DiffFile>>;
    fileSetKeyRef: React.RefObject<string>;
    reviewBaseRef: React.RefObject<string | undefined>;
-@@ -164,31 +164,15 @@ export interface EditSessionApi {
+   reviewSnapshotIdRef: React.RefObject<string | undefined>;
++  fetchFileContentRef: React.RefObject<((file: DiffFile, signal: AbortSignal) => Promise<{ oldContent: string | null; newContent: string | null } | null>) | undefined>;
+   annotationsRef: React.RefObject<CodeAnnotation[]>;
+   onAddSuggestions?: (filePath: string, hunks: SuggestionHunk[]) => void;
+   /** Sink for "Make annotation" requests from the editor's Selection Action
+@@ -164,31 +165,15 @@ export interface EditSessionApi {
     * selection would re-open the Selection Action popover over it. */
    collapseSelection: () => void;
    /** CodeView prop: fires per document change while a session is active. */
@@ -210,7 +431,30 @@ index ad5c215621..22f3f0aaa9 100644
  }
  
  /**
-@@ -535,8 +519,8 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+@@ -223,6 +208,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+     fileSetKeyRef,
+     reviewBaseRef,
+     reviewSnapshotIdRef,
++    fetchFileContentRef,
+     annotationsRef,
+     onAddSuggestions,
+     onSelectionAnnotation,
+@@ -415,8 +401,12 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+
+       let data: { oldContent: string | null; newContent: string | null } | null = null;
+       try {
+-        const res = await fetch(`/api/file-content?${params}`);
+-        data = res.ok ? await res.json() : null;
++        if (fetchFileContentRef.current) {
++          data = await fetchFileContentRef.current(file, new AbortController().signal);
++        } else {
++          const res = await fetch(`/api/file-content?${params}`);
++          data = res.ok ? await res.json() : null;
++        }
+       } catch {
+         data = null;
+       }
+@@ -535,8 +525,8 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
      })();
    });
  
@@ -221,7 +465,7 @@ index ad5c215621..22f3f0aaa9 100644
        const session = sessionRef.current;
        if (session && session.itemId === item.id) {
          session.dirty = true;
-@@ -559,11 +543,12 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+@@ -559,11 +549,12 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
      },
    );
  
@@ -238,7 +482,7 @@ index ad5c215621..22f3f0aaa9 100644
          // Copy immediately: `contents` is a live getter over the (already
          // cleaned-up) session document.
          const edited = String(file.contents);
-@@ -582,18 +567,10 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+@@ -582,18 +573,10 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
          resetChangeCount();
          setTimeout(() => writeRestore(session), 0);
        }
@@ -258,7 +502,7 @@ index ad5c215621..22f3f0aaa9 100644
    /** Marker projection is intentionally disabled: wavy underlines read as
     * errors in every editor's visual language, which misrepresents comments.
     * Annotations render in their normal slots below the code instead. Kept as
-@@ -606,7 +583,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+@@ -606,7 +589,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
      const editor = sessionRef.current?.editor;
      if (!editor) return;
      try {
@@ -267,7 +511,7 @@ index ad5c215621..22f3f0aaa9 100644
        if (!sel) return;
        editor.setSelections([{ start: sel.end, end: sel.end, direction: 'none' }]);
      } catch {
-@@ -667,16 +644,16 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+@@ -667,16 +650,16 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
    // retry loop below only covers the text document initializing after the
    // callback fires. The Selection Action popover (a plain DOM node rendered
    // into the editor's shadow DOM) carries the "Make annotation" action.
@@ -287,7 +531,7 @@ index ad5c215621..22f3f0aaa9 100644
          // Annotation markers are intentionally not projected; see refreshMarkers.
        },
      }),
-@@ -698,7 +675,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+@@ -698,7 +681,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
      collapseSelection,
      onItemEditChange,
      onItemEditComplete,
@@ -297,21 +541,126 @@ index ad5c215621..22f3f0aaa9 100644
    };
  }
 diff --git a/packages/review-editor/hooks/useAnnotationToolbar.ts b/packages/review-editor/hooks/useAnnotationToolbar.ts
-index 83fad525ea..f635498af8 100644
 --- a/packages/review-editor/hooks/useAnnotationToolbar.ts
 +++ b/packages/review-editor/hooks/useAnnotationToolbar.ts
-@@ -369,7 +369,8 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
+@@ -32,6 +32,7 @@
+ interface UseAnnotationToolbarArgs {
+   patch: string;
+   filePath: string;
++  annotationDraftScope?: string;
+   isFocused: boolean;
+   onLineSelection: (range: SelectedLineRange | null) => void;
+   onAddAnnotation: (type: CodeAnnotationType, text?: string, suggestedCode?: string, originalCode?: string, conventionalLabel?: ConventionalLabel, decorations?: ConventionalDecoration[], tokenMeta?: TokenAnnotationMeta) => void;
+@@ -71,7 +72,8 @@
+   return `${filePath}:${range.side}:${start}-${end}`;
+ }
+ 
+-export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelection, onAddAnnotation, onEditAnnotation, askOnly = false, chooser = false }: UseAnnotationToolbarArgs) {
++export function useAnnotationToolbar({ patch, filePath, annotationDraftScope, isFocused, onLineSelection, onAddAnnotation, onEditAnnotation, askOnly = false, chooser = false }: UseAnnotationToolbarArgs) {
++  const draftFileKey = annotationDraftScope === undefined ? filePath : JSON.stringify([annotationDraftScope, 'line', filePath]);
+   const visibleBounds = useVisibleViewportBounds(16);
+   const expandedComposerRequired = !askOnly && shouldUseExpandedComposer({
+     bounds: visibleBounds,
+@@ -113,7 +115,7 @@
+     const range = toolbarStateRef.current?.range;
+     if (!range || editingRef.current) return;
+     const form = formRef.current;
+-    const key = draftKey(filePath, range);
++    const key = draftKey(draftFileKey, range);
+     // An open suggestion box is kept even emptied: that is a removal (#4797).
+     if (form.commentText.trim() || form.suggestedCode.trim() || form.showSuggestedCode || form.conventionalLabel) {
+       draftStore.set(key, {
+@@ -129,18 +131,18 @@
+         currentDraftKeyRef.current = null;
+       }
+     }
+-  }, [filePath]);
++  }, [draftFileKey]);
+ 
+   const clearDraft = useCallback(() => {
+     const range = toolbarStateRef.current?.range;
+     if (!range) return;
+-    const key = draftKey(filePath, range);
++    const key = draftKey(draftFileKey, range);
+     draftStore.delete(key);
+-    restoreDraftKeyByFilePath.delete(filePath);
++    restoreDraftKeyByFilePath.delete(draftFileKey);
+     if (currentDraftKeyRef.current === key) {
+       currentDraftKeyRef.current = null;
+     }
+-  }, [filePath]);
++  }, [draftFileKey]);
+ 
+   // Save draft on unmount (e.g. file switch)
+   useEffect(() => {
+@@ -187,7 +189,7 @@
+     setChoosing(chooser);
+     setShowCommentModal(expandedComposerRequired && !chooser);
+ 
+-    const draft = draftStore.get(draftKey(filePath, range));
++    const draft = draftStore.get(draftKey(draftFileKey, range));
+     if (draft) {
+       setCommentText(draft.commentText);
+       setSuggestedCode(draft.suggestedCode);
+@@ -203,8 +205,8 @@
+     }
+ 
+     setToolbarState({ position, range, tokenSelection });
+-    currentDraftKeyRef.current = draftKey(filePath, range);
+-    restoreDraftKeyByFilePath.delete(filePath);
++    currentDraftKeyRef.current = draftKey(draftFileKey, range);
++    restoreDraftKeyByFilePath.delete(draftFileKey);
+ 
+     const side = range.side === 'additions' ? 'new' : 'old';
+     const start = Math.min(range.start, range.end);
+@@ -212,7 +214,7 @@
+     setSelectedOriginalCode(extractLinesFromPatch(patch, start, end, side as 'old' | 'new'));
+ 
+     onLineSelection(range);
+-  }, [expandedComposerRequired, chooser, patch, filePath, onLineSelection, saveDraft]);
++  }, [expandedComposerRequired, chooser, patch, draftFileKey, onLineSelection, saveDraft]);
+ 
+   // Handle line selection end (gutter clicks)
+   const handleLineSelectionEnd = useCallback((range: SelectedLineRange | null) => {
+@@ -362,14 +364,15 @@
+     if (wasFocused && !isFocused) {
+       const key = currentDraftKeyRef.current;
+       if (key && draftStore.has(key)) {
+-        restoreDraftKeyByFilePath.set(filePath, key);
++        restoreDraftKeyByFilePath.set(draftFileKey, key);
+       }
+       return;
+     }
  
      if (!wasFocused && isFocused && !toolbarStateRef.current) {
-       const key = restoreDraftKeyByFilePath.get(filePath);
+-      const key = restoreDraftKeyByFilePath.get(filePath);
 -      const draft = key ? draftStore.get(key) : undefined;
++      const key = restoreDraftKeyByFilePath.get(draftFileKey);
 +      if (!key) return;
 +      const draft = draftStore.get(key);
        if (!draft) return;
  
        setCommentText(draft.commentText);
+@@ -387,7 +390,7 @@
+         tokenSelection: draft.tokenSelection,
+       });
+       currentDraftKeyRef.current = key;
+-      restoreDraftKeyByFilePath.delete(filePath);
++      restoreDraftKeyByFilePath.delete(draftFileKey);
+ 
+       const side = draft.range.side === 'additions' ? 'new' : 'old';
+       const start = Math.min(draft.range.start, draft.range.end);
+@@ -395,7 +398,7 @@
+       setSelectedOriginalCode(extractLinesFromPatch(patch, start, end, side as 'old' | 'new'));
+       onLineSelection(draft.range);
+     }
+-  }, [expandedComposerRequired, filePath, isFocused, onLineSelection, patch]);
++  }, [expandedComposerRequired, draftFileKey, isFocused, onLineSelection, patch]);
+ 
+   // Handle single token click — opens toolbar for one token
+   const handleTokenClick = useCallback((props: DiffTokenEventBaseProps, event: MouseEvent) => {
 diff --git a/packages/review-editor/semDiff/createSemDiffWorker.ts b/packages/review-editor/semDiff/createSemDiffWorker.ts
-index 2008839d81..5b8dd8c933 100644
+index 2008839d8..5b8dd8c93 100644
 --- a/packages/review-editor/semDiff/createSemDiffWorker.ts
 +++ b/packages/review-editor/semDiff/createSemDiffWorker.ts
 @@ -1,4 +1,3 @@
@@ -320,7 +669,7 @@ index 2008839d81..5b8dd8c933 100644
  
  export function createSemDiffWorker(): Worker {
 diff --git a/packages/review-editor/utils/exportFeedback.ts b/packages/review-editor/utils/exportFeedback.ts
-index 99e8935b5e..890354d074 100644
+index 99e8935b5..890354d07 100644
 --- a/packages/review-editor/utils/exportFeedback.ts
 +++ b/packages/review-editor/utils/exportFeedback.ts
 @@ -471,7 +471,7 @@ function scopeDisplayLabel(scope: string): string {
@@ -342,7 +691,7 @@ index 99e8935b5e..890354d074 100644
      const scopeLabel = derivedScope ?? (scopes.size === 0 ? prReviewScope : undefined);
  
 diff --git a/packages/review-editor/utils/wholeFileKeepsPlace.ts b/packages/review-editor/utils/wholeFileKeepsPlace.ts
-index 103dadb79e..1cb8dc657d 100644
+index 103dadb79..1cb8dc657 100644
 --- a/packages/review-editor/utils/wholeFileKeepsPlace.ts
 +++ b/packages/review-editor/utils/wholeFileKeepsPlace.ts
 @@ -98,7 +98,7 @@ const SETTLED_FRAMES = 6;
@@ -364,7 +713,7 @@ index 103dadb79e..1cb8dc657d 100644
    const item = () => view.getRenderedItems().find((rendered) => rendered.id === place.id);
    // Where CodeView's layout has a line (a folded line: where its fold is).
 diff --git a/packages/review-editor/workerPool.tsx b/packages/review-editor/workerPool.tsx
-index bc7c991524..c62e8dabc9 100644
+index bc7c99152..c62e8dabc 100644
 --- a/packages/review-editor/workerPool.tsx
 +++ b/packages/review-editor/workerPool.tsx
 @@ -5,7 +5,6 @@ import type { WorkerInitializationRenderOptions, WorkerPoolOptions } from '@pier

@@ -246,6 +246,7 @@ async function runSavedRepairTurn(
         hostedSession,
         agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
         userRequest: `${request.userRequest}\n\n${savedRepairReplyInstruction}`,
+        images: request.images,
         cwd,
         dispatchKind: "validation_repair",
         taskId: request.repairGeneration,
@@ -331,7 +332,7 @@ export function createValidationSessionPort(
                     });
                 },
             }),
-        runIndependentRepairTurn: async ({ kind, userRequest, cwd, repairGeneration }) => {
+        runIndependentRepairTurn: async ({ kind, userRequest, cwd, repairGeneration, images }) => {
             hostedSession.getManagedOperationCapability?.()?.assertLive();
             const pending =
                 repairGeneration &&
@@ -352,6 +353,7 @@ export function createValidationSessionPort(
                         {
                             hostedSession,
                             ...turn,
+                            images,
                             dispatchKind: "validation_repair",
                             subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
                         },

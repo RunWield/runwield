@@ -7,7 +7,6 @@ import react from "./integrations/workspace-react.ts";
 import tailwindcss from "@tailwindcss/vite";
 import { reviewStyleSources } from "./integrations/review-style-sources.ts";
 import { planServerRoutes } from "../plan-server/astro-routes.ts";
-import { reviewCollapseStatePlugin } from "./integrations/review-collapse-state.ts";
 import { reviewSemanticRendererPlugin } from "./integrations/review-semantic-renderer.ts";
 
 const WORKSPACE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -36,7 +35,6 @@ export default defineConfig({
         // CI checks and builds run concurrently; each optimizer needs its own cache.
         cacheDir: resolve(WORKSPACE_DIR, "node_modules", argv.includes("check") ? ".vite-check" : ".vite"),
         plugins: [
-            reviewCollapseStatePlugin(),
             reviewSemanticRendererPlugin(PLANNOTATOR_DIR),
             reviewStyleSources(),
             tailwindcss(),

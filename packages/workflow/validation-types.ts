@@ -47,12 +47,20 @@ export interface CodeReviewConversationEvent {
     agentName: string;
 }
 
+export interface CodeReviewConversationTurn {
+    turnId: string;
+    message: string;
+    reply?: string;
+    sentContext?: { annotations: number; attachments: number; suggestions: number };
+}
+
 export interface CodeReviewConversation {
     error?: string;
     id: string;
     agentLabel: string;
     revision: number;
     events: CodeReviewConversationEvent[];
+    conversationTurns: CodeReviewConversationTurn[];
 }
 
 export interface CodeReviewConversationMessage {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeReviewSurface } from "@runwield/browser-review/react/CodeReviewSurface";
 import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import type { WorkspaceCodeReviewDisplay } from "@runwield/acp/workspace-contract";
@@ -8,12 +8,14 @@ interface CodeReviewWorkbenchProps {
     client: DesktopCodeReviewClient;
     address: CodeReviewAddress;
     connected: boolean;
+    connectionId: string;
     available: boolean;
     onReturn(): void;
     onFinish(): void;
 }
 
-export function CodeReviewWorkbench({ client, address, connected, available, onReturn, onFinish }: CodeReviewWorkbenchProps) {
+export function CodeReviewWorkbench({ client, address, connected, connectionId, available, onReturn, onFinish }: CodeReviewWorkbenchProps) {
+    const [openedConnectionId] = useState(connectionId);
     const [display, setDisplay] = useState<WorkspaceCodeReviewDisplay | null>(null);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
@@ -39,8 +41,30 @@ export function CodeReviewWorkbench({ client, address, connected, available, onR
         return () => { current = false; };
     }, [available, connected, address, refreshEpoch]);
 
+    const readFile = useCallback((interactionId: string, documentRevision: string, query: Record<string, string>) => {
+        const { path, oldPath, definition, language, side } = query;
+        return client.readFile({ ...address, interactionId, documentRevision, path, oldPath, definition, language,
+            side: side === "old" || side === "new" ? side : undefined });
+    }, [address, client]);
+    const readImage = useCallback(async (interactionId: string, documentRevision: string, input: string | URL | Request) => {
+        const url = new URL(input instanceof Request ? input.url : input, "runwield://app/");
+        const path = url.searchParams.get("path");
+        const side = url.searchParams.get("side");
+        if (url.pathname !== "/api/review-image" || !path || (side !== "old" && side !== "new"))
+            return Response.json({ reason: "not-image" }, { status: 400 });
+        try {
+            const result = await client.readImage({ ...address, interactionId, documentRevision, path, side });
+            const bytes = Uint8Array.from(atob(result.base64), (byte) => byte.charCodeAt(0));
+            return new Response(bytes, { headers: result.headers });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "Image unavailable.";
+            const tooLarge = message.includes("transfer limit");
+            return Response.json({ reason: tooLarge ? "too-large" : "unavailable", error: message }, { status: tooLarge ? 413 : 404 });
+        }
+    }, [address, client]);
     const desktopReview = useMemo(() => ({
         connected,
+        openedConnectionId,
         draftScope: scope,
         // A runtime restart can assign a new operation to this saved Session and Plan.
         recoveryScope: JSON.stringify([address.projectId, address.sessionId, display?.planName]),
@@ -48,27 +72,8 @@ export function CodeReviewWorkbench({ client, address, connected, available, onR
         refreshEpoch,
         finish: onFinish,
         read: (interactionId: string, afterRequestId?: string) => client.read({ ...address, interactionId, afterRequestId }),
-        readFile(interactionId: string, documentRevision: string, query: Record<string, string>) {
-            const { path, oldPath, definition, language, side } = query;
-            return client.readFile({ ...address, interactionId, documentRevision, path, oldPath, definition, language,
-                side: side === "old" || side === "new" ? side : undefined });
-        },
-        async readImage(interactionId: string, documentRevision: string, input: string | URL | Request) {
-            const url = new URL(input instanceof Request ? input.url : input, "runwield://app/");
-            const path = url.searchParams.get("path");
-            const side = url.searchParams.get("side");
-            if (url.pathname !== "/api/review-image" || !path || (side !== "old" && side !== "new"))
-                return Response.json({ reason: "not-image" }, { status: 400 });
-            try {
-                const result = await client.readImage({ ...address, interactionId, documentRevision, path, side });
-                const bytes = Uint8Array.from(atob(result.base64), (byte) => byte.charCodeAt(0));
-                return new Response(bytes, { headers: result.headers });
-            } catch (error) {
-                const message = error instanceof Error ? error.message : "Image unavailable.";
-                const tooLarge = message.includes("transfer limit");
-                return Response.json({ reason: tooLarge ? "too-large" : "unavailable", error: message }, { status: tooLarge ? 413 : 404 });
-            }
-        },
+        readFile,
+        readImage,
         async decide(interactionId: string, documentRevision: string, requestId: string,
             input: Omit<DesktopCodeReviewRequests["decide"], keyof DesktopCodeReviewRequests["resolveDecision"] | "documentRevision">) {
             if (!connected) throw new Error("The runtime is disconnected. Code Review input was not sent.");
@@ -89,7 +94,7 @@ export function CodeReviewWorkbench({ client, address, connected, available, onR
             }
             throw new Error("The Code Review decision could not be confirmed. Your draft was kept.");
         },
-    }), [address, client, connected, display?.planName, onFinish, refreshEpoch, scope]);
+    }), [address, client, connected, display?.planName, onFinish, openedConnectionId, readFile, readImage, refreshEpoch, scope]);
 
     return <section ref={reviewWindow} className="desktop-plan-review desktop-code-review" aria-label="Code Review window" tabIndex={-1}>
         <header className="desktop-plan-review-actions">

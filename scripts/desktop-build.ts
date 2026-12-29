@@ -4,7 +4,6 @@ import { reviewEditorSource } from "./plannotator-review-source.ts";
 import { desktopSemanticSource } from "./desktop-semantic-worker.ts";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { reviewCollapseStatePlugin } from "../apps/workspace/integrations/review-collapse-state.ts";
 import { desktopReviewAliases } from "./desktop-review-aliases.ts";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -46,7 +45,6 @@ await build({
     resolve: { alias: desktopReviewAliases, dedupe: ["react", "react-dom"] },
     worker: { plugins: () => [browserSemanticWorker()] },
     plugins: [
-        reviewCollapseStatePlugin(),
         {
             name: "runwield-plannotator-review-source",
             enforce: "pre",

@@ -274,6 +274,7 @@ export type IndependentRepairTurnRequest = {
     userRequest: string;
     cwd: string;
     repairGeneration?: string;
+    images?: ReviewFeedbackImage[];
 };
 
 /** Run or recover an accepted repair turn in the current Session segment. */
@@ -282,6 +283,7 @@ export interface SavedRepairTurnRequest {
     cwd: string;
     repairGeneration: string;
     beforeDispatch?(): Promise<void>;
+    images?: ReviewFeedbackImage[];
 }
 
 /** Which reviewer prompt runs: a Plan's discovery or verification round, or the Epic integration gate. */
@@ -451,10 +453,16 @@ export interface ValidationInteractionResponseMetadata {
 
 /** The fields validation uses to render or record a Code Review comment. */
 export interface CodeReviewAnnotation {
+    includedInFeedback?: boolean;
     file?: string;
     line?: number;
     text?: string;
     body?: string;
+    endLine?: number;
+    side?: "old" | "new";
+    originalCode?: string;
+    suggestedCode?: string;
+    images?: readonly { path: string; name: string; number?: number }[];
 }
 
 export interface ValidationInteractionResponse {

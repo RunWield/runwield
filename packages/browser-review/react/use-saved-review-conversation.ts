@@ -12,6 +12,7 @@ interface SavedReviewTurn {
     turnId: string;
     message: string;
     reply?: string;
+    contextLabel?: string;
 }
 interface SavedReviewEvent {
     messageId: string;
@@ -51,6 +52,7 @@ export function mergeSavedReviewMessages(messages: SavedReviewMessage[], snapsho
             id: `user-${turn.turnId}`,
             role: "user",
             body: turn.message,
+            ...(turn.contextLabel && { contextLabel: turn.contextLabel }),
         });
         if (turn.reply !== undefined)
             result.set(`agent-${turn.turnId}`, {

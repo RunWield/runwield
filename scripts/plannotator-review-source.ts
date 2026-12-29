@@ -11,7 +11,7 @@ const patches = new Map(
 export function reviewEditorSource(plannotator: string, path: string, source: string): string | undefined {
     const patch = patches.get(relative(plannotator, path).replaceAll("\\", "/"));
     if (!patch) return;
-    const result = applyPatch(source, patch);
+    const result = applyPatch(source.replaceAll("\r\n", "\n"), patch);
     if (result === false) throw new Error(`The pinned Plannotator source changed: ${path}`);
     return result;
 }

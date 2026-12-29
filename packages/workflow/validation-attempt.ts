@@ -14,7 +14,7 @@ import type { DeliveryEvidenceEntry } from "./delivery-report.ts";
 import type { PublicationRepairEvidence } from "./isolated-publication.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
 import type { ScenarioEvidence } from "./scenario-evidence.ts";
-import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
+import type { ReviewFeedbackImage, ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
 import type { ExtraValidationOperation } from "./validation-policy.ts";
 import { VALIDATION_CHECKPOINT_VERSION, type ValidationCheckpoint } from "./validation-checkpoint.ts";
 
@@ -45,6 +45,7 @@ export type ValidationRepairTrigger = "ci" | "review" | "human";
 interface ValidationRepair {
     reason: string;
     prompt: string;
+    images?: ReviewFeedbackImage[];
     generation: string;
     trigger: ValidationRepairTrigger;
     operationId: string;

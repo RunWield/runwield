@@ -8,6 +8,7 @@ import type { TriageMeta } from "@runwield/workflow/state";
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
+import type { CodeReviewConversationTurn } from "@runwield/workflow/validation-types";
 import type { ImageAttachment, RuntimeAssistantTextDeltaEvent } from "./events.ts";
 
 /** Interaction kinds hosts can route to an adapter. */
@@ -92,6 +93,8 @@ export interface ReviewConversationTurn {
 export interface ReviewConversation {
     /** Present only for hosts that restore temporary turns from a saved active round. */
     turns?: ReviewConversationTurn[];
+    /** Live Code Review history for desktop. It does not enable the browser's saved-turn flow. */
+    conversationTurns?: CodeReviewConversationTurn[];
     pending?: boolean;
     /** Refresh the conversation from its saved source before the host displays it. */
     refresh?(): Promise<void>;

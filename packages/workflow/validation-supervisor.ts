@@ -516,6 +516,7 @@ async function runSteps(
         patch?: Partial<ValidationAttemptCheckpoint>,
         reviewReply?: string,
         measurements: readonly ValidationMeasurement[] = [],
+        images?: ReturnType<typeof normalizeHumanReview>["images"],
     ) {
         const cwd = (await getExecution()).executionCwd;
         const failure = trigger === "ci" ? checkpoint().ciFailure : undefined;
@@ -542,6 +543,7 @@ async function runSteps(
                 repair: {
                     reason,
                     prompt,
+                    ...(images?.length && { images }),
                     generation,
                     trigger,
                     operationId: generation,
@@ -1083,6 +1085,7 @@ async function runSteps(
                         agentLabel: "Engineer",
                         revision: 0,
                         events: [],
+                        conversationTurns: [],
                     };
                 const interaction = offer
                     ? {
@@ -1250,11 +1253,23 @@ async function runSteps(
                     const updated = await candidate(execution);
                     const reply = outcome.outcome === "completed" ? outcome.taskReport.report : outcome.failure.message;
                     codeReview.history.push({ role: "user", text: feedback });
+                    const turnId = randomUUID();
+                    const sentContext = { annotations: 0, attachments: decision.images.length, suggestions: 0 };
+                    for (const { originalCode, suggestedCode, text, body } of decision.annotations) {
+                        if (originalCode !== undefined || suggestedCode !== undefined) sentContext.suggestions++;
+                        else if ((text || body)?.trim()) sentContext.annotations++;
+                    }
+                    codeReview.conversation.conversationTurns.push({
+                        turnId,
+                        message: decision.feedback || "Review annotations",
+                        ...(reply.trim() && { reply }),
+                        sentContext,
+                    });
                     if (reply.trim()) {
                         if (outcome.outcome === "completed") codeReview.history.push({ role: "agent", text: reply });
                         codeReview.conversation.events.push({
                             type: "assistant_text_delta",
-                            messageId: randomUUID(),
+                            messageId: turnId,
                             agentName: "Engineer",
                             delta: reply,
                         });
@@ -1283,6 +1298,8 @@ async function runSteps(
                         "human",
                         { humanReviewRounds, tree: updated.tree, head: updated.head, ancestor: updated.ancestor },
                         reply.trim(),
+                        [],
+                        decision.images,
                     );
                     await recordDecision();
                     if (session.runSavedRepairTurn) break;
@@ -1290,7 +1307,7 @@ async function runSteps(
                         "The Engineer has not finished the Code Review changes. Continue validation to resume repair.",
                     );
                 }
-                await repair(feedback, "human", { humanReviewRounds });
+                await repair(feedback, "human", { humanReviewRounds }, undefined, [], decision.images);
                 await recordDecision();
                 break;
             }
@@ -1373,6 +1390,7 @@ async function runSteps(
                 if (!reportedCompletion && session) {
                     const request = {
                         userRequest: repair.prompt,
+                        images: repair.images,
                         cwd: execution.executionCwd,
                         repairGeneration: repair.generation,
                     };
@@ -1412,6 +1430,7 @@ async function runSteps(
                                   role: "reviewer-feedback-engineer",
                                   repairGeneration: repair.generation,
                                   prompt: repair.prompt,
+                                  ...(repair.images && { images: repair.images }),
                               }),
                         cwd: execution.executionCwd,
                     };

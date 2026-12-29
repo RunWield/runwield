@@ -190,7 +190,12 @@ export async function captureWorktreeReview(
     initialTargetCommit?: string,
 ) {
     const baseRef = await reviewBase(cwd, target, explicitRef);
-    return await captureReviewCandidate(cwd, { baseRef, initialTargetCommit, head: { kind: "worktree" } });
+    try {
+        return await captureReviewCandidate(cwd, { baseRef, initialTargetCommit, head: { kind: "worktree" } });
+    } catch (cause) {
+        if (cause instanceof WorktreeReviewComparisonError) throw cause;
+        throw new WorktreeReviewComparisonError("Unable to capture the worktree comparison.", { cause });
+    }
 }
 
 export async function getWorktreeReviewDiff(

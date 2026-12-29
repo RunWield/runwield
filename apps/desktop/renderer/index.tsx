@@ -1,3 +1,5 @@
+import { configStore } from "@plannotator/ui/config/index.ts";
+import { setImageSrcResolver } from "@plannotator/ui/components/ImageThumbnail.tsx";
 import type { DesktopCodeReviewClient } from "../../workspace/client/code-review-client.ts";
 import type { DesktopWorkflowClient } from "../../workspace/client/workflow-client.ts";
 import type { DesktopPlanClient } from "../../workspace/client/plan-client.ts";
@@ -24,6 +26,9 @@ interface DesktopGlobals {
 const desktop = globalThis as typeof globalThis & DesktopGlobals;
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing application root.");
+// Desktop display settings are local. Attachments already contain their image data.
+configStore.setServerSync(() => {});
+setImageSrcResolver((path) => /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(path) || path.startsWith("blob:") ? path : "");
 const navigation = await desktop.runwieldWorkbench.read();
 createRoot(root).render(
     <ProjectWorkbench

@@ -10,7 +10,10 @@ export const reviewTitle = "Review changes inside Desktop";
 export const reviewImage = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNwb9iAFTEMLQkAh6RdwTiYkkIAAAAASUVORK5CYII=";
 export const reviewReply = "The change adds a local review fixture.";
 
-export async function prepareCodeReview(fixture: Awaited<ReturnType<typeof makeSessionProcessFixture>>) {
+export async function prepareCodeReview(
+    fixture: Awaited<ReturnType<typeof makeSessionProcessFixture>>,
+    additionalChange?: { bash: string; path: string },
+) {
     const project = await projects.open(fixture.project);
     const store = openPlanStore(project);
     const draft = await store.plans.write({
@@ -24,9 +27,10 @@ export async function prepareCodeReview(fixture: Awaited<ReturnType<typeof makeS
     await git(project.root, ["add", "-f", ".wld/settings.json"]);
     await git(project.root, ["commit", "-m", "Configure fixture validation and delivery"]);
     fixture.provider.enqueue(
-        { bash: "printf '\\nImplementation for review.\\n' >> README.md" },
+        { bash: ["printf '\nImplementation for review.\n' >> README.md", additionalChange?.bash].filter(Boolean).join("\n") },
         { taskCompleted: "- Updated the README for review." },
         { inspectDiff: "README.md" },
+        ...(additionalChange ? [{ inspectDiff: additionalChange.path }] : []),
         { approveReview: true },
     );
     return { project, plan, ciRuns, ...store };

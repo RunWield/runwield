@@ -1,4 +1,4 @@
-import type { CodeReviewAnnotation, ValidationInteractionResponse } from "./host-contract.ts";
+import type { CodeReviewAnnotation, ReviewFeedbackImage, ValidationInteractionResponse } from "./host-contract.ts";
 
 type HumanReviewAnnotations = readonly CodeReviewAnnotation[];
 
@@ -12,7 +12,7 @@ export function normalizeHumanReview(response: ValidationInteractionResponse): {
     approved: boolean;
     feedback: string;
     annotations: HumanReviewAnnotations;
-    images: Array<{ base64: string; mimeType: string }>;
+    images: ReviewFeedbackImage[];
     exit: boolean;
     canceled: boolean;
     conversationTurn: boolean;
@@ -23,7 +23,7 @@ export function normalizeHumanReview(response: ValidationInteractionResponse): {
                   approved?: boolean;
                   feedback?: string;
                   annotations?: HumanReviewAnnotations;
-                  images?: Array<{ base64: string; mimeType: string }>;
+                  images?: ReviewFeedbackImage[];
                   exit?: boolean;
                   canceled?: boolean;
                   conversationTurn?: boolean;
@@ -63,6 +63,9 @@ export function buildHumanReviewFeedbackText(feedback: string, annotations: Huma
 }
 
 function feedbackIncludesAnnotation(feedback: string, annotation: HumanReviewAnnotations[number]): boolean {
+    if (annotation.includedInFeedback) return true;
+    if (annotation.endLine !== undefined || annotation.side || annotation.images?.length ||
+        annotation.originalCode !== undefined || annotation.suggestedCode !== undefined) return false;
     const text = annotation.text || annotation.body || "";
     const normalizedText = normalizeFeedbackText(text);
     if (!normalizedText) return true;
@@ -76,11 +79,17 @@ function normalizeFeedbackText(text: string): string {
 export function formatCodeReviewAnnotations(annotations: HumanReviewAnnotations): string {
     return annotations
         .map((annotation, index) => {
-            const location = [annotation.file, annotation.line]
-                .filter((part) => part !== undefined && part !== "")
-                .join(":");
-            const text = annotation.text || annotation.body || "(no annotation text)";
-            return `${index + 1}. ${location ? `${location}: ` : ""}${text}`;
+            const line = annotation.endLine !== undefined && annotation.endLine !== annotation.line
+                ? `${annotation.line}-${annotation.endLine}` : annotation.line;
+            const anchor = [annotation.file, line].filter((part) => part !== undefined && part !== "").join(":");
+            const location = anchor && `${anchor}${annotation.side ? ` (${annotation.side} side)` : ""}`;
+            const details = [annotation.text || annotation.body];
+            if (annotation.originalCode !== undefined) details.push(`Original code:\n${annotation.originalCode}`);
+            if (annotation.suggestedCode !== undefined)
+                details.push(annotation.suggestedCode === "" ? "Suggested edit: delete these lines." : `Suggested code:\n${annotation.suggestedCode}`);
+            for (const { name, path, number } of annotation.images ?? [])
+                details.push(`${number ? `Image ${number}` : "Image"}: ${name} (${path})`);
+            return `${index + 1}. ${location ? `${location}: ` : ""}${details.filter(Boolean).join("\n") || "(no annotation text)"}`;
         })
         .join("\n");
 }

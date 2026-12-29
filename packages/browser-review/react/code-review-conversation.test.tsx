@@ -1,5 +1,6 @@
 // @ts-nocheck: browser tests install happy-dom globals around the real React surface.
 import { importTestBundle } from "../../../test-support/import-test-bundle.ts";
+import { buildHumanReviewFeedbackText } from "@runwield/workflow/validation-human-review";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { Window } from "happy-dom";
@@ -288,6 +289,7 @@ test("Code Review includes queued annotations without a separate attach action",
         await send();
         assertStringIncludes(submitted[0].feedback, "Check duplicate paths");
         assertEquals(submitted[0].annotations[0].text, "Check duplicate paths");
+        assertEquals(buildHumanReviewFeedbackText(submitted[0].feedback, submitted[0].annotations), submitted[0].feedback.trim());
         assertEquals(submitted[0].conversationTurn, true);
         assertStringIncludes(container.textContent, "A Set removes duplicate paths.");
         assertEquals(container.querySelector('[aria-label="Review Queue"]'), null);
@@ -320,6 +322,7 @@ for (const excluded of ["annotations", "attachments", null]) {
             assertEquals(submitted[0].feedback.includes("Image note"), excluded !== "annotations");
             assertEquals(submitted[0].feedback.includes("/tmp/review-image.png"), excluded !== "attachments");
             assertEquals(submitted[0].annotations[0].images?.length || 0, excluded === "attachments" ? 0 : 1);
+            assertEquals(buildHumanReviewFeedbackText(submitted[0].feedback, submitted[0].annotations), submitted[0].feedback.trim());
             if (excluded) {
                 assertEquals(Boolean(button(`Exclude ${excluded}`)), true);
                 await send();
