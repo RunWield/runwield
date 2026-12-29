@@ -1,4 +1,5 @@
 import type { DeliveryReport } from "./delivery-report.ts";
+import type { HostDeliveryMode } from "./host-contract.ts";
 
 /** One check's verdict in the progress panel. */
 export type ValidationCheckResult = "pending" | "running" | "passed" | "failed" | "skipped" | "canceled";
@@ -23,6 +24,7 @@ export type ValidationProgressRecord = {
     repairAttempt?: number;
     maxRepairAttempts?: number;
     message?: string;
+    completionMode?: HostDeliveryMode;
     workRecordFailed?: boolean;
     workRecordPlanName?: string;
     deliveryReport?: DeliveryReport;
@@ -69,6 +71,7 @@ export function createValidationProgress(values: ValidationProgressPatch): Valid
         ...(values.repairAttempt ? { repairAttempt: values.repairAttempt } : {}),
         ...(values.maxRepairAttempts ? { maxRepairAttempts: values.maxRepairAttempts } : {}),
         ...(values.message ? { message: values.message } : {}),
+        ...(values.completionMode ? { completionMode: values.completionMode } : {}),
         ...(values.deliveryReport ? { deliveryReport: values.deliveryReport } : {}),
         ...(values.workRecordPlanName ? { workRecordPlanName: values.workRecordPlanName } : {}),
         ...(values.workRecordFailed !== undefined ? { workRecordFailed: values.workRecordFailed } : {}),

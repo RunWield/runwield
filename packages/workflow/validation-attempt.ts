@@ -31,6 +31,8 @@ export interface ValidationPlanReference {
 export type ValidationStep =
     | "ci"
     | "ci_failed"
+    | "no_changes"
+    | "no_changes_follow_up"
     | "review"
     | "semantic_limit"
     | "validation_follow_up"
@@ -41,7 +43,7 @@ export type ValidationStep =
     | "publish"
     | "record";
 
-export type ValidationRepairTrigger = "ci" | "review" | "human";
+export type ValidationRepairTrigger = "ci" | "review" | "human" | "user_follow_up";
 
 interface ValidationRepair {
     reason: string;
@@ -90,6 +92,7 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
         recordedAt: string;
     };
     recordSections?: string;
+    cleanupWarning?: string;
     response?: {
         digest: string;
         outcome?: Pick<WorkflowValidationResult, "kind" | "reason" | "recovery">;
@@ -203,7 +206,11 @@ export class ValidationAttempt {
                   ? "paused"
                   : "ready";
         next.nextPhase =
-            next.step === "ci" || next.ciFailure || next.step === "repair"
+            next.step === "ci" ||
+            next.step === "no_changes" ||
+            next.step === "no_changes_follow_up" ||
+            next.ciFailure ||
+            next.step === "repair"
                 ? "mechanical"
                 : next.step === "review" || next.step === "semantic_limit" || next.step === "validation_follow_up"
                   ? "semantic"

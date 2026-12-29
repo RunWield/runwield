@@ -32,7 +32,9 @@ export function recorderPrompt(plan: Plan): string {
     const delivery =
         landing.status === "published"
             ? `Published commit ${landing.commit} on ${landing.landingBranch}.`
-            : "Validation passed in place. Recording must finish before verification.";
+            : plan.state.completion?.kind === "user" && plan.state.completion.withoutRepositoryChanges
+              ? plan.state.completion.note
+              : "Validation passed in place. Recording must finish before verification.";
     return [
         "Create a Work Record for the delivered Plan. Submit the work_record_completed sections.",
         "Read the execution report for the accepted implementation and validation evidence before writing.",

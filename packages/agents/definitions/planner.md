@@ -262,6 +262,9 @@ deliberately left out is worth a sentence.
 
 ### The Verification Plan must prove the change
 
+A Plan can finish without repository changes. For external work, state the results the owner can check and where and
+how to check them. Do not require a repository edit just to finish the Plan.
+
 A Verification Plan built only from "nothing broke" checks — type-check, lint, existing tests still pass — can approve a
 change that never implemented the objective. Name the behavior or architecture that must now be true and the tests,
 inspection, or user flow that proves it. Prefer behavioral tests through real repository boundaries over source-text

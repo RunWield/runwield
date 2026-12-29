@@ -1,4 +1,4 @@
-export type HostDeliveryMode = "publication" | "in_place";
+export type HostDeliveryMode = "publication" | "in_place" | "user_verified";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import type { WorkRecord } from "@runwield/plan-store";
@@ -31,6 +31,8 @@ import type {
     ValidationWorkflowState,
 } from "./state.ts";
 import type { ValidationInteractionType } from "./validation-policy.ts";
+
+export const VALIDATION_OWNER_RESUME_REQUIRED = "owner_resume_required";
 
 export type ValidationReviewerIdentity = ValidationHostIdentity & {
     semanticRound: number;
@@ -83,6 +85,7 @@ export type WorkflowValidationResult = {
     planName: string;
     projectRoot: string;
     classification?: string;
+    completionMode?: HostDeliveryMode;
     reason?: string;
     epicContinuation?: EpicContinuation;
     validationRepairHandoff?: ValidationRepairHandoff;

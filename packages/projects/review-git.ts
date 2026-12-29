@@ -368,12 +368,16 @@ export function reviewCheckoutParent(projectRoot: string) {
     return join(tmpdir(), "runwield-review-checkouts", id);
 }
 
-export async function removeCleanReviewCheckout(projectRoot: string, path: string, expectedHead: string) {
+export async function assertCleanWorktree(path: string, expectedHead: string) {
     if (
         (await revision(path, "HEAD")) !== expectedHead ||
         (await git(path, ["status", "--porcelain", "--untracked-files=all", "--ignored"])).trim()
     ) {
-        throw new Error(`Review checkout has local work. Preserved at ${path}.`);
+        throw new Error(`The worktree has local work. Preserved at ${path}.`);
     }
+}
+
+export async function removeCleanWorktree(projectRoot: string, path: string, expectedHead: string) {
+    await assertCleanWorktree(path, expectedHead);
     await git(projectRoot, ["worktree", "remove", "--", path]);
 }

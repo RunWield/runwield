@@ -864,7 +864,11 @@ If delivery stops, RunWield recovers automatically when possible and explains an
 graph TD
     A[Approved and ready] --> B[Isolated worktree]
     B --> C[Implementation]
-    C --> D[Mechanical Validation: full or skipped]
+    C --> D[Mechanical Validation]
+    C -->|Git Plan with no changes| N[Owner confirmation]
+    N -->|confirm| U[User Verified]
+    N -->|follow-up| NR[Engineer follow-up]
+    NR --> C
     D -->|passes or skips| E[AI review]
     E --> F[Code Review]
     F -->|approve or skip| G[Publication]
@@ -885,7 +889,8 @@ graph TD
 #### Workflow completion and automatic recovery
 
 **Confirm delivery or preserve a way to continue.** RunWield carries an accepted delivery workflow to confirmed
-publication unless I choose to abandon it. A Project without Git completes verification in place. Failed checks,
+publication unless I choose to abandon it. If an approved Git Plan changes no repository files, I can confirm
+completion as User Verified without publication. A Project without Git completes verification in place. Failed checks,
 retry limits, internal errors, canceled turns, and pauses preserve my work and the next step. If I abandon the
 workflow, RunWield keeps unmerged work unless I authorize deletion or cleanup can finish without losing it.
 
@@ -1050,6 +1055,18 @@ or command preparation fails, including when this setting is absent, RunWield ru
 shows why. Cymbal may miss tests affected by callbacks or dynamic calls. An affected run can pass even when a test it
 did not select would fail. See [Mechanical Validation settings](../user-documentation/settings.md#mechanical-validation).
 
+**Confirm a Git Plan with no repository changes.** When Engineer reports completion and the execution worktree has no
+repository changes, RunWield shows the report and asks whether the Plan is complete. **Mark verified** records User
+Verified with the owner's confirmation and the report. RunWield skips Project checks, AI review, Code Review, and
+publication. The Delivery Report shows which steps did not run. RunWield records a Work Record if automatic recording is
+enabled and continues an Epic as for other completed children. RunWield cleans up the worktree and owned branch when
+cleanup is safe. A cleanup warning does not change the Plan's status.
+
+**Send follow-up to Engineer** resumes the work without using an automatic repair or review allowance. When Engineer
+reports again, RunWield checks for changes. **Come back later**, cancellation, or a host that cannot ask leaves the Plan
+Implemented with the saved question. RunWield checks for changes again before accepting an answer. If files changed,
+RunWield discards the answer and runs normal validation. Saved Quick Fix Plans and non-Git Plans keep their usual paths.
+
 **Keep complete validation output available.** Users can read the end of the latest output and open
 the full log. They can also inspect earlier runs. If the log cannot be saved, RunWield shows the available output
 and reports the problem while keeping the actual check result.
@@ -1130,7 +1147,6 @@ delivery.
   a CI repair.
 - **CORE-VAL-11** When the repair handoff fails twice, RunWield pauses validation and explains the reason. The TUI
   does not show a send failure or restore the submitted draft. **Resume repair** starts the saved repair.
-
 - **CORE-VAL-12** Given `auto`, a valid `affected_tests_command`, and a Plan whose full check passed, when an AI review or Code Review repair completes, then RunWield runs only tests affected since the full check and tests that carry the Plan's claimed scenario IDs.
 - **CORE-VAL-13** Given `auto`, when a full or affected Plan check fails, then the check after the CI repair runs the full Verification Command, including after a restart.
 - **CORE-VAL-14** Given `auto` and a valid `affected_tests_command`, when Engineer completes a Quick Fix or its repair, then RunWield runs affected tests, including new untracked test files. Files the user changed before the Quick Fix started do not add tests.
@@ -1139,6 +1155,12 @@ delivery.
 - **CORE-VAL-17** Given `full` and a valid `affected_tests_command`, when any check runs, then RunWield runs the full Verification Command.
 - **CORE-VAL-18** Given `auto`, when the Epic Integration Gate runs, then it runs the full Verification Command. Given `off`, the integration review continues and its request and report say that Project checks did not run.
 - **CORE-VAL-19** Given a Plan that waits after failed CI repairs, when I set `mechanicalValidation` to `off` and resume, then validation continues to AI review without another check or repair. An edit to the setting in the execution worktree alone has no effect.
+- **CORE-VAL-20** When Engineer completes an approved Git Plan without changing repository files, RunWield asks me
+  once with the completion report. My confirmation records User Verified without checks, reviews, or publication.
+- **CORE-VAL-21** If I come back later or RunWield restarts before I answer, the Plan stays Implemented. Continuing
+  validation returns the same question without running checks or starting an Agent.
+- **CORE-VAL-22** If repository files change before RunWield saves my answer, the answer does not verify the Plan.
+  RunWield validates the updated work as usual.
 
 #### Manual QA checklist
 

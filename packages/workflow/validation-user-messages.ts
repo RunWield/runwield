@@ -45,6 +45,9 @@ export type ValidationMessageRequest =
     | { kind: "reviewer_nudge"; round: number; attempt: number }
     | { kind: "integration_notes_saved"; count: number; epicPlanName: string }
     | { kind: "ci_limit"; repairs: number; check?: ValidationCheck }
+    | { kind: "no_changes_prompt"; report: string }
+    | { kind: "no_changes_note"; report: string }
+    | { kind: "no_changes_verified" }
     | { kind: "semantic_limit"; planName: string; rounds: number; openCount: number }
     | { kind: "human_review_offer" }
     | { kind: "human_review_wait"; reviewUrl?: string }
@@ -208,6 +211,12 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             return request.check?.coverage === "affected"
                 ? `The affected tests failed. CI repairs so far: ${request.repairs}. Choose how to continue.`
                 : `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
+        case "no_changes_prompt":
+            return `No repository files changed. Is this Plan complete?\n\nEngineer’s completion report:\n${request.report || "No report was saved."}`;
+        case "no_changes_note":
+            return `The owner confirmed completion without repository changes.\n\nEngineer’s completion report:\n${request.report || "No report was saved."}`;
+        case "no_changes_verified":
+            return "User Verified. No repository files changed; RunWield did not run Project checks, reviews, or publication.";
         case "semantic_limit":
             return `AI review checked ${request.planName} ${request.rounds} times. Open Review Issues: ${request.openCount}. Choose how to continue.`;
         case "human_review_offer":

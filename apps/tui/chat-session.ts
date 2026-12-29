@@ -364,8 +364,7 @@ export async function startInteractiveSession(
             notifyRunWieldEvent: notifyRunWieldEventQuietly,
             onSessionReplaced: ({ newSessionId }) => replaceRuntimeSession(newSessionId, { oldRetired: true }),
             pauseTutorialPresentation: sessionStartMode === "continue",
-            onSessionComplete: (completedSessionId, workRecordFailed, workRecordPlanName) =>
-                activeInputController?.offerSessionCompletion(completedSessionId, workRecordFailed, workRecordPlanName),
+            onSessionComplete: (...completion) => activeInputController?.offerSessionCompletion(...completion),
         });
         disposables.push(() => tuiRuntimeAdapter.dispose());
         view.requestRender();
@@ -429,16 +428,7 @@ export async function startInteractiveSession(
                 browser: options.browser,
                 notifyRunWieldEvent: notifyRunWieldEventQuietly,
                 onSessionReplaced: ({ newSessionId }) => replaceRuntimeSession(newSessionId, { oldRetired: true }),
-                onSessionComplete: (
-                    completedSessionId: string,
-                    workRecordFailed?: boolean,
-                    workRecordPlanName?: string,
-                ) =>
-                    activeInputController?.offerSessionCompletion(
-                        completedSessionId,
-                        workRecordFailed,
-                        workRecordPlanName,
-                    ),
+                onSessionComplete: (...completion) => activeInputController?.offerSessionCompletion(...completion),
             });
             subscribeInputEvents();
             const replacementId = sessionId;

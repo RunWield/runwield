@@ -695,6 +695,15 @@ function validateRuntimeValidationProgress(progress: RuntimeValidationProgress, 
             );
         }
     }
+    if (value.completionMode !== undefined) {
+        requireRuntimeEvent(
+            value.completionMode === "publication" ||
+                value.completionMode === "in_place" ||
+                value.completionMode === "user_verified",
+            type,
+            "validationProgress.completionMode is invalid",
+        );
+    }
     if (value.workRecordPlanName !== undefined) {
         requireRuntimeEvent(
             typeof value.workRecordPlanName === "string",

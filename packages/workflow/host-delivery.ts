@@ -1,21 +1,24 @@
-import { PlanStatuses } from "@runwield/plan-lifecycle";
+import { isUserVerifiedWithoutChanges, PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import type { Project } from "@runwield/projects";
 import { verifyPublication } from "./publication-receipt.ts";
 import type { VerifiedHostValidationResult } from "./host-contract.ts";
 
 /** Read verified delivery and its Work Record from the saved Project. */
-export async function readSettledHostPublication(
+export async function readSettledHostCompletion(
     project: Project,
     plan: Plan,
 ): Promise<VerifiedHostValidationResult | undefined> {
-    const { publication } = plan.state;
-    if (
-        plan.state.status !== PlanStatuses.VERIFIED ||
-        (publication.status !== "published" && publication.status !== "in_place")
-    )
-        return;
-    if (!(await verifyPublication(project, publication).catch(() => false))) return;
+    const { publication, status } = plan.state;
+    const userVerified = isUserVerifiedWithoutChanges(plan.state);
+    if (!userVerified) {
+        if (
+            status !== PlanStatuses.VERIFIED ||
+            (publication.status !== "published" && publication.status !== "in_place")
+        )
+            return;
+        if (!(await verifyPublication(project, publication).catch(() => false))) return;
+    }
     const { workRecords } = openPlanStore(project);
     const records = await workRecords.list();
     const record =
@@ -24,7 +27,11 @@ export async function readSettledHostPublication(
     return {
         kind: "verified",
         planName: plan.name,
-        completionMode: publication.status === "published" ? "publication" : "in_place",
+        completionMode: userVerified
+            ? "user_verified"
+            : publication.status === "published"
+              ? "publication"
+              : "in_place",
         workRecord: record,
     };
 }

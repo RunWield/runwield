@@ -102,7 +102,11 @@ skips the gate, `ask` prompts the user, and `always` requires it.
 - `on_hold`: paused and resumable.
 
 RunWield Verified means RunWield collected validation and delivery evidence. User Verified means the user recorded an
-attestation note; it does not set `verifiedAt` or claim Workflow Validation passed.
+attestation note; it does not set `verifiedAt` or claim Workflow Validation passed. A `PLANNED_CHANGE` Git Plan can
+finish without repository changes. RunWield shows the Engineer's completion report and asks the owner to confirm.
+**Mark verified** saves User Verified without Project checks, reviews, or publication. **Send follow-up to Engineer**
+resumes work. **Come back later** or cancel leaves the Plan Implemented. Continue validation to return to the question.
+If repository files change before RunWield saves the answer, normal validation runs.
 
 ## `wld load-plan`, Epics, and Slicer
 

@@ -251,6 +251,7 @@ export async function runFeaturePostVerificationHandoffs(options: RunFeaturePost
               : "info",
     );
     if (
+        !recordOnly &&
         (workRecordResult.status === "generated" || workRecordResult.status === "linked") &&
         workRecordResult.recordId &&
         workRecordResult.supersessionProposals?.length

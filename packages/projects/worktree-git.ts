@@ -1,0 +1,105 @@
+import { execFile } from "node:child_process";
+import { lstat, realpath } from "node:fs/promises";
+import { basename } from "node:path";
+import { promisify } from "node:util";
+import type { Project } from "./index.ts";
+import { assertCleanWorktree, removeCleanWorktree } from "./review-git.ts";
+
+export async function git(folder: string, ...args: string[]) {
+    const result = await promisify(execFile)("git", ["-C", folder, ...args], {
+        windowsHide: true,
+    });
+    return result.stdout.trim();
+}
+
+export async function isSameFilesystemPath(left: string, right: string) {
+    try {
+        return (await realpath(left)) === (await realpath(right));
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        throw error;
+    }
+}
+
+export function branchHead(root: string, branch: string) {
+    return git(root, "rev-parse", "--verify", "--end-of-options", `refs/heads/${branch}^{commit}`);
+}
+
+export async function folderState(path: string) {
+    const folder = await lstat(path).catch((error: Error & { code?: string }) => {
+        if (error.code === "ENOENT") return undefined;
+        throw new Error("The saved worktree folder could not be read.");
+    });
+    if (folder && !folder.isDirectory()) throw new Error("The saved worktree is not a directory.");
+    return folder;
+}
+
+export async function inspectWorktree(project: Project, path: string) {
+    const common = (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    if (
+        !(await isSameFilesystemPath(path, await git(path, "rev-parse", "--show-toplevel"))) ||
+        !(await isSameFilesystemPath(await common(project.root), await common(path)))
+    )
+        throw new Error("The saved worktree does not belong to this checkout.");
+    const branch = await git(path, "symbolic-ref", "--short", "HEAD");
+    return { id: basename(path), path, branch };
+}
+
+export async function removeUnchangedWorktree(
+    project: Project,
+    path: string,
+    branch: string,
+    baseBranch: string,
+    expectedHead: string,
+) {
+    if (branch === baseBranch) throw new Error(`The execution branch is the target branch ${baseBranch}.`);
+    const tree = await folderState(path)
+        .then((folder) => (folder ? inspectWorktree(project, path) : undefined))
+        .catch((cause) => {
+            throw new Error(`Could not verify the registered worktree at ${path}. ${String(cause)}`, { cause });
+        });
+    if (tree && tree.branch !== branch) throw new Error(`The worktree is on ${tree.branch}, not ${branch}.`);
+
+    const ref = `refs/heads/${branch}`;
+    const base = `refs/heads/${baseBranch}`;
+    const branchExists = async () =>
+        (await git(project.root, "for-each-ref", "--format=%(refname)", "--", ref)).split("\n").includes(ref);
+    if (!tree && !(await branchExists())) return;
+    if ((await branchHead(project.root, branch)) !== expectedHead)
+        throw new Error(`The execution branch ${branch} changed after confirmation.`);
+    await git(project.root, "--no-replace-objects", "merge-base", "--is-ancestor", expectedHead, base);
+    const deleteBranch = () =>
+        git(
+            project.root,
+            "-c",
+            `branch.${branch}.remote=.`,
+            "-c",
+            `branch.${branch}.merge=${base}`,
+            "branch",
+            "-d",
+            "--",
+            branch,
+        );
+    if (!tree) {
+        await deleteBranch();
+        return;
+    }
+    await assertCleanWorktree(path, expectedHead);
+    // Detach at the same commit without changing any files. Git can then check and delete the branch before
+    // removing the checkout. If either command fails, put the checkout back on its branch.
+    await git(path, "update-ref", "--no-deref", "HEAD", expectedHead, expectedHead);
+    try {
+        await deleteBranch();
+        await removeCleanWorktree(project.root, path, expectedHead);
+    } catch (error) {
+        try {
+            if (!(await branchExists())) await git(project.root, "update-ref", ref, expectedHead, "");
+            if ((await branchHead(project.root, branch)) !== expectedHead)
+                throw new Error(`The branch ${branch} is no longer at the confirmed commit.`);
+            await git(path, "symbolic-ref", "HEAD", ref);
+        } catch (restoreError) {
+            throw new Error(`${String(error)} Could not restore ${branch} at ${path}: ${String(restoreError)}`);
+        }
+        throw error;
+    }
+}

@@ -621,10 +621,16 @@ revision. Core starts no model turn for chat.
 
 Git delivery uses Core's publication authority, recorded landing branch, sealing, and recovery. Local checks, staged
 metadata, host prose, or a successful subprocess alone cannot claim publication. Only shared publication proof permits
-Verified and closure with reason `delivered`, which removes active host restrictions. Non-Git work instead uses
+RunWield Verified and closure as published, with reason `delivered`, which removes active host restrictions. Non-Git work instead uses
 consented shared Core in-place completion: host recording runs before Verified, and the outcome makes no Git
 publication claim. Canonical Plans, Work Records, and recovery evidence remain. Normal proven cleanup can remove the
 execution worktree; interrupted or uncertain delivery retains work and recovery artifacts.
+
+For an approved Git Plan with no repository changes, Claude Code and Codex show the saved Core decision with the
+Engineer's completion report. Only an explicit owner answer submitted for the current decision can confirm completion.
+Core checks the diff again, records User Verified if still empty, and closes the workflow as `delivered` with
+`completionMode: user_verified`. The host makes no Git publication claim. Dismissal leaves the Plan Implemented and
+keeps the question available for resume.
 
 A repairable publication conflict issues a durable repair action for a fresh host worker in the publication root.
 The worker resolves and stages conflicted files; Core completes the merge and publication. Completion resumes delivery
@@ -644,6 +650,10 @@ without repeating passed CI, Code Review, or recording. The shared merge-repair 
   Git publication closes it as `delivered` and releases host restrictions without claiming an onward merge.
 - **Consented in-place completion:** Given consented non-Git execution, host recording precedes shared Core completion
   and Verified. The outcome reports in-place completion, not Git publication.
+- **No-change completion in Claude Code or Codex:** When an approved Git Plan has no changes, both hosts show the same
+  decision. A `task_completed` message cannot answer it. **Come back later** or cancellation pauses validation until
+  the owner asks to resume. The owner's **Mark verified** answer closes the workflow as
+  User Verified with no checks, reviews, or publication, as long as the diff is still empty.
 - Given a host message claiming completion, when required checks or delivery evidence are missing, the Plan does not
   become Verified.
 - When the user submits browser review feedback, the host retrieves the durable Feedback and image paths, revises, and

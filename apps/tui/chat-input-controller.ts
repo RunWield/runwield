@@ -8,7 +8,7 @@ import { readClipboardImage } from "./clipboard.ts";
 import { persistThinkingLevel, recordUserInputHistory, type SessionRuntime } from "./chat-session.ts";
 import { createGenerationGuard } from "./generation-guard.ts";
 import { type ChatView, createPastedImagePreview } from "./chat-view.ts";
-import type { ImageAttachment } from "@runwield/session-runtime/events";
+import type { ImageAttachment, RuntimeValidationProgress } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
 import type { TutorialContext } from "@runwield/session-runtime/events";
 import { agentRegistry } from "@runwield/agents";
@@ -44,7 +44,12 @@ export interface ChatInputController {
     processSubmissions(initialItem?: QueuedInput | null): Promise<void>;
     drainQueuedSubmissions(): void;
     submitTutorialRequest(request: string, context: TutorialContext): Promise<void>;
-    offerSessionCompletion(sessionId: string, workRecordFailed?: boolean, workRecordPlanName?: string): void;
+    offerSessionCompletion(
+        sessionId: string,
+        workRecordFailed?: boolean,
+        workRecordPlanName?: string,
+        completionMode?: RuntimeValidationProgress["completionMode"],
+    ): void;
     dispose(): Promise<void>;
 }
 
@@ -85,6 +90,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
     let completionSessionId: string | null = null;
     let completionWorkRecordFailed = false;
     let completionWorkRecordPlanName = "";
+    let completionMode: RuntimeValidationProgress["completionMode"];
     let completionPromptActive = false;
     let disposed = false;
     let pendingThinkingLevel: ThinkingLevel | null = null;
@@ -144,7 +150,13 @@ export function createChatInputController(options: ChatInputControllerOptions): 
         view.focusEditor();
         view.requestRender();
     }
-    function offerSessionCompletion(sessionId: string, workRecordFailed = false, workRecordPlanName = ""): void {
+    function offerSessionCompletion(
+        sessionId: string,
+        workRecordFailed = false,
+        workRecordPlanName = "",
+        mode?: RuntimeValidationProgress["completionMode"],
+    ): void {
+        completionMode = mode;
         completionWorkRecordPlanName = workRecordPlanName;
         completionSessionId = sessionId;
         completionWorkRecordFailed = workRecordFailed;
@@ -162,7 +174,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
             const choice = await uiAPI.promptSelect(
                 `${
                     completionWorkRecordFailed
-                        ? "Code delivered; Work Record failed.\nRetry regenerates this record.\nwld wr backfill regenerates missing or failed records across completed Plans."
+                        ? `${completionMode === "user_verified" ? "User Verified" : "Code delivered"}; Work Record failed.\nRetry regenerates this record.\nwld wr backfill regenerates missing or failed records across completed Plans.`
                         : snapshot.tutorialContext?.recapShown
                           ? "Tutorial complete"
                           : "Session complete"

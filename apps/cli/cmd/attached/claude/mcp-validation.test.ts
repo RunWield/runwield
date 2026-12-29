@@ -645,8 +645,9 @@ test("Claude validation command requires fresh workers, direct MCP inspection, a
         "get_pending_chat",
         "waitForRevision",
         "timeoutMs",
-        "show the exact Core prompt",
-        "before submitting any answer",
+        "Show the exact Core prompt and options to the user in plain text before submitting any answer",
+        'End the turn on `retryWith: "owner"`',
+        "only after a new request from the user to resume validation",
         "Do not guess",
         "chatPending",
     ]) {

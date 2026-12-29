@@ -1,6 +1,7 @@
 import {
     assertPlanningWrite,
     incompleteDependenciesMessage,
+    isUserVerifiedWithoutChanges,
     PlanStatuses,
     type PlanStatus,
 } from "@runwield/plan-lifecycle";
@@ -133,7 +134,12 @@ import {
     writeAttachedWorkflowRecord,
 } from "@runwield/workflow/attached-record-store";
 import { getLockHostname, isLockHolderGone } from "@runwield/resources/locks";
-import { type HostValidationReport, sameHostIdentity, ValidationHostRejected } from "@runwield/workflow/host-contract";
+import {
+    type HostValidationReport,
+    sameHostIdentity,
+    ValidationHostRejected,
+    VALIDATION_OWNER_RESUME_REQUIRED,
+} from "@runwield/workflow/host-contract";
 import { readReviewDiff, type ReviewDiffTexts } from "@runwield/workflow/review";
 import { resolveAttachedRoleInstructions } from "./role-instructions.ts";
 import { attachedHost, type AttachedHostId } from "./hosts.ts";
@@ -288,6 +294,7 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
             guidance: record.validation?.reason || "Call start_validation to resume Core validation.",
             resultKind: record.validation?.resultKind,
             recovery: record.validation?.recovery,
+            ...(record.validation?.recovery?.code === VALIDATION_OWNER_RESUME_REQUIRED && { retryWith: "owner" }),
         };
     }
     if (record.state === "reviewed" && record.plan) {
@@ -388,9 +395,11 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
             workRecord: record.closure.workRecord,
             completionMode: record.closure.completionMode || "publication",
             guidance: `${
-                record.closure.completionMode === "in_place"
-                    ? "Consented in-place completion is proven; no Git publication is claimed."
-                    : "Publication is proven."
+                record.closure.completionMode === "user_verified"
+                    ? "The owner confirmed completion without repository changes. No Git publication was run."
+                    : record.closure.completionMode === "in_place"
+                      ? "Consented in-place completion is proven; no Git publication is claimed."
+                      : "Publication is proven."
             }${record.closure.warning ? ` ${record.closure.warning}` : ""} Work Record supersession proposals are deferred; use wld wr supersede. Suggest manual checks from the Plan in the host conversation; do not save those checks.`,
         };
     }
@@ -478,6 +487,13 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     ) {
         return record;
     }
+    if (
+        record.state === "validating" &&
+        !plan.archived &&
+        isUserVerifiedWithoutChanges(plan.state) &&
+        plan.validationCheckpoint
+    )
+        return record;
     if (record.state === "reviewed" && status === PlanStatuses.REVIEWED) return record;
     if (status === PlanStatuses.IN_PROGRESS && (record.execution || record.executionWriter)) return record;
     if (status === PlanStatuses.IMPLEMENTED && record.execution && !plan.validationCheckpoint) {

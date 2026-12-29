@@ -1,17 +1,19 @@
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath, lstat } from "node:fs/promises";
+import { mkdir, lstat } from "node:fs/promises";
 import { join, basename } from "node:path";
-import { promisify } from "node:util";
 import type { Project } from "./index.ts";
 import { applyPlanningSetup, capturePlanningSetup } from "./planning-setup.ts";
-import { openRegistry, planningCheckoutBranch, planningCheckoutWorktree, type PlanningCheckout } from "./registry.ts";
+import {
+    openRegistry,
+    planningCheckoutBranch,
+    planningCheckoutWorktree,
+    resolveWorktreeRegistration,
+    type PlanningCheckout,
+} from "./registry.ts";
+import { branchHead, folderState, git, inspectWorktree, isSameFilesystemPath } from "./worktree-git.ts";
 
-async function git(folder: string, ...args: string[]) {
-    const result = await promisify(execFile)("git", ["-C", folder, ...args], { windowsHide: true });
-    return result.stdout.trim();
-}
+export { isSameFilesystemPath } from "./worktree-git.ts";
 
 async function addWorktree(project: Project, ...args: string[]) {
     await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
@@ -23,19 +25,6 @@ async function addWorktree(project: Project, ...args: string[]) {
     } finally {
         lock.close();
     }
-}
-
-export async function isSameFilesystemPath(left: string, right: string) {
-    try {
-        return (await realpath(left)) === (await realpath(right));
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
-        throw error;
-    }
-}
-
-function branchHead(root: string, branch: string) {
-    return git(root, "rev-parse", "--verify", "--end-of-options", `refs/heads/${branch}^{commit}`);
 }
 
 /** The branch checked out in a user's checkout. Planning needs a branch with at least one commit. */
@@ -54,27 +43,17 @@ async function startingBranch(checkoutRoot: string) {
     return branch;
 }
 
-async function folderState(path: string) {
-    const folder = await lstat(path).catch((error: Error & { code?: string }) => {
-        if (error.code === "ENOENT") return undefined;
-        throw new Error("The saved worktree folder could not be read.");
-    });
-    if (folder && !folder.isDirectory()) throw new Error("The saved worktree is not a directory.");
-    return folder;
-}
-
 async function worktreeRegistration(project: Project, planId: string) {
     const registry = openRegistry(project);
     const registered = await registry.get(planId);
     if (!registered?.worktree) return;
-    const checkout = !registered.branch && (await registry.checkouts()).find(({ planId: owner }) => owner === planId);
-    if (checkout && registered.worktree !== planningCheckoutWorktree(checkout.id))
-        throw new Error("The Plan's worktree registration conflicts with its planning checkout.");
-    return {
-        path: join(project.path, registered.worktree),
-        branch: registered.branch ?? planningCheckoutBranch(checkout ? checkout.id : planId),
-        missingPlanningBranch: checkout ? checkout.id : undefined,
-    };
+    return resolveWorktreeRegistration(
+        project,
+        planId,
+        registered.worktree,
+        registered.branch,
+        registered.branch ? [] : await registry.checkouts(),
+    );
 }
 
 async function registeredWorktreeBranch(project: Project, planId: string) {
@@ -110,17 +89,6 @@ async function recoverWorktreeBranch(project: Project, planId: string, path: str
         throw new Error("The saved worktree changed while RunWield was recovering its branch registration.");
     if (tree.missingPlanningBranch)
         await openRegistry(project).recoverPlanningBranch(tree.missingPlanningBranch, planId);
-}
-
-async function inspectWorktree(project: Project, path: string) {
-    const common = (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
-    if (
-        !(await isSameFilesystemPath(path, await git(path, "rev-parse", "--show-toplevel"))) ||
-        !(await isSameFilesystemPath(await common(project.root), await common(path)))
-    )
-        throw new Error("The saved worktree does not belong to this checkout.");
-    const branch = await git(path, "symbolic-ref", "--short", "HEAD");
-    return { id: basename(path), path, branch };
 }
 
 /** Call while holding the Plan writer. Never overwrite files from a moved Project. */
@@ -292,12 +260,18 @@ async function planningCheckoutFor(project: Project, planId: string) {
     );
 }
 
+/** Call with the Plan writer after confirmation. Remove only a clean checkout with no unique commits. */
+function cleanupUnchangedWorktree(project: Project, planId: string, baseBranch: string, expectedHead: string) {
+    return openRegistry(project).cleanupWorktree(planId, baseBranch, expectedHead);
+}
+
 export const projectGit = {
     branchHead,
     startingBranch,
     worktree,
     registeredWorktreeBranch,
     recoverWorktreeBranch,
+    cleanupUnchangedWorktree,
     prepareWorktree,
     useWorktreeBranch,
     createPlanningCheckout,
