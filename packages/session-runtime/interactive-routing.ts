@@ -335,7 +335,20 @@ export async function dispatchPostTriage({
             return;
         }
 
-        const checkBaseTree = gitAvailable ? await captureWorktreeTree(projectRoot) : undefined;
+        let checkBaseTree: string | undefined;
+        // The Project can switch to auto after Engineer starts.
+        if (gitAvailable) {
+            try {
+                checkBaseTree = await captureWorktreeTree(projectRoot);
+            } catch {
+                checkCanceled();
+                emitSystemStatus(
+                    hostedSession,
+                    "Could not capture the Quick Fix baseline. Affected tests cannot be selected.",
+                    { header: "RunWield", level: "warning" },
+                );
+            }
+        }
         await activateAgent(route.agentName);
         hostedSession.setActiveExecutionWorkflow(
             createQuickFixWorkflow({

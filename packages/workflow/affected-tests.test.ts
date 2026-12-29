@@ -72,7 +72,7 @@ test("runs an untracked test with shell characters as a literal path without cha
     const repo = await fixture(t, "nested");
     await writeFile(join(repo.nested, untrackedFile), selectedSource);
     // A literal path must survive both placeholders, and must not expand $(...).
-    setExactProjectCustomSetting("affected_tests_command", "bun runner.mjs {tests} {tests}", repo.cwd);
+    setExactProjectCustomSetting("affected_tests_command", "bun --version && bun runner.mjs {tests} {tests}", repo.cwd);
     const index = join(repo.root, ".git", "index");
     const status = await git(repo.root, ["status", "--porcelain=v1", "--untracked-files=all"]);
     const before = await readFile(index);
@@ -80,6 +80,34 @@ test("runs an untracked test with shell characters as a literal path without cha
     assert.deepEqual(await repo.received(), [[untrackedFile, untrackedFile]]);
     assert.deepEqual(await readFile(index), before);
     assert.equal(await git(repo.root, ["status", "--porcelain=v1", "--untracked-files=all"]), status);
+});
+
+test("an affected command accepts unquoted and quoted literal environment values on Unix", { skip: process.platform === "win32" }, async (t) => {
+    const repo = await fixture(t, "nested");
+    await repo.change();
+    await writeFile(join(repo.nested, "another.test.ts"), selectedSource);
+    await writeFile(join(repo.cwd, "runner.mjs"), `if (process.argv[2] !== 'full' && process.env.RUN_AFFECTED_TESTS !== '1') process.exit(1);\n${runner}`);
+    const values = ["1", '"1"', "'1'"];
+    for (const value of values) {
+        setExactProjectCustomSetting("affected_tests_command", `RUN_AFFECTED_TESTS=${value} bun runner.mjs {tests}`, repo.cwd);
+        assertAffected(await repo.run(), 2);
+    }
+    assert.deepEqual((await repo.received()).map((paths) => paths.sort()), values.map(() => ["another.test.ts", selectedFile]));
+});
+
+test("CORE-VAL-15: a quoted test placeholder falls back to the full command", async (t) => {
+    const repo = await fixture(t, "nested");
+    await repo.change();
+    await writeFile(join(repo.nested, "another.test.ts"), selectedSource);
+    const invalid = ['bun runner.mjs "{tests}"', "bun runner.mjs '{tests}'", "bun runner.mjs --file={tests}"];
+    if (process.platform !== "win32") {
+        invalid.push('RUN_AFFECTED_TESTS="{tests}" bun runner.mjs {tests}', 'RUN_AFFECTED_TESTS="$CI" bun runner.mjs {tests}');
+    }
+    for (const template of invalid) {
+        setExactProjectCustomSetting("affected_tests_command", template, repo.cwd);
+        assertFallback(await repo.run(), "The affected_tests_command setting is missing or invalid.");
+    }
+    assert.deepEqual(await repo.received(), invalid.map(() => ["full"]));
 });
 
 test("ignores deleted test files and helpers, and falls back if no files can run", async (t) => {

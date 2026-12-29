@@ -95,11 +95,12 @@ export function claimedScenarios(planBody: string, source: string): ScenarioClai
     return claims;
 }
 
+const TOP_LITERAL_PATHSPEC = ":(top,literal)";
+
 async function searchCommit(cwd: string, commit: string, patterns: readonly string[], paths: readonly string[] = []) {
     const git = Bun.spawn(
         [
             "git",
-            "--literal-pathspecs",
             "grep",
             "--null",
             "--no-line-number",
@@ -112,7 +113,7 @@ async function searchCommit(cwd: string, commit: string, patterns: readonly stri
             ...patterns.flatMap((pattern) => ["-e", pattern]),
             commit,
             "--",
-            ...paths,
+            ...paths.map((path) => `${TOP_LITERAL_PATHSPEC}${path}`),
         ],
         {
             cwd,
@@ -145,7 +146,7 @@ async function searchCommit(cwd: string, commit: string, patterns: readonly stri
 async function readMarkdownBlob(cwd: string, commit: string, path: string): Promise<string[]> {
     const git = Bun.spawn(["git", "cat-file", "-z", "--batch=%(objecttype)"], {
         cwd,
-        stdin: new TextEncoder().encode(`${commit}:./${path}\0`),
+        stdin: new TextEncoder().encode(`${commit}:${path}\0`),
         stdout: "pipe",
         stderr: "pipe",
     });
@@ -173,9 +174,9 @@ async function* readMarkdown(cwd: string, commit: string, paths: Iterable<string
     let batch: string[] = [];
     let used = 0;
     for (const path of paths) {
-        const windowsSize = 2 * path.length + 3; // Allow for escaping, surrounding quotes, and a space.
+        const windowsSize = 2 * (TOP_LITERAL_PATHSPEC.length + path.length) + 3; // Allow for escaping, surrounding quotes, and a space.
         const oversized = windowsSize > windowsPathBudget;
-        const argumentSize = windows ? windowsSize : Buffer.byteLength(path) + 1 + 8; // NUL terminator and argv pointer.
+        const argumentSize = windows ? windowsSize : TOP_LITERAL_PATHSPEC.length + Buffer.byteLength(path) + 1 + 8; // NUL terminator and argv pointer.
         if ((oversized || used + argumentSize > pathBudget) && batch.length) {
             yield* await searchCommit(cwd, commit, [""], batch);
             batch = [];

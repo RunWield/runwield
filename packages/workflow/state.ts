@@ -10,7 +10,7 @@ export type {
 } from "./validation-checkpoint.ts";
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { latestMechanicalEvidence } from "./delivery-report.ts";
-import { readValidationCheckpoint } from "./validation-attempt.ts";
+import { readValidationCheckpoint, type ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
 import { type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
 
@@ -100,6 +100,7 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
     pairPauseReason?: "stop" | "canceled";
     pairStopRequested?: boolean;
     checkBaseTree?: string;
+    quickFixRequiresFull?: true;
     manualQaName?: string;
     manualQaContext?: string;
 }
@@ -139,6 +140,7 @@ export function createQuickFixWorkflow({
 
 /** Checkout and QA context to retain while the Engineer addresses a blocker. */
 export interface QuickFixPendingRepair {
+    quickFixRequiresFull?: true;
     projectRoot: string;
     executionCwd: string;
     manualQaName: string;
@@ -169,6 +171,7 @@ export function rearmQuickFixExecution(
     return {
         ...workflow,
         validationContinuation: undefined,
+        quickFixRequiresFull: undefined,
         executionStarted: true,
         executionAttemptStartedAtMs: startedAtMs,
     };
@@ -300,7 +303,10 @@ export function planSettingsFromTriage(input: TriageMeta): Plan["settings"] {
     return settings;
 }
 
-export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
+export function planTriage(
+    plan: Plan,
+    fallback?: TriageMeta,
+): TriageMeta & { validationCheckpoint?: ValidationAttemptCheckpoint } {
     const {
         classification,
         executionAgent,

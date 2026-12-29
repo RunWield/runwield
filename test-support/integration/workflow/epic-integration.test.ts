@@ -24,6 +24,7 @@ import {
 } from "@runwield/workflow/epic-integration";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
+import type { ValidationLocalCIOptions } from "@runwield/workflow/host-contract";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { configureFixtureIdentity, defineGitFixture, git } from "../../git-test-fixture.ts";
 
@@ -130,8 +131,9 @@ function gateHost(inspect: (request: Parameters<EpicGateHost["runReviewer"]>[0])
 }
 
 const gateChecks = {
-    async run({ cwd }: { cwd: string }) {
-        const result = await workflowValidationCommand.run({ cwd, settingsPolicy: "exact-project" });
+    async run(options: ValidationLocalCIOptions) {
+        assert.equal(options.affectedSince, undefined, "The Epic gate must request the full command.");
+        const result = await workflowValidationCommand.run({ ...options, settingsPolicy: "exact-project" });
         if (result.kind === "command_missing") throw new Error("The Epic check command is missing.");
         return result;
     },
@@ -805,7 +807,7 @@ for (const mode of ["auto", "off"] as const) {
     await git(tree.path, ["add", "."]);
     await git(tree.path, ["commit", "-m", "Add an integration test"]);
     setExactProjectCustomSetting("codereview", "none", root);
-    setExactProjectCustomSetting("affected_tests_command", "exit 23; echo {tests}", root);
+    setExactProjectCustomSetting("affected_tests_command", "false {tests}", root);
     const runsPath = join(project.path, "gate-runs");
     await workflowValidationCommand.save(root, `echo full >> '${runsPath}'`);
         setExactProjectCustomSetting("mechanicalValidation", mode, root);

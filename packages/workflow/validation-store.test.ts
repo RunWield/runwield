@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
-import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision, type Plan, type PlanSettings } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction, loadPlanActionEvidence, preparePlanWorktreeReset } from "./plan-actions.ts";
@@ -178,7 +178,9 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
     assert.equal((await store.workRecords.list()).length, 0);
 });
 
-async function gitValidationFixture(t: TestContext, body = "# Plan\n\nUpdate source.txt.", implementation = "after\n") {
+async function gitValidationFixture(
+    t: TestContext, body = "# Plan\n\nUpdate source.txt.", implementation = "after\n", settings?: PlanSettings,
+) {
     const root = await mkdtemp(join(tmpdir(), "runwield-validation-worktree-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const git = (cwd: string, ...args: string[]) =>
@@ -192,7 +194,7 @@ async function gitValidationFixture(t: TestContext, body = "# Plan\n\nUpdate sou
     git(root, "commit", "-qm", "Base");
     const project = await projects.open(root);
     const { plans } = openPlanStore(project);
-    const plan = await plans.write({ name: "changes", body });
+    const plan = await plans.write({ name: "changes", body, settings });
     const writer = await plans.lock(plan.id, "test");
     const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
     const workspace = await projectGit.prepareWorktree(project, plan.id, "main");
@@ -1174,6 +1176,35 @@ test("CORE-REV-7: CI and AI keep independent allowances across extra cycles", as
     assert.equal(counts?.aiRepairs, 5);
 });
 
+test("CORE-VAL-19: turning checks off retains permission for the next AI review", async (t) => {
+    const { root, project, advance } = await fixture(t, "false");
+    const { pass, fail, checks } = await countCheckRuns(project);
+    let result = await advance();
+    for (let round = 0; round < 3; round++) result = await advance(finishRepair(request(result, "repair")));
+    const firstExtra = request(await advance(choose(request(result, "decision"), "continue")), "repair");
+    await pass();
+    result = await advance(finishRepair(firstExtra));
+    for (let round = 1; round <= 4; round++) {
+        const review = request(result, "reviewer");
+        assert.equal(review.identity.semanticRound, round);
+        const repair = request(await advance(verdict(review, { approved: false, findings: round === 1
+            ? [{ title: "Fix the missing behavior" }]
+            : [{ id: "R1-1", title: "Fix the missing behavior", status: "fix_rejected", rejectionReason: "Still missing" }],
+        })), "repair");
+        if (round === 4) await fail();
+        result = await advance(finishRepair(repair));
+    }
+    const limit = request(result, "decision");
+    assert.equal(limit.identity.key, "ci_limit");
+    const extraCI = request(await advance(choose(limit, "continue")), "repair");
+    const failed = request(await advance(finishRepair(extraCI)), "decision");
+    assert.equal(failed.identity.key, "ci_limit");
+    const count = await checks();
+    setExactProjectCustomSetting("mechanicalValidation", "off", root);
+    assert.equal(request(await advance(), "reviewer").identity.semanticRound, 5);
+    assert.equal(await checks(), count);
+});
+
 test("CORE-REV-7: exhausting AI review leaves three automatic CI repairs", async (t) => {
     const { project, plan, store, advance } = await fixture(t, "true");
     const command = await countCheckRuns(project);
@@ -1356,8 +1387,10 @@ for (const interrupted of [false, true]) {
 
 const reviewTestFiles = ["alpha.test.ts", "beta.test.ts", "claimed.test.ts", "detached.test.ts"];
 
-async function affectedPlanFixture(t: TestContext) {
-    const repo = await gitValidationFixture(t, "# Plan\n\n## Verification Plan\n### Scenarios\n- **CLAIM-1** Verify the recorded outcome.\n");
+async function affectedPlanFixture(t: TestContext, settings?: PlanSettings) {
+    const repo = await gitValidationFixture(
+        t, "# Plan\n\n## Verification Plan\n### Scenarios\n- **CLAIM-1** Verify the recorded outcome.\n", undefined, settings,
+    );
     const { root, project, workspace, git, args } = repo;
     const log = join(project.path, "arguments.log");
     const failFull = join(project.path, "fail-full");
@@ -1467,6 +1500,58 @@ for (const firstFailure of ["full", "affected"] as const) {
             : [reviewTestFiles, reviewTestFiles]);
     });
 }
+
+for (const legacyStep of ["repair", "ci"] as const) {
+    test(`CORE-VAL-13: a saved legacy Quick Fix at ${legacyStep} reruns the failed full check`, async (t) => {
+        const repo = await affectedPlanFixture(t, { classification: "QUICK_FIX" });
+        repo.git(repo.root, "merge", "--ff-only", repo.git(repo.workspace.path, "rev-parse", "HEAD"));
+        await repo.change("alpha", 2);
+        setExactProjectCustomSetting("mechanicalValidation", "full", repo.root);
+        await writeFile(repo.failFull, "Only the full check can catch the failure.");
+        const firstRepair = request(await repo.advance(), "repair");
+        await repo.change("beta", 3);
+        if (legacyStep === "ci") {
+            const due = await runValidationAttempt({ ...repo.args, hostResume: finishRepair(firstRepair), singleStep: true });
+            assert.equal(due.continueValidation, true);
+        }
+        const plan = await repo.plans.get(repo.plan.id);
+        const checkpoint = readValidationCheckpoint(plan);
+        assert.equal(checkpoint?.step, legacyStep);
+        assert.equal(checkpoint.ciFailure, undefined);
+        checkpoint.quickFixRequiresFull = undefined;
+        for (const entry of checkpoint.deliveryEvidence) entry.coverage = undefined;
+        await repo.plans.saveValidationCheckpoint(repo.args.writer, JSON.stringify(checkpoint), planRevision(plan));
+        setExactProjectCustomSetting("mechanicalValidation", "auto", repo.root);
+        await repo.plans.unlock(repo.args.writer);
+        const writer = await openPlanStore(repo.project).plans.lock(repo.plan.id, "resume legacy Quick Fix");
+        const next = await runValidationAttempt({
+            ...repo.args, writer, hostResume: legacyStep === "repair" ? finishRepair(firstRepair) : undefined,
+        });
+        request(next, "repair");
+        assert.deepEqual(await repo.readRuns(), [reviewTestFiles, reviewTestFiles]);
+    });
+}
+
+test("the CI limit names the affected failure after a passing full check", async (t) => {
+    const repo = await affectedPlanFixture(t);
+    await writeFile(repo.failFull, "Fail the first full checks.");
+    let result = await repo.advance();
+    for (let round = 1; round <= 3; round++) {
+        if (round === 3) await rm(repo.failFull);
+        result = await repo.advance(finishRepair(request(result, "repair")));
+    }
+    const review = request(result, "reviewer");
+    const repair = request(await repo.advance(affectedReviewVerdict(review, { approved: false, findings: [{ title: "Fix alpha" }] })), "repair");
+    await repo.change("alpha", 2);
+    await writeFile(repo.failAffected, "Fail the affected check.");
+    const limit = request(await repo.advance(finishRepair(repair)), "decision");
+    assert.equal(limit.identity.key, "ci_limit");
+    const prompt = limit.interaction.prompt;
+    assert.ok(prompt);
+    assert.match(prompt, /affected tests failed/i);
+    assert.doesNotMatch(prompt, /Verification Command/);
+    assert.deepEqual((await repo.readRuns()).slice(-2), [reviewTestFiles, ["alpha.test.ts", "claimed.test.ts"]]);
+});
 
 test("CORE-VAL-16: a Plan is delivered with checks off", async (t) => {
     const { root, project, plans, plan, args } = await gitValidationFixture(t);

@@ -42,9 +42,33 @@ function quoteTestPath(path: string): string | undefined {
     return `'${name.replaceAll("'", "'\\''")}'`;
 }
 
+function hasLiteralTestArguments(template: string): boolean {
+    if (template.includes("\0")) return false;
+    const windows = process.platform === "win32";
+    // Accept only simple commands. A placeholder must be a whole argument, not part of shell syntax.
+    const args = /[ \t]+(\{tests\}|[\w./:=,+@-]+|"[^"$`\\%!\r\n]*"|'[^'\r\n]*')(?=[ \t]|$)/gy;
+    let found = false;
+    for (const part of template.split(windows ? /&&/ : /&&|;/)) {
+        const segment = part.trim();
+        const assignments = windows ? undefined : /^(?:[a-zA-Z_]\w*=(?:[\w./:=,+@-]*|"[^"$`\\%!\r\n]*"|'[^'\r\n]*')[ \t]+)+/.exec(segment)?.[0];
+        if (assignments?.includes("{tests}")) return false;
+        const command = segment.slice(assignments?.length ?? 0);
+        const name = /^[\w./+-]+(?=[ \t]|$)/.exec(command);
+        if (!name) return false;
+        args.lastIndex = name[0].length;
+        while (args.lastIndex < command.length) {
+            const argument = args.exec(command)?.[1];
+            if (!argument || (windows && argument.startsWith("'"))) return false;
+            if (argument === "{tests}") found = true;
+            else if (argument.includes("{tests}")) return false;
+        }
+    }
+    return found;
+}
+
 export async function selectAffectedTests({ cwd, base, template, scenarioTests = [], signal }: AffectedTestsOptions): Promise<AffectedTestsSelection> {
     if (signal?.aborted) return { kind: "canceled" };
-    if (!template.includes("{tests}")) return fallback("The affected_tests_command setting is missing or invalid.");
+    if (!hasLiteralTestArguments(template)) return fallback("The affected_tests_command setting is missing or invalid.");
     try {
         return await withWorktreeIndex(cwd, async (root, env) => {
             const result = await captureForegroundProcess("cymbal", {

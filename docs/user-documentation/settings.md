@@ -518,6 +518,8 @@ execution worktree. An invalid value uses `full`.
 
 Set `affected_tests_command` in the Project’s `.wld/settings.json`, or confirm one during Init. RunWield replaces
 each `{tests}` with quoted paths to selected test files, relative to the checkout where it runs the command.
+Write `{tests}` as a separate argument without quotes. Use simple commands joined with `&&` if needed. Put shell
+expansions, redirections, or other shell syntax in a script and pass `{tests}` to that script.
 Include lint, type checks, or builds if you want them to run. The Verification Command remains required when checks
 are enabled. If the affected command is missing or invalid, selection fails, or no runnable tests are selected,
 RunWield runs the full Verification Command and shows why.

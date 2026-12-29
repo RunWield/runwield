@@ -6,6 +6,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { dispatchPostTriage } from "@runwield/session-runtime/host/interactive-workflow";
+import { createAgentHandler } from "@runwield/session-runtime/host/active-agent";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -223,6 +224,9 @@ test("Mechanical Validation ignores task completion from an earlier Engineer tur
     await withRuntimeCommandFixture(
         "mechanical-stale-completion-",
         async ({ projectRoot, alternateRoot, setModelResponseFactory }) => {
+            await prepareQuickFixRepository(projectRoot);
+            const checkBaseTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
+            setExactProjectCustomSetting("mechanicalValidation", "full", projectRoot);
             let prompt = "";
             setModelResponseFactory((context) => {
                 prompt = JSON.stringify(context);
@@ -238,6 +242,7 @@ test("Mechanical Validation ignores task completion from an earlier Engineer tur
                 executionAttemptStartedAtMs: 42,
                 projectRoot,
                 executionCwd: projectRoot,
+                checkBaseTree,
                 manualQaName: "settings",
                 manualQaContext: "Verify after a reload.",
             });
@@ -286,10 +291,14 @@ test("Mechanical Validation ignores task completion from an earlier Engineer tur
             assertEquals(firstPending?.manualQaContext, "Verify after a reload.");
             assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), firstPending);
 
+            setExactProjectCustomSetting("mechanicalValidation", "auto", projectRoot);
             const retryCI = defineLocalCIFixture([{ kind: "canceled", output: "Retry canceled." }]);
             const retry = await runMechanicalValidation(
                 { hostedSession: fixture.hostedSession, sessionManager: manager },
-                retryCI.port,
+                { run(options) {
+                    assertEquals(options.affectedSince, undefined);
+                    return retryCI.port.run(options);
+                } },
             );
             assertEquals(retry.reason, "canceled");
             assertEquals(readExecutionWorkflowSnapshot(manager)?.workflow, firstPending);
@@ -438,6 +447,41 @@ test("CORE-VAL-14: a Quick Fix runs affected tests", async () => {
     }, { useRealCymbal: true });
 });
 
+for (const initialMode of ["full", "off"] as const) {
+    test(`CORE-VAL-14: a Quick Fix switched from ${initialMode} to auto uses its original baseline`, async () => {
+        await withRuntimeCommandFixture("quick-fix-switch-mode-", async ({ projectRoot, setModelMessages }) => {
+            await prepareQuickFixRepository(projectRoot);
+            setExactProjectCustomSetting("mechanicalValidation", initialMode, projectRoot);
+            setExactProjectCustomSetting("verification_command", "bun runner.mjs quick.test.ts user.test.ts", projectRoot);
+            setExactProjectCustomSetting("affected_tests_command", "bun runner.mjs {tests}", projectRoot);
+            setModelMessages([
+                fauxAssistantMessage(fauxToolCall("write", { path: "quick.ts", content: "export function readQuickFixValue() { return 2; }\n" })),
+                fauxAssistantMessage(fauxText("Should I keep this change?")),
+            ]);
+            const fixture = await activateMechanicalFixture(projectRoot);
+            try {
+                await dispatchQuickFix(fixture);
+                assertEquals(fixture.ui.toolCalls.filter(({ name }) => name === "bash"), []);
+                setExactProjectCustomSetting("mechanicalValidation", "auto", projectRoot);
+                const answer = createAgentHandler("engineer", { hostedSession: fixture.hostedSession });
+                setModelMessages([taskCompletedMessage("Kept the change.")]);
+                await answer("Yes, keep the change.", [], fixture.sessionManager);
+                setModelMessages([
+                    fauxAssistantMessage(fauxToolCall("write", { path: "quick.ts", content: "export function readQuickFixValue() { return 3; }\n" })),
+                    taskCompletedMessage("Updated the value."),
+                ]);
+                await answer("Change the value to 3 as well.", [], fixture.sessionManager);
+                assertEquals((await readFile(join(projectRoot, "args.jsonl"), "utf8")).trim().split("\n"), [
+                    '["quick.test.ts"]',
+                    '["quick.test.ts"]',
+                ]);
+            } finally {
+                await fixture.hostedSession.dispose();
+            }
+        }, { useRealCymbal: true });
+    });
+}
+
 test("a Quick Fix with no affected command runs the full command and explains why", async () => {
     await withRuntimeCommandFixture("quick-fix-fallback-", async ({ projectRoot, setModelMessages }) => {
         await prepareQuickFixRepository(projectRoot);
@@ -457,6 +501,35 @@ test("a Quick Fix with no affected command runs the full command and explains wh
         }
     });
 });
+
+for (const mode of ["auto", "full", "off"] as const) {
+    test(`a Quick Fix starts with an unsnapshotable checkout (${mode})`, async () => {
+        await withRuntimeCommandFixture("quick-fix-no-baseline-", async ({ projectRoot, setModelMessages }) => {
+            await prepareQuickFixRepository(projectRoot);
+            await git(projectRoot, ["init", "nested"]);
+            await writeFile(join(projectRoot, "nested", "untracked.txt"), "Nested repository with no commit.");
+            setExactProjectCustomSetting("mechanicalValidation", mode, projectRoot);
+            setExactProjectCustomSetting("verification_command", "bun runner.mjs quick.test.ts user.test.ts", projectRoot);
+            setExactProjectCustomSetting("affected_tests_command", "bun runner.mjs {tests}", projectRoot);
+            setModelMessages([
+                fauxAssistantMessage(fauxToolCall("write", { path: "quick.ts", content: "export function readQuickFixValue() { return 2; }\n" })),
+                taskCompletedMessage("Changed the fixture."),
+            ]);
+            const fixture = await activateMechanicalFixture(projectRoot);
+            try {
+                await dispatchQuickFix(fixture);
+                assertStringIncludes(await readFile(join(projectRoot, "quick.ts"), "utf8"), "return 2");
+                assertEquals(fixture.ui.toolCalls.filter(({ name }) => name === "bash").map(({ args }) => args),
+                    mode === "off" ? [] : ["bun runner.mjs quick.test.ts user.test.ts"]);
+                if (mode === "auto") {
+                    assert(fixture.ui.messages.some((message) => message.includes("baseline")));
+                }
+            } finally {
+                await fixture.hostedSession.dispose();
+            }
+        });
+    });
+}
 
 test("a Quick Fix with checks off finishes and opens Manual QA without a passing check", async () => {
     await withRuntimeCommandFixture("quick-fix-checks-off-", async ({ projectRoot, setModelResponseFactories }) => {

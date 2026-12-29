@@ -690,7 +690,7 @@ function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
             userVerifiedAt: completion?.kind === "user" ? completion.at : undefined,
             userVerificationNote: completion?.kind === "user" ? completion.note : undefined,
             failureReason:
-                state.validation.status === "failed" && !validation.validationCiSkipped
+                state.validation.status === "failed"
                     ? state.validation.reason
                     : publication.status === "failed"
                       ? publication.reason

@@ -37,6 +37,7 @@ import {
     completeValidationProgress,
     createValidationProgress,
     type ActiveExecutionWorkflow,
+    type ValidationCheckResult,
 } from "./state.ts";
 import {
     pendingValidationRequest,
@@ -391,6 +392,7 @@ async function emitVerifiedReport(
     session: ValidationSessionPort,
     message: string,
     reportMessageId: string,
+    savedCi: ValidationCheckResult | undefined,
     deliveryReport?: DeliveryReport,
     warning?: string,
     failedRecordPlan?: string,
@@ -408,7 +410,7 @@ async function emitVerifiedReport(
             "success",
             {
                 ...completeValidationProgress(
-                    { ...progress, checks: { ...progress.checks, merge: "passed" } },
+                    { ...progress, checks: { ...progress.checks, ci: savedCi ?? progress.checks.ci, merge: "passed" } },
                     true,
                     text,
                 ),
@@ -862,7 +864,11 @@ async function runSteps(
                     return stop("The execution worktree has no implementation diff.", "failed");
                 const mode = workflowExecutionPreferences.read(project.root).mechanicalValidation;
                 const previousCheck = latestMechanicalEvidence(saved.deliveryEvidence);
-                const quickFixNeedsFull = saved.quickFixRequiresFull || (saved.ciFailure && !previousCheck?.coverage);
+                // Older checkpoints did not label coverage. A failed legacy CI entry was a full check,
+                // even after starting its repair cleared ciFailure.
+                const legacyFullFailure = !previousCheck?.coverage &&
+                    (previousCheck?.kind === "ci" ? previousCheck.outcome !== "Exit 0" : Boolean(saved.ciFailure));
+                const quickFixNeedsFull = saved.quickFixRequiresFull || legacyFullFailure;
                 const eligibleBase = isQuickFix() ? (quickFixNeedsFull ? undefined : current?.ancestor) : saved.fullCheckTree;
                 const affectedSince = mode === "auto" && executionMode !== "non_git_in_place" ? eligibleBase : undefined;
                 const scenarioTests = affectedSince && current?.head
@@ -1044,7 +1050,7 @@ async function runSteps(
                 const failure = saved.ciFailure;
                 if (saved.step === "ci_failed") {
                     if (workflowExecutionPreferences.read(project.root).mechanicalValidation === "off") {
-                        await attempt.save({ step: "ci", pending: undefined, extraOperations: undefined });
+                        await attempt.save({ step: "ci", pending: undefined, extraOperations: spend("ci_repair") });
                         break;
                     }
                     if (!failure) return pause("The saved CI failure is unavailable.");
@@ -1057,7 +1063,11 @@ async function runSteps(
                 const followUp = saved.step === "validation_follow_up";
                 const prompt = buildValidationUserMessage(
                     failure
-                        ? { kind: "ci_limit", repairs: ciRepairs() }
+                        ? {
+                              kind: "ci_limit",
+                              repairs: ciRepairs(),
+                              check: latestMechanicalEvidence(saved.deliveryEvidence)?.coverage,
+                          }
                         : {
                               kind: "semantic_limit",
                               planName: attempt.plan.name,
@@ -1935,12 +1945,15 @@ async function runSteps(
                             : `Verified delivery on ${publication.landingBranch}. Ready for your merge or PR to ${execution.baseBranch}.`
                         : "Verified delivery in place.";
                 const reportMessageId = `delivery-report:${executionId}`;
+                const checked = latestMechanicalEvidence(saved.deliveryEvidence);
+                const savedCi = checked?.kind === "ci-skip" ? "skipped" : checked?.outcome === "Exit 0" ? "passed" : undefined;
                 let reportWarning = initialReport ? undefined : "Delivery Report unavailable.";
                 if (session) {
                     reportWarning = await emitVerifiedReport(
                         session,
                         message,
                         reportMessageId,
+                        savedCi,
                         initialReport,
                         reportWarning,
                     );
@@ -1963,7 +1976,7 @@ async function runSteps(
                             "delivery_handoff",
                         );
                         reportWarning ??= "Could not finish the post-verification handoff.";
-                        await emitVerifiedReport(session, message, reportMessageId, undefined, reportWarning);
+                        await emitVerifiedReport(session, message, reportMessageId, savedCi, undefined, reportWarning);
                     }
                     if (recording) {
                         const updatedReport = await saveReport(recording);
@@ -1973,12 +1986,13 @@ async function runSteps(
                                 : reportWarning;
                         }
                         if (updatedReport) {
-                            reportWarning = await emitVerifiedReport(session, message, reportMessageId, updatedReport);
+                            reportWarning = await emitVerifiedReport(session, message, reportMessageId, savedCi, updatedReport);
                         } else {
                             reportWarning = await emitVerifiedReport(
                                 session,
                                 recording.status === "failed" ? recording.message : message,
                                 reportMessageId,
+                                savedCi,
                                 undefined,
                                 reportWarning,
                                 recording.status === "failed" ? attempt.plan.name : undefined,

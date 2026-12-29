@@ -429,7 +429,7 @@ export async function runMechanicalValidation(
     };
     const maxRepairAttempts = QUICK_FIX_REPAIR_ATTEMPT_LIMIT;
     let repairAttempts = 0;
-    let affectedSince = workflow?.checkBaseTree;
+    let quickFixRequiresFull = workflow?.quickFixRequiresFull;
     let progress = createValidationProgress({
         kind: "mechanical",
         outcome: "running",
@@ -470,14 +470,17 @@ export async function runMechanicalValidation(
         hostedSession.getManagedOperationCapability?.()?.assertLive();
         const ciOperationId = crypto.randomUUID();
         const ciResult = await localCI.run({
-            hostedSession, cwd: validationCwd, affectedSince, settingsPolicy: "exact-project",
+            hostedSession,
+            cwd: validationCwd,
+            affectedSince: quickFixRequiresFull ? undefined : workflow?.checkBaseTree,
+            settingsPolicy: "exact-project",
             onCommandStart(_command, check) {
                 progress = updateValidationProgress(progress, { stage: "ci", checks: { ci: "running" } });
                 sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "ci_running", check }), "info", progress);
             },
         });
         if (ciResult.kind === "completed" && ciResult.check.coverage === "full" && (ciResult.exitCode !== 0 || ciResult.timedOut)) {
-            affectedSince = undefined;
+            quickFixRequiresFull = true;
         }
 
         if (ciResult.kind !== "skipped") await workflowMetrics.outcomes.capture(metricProjectRoot, {
@@ -677,6 +680,7 @@ export async function runMechanicalValidation(
                     {
                         projectRoot,
                         executionCwd: validationCwd,
+                        quickFixRequiresFull,
                         manualQaName,
                         manualQaContext,
                     },

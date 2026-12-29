@@ -312,12 +312,15 @@ export async function loadOwnerPlanProgress(
     };
     const facts: WorkflowProgressFact[] = [];
     if (state.progress) facts.push({ kind: "registry", state: state.status, message: state.progress });
-    if (triage.validationCheckpoint) {
+    const checkpoint = triage.validationCheckpoint;
+    if (checkpoint) {
         facts.push({
             kind: "validation_checkpoint",
-            phase: triage.validationCheckpoint.nextPhase,
-            state: triage.validationCheckpoint.state,
-            updatedAt: triage.validationCheckpoint.updatedAt,
+            phase: checkpoint.nextPhase,
+            state: checkpoint.state,
+            updatedAt: checkpoint.updatedAt,
+            failure: checkpoint.ciFailure ? true : undefined,
+            message: checkpoint.ciFailure?.reason,
         });
     } else if (state.validation.status === "failed") {
         facts.push({
@@ -330,7 +333,7 @@ export async function loadOwnerPlanProgress(
     } else if (state.validation.status === "passed" && state.status === PlanStatuses.IMPLEMENTED) {
         facts.push({ kind: "validation_checkpoint", phase: "semantic", state: "ready" });
     }
-    const report = !triage.validationCheckpoint && plan.deliveryReportAttachment
+    const report = !checkpoint && plan.deliveryReportAttachment
         ? await storeApi.plans.deliveryReport(plan.id)
         : undefined;
     if (triage.validationCiSkipped || (report && latestMechanicalEvidence(parseDeliveryReport(report).validationEvidence)?.kind === "ci-skip")) {
