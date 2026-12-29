@@ -517,7 +517,7 @@ forwarding the named preload call.
 `resume_planning` and `review_draft` use the saved draft and its displayed revision. `review_plan` opens a live review
 and does not authorize execution: the user chooses Approve & Run inside that review. `resume` and `recover` need a
 working Session. A waiting question or review takes priority over a new draft action. Desktop opens the owning
-Session for questions and Code Review. Integrated Code Review is a separate target.
+Session for questions. With Code Review v1, a live review opens inside the same window from the Session or Plan Home.
 
 `put_on_hold` accepts `holdReason`. `resume_from_hold` can require a new request with `acceptResumeWarnings: true`.
 `user_verify` requires `userVerificationNote`, and `close_without_verification` requires
@@ -534,6 +534,29 @@ Identical requests return the recorded result. Different input under the same ID
 Session also use the existing `plan_action` receipt; without a Session they reserve a Plan-scoped receipt before the
 write. Legacy browser receipt hashes remain readable. If a reply is lost, desktop looks up the original request ID.
 If Core cannot confirm the outcome, desktop asks the user to refresh and does not resend.
+
+### Workspace Code Review protocol version 1
+
+Code Review v1 is opt-in. Core holds the review for a negotiated client without launching a standalone server or
+sending a link. The Session snapshot carries the review address and displayed revision, not the patch. The offer
+remains an ordinary select question. The generic answer method cannot decide a negotiated Code Review.
+
+Methods under `_dev.runwield/workspace/code-review/` bind to `{ context, sessionId, operationId, interactionId }`.
+Main checks the sender frame, admitted Project, field names and sizes before forwarding the named preload calls.
+
+| Method | Result |
+| --- | --- |
+| `read` | Displayed patch, revision and review context. With `afterRequestId`, returns the next conversation round or a pending result. |
+| `readFile` | File text from the captured comparison for the requested path and `documentRevision`. |
+| `readImage` | Image bytes and type from the captured comparison for the requested path, side and `documentRevision`. |
+| `decide` | Revision-bound approval, feedback, or conversation turn. The same `requestId` and input return the recorded result. Changed input with that ID is refused. |
+| `resolveDecision` | Recorded acceptance or `unknown`. The lookup never sends the decision again. |
+
+The display is limited to 4 MiB. Each file or image response is limited to 2 MiB. Feedback text is limited to 256 KiB,
+and a decision can include up to 10 images of at most 5 MiB each. Oversized resources receive `too_large`.
+Desktop stores draft annotations and view preferences locally. The owner browser keeps its HTTP transport. TUI,
+Connect and ordinary ACP keep standalone review. On-demand AI review stays standalone; Guided Review jobs and
+widgets belong to the Guided Review sibling.
 
 ## Window lifetime, Quit, and recovery
 
@@ -622,11 +645,11 @@ mapping owned by that child, not a callable endpoint.
 | Plan boards, details, closed/on-hold views and progress                  | `packages/plan-store/`, `packages/owner-coordination/plan-presentation.ts`, `server/plan-adapter.ts`                                  | Delivered: Plans v1 reads and Workflow v1 progress                                                             | Show canonical state and evidence-based actions. Refuse unavailable resources and stale references; retain Plan-store abstraction.                                                                                                          | 5 boards; 6a progress                      |
 | Plan actions, edits and workflow launch                                  | `packages/workflow/plan-actions.ts`; `server/owner-plan-actions.ts`, `routes/owner-plan-continuation.ts`                                                         | Delivered: Plans v1 body save and Workflow v1 actions                                              | Preserve request hashes, durable receipts, writer admission and refresh/recovery outcomes. Duplicate requests cannot repeat effects.                                                                                                        | 5 editing; 6a actions                    |
 | Integrated Plan Review and questions                                     | `packages/browser-review/react/PlanReviewSurface.tsx`, `server/session-continuation.ts`                                                                          | Plans v1 pending review, resources, and decisions                                                        | Retain revision-bound answers and review decisions. Reject stale decisions. Basic form elicitation is not integrated Plan Review parity.                                                                                                    | 5                                         |
-| Code Review, conversation, AI review and guide jobs                      | Core review/workflow owners through `packages/browser-review/routes/api/{review-handlers,review-agent-handlers,review-widget-handlers}.ts`                       | Proposed review-resource, decision and job-observation extensions                                  | Preserve candidate identity, discussion, progress, cancellation and receipts. A plain approval boolean cannot replace a durable review decision.                                                                                            | 6b                                        |
+| Code Review, conversation, AI review and guide jobs                      | Core review/workflow owners through `packages/browser-review/routes/api/{review-handlers,review-agent-handlers,review-widget-handlers}.ts`                       | Code Review v1 for workflow review and conversation; Guided Review jobs in 6c; on-demand AI review stays standalone                                  | Preserve candidate identity, discussion, progress, cancellation and receipts. A plain approval boolean cannot replace a durable review decision.                                                                                            | 6b                                        |
 | Artifact/document routes and search APIs                                 | Plan store, Work Records and Session manifests; `server/project-artifacts.ts`, `server/workspace-search.ts`                                                      | Proposed artifact/search extensions                                                                | Preserve Project/type filters and pagination. Search SQLite is rebuildable projection. Refuse traversal, wrong Project and unavailable sources.                                                                                             | 8                                         |
 | `/usage`, report APIs and command metrics                                | `packages/workflow/usage-reporting.ts`; `server/owner-usage.ts`, `routes/owner-session-api.ts`                                                                   | Proposed report/metrics operations                                                                 | Preserve filters, evidence links and deduplication. Standard per-Session usage updates do not supply portfolio-report parity.                                                                                                               | 9                                         |
 | `/usage/settings`, recording, exports, grants, credentials and clearing  | Existing settings/metrics owners; `server/owner-usage-settings.ts`                                                                                               | Proposed settings operations                                                                       | Preserve scoped approvals, confirmations and remote restrictions. Never send exporter credentials into renderer views/storage.                                                                                                              | 9                                         |
-| Review file content, images, uploads and UI preferences                  | `packages/browser-review/routes/api/{review-file-handlers,review-image-handlers}.ts`                                                                             | Proposed scoped resource transfer; local host preferences                                          | Preserve lexical and real-path containment. No general filesystem RPC. Current open-in-apps response is unavailable; config acknowledges cookie-owned preferences, not native editor launch.                                                | 5–6 resources; 8 documents                |
+| Review file content, images, uploads and UI preferences                  | `packages/browser-review/routes/api/{review-file-handlers,review-image-handlers}.ts`                                                                             | Code Review v1 captured file and image reads, feedback attachments, and local preferences                                          | Preserve lexical and real-path containment. No general filesystem RPC. Current open-in-apps response is unavailable; config acknowledges cookie-owned preferences, not native editor launch.                                                | 6b for workflow Code Review                |
 | Pairing, devices, standalone question/document/review hosts and sharing  | Existing browser auth, `packages/browser-review/standalone/` and `packages/browser-review/server/review-host.ts` and Plan share server                           | Retained browser hosting, not desktop/cloud authentication                                         | Keep standalone viewers and share links operational. Do not port the retired local browser workbench to ACP or redefine the public glossary in child 1.                                                                                     | 12                                        |
 | Native links, windows, menus, shortcuts and application preferences      | Host responsibility; existing browser behavior in `static/workspace-shell.ts` is reference only                                                                  | Named host operations, not runtime storage authority                                               | Sandbox/context isolation/no Node in renderer. Refuse navigation, popups, permissions and unsafe schemes. Only deliberate validated HTTP(S) links open externally. Window close and Quit remain distinct.                                   | 1 secure boundary; 4 lifetime; 11 updates |
 
@@ -637,7 +660,7 @@ mapping owned by that child, not a callable endpoint.
 3. Provider-independent saved history, Archived Sessions, and full Session parity.
 4. Window and process lifetime.
 5. Plan editing and review.
-6. **6a:** Workflow actions and progress. **6b:** Integrated Code Review (`ffe6ef35-525f-4929-ae8b-5a36861c788f`).
+6. **6a:** Workflow actions and progress. **6b:** Integrated Code Review (`ffe6ef35-525f-4929-ae8b-5a36861c788f`). **6c:** Guided Review.
 7. Attention and dashboard.
 8. Knowledge reading and search.
 9. Usage and export controls.

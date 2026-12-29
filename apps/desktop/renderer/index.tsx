@@ -1,3 +1,4 @@
+import type { DesktopCodeReviewClient } from "../../workspace/client/code-review-client.ts";
 import type { DesktopWorkflowClient } from "../../workspace/client/workflow-client.ts";
 import type { DesktopPlanClient } from "../../workspace/client/plan-client.ts";
 import type { DesktopWorkbenchClient } from "../../workspace/client/desktop-workbench.ts";
@@ -15,6 +16,7 @@ interface DesktopGlobals {
     runwieldWorkbench: DesktopWorkbenchClient;
     runwieldProjects: DesktopProjectClient;
     runwieldPlans: DesktopPlanClient;
+    runwieldCodeReview: DesktopCodeReviewClient;
     runwieldWorkflow: DesktopWorkflowClient;
     runwieldSession: WorkspaceSessionClient;
     runwieldLinks: { open(href: string): Promise<void> };
@@ -28,6 +30,7 @@ createRoot(root).render(
         sessions={desktop.runwieldSession}
         projects={desktop.runwieldProjects}
         plans={desktop.runwieldPlans}
+        codeReviews={desktop.runwieldCodeReview}
         workflow={desktop.runwieldWorkflow}
         workbench={desktop.runwieldWorkbench}
         initialNavigation={navigation}

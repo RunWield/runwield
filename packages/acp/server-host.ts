@@ -7,6 +7,7 @@ import type { AcpReviewServices } from "./interaction-mapper.ts";
 import type { AcpModelOption } from "./model-options.ts";
 import type { AcpTransport } from "./transport.ts";
 import type { WorkspaceProjectConnection } from "./workspace-projects.ts";
+import type { WorkspaceCodeReviewConnection } from "./workspace-code-review.ts";
 import type { WorkspaceWorkflowConnection } from "./workspace-workflow.ts";
 import type { WorkspacePlanConnection } from "./workspace-plans.ts";
 import type { WorkspaceSessionConnection, listSessionPage } from "./workspace-sessions.ts";
@@ -76,6 +77,7 @@ export interface AcpWorkspaceExtension {
     sessions: WorkspaceSessionConnection;
     plans?: WorkspacePlanConnection;
     workflow?: WorkspaceWorkflowConnection;
+    codeReview?: WorkspaceCodeReviewConnection;
 }
 
 /** Transport, runtime, and host capabilities for a single ACP connection. */

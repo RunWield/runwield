@@ -1,5 +1,6 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
-import { RunWieldPanelIcon } from "@runwield/design-system/components/react/RunWieldPrimitives";
+import { desktopReviewImages, desktopReviewNotes, uploadDesktopReviewImage } from "./desktop-code-review.ts";
+import { RunWieldPanelIcon, RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { ReviewDefinition, useReviewDefinition } from "./ReviewDefinition.tsx";
 import { useReviewImageViews } from "./review-image-views.tsx";
 import { useReviewSource } from "./review-source.ts";
@@ -90,10 +91,10 @@ function writeLocalPreference(key, value) {
     }
 }
 
-function readReviewDraft(key, revision, postedIds) {
+function readReviewDraft(key, revision, postedIds, desktop) {
     if (!key) return [];
     try {
-        const saved = JSON.parse(globalThis.sessionStorage.getItem(key));
+        const saved = JSON.parse((desktop ? globalThis.localStorage : globalThis.sessionStorage).getItem(key));
         if (saved?.revision !== String(revision) || !Array.isArray(saved.annotations)) return [];
         const posted = new Set(postedIds);
         return saved.annotations.filter((annotation) => !posted.has(annotation.id));
@@ -158,7 +159,9 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         () => payload || readEmbeddedPayload("code-review-payload") || DEFAULT_CODE_PAYLOAD,
         [payload],
     );
+    const desktop = initialPayload.desktopReview;
     const conversationEnabled =
+        Boolean(desktop) ||
         initialPayload.mode === "dev" ||
         Boolean(initialPayload.conversationStatusUrl) ||
         Boolean(initialPayload.operationStatusUrl && initialPayload.interactionAnswerBaseUrl);
@@ -168,8 +171,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [documentRevision, setDocumentRevision] = useState(initialPayload.documentRevision);
     const [sourceReadable, setSourceReadable] = useState(initialPayload.sourceReadable);
     const sourceRevision = documentRevision ?? reviewRevision;
-    const reviewSource = useReviewSource(initialPayload.token, sourceRevision, sourceReadable);
-    const semanticProps = useReviewSemantic(reviewSource, sourceRevision);
+    const [activeInteractionId, setActiveInteractionId] = useState(initialPayload.interactionId || "");
+    const readDesktopFile = useCallback((query) => desktop.readFile(activeInteractionId, documentRevision, query), [desktop, activeInteractionId, documentRevision]);
+    const readDesktopImage = useCallback((input) => desktop.readImage(activeInteractionId, documentRevision, input), [desktop, activeInteractionId, documentRevision]);
+    const reviewSource = useReviewSource(initialPayload.token, sourceRevision, sourceReadable, desktop && readDesktopFile);
+    const semanticProps = useReviewSemantic(reviewSource, sourceRevision, desktop?.assetOrigin);
     const [activeReviewStatus, setActiveReviewStatus] = useState(initialPayload.reviewStatus || null);
     const files = useMemo(() => parseDiffToFiles(activeRawPatch), [activeRawPatch]);
     const codeReviewPlanTitle =
@@ -183,11 +189,17 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         document.title = codeReviewHeading;
     }, [codeReviewHeading]);
     const highlightingReady = useCodeReviewHighlighting(files);
-    const [activeFileIndex, setActiveFileIndex] = useState(0);
-    const draftScope = initialPayload.operationStatusUrl || initialPayload.token;
+    const preferenceKey = desktop && `runwield-code-review-ui:${desktop.draftScope}:${sourceRevision}`;
+    const initialPreferences = useRef(null);
+    if (initialPreferences.current === null) {
+        try { initialPreferences.current = JSON.parse(readLocalPreference(preferenceKey) || "{}"); }
+        catch { initialPreferences.current = {}; }
+    }
+    const [activeFileIndex, setActiveFileIndex] = useState(() => Math.max(0, files.findIndex((file) => file.path === initialPreferences.current.file)));
+    const draftScope = desktop ? `${desktop.recoveryScope}:${sourceRevision}` : initialPayload.operationStatusUrl || initialPayload.token;
     const draftKey = draftScope && initialPayload.mode !== "dev" ? `runwield-review-draft:${draftScope}` : null;
     const [annotations, setAnnotations] = useState(() =>
-        readReviewDraft(draftKey, sourceRevision, initialPayload.standaloneReview?.postedAnnotationIds),
+        readReviewDraft(draftKey, sourceRevision, initialPayload.standaloneReview?.postedAnnotationIds, desktop),
     );
     const editSuggestions = useConfigValue("editSuggestions") === true;
     const addSuggestionsForFile = useCallback((filePath, hunks) => {
@@ -206,13 +218,13 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const selectedComment = annotations.find((annotation) => annotation.id === selectedAnnotationId);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [compactLayout, setCompactLayout] = useState(false);
-    const imageViews = useReviewImageViews(files, sourceReadable ? String(sourceRevision) : undefined, compactLayout);
-    const [fileTreeOpen, setFileTreeOpen] = useState(true);
+    const imageViews = useReviewImageViews(files, sourceReadable ? String(sourceRevision) : undefined, compactLayout, desktop && readDesktopImage);
+    const [fileTreeOpen, setFileTreeOpen] = useState(() => initialPreferences.current.filesOpen ?? true);
     useEffect(() => {
         const media = globalThis.matchMedia("(max-width: 980px)");
         const syncLayout = () => {
             setCompactLayout(media.matches);
-            if (media.matches) setFileTreeOpen(false);
+            if (media.matches && initialPreferences.current.filesOpen === undefined) setFileTreeOpen(false);
         };
         syncLayout();
         media.addEventListener("change", syncLayout);
@@ -227,7 +239,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }, [compactLayout, annotationsOpen]);
     const [rightSidebarView, setRightSidebarView] = useState(queuedConversation ? "agent" : "annotations");
     useEffect(() => {
-        if (queuedConversation) setAnnotationsOpen(true);
+        if (queuedConversation) setAnnotationsOpen(initialPreferences.current.annotationsOpen ?? true);
     }, [queuedConversation]);
     const [submitting, setSubmitting] = useState(null);
     const [submitted, setSubmitted] = useState(null);
@@ -235,9 +247,10 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     useEffect(() => {
         if (!draftKey) return;
         try {
-            if (submitted || annotations.length === 0) globalThis.sessionStorage?.removeItem(draftKey);
+            const storage = desktop ? globalThis.localStorage : globalThis.sessionStorage;
+            if (submitted || annotations.length === 0) storage.removeItem(draftKey);
             else
-                globalThis.sessionStorage.setItem(
+                storage.setItem(
                     draftKey,
                     JSON.stringify({ revision: String(sourceRevision), annotations }),
                 );
@@ -245,7 +258,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         } catch {
             if (!submitted && annotations.length > 0) setDraftError("Unable to save review drafts in this browser.");
         }
-    }, [annotations, draftKey, sourceRevision, submitted]);
+    }, [annotations, draftKey, sourceRevision, submitted, Boolean(desktop)]);
     const [error, setError] = useState("");
     const { fields: reviewRevisionFields, update: updateReviewRevision } = useReviewRevision(
         initialPayload,
@@ -288,7 +301,6 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const [excludedQueueTypes, setExcludedQueueTypes] = useState([]);
     const [agentWorking, setAgentWorking] = useState(false);
     const [agentError, setAgentError] = useState("");
-    const [activeInteractionId, setActiveInteractionId] = useState(initialPayload.interactionId || "");
     const [activeInteractionAnswerUrl, setActiveInteractionAnswerUrl] = useState(
         initialPayload.interactionAnswerUrl || "",
     );
@@ -317,7 +329,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const allFilesHostRef = useRef(null);
     const navigationLockRef = useRef(null);
     const configuredDiffStyle = useConfigValue("diffStyle") || "split";
-    const [diffStyle, setLocalDiffStyle] = useState(getInitialDiffStyle);
+    const [diffStyle, setLocalDiffStyle] = useState(() => initialPreferences.current.style || getInitialDiffStyle());
     const diffOverflow = "wrap";
     const diffIndicators = useConfigValue("diffIndicators") || "bars";
     const diffLineDiffType = useConfigValue("diffLineDiffType") || "word-alt";
@@ -339,6 +351,16 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     const statusGroupingAvailable = Boolean(activeReviewStatus);
     const fileGroupBy = storedFileGroupBy === "status" && !statusGroupingAvailable ? "none" : storedFileGroupBy;
     const currentFile = files[activeFileIndex] || files[0] || null;
+    const [allCollapsed, setAllCollapsed] = useState(() => initialPreferences.current.allCollapsed === true);
+    useEffect(() => {
+        if (preferenceKey) writeLocalPreference(preferenceKey, JSON.stringify({
+            file: currentFile?.path, style: diffStyle, filesOpen: fileTreeOpen, annotationsOpen, allCollapsed,
+        }));
+    }, [preferenceKey, currentFile?.path, diffStyle, fileTreeOpen, annotationsOpen, allCollapsed]);
+    useEffect(() => {
+        if (!desktop || !initialPreferences.current.file) return;
+        setFileNavigationTarget({ id: `restore:${initialPreferences.current.file}`, filePath: initialPreferences.current.file });
+    }, []);
     const sections = useMemo(() => buildReviewSections(files, activeReviewStatus), [files, activeReviewStatus]);
     const stagedFiles = useMemo(
         () =>
@@ -987,6 +1009,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         try {
             await submit("feedback", { approved: true, ...buildReviewPayload() });
             setSubmitted("approved");
+            desktop?.finish();
         } catch {
             // submit() owns the visible error state.
         } finally {
@@ -995,7 +1018,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     }
 
     async function submitFeedback() {
-        if (conversationEnabled && initialPayload.agentTurnOwner !== "host") {
+        if (!desktop && conversationEnabled && initialPayload.agentTurnOwner !== "host") {
             setRightSidebarView("agent");
             await sendAgentMessage(true);
             return;
@@ -1004,6 +1027,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         try {
             await submit("feedback", { approved: false, ...buildReviewPayload() });
             setSubmitted("feedback");
+            desktop?.finish();
         } catch {
             // submit() owns the visible error state.
         } finally {
@@ -1057,7 +1081,9 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             : attachAnnotations === true || conversationContextAttached
               ? annotations
               : [];
-        const attachedFeedback = sentAnnotations.length > 0 ? exportReviewFeedbackWithImages(sentAnnotations) : "";
+        const attachedFeedback = sentAnnotations.length > 0
+            ? (desktop ? exportReviewFeedback(sentAnnotations) || "Review attachments" : exportReviewFeedbackWithImages(sentAnnotations))
+            : "";
         const contextLabel = queuedConversation
             ? queueItems
                   .filter((item) => item.included && item.count > 0)
@@ -1089,6 +1115,23 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             ]);
 
         try {
+            if (desktop) {
+                const requestId = await sendDesktopDecision("conversationTurn", message, sentAnnotations);
+                while (reviewMountedRef.current) {
+                    const next = await desktop.read(activeInteractionId, requestId);
+                    if ("status" in next) {
+                        await pause(750);
+                        continue;
+                    }
+                    const events = next.conversationEvents;
+                    const offset = desktopConversationOffset.current;
+                    desktopConversationOffset.current = events.length;
+                    applyAgentRevision({ ...next, reply: collectArtifactConversationReply(events, offset).text,
+                        agentMessageId, sentAnnotations });
+                    break;
+                }
+                return;
+            }
             if (initialPayload.mode !== "dev") {
                 const statusResponse = await fetch(
                     initialPayload.conversationStatusUrl || initialPayload.operationStatusUrl,
@@ -1156,6 +1199,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 sentAnnotations,
             });
         } catch (caught) {
+            if (desktop) setConversationComposer((current) => current || message);
             setAgentError(caught instanceof Error ? caught.message : String(caught));
         } finally {
             setAgentWorking(false);
@@ -1250,7 +1294,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         setActiveFileIndex(nextFileIndex < 0 ? 0 : nextFileIndex);
         setActiveRawPatch(options.rawPatch);
         if (typeof options.sourceReadable === "boolean") setSourceReadable(options.sourceReadable);
-        if (initialPayload.interactionAnswerUrl) setDocumentRevision(options.documentRevision);
+        if (desktop || initialPayload.interactionAnswerUrl) setDocumentRevision(options.documentRevision);
         setActiveReviewStatus(options.reviewStatus);
         setActiveInteractionId(options.interactionId);
         if (initialPayload.interactionAnswerBaseUrl) {
@@ -1339,6 +1383,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
     );
 
     const workspaceImageUpload = useMemo(() => {
+        if (desktop) return { upload: uploadDesktopReviewImage };
         if (!initialPayload.csrfToken) return null;
         return {
             async upload(file, { signal } = {}) {
@@ -1357,20 +1402,26 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                 return await response.json();
             },
         };
-    }, [initialPayload.csrfToken]);
+    }, [initialPayload.csrfToken, Boolean(desktop)]);
 
     const reviewActions = (
         <div className="rw-plannotator-actions">
             {presentation === "workspace" && reviewOptions}
-            {!standaloneReview && (
+            {desktop ? (
+                <RunWieldButton onClick={submitApprove} disabled={submitting !== null || agentWorking || !desktop.connected}>
+                    {submitting === "approve" ? <RunWieldThinkingDots label="Approving" /> : "Approve"}
+                </RunWieldButton>
+            ) : !standaloneReview && (
                 <ApproveButton
                     loadingLabel={<RunWieldThinkingDots label="Approving" />}
                     mobileLoadingLabel={<RunWieldThinkingDots label="Approving" showLabel={false} />}
                     onClick={submitApprove}
-                    disabled={submitting !== null || agentWorking}
+                    disabled={submitting !== null || agentWorking || (desktop && !desktop.connected)}
                     isLoading={submitting === "approve"}
                 />
             )}
+            {desktop && <RunWieldButton variant="danger" onClick={() => void submitFeedback()}
+                disabled={submitting !== null || agentWorking || !desktop.connected || !annotations.length}>Send Feedback</RunWieldButton>}
             <StandaloneCodeReviewActions
                 review={
                     standaloneReview?.forge && annotations.some((item) => item.outdated)
@@ -1516,6 +1567,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                 aiReviewJob={aiReviewJob}
                                 aiReviewMessage={aiReviewMessage}
                                 onAiReview={aiReviewRunning ? cancelAiReview : runAiReview}
+                                guideVisible={!desktop}
                                 guideReady={guideReady}
                                 guideOpen={guideOpen}
                                 guideGenerating={guideGenerating}
@@ -1614,11 +1666,13 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                                 diffFontSize,
                                             ].join("|")}
                                             files={accordionFiles}
+                                            mountCollapsed={desktop ? initialPreferences.current.allCollapsed : undefined}
+                                            onCollapseAllPressed={desktop ? setAllCollapsed : undefined}
                                             {...imageViews}
                                             {...semanticProps}
                                             minimap
                                             compactTouchLayout={compactLayout}
-                                            enableEditSuggestions={editSuggestions}
+                                            enableEditSuggestions={desktop || editSuggestions}
                                             onAddSuggestionsForFile={addSuggestionsForFile}
                                             onAddEditorCommentForFile={addEditorCommentForFile}
                                             diffStyle={diffStyle}
@@ -1828,7 +1882,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                                 : undefined
                                         }
                                         working={agentWorking}
-                                        disabled={submitting !== null}
+                                        disabled={submitting !== null || (desktop && !desktop.connected)}
                                         error={agentError}
                                         onComposerChange={setConversationComposer}
                                         onSend={sendAgentMessage}
@@ -1866,7 +1920,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                     />
                     <ReviewCompletion
                         payload={initialPayload}
-                        submitted={submitted}
+                        submitted={desktop ? null : submitted}
                         title={
                             submitted === "standalone"
                                 ? standaloneResult
@@ -1881,9 +1935,43 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
             </TooltipProvider>
         </ThemeProvider>
     );
+    const desktopConversationOffset = useRef(initialPayload.conversationEvents?.length ?? 0);
+    useEffect(() => {
+        if (!desktop?.refreshEpoch) return;
+        let live = true;
+        void desktop.read(activeInteractionId).then((next) => {
+            if (live && !("status" in next)) {
+                desktopConversationOffset.current = next.conversationEvents.length;
+                applyAgentRevision(next);
+                setError("");
+                setAgentError("");
+            }
+        }).catch((error) => { if (live) setError(error.message); });
+        return () => { live = false; };
+    }, [desktop?.refreshEpoch]);
+
     return <CommentUploadContext.Provider value={workspaceImageUpload}>{surface}</CommentUploadContext.Provider>;
 
+    async function sendDesktopDecision(kind, message, notes) {
+        const requestId = crypto.randomUUID();
+        const input = { kind, message, annotations: desktopReviewNotes(notes.filter((note) => !isEditSuggestion(note))),
+            editSuggestions: desktopReviewNotes(notes.filter(isEditSuggestion)), images: desktopReviewImages(notes) };
+        await desktop.decide(activeInteractionId, documentRevision, requestId, input);
+        return requestId;
+    }
+
     async function submit(endpoint, body) {
+        if (desktop) {
+            try {
+                await sendDesktopDecision(body.approved ? "approved" : "feedback", "", annotations);
+                try { globalThis.localStorage.removeItem(draftKey); }
+                catch (error) { console.warn("Could not clear the accepted Code Review draft.", error); }
+            } catch (error) {
+                setError(error.message);
+                throw error;
+            }
+            return;
+        }
         setError("");
         if (initialPayload.mode === "dev") {
             console.log("Code review dev decision", { endpoint, body });
@@ -1935,6 +2023,7 @@ function DiffStyleToggle({
     aiReviewJob,
     aiReviewMessage,
     onAiReview,
+    guideVisible,
     guideReady,
     guideOpen,
     guideGenerating,
@@ -1961,7 +2050,7 @@ function DiffStyleToggle({
                         </RunWieldIconButton>
                     )}
                 </div>
-                <div className="rw-guide-actions">
+                {guideVisible && <div className="rw-guide-actions">
                     <button
                         className="rw-toolbar-button"
                         type="button"
@@ -1984,7 +2073,7 @@ function DiffStyleToggle({
                     <span className="rw-guide-cost-note">
                         {formatGuideStatus(guideJob, guideCapabilities, guidePolicy)}
                     </span>
-                </div>
+                </div>}
                 {aiReviewAvailable && (
                     <div className="rw-guide-actions">
                         <button

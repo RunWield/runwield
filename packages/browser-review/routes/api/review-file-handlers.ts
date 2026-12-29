@@ -163,10 +163,13 @@ export interface DisplayedReviewSource {
     isCurrent(): boolean;
 }
 
-export async function reviewSnapshotFileApi(request: Request, source?: DisplayedReviewSource): Promise<Response> {
-    const headers = { "cache-control": "no-store" };
-    const { searchParams } = new URL(request.url);
-    const error = (message: string, status: number) => Response.json({ error: message }, { status, headers });
+export async function readReviewSnapshotFile(
+    searchParams: URLSearchParams,
+    source?: DisplayedReviewSource,
+    signal?: AbortSignal,
+    maxBytes = MAX_PACKAGE_FILE_BYTES,
+) {
+    const error = (message: string, status: number) => ({ status, body: { error: message } });
     if (!source) return error("Source is unavailable for this review.", 404);
     const stale = () => error("The review changed. Reload Code Review to read its source.", 409);
     const revision = searchParams.get("revision");
@@ -194,16 +197,16 @@ export async function reviewSnapshotFileApi(request: Request, source?: Displayed
                 tree,
                 symbol,
                 searchParams.get("language") || undefined,
-                request.signal,
+                signal,
             );
-            return source.isCurrent() ? Response.json({ definitions }, { headers }) : stale();
+            return source.isCurrent() ? { status: 200, body: { definitions } } : stale();
         } catch (cause) {
-            if (request.signal.aborted) throw cause;
+            if (signal?.aborted) throw cause;
             return source.isCurrent() ? error("Unable to find definitions in this review.", 503) : stale();
         }
     }
     const read = (tree: string, path: string) =>
-        readReviewBlob(source.cwd, tree, path, MAX_PACKAGE_FILE_BYTES, request.signal);
+        readReviewBlob(source.cwd, tree, path, maxBytes, signal);
     try {
         const [oldBlob, newBlob] = await Promise.all([
             side === "new" ? null : read(source.trees.ancestor, oldPath),
@@ -216,15 +219,17 @@ export async function reviewSnapshotFileApi(request: Request, source?: Displayed
         const oldContent = text(oldBlob);
         const newContent = text(newBlob);
         if (oldContent?.includes("\0") || newContent?.includes("\0")) return error("File is not text.", 415);
-        return Response.json(
-            { oldContent, newContent, filepath: path, contents: newContent, codeFile: newContent !== null },
-            { headers },
-        );
+        return { status: 200, body: { oldContent, newContent, filepath: path, contents: newContent, codeFile: newContent !== null } };
     } catch (cause) {
-        if (request.signal.aborted) throw cause;
+        if (signal?.aborted) throw cause;
         if (!source.isCurrent()) return stale();
         return error("Unable to read the captured review source.", 500);
     }
+}
+
+export async function reviewSnapshotFileApi(request: Request, source?: DisplayedReviewSource): Promise<Response> {
+    const result = await readReviewSnapshotFile(new URL(request.url).searchParams, source, request.signal);
+    return Response.json(result.body, { status: result.status, headers: { "cache-control": "no-store" } });
 }
 
 /** Search the captured Git objects without checking them out or invoking an external resolver. */
@@ -233,12 +238,12 @@ async function findReviewDefinitions(
     tree: string,
     symbol: string,
     language: string | undefined,
-    signal: AbortSignal,
+    signal?: AbortSignal,
 ) {
     const options = {
         cwd,
         env: { GIT_NO_LAZY_FETCH: "1" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+        signal: AbortSignal.any(signal ? [signal, AbortSignal.timeout(4000)] : [AbortSignal.timeout(4000)]),
         maxOutputBytes: 4 * 1024 * 1024,
     };
     const listing = await captureForegroundProcess("git", {
@@ -310,16 +315,14 @@ const readLocalReviewLfs = createLocalLfsImageReader({
     readLink: () => Promise.resolve(null),
 });
 
-export async function reviewSnapshotImageApi(request: Request, source?: DisplayedReviewSource): Promise<Response> {
-    const url = new URL(request.url);
-    const sizes = url.pathname === "/api/review-image-sizes";
+export async function readReviewSnapshotImage(params: URLSearchParams, source?: DisplayedReviewSource, signal?: AbortSignal, sizes = false, limit = Infinity) {
     const readSide: ReviewImageRequest["readSide"] = async (side, path, oldPath, maxBytes, signal) => {
         if (!source) return { kind: "unavailable" };
         const blob = await readReviewBlob(
             source.cwd,
             side === "old" ? source.trees.ancestor : source.trees.tree,
             side === "old" ? (oldPath ?? path) : path,
-            maxBytes,
+            Math.min(maxBytes, limit),
             signal,
         );
         if (blob.kind !== "blob") return blob;
@@ -331,8 +334,8 @@ export async function reviewSnapshotImageApi(request: Request, source?: Displaye
         return { kind: "ok", bytes: blob.bytes };
     };
     const options: ReviewImageRequest = {
-        params: url.searchParams,
-        signal: request.signal,
+        params,
+        signal,
         available: Boolean(source),
         patch: source?.patch ?? "",
         isCurrentSnapshot: (snapshot) => source?.revision === snapshot && source.isCurrent(),
@@ -343,10 +346,15 @@ export async function reviewSnapshotImageApi(request: Request, source?: Displaye
                 : Promise.resolve({ kind: "unavailable" }),
     };
     const result = sizes ? await handleReviewImageSizesRequest(options) : await handleReviewImageRequest(options);
-    const current = !source || options.isCurrentSnapshot(url.searchParams.get("snapshot") ?? "");
-    const { body, status, headers } = current
+    const current = !source || options.isCurrentSnapshot(params.get("snapshot") ?? "");
+    return current
         ? result
         : reviewImageErrorResponse(409, { reason: "stale", error: "The review changed." });
+}
+
+export async function reviewSnapshotImageApi(request: Request, source?: DisplayedReviewSource): Promise<Response> {
+    const url = new URL(request.url);
+    const { body, status, headers } = await readReviewSnapshotImage(url.searchParams, source, request.signal, url.pathname === "/api/review-image-sizes");
     return new Response(body instanceof Uint8Array ? new Uint8Array(body).buffer : body, { status, headers });
 }
 

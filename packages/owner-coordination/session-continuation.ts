@@ -232,7 +232,9 @@ function safeCodeReviewReference(request: RuntimeInteractionRequest) {
         agentLabel:
             typeof meta.agentLabel === "string" && meta.agentLabel.trim()
                 ? meta.agentLabel.trim()
-                : "Reviewer Feedback Engineer",
+                : conversation && typeof conversation === "object" && "agentLabel" in conversation && typeof conversation.agentLabel === "string"
+                  ? conversation.agentLabel
+                  : "Reviewer Feedback Engineer",
     };
 }
 
@@ -506,6 +508,7 @@ interface SessionContinuationOptions {
     commands: SessionCommandCatalog;
     ownerProcessKind?: "workspace" | "acp";
     integratedPlans?: boolean;
+    integratedCodeReview?: boolean;
     store: OwnerCoordinationStore;
 }
 
@@ -579,6 +582,10 @@ interface AnswerInteractionOptions {
     requestId: string;
     response: unknown;
     requirePlanDocumentRevision?: boolean;
+    codeReviewEvidence?: {
+        input: string;
+        prepareImages(): Promise<NonNullable<RuntimeInteractionResponseMetadata["images"]>>;
+    };
     planReviewEvidence?: { planId: string; memberId: string; stateRevision: string };
     selection?: WorkspaceLiveSelection;
 }
@@ -684,6 +691,7 @@ export class SessionContinuationService {
 
     private readonly commands: SessionCommandCatalog;
     private readonly integratedPlans: boolean;
+    private readonly integratedCodeReview: boolean;
     private readonly runtimeInteractions = new WeakMap<WorkspaceInteractionRequest, RuntimeInteractionRequest>();
     private readonly openingContinuations = new Map<string, number>();
     private draining = false;
@@ -692,6 +700,7 @@ export class SessionContinuationService {
     constructor(options: SessionContinuationOptions) {
         this.commands = options.commands;
         this.integratedPlans = options.integratedPlans === true;
+        this.integratedCodeReview = options.integratedCodeReview === true;
         this.store = options.store;
         this.ownerInstanceId = crypto.randomUUID();
         this.runtime = createSessionRuntime({
@@ -1467,8 +1476,10 @@ export class SessionContinuationService {
                 : null;
         if ((planReview || codeReview) && reviewUrl) {
             const meta = request._meta && typeof request._meta === "object" ? request._meta : {};
-            if (typeof meta.onSurfaceReady === "function")
-                meta.onSurfaceReady({ url: planReview && this.integratedPlans ? "" : reviewUrl, opened: false });
+            if (typeof meta.onSurfaceReady === "function") {
+                const integrated = (planReview && this.integratedPlans) || (codeReview && this.integratedCodeReview);
+                meta.onSurfaceReady({ url: integrated ? "" : reviewUrl, opened: false });
+            }
         }
         this.setOperation(operationId, {
             ...current,
@@ -1491,7 +1502,11 @@ export class SessionContinuationService {
                     allowEmpty: request.allowEmpty === true,
                     ...(request.otherOptionValue && { otherOptionValue: request.otherOptionValue }),
                     ...(planReview && { planReview, reviewUrl }),
-                    ...(codeReview && { codeReview, reviewUrl }),
+                    ...(codeReview && {
+                        codeReview: this.integratedCodeReview ? { ...codeReview, planId: current.planId ||
+                            (current.runtimeSessionId ? this.runtime.getSessionSnapshot(current.runtimeSessionId)?.activeExecutionWorkflow?.triageMeta?.planId : undefined) } : codeReview,
+                        ...(!this.integratedCodeReview && { reviewUrl }),
+                    }),
                     ...(artifactReview && { artifactReview, reviewUrl }),
                 },
             },
@@ -2063,7 +2078,7 @@ export class SessionContinuationService {
             kind: "interaction_answer",
             operationId: options.operationId,
             interactionId: options.interactionId,
-            response: options.response,
+            response: options.codeReviewEvidence?.input ?? options.response,
             ...(options.planReviewEvidence && { display: options.planReviewEvidence }),
         });
         const request = {
@@ -2084,7 +2099,7 @@ export class SessionContinuationService {
                 return readCompletedInteractionAnswer(existing.resultBody);
             if (existing?.status === "conflict" || existing?.status === "failed")
                 throw new Error(existing.errorMessage || "Live Workspace interaction is not available.");
-            if (existing && options.planReviewEvidence) return { status: "unknown" };
+            if (existing && (options.planReviewEvidence || options.codeReviewEvidence)) return { status: "unknown" };
             if ((!operation?.liveInteraction || operation.remote) && this.store.getSessionById(runwieldSessionId)) {
                 if (operation?.remote) await this.refreshOperation(options.operationId);
                 else await this.refreshExactRemoteOperation(options.projectId, runwieldSessionId, options.operationId);
@@ -2116,6 +2131,8 @@ export class SessionContinuationService {
             };
             let response = acceptedInteractionResponse(options.response);
             const { request: interaction } = operation.liveInteraction;
+            if (options.codeReviewEvidence && interaction.type !== "code_review")
+                throw new Error("Live Workspace interaction is not a Code Review.");
             const planReview = interaction.planReview;
             const display = options.planReviewEvidence;
             if (display && (interaction.type !== "plan_review" || planReview?.planId !== display.planId))
@@ -2234,6 +2251,8 @@ export class SessionContinuationService {
                 if (response._meta?.documentRevision !== revision)
                     throw new Error("The diff changed. Reload Code Review and review the latest changes.");
             }
+            if (options.codeReviewEvidence && response._meta)
+                response._meta.images = await options.codeReviewEvidence.prepareImages();
             const display = options.planReviewEvidence;
             const conversation = display && response._meta?.conversationTurn
                 ? this.getRuntimeInteraction(options.operationId, options.interactionId)?._meta?.reviewConversation
@@ -2245,6 +2264,9 @@ export class SessionContinuationService {
             const resultBody = display ? {
                 ...result, reviewOperationId: options.operationId, reviewInteractionId: options.interactionId,
                 planId: display.planId, conversationTurn: response._meta?.conversationTurn === true, ...discussion,
+            } : options.codeReviewEvidence ? {
+                ...result, reviewOperationId: options.operationId, reviewInteractionId: options.interactionId,
+                conversationTurn: response._meta?.conversationTurn === true,
             } : result;
             this.store.updateOperationReceipt(receiptId, { status: "completed", resultBody });
             return result;
@@ -2455,6 +2477,8 @@ export class SessionContinuationService {
                     documentRevision,
                     sourceReadable: Boolean(refresh?.display),
                     guideAvailable: Boolean(refresh?.display && rawPatch),
+                    planContent: refresh?.planContent,
+                    targetBranch: refresh?.targetBranch,
                     reviewStatus,
                 },
             },

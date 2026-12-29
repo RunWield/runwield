@@ -74,13 +74,22 @@ export class ReviewImageUploads {
     }
 }
 
+async function storeReviewImage(bytes: Uint8Array, extension: string) {
+    await mkdir(REVIEW_UPLOAD_DIR, { recursive: true });
+    const path = join(REVIEW_UPLOAD_DIR, `${crypto.randomUUID()}${extension}`);
+    await writeFile(path, bytes, { mode: 0o600 });
+    return path;
+}
+
+export function storeReviewFeedbackImage(bytes: Uint8Array, mimeType: string, limit: number) {
+    const extension = [...IMAGE_CONTENT_TYPES].find(([, type]) => type === mimeType)?.[0];
+    if (!extension || !hasValidImageMagic(bytes, extension) || bytes.byteLength > limit)
+        throw new Error("Invalid review image content.");
+    return storeReviewImage(bytes, extension);
+}
+
 export function reviewImageUploadApi(request: Request) {
-    return receiveReviewImage(request, async (bytes, extension) => {
-        await mkdir(REVIEW_UPLOAD_DIR, { recursive: true });
-        const path = join(REVIEW_UPLOAD_DIR, `${crypto.randomUUID()}${extension}`);
-        await writeFile(path, bytes);
-        return path;
-    });
+    return receiveReviewImage(request, storeReviewImage);
 }
 
 async function receiveReviewImage(

@@ -1,3 +1,6 @@
+import type { DesktopCodeReviewClient, DesktopCodeReviewRequests } from "../workspace/client/code-review-client.ts";
+import { CODE_REVIEW_CHANNEL } from "./code-review-bridge.ts";
+import type { WorkspaceCodeReviewOperation } from "@runwield/acp/workspace-contract";
 import type { DesktopWorkflowClient } from "../workspace/client/workflow-client.ts";
 import type { WorkspaceWorkflowOperation } from "@runwield/acp/workspace-contract";
 import { WORKFLOW_CHANNEL, validateWorkflowRequest, type DesktopWorkflowRequest } from "./workflow-bridge.ts";
@@ -150,6 +153,16 @@ const workflow: DesktopWorkflowClient = {
     act: (request) => requestWorkflow("act", request),
     resolveAction: (request) => requestWorkflow("resolveAction", request),
 };
+function requestCodeReview(operation: WorkspaceCodeReviewOperation, request: DesktopCodeReviewRequests[WorkspaceCodeReviewOperation]) {
+    return ipcRenderer.invoke(`${CODE_REVIEW_CHANNEL}${operation}`, { ...request, connectionId: binding().connectionId });
+}
+const codeReview: DesktopCodeReviewClient = {
+    read: (request) => requestCodeReview("read", request),
+    readFile: (request) => requestCodeReview("readFile", request),
+    readImage: (request) => requestCodeReview("readImage", request),
+    decide: (request) => requestCodeReview("decide", request),
+    resolveDecision: (request) => requestCodeReview("resolveDecision", request),
+};
 const newSessionListeners = new Set<() => void>();
 let pendingNewSession = false;
 const flushListeners = new Set<() => Promise<void>>();
@@ -195,6 +208,7 @@ if (process.isMainFrame) {
     contextBridge.exposeInMainWorld("runwieldProjects", projects);
     contextBridge.exposeInMainWorld("runwieldPlans", plans);
     contextBridge.exposeInMainWorld("runwieldWorkflow", workflow);
+    contextBridge.exposeInMainWorld("runwieldCodeReview", codeReview);
     contextBridge.exposeInMainWorld("runwieldLinks", {
         open(href: string): Promise<void> {
             if (!navigator.userActivation.isActive) return Promise.reject(new Error("Activate a link to open it."));

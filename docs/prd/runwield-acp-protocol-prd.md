@@ -387,8 +387,13 @@ own Project, question, configuration, queue, and observation cursor.
 
 A separate Plans v1 opt-in adds saved board and detail reads, revision-bound body saves, and typed Plan Review in the
 negotiated client. Core binds a decision to the Project, Session, operation, interaction, displayed revision, and
-selected member. Ordinary ACP and TUI retain standalone review. Code Review and Artifact Review keep their existing
-transports. See the [Plans protocol contract](../desktop-workbench-contract.md#workspace-plans-protocol-version-1).
+selected member. Ordinary ACP and TUI retain standalone review. See the
+[Plans protocol contract](../desktop-workbench-contract.md#workspace-plans-protocol-version-1).
+
+Code Review v1 is a separate opt-in. It opens workflow Code Review in the negotiated client and binds source reads
+and decisions to the displayed comparison. A receipt lookup never submits a decision. Connections without Code
+Review v1 keep their existing Code Review transport. Artifact Review keeps its existing transport for all connections.
+See the [Code Review protocol contract](../desktop-workbench-contract.md#workspace-code-review-protocol-version-1).
 
 Workflow v1 is a separate opt-in. It adds passive Plan progress, revision-bound workflow actions, and a read-only
 action receipt lookup. Every operation checks the admitted Project and any supplied Plan-to-Session association.
@@ -452,6 +457,9 @@ History and negotiated load remain passive even for archived Sessions; model wor
 
 - **ACP-WORKSPACE-2:** A Workflow v1 client applies a workflow action once to the displayed Plan revision. A lost
   reply can be resolved without replay, and an ordinary ACP connection keeps its existing behavior.
+
+- **ACP-WORKSPACE-3:** A Code Review v1 client decides the displayed review once. Core refuses stale or foreign
+  input. A lost reply can be resolved without replay, and ordinary ACP keeps standalone review.
 
 - **Current development slice:** List Projects without a model or registration. Register/relink requires bound consent
   for protected directories before writes. Manage missing/disabled roots by ID; removal preserves files and history.

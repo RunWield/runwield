@@ -1,3 +1,5 @@
+import type { CodeReviewAddress, DesktopCodeReviewClient } from "../../workspace/client/code-review-client.ts";
+import { CodeReviewWorkbench } from "./CodeReviewWorkbench.tsx";
 import type { DesktopWorkflowClient } from "../../workspace/client/workflow-client.ts";
 import type { DesktopPlanClient, PlanReviewAddress } from "../../workspace/client/plan-client.ts";
 import { PlanWorkbench } from "./PlanWorkbench.tsx";
@@ -22,10 +24,11 @@ interface ProjectWorkbenchProps {
     sessions: WorkspaceSessionClient;
     workbench?: DesktopWorkbenchClient;
     plans?: DesktopPlanClient;
+    codeReviews?: DesktopCodeReviewClient;
     workflow?: DesktopWorkflowClient;
     initialNavigation?: DesktopNavigation;
 }
-export function ProjectWorkbench({ projects, sessions, workbench, plans, workflow, initialNavigation }: ProjectWorkbenchProps) {
+export function ProjectWorkbench({ projects, sessions, workbench, plans, workflow, codeReviews, initialNavigation }: ProjectWorkbenchProps) {
     const saved = "readProject" in sessions ? (sessions as WorkspaceSavedSessionClient) : null;
     const [collapsed, setCollapsed] = useState(() => {
         if (initialNavigation) return initialNavigation.collapsed;
@@ -70,6 +73,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, workflo
     const [view, setView] = useState<SessionClientView | null>(null);
     const [rows, setRows] = useState<WorkspaceProjectView[]>([]);
     const [planProject, setPlanProject] = useState("");
+    const [codeReview, setCodeReview] = useState<CodeReviewAddress | null>(null);
     const [review, setReview] = useState<PlanReviewAddress | null>(null);
     const [settings, setSettings] = useState<string | null>(null);
     const [selected, setSelected] = useState(initialNavigation?.showSession || false);
@@ -186,6 +190,18 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, workflo
             setReview(address);
         });
     }
+    async function openCodeReview({ projectId, sessionId, operationId, interactionId }: CodeReviewAddress) {
+        await action(async () => {
+            await projects.readProject?.({ projectId });
+            setCodeReview({ projectId, sessionId, operationId, interactionId });
+        });
+    }
+    function returnFromCodeReview() {
+        if (!codeReview) return;
+        setCodeReview(null);
+        setReviewEpoch((epoch) => epoch + 1);
+        void navigate(codeReview.projectId, codeReview.sessionId);
+    }
     const refreshKey = `${revision}:${view?.durableSessionId || ""}:${view?.generation ?? ""}:${view?.archivedAt || ""}`;
     const project = rows.find((row) => row.projectId === settings);
     const runtimeInterrupted = workbench && view?.connection === "disconnected";
@@ -193,7 +209,7 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, workflo
         !runtimeInterrupted && view?.connection !== "ready" ? view?.error || "Connecting to runtime…" : "";
     return (
         <>
-        <div className="project-workbench" inert={!!review}>
+        <div className="project-workbench" inert={!!review || !!codeReview}>
             <ProjectSidebar
                 onRefreshProjects={() => void action(refresh)}
                 rows={rows}
@@ -255,6 +271,10 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, workflo
                     <span>{planProject ? "Plans" : project ? "Project settings" : selected ? "Session" : "Projects"}</span>
                     {!planProject && selected && view?.planReview && plans && (
                         <button type="button" className="primary-action" onClick={() => void openReview(view.planReview!)}>Review Plan</button>
+                    )}
+                    {!planProject && selected && view?.codeReview && codeReviews && (
+                        view.codeReviewAvailable ? <button type="button" className="primary-action" onClick={() => void openCodeReview(view.codeReview!)}>Review Code</button>
+                            : <span role="status">Code Review needs a newer runtime</span>
                     )}
                     {view?.sessionId && (
                         <button
@@ -513,9 +533,9 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, workflo
                 </section>
                 {plans && planProject && <PlanWorkbench key={planProject} projectId={planProject}
                     projectLabel={rows.find((row) => row.projectId === planProject)?.displayName || rows.find((row) => row.projectId === planProject)?.rootLabel || "Project"}
-                    plans={plans} workflow={workflow} workflowVisible={!review} projects={projects} ready={view?.connection === "ready" && !restartingRuntime} connectionId={view?.connectionId || ""}
+                    plans={plans} workflow={workflow} workflowVisible={!review && !codeReview} projects={projects} ready={view?.connection === "ready" && !restartingRuntime} connectionId={view?.connectionId || ""}
                     reviewEpoch={reviewEpoch}
-                    openSession={(sessionId) => void navigate(planProject, sessionId)} openReview={(address) => void openReview(address)} />}
+                    openSession={(sessionId) => void navigate(planProject, sessionId)} openReview={(address) => void openReview(address)} openCodeReview={codeReviews ? (address) => void openCodeReview(address) : undefined} />}
                 <div className="project-session" hidden={!selected || Boolean(settings) || Boolean(planProject)}>
                     <SessionClientSurface workbench={workbench} client={sessions} projects={projects}
                         reopenPlanReview={plans ? async (sessionId) => {
@@ -531,6 +551,9 @@ export function ProjectWorkbench({ projects, sessions, workbench, plans, workflo
                 </div>
             </div>
         </div>
+        {codeReviews && codeReview && <CodeReviewWorkbench client={codeReviews} address={codeReview}
+            available={view?.codeReviewAvailable === true} connected={view?.connection === "ready"}
+            onReturn={returnFromCodeReview} onFinish={returnFromCodeReview} />}
         {plans && review && <PlanReviewWorkbench plans={plans} address={review} connected={view?.connection === "ready"}
             onReturn={() => {
                 setReview(null);

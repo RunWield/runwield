@@ -1,3 +1,5 @@
+import { reviewEditorSource } from "./plannotator-review-source.ts";
+import { desktopSemanticSource } from "./desktop-semantic-worker.ts";
 import { build, transform, type Plugin } from "esbuild";
 import ts from "typescript";
 import { isBuiltin } from "node:module";
@@ -13,6 +15,8 @@ export interface DesktopEntry {
     target: DesktopTarget;
     entry: string;
 }
+
+const semanticWorkerEntry = join(desktopRoot, "third_party/plannotator/packages/review-editor/semDiff/semDiffWorker.ts");
 
 const pureShared = new Set([
     "packages/acp/workspace-contract.ts",
@@ -62,6 +66,7 @@ function inspectPath(target: DesktopTarget, path: string): void {
                 "apps/desktop/draft-bridge.ts",
                 "apps/desktop/plan-bridge.ts",
                 "apps/desktop/workflow-bridge.ts",
+                "apps/desktop/code-review-bridge.ts",
             ].includes(name)
         )
             return;
@@ -143,8 +148,10 @@ function boundaryPlugin(target: DesktopTarget): Plugin {
                 }
                 const alias = target === "renderer" && Object.keys(desktopReviewAliases).find((key) =>
                     specifier === key || specifier.startsWith(`${key}/`));
+                const assetQuery = target === "renderer" && /(?:\.wasm\?url&no-inline|\.ts\?worker(?:&inline)?)$/.test(specifier);
+                const importPath = assetQuery ? specifier.slice(0, specifier.indexOf("?")) : specifier;
                 const source = args.kind === "import-rule" && specifier === "tailwindcss" ? "tailwindcss/index.css" :
-                    alias ? desktopReviewAliases[alias] + specifier.slice(alias.length) : specifier;
+                    alias ? desktopReviewAliases[alias] + importPath.slice(alias.length) : importPath;
                 const resolved = await builder.resolve(source, {
                     importer: args.importer,
                     resolveDir: args.resolveDir,
@@ -158,15 +165,26 @@ function boundaryPlugin(target: DesktopTarget): Plugin {
                 if (target === "preload" && /[/\\]node_modules[/\\]/.test(resolved.path)) refuse(target, resolved.path);
                 // Astro server code is not a UI dependency, even when it happens to bundle for browsers.
                 if (/[/\\]node_modules[/\\]astro[/\\]/.test(resolved.path)) refuse(target, resolved.path);
+                if (assetQuery && /\?worker(?:&inline)?$/.test(specifier)) {
+                    if (resolved.path !== semanticWorkerEntry) refuse(target, specifier);
+                    return { path: resolved.path, namespace: "desktop-worker-reference" };
+                }
                 return { path: resolved.path, namespace: resolved.namespace, suffix: resolved.suffix };
             });
+            builder.onLoad({ filter: /.*/, namespace: "desktop-worker-reference" }, () => ({
+                contents: "export default function WorkerReference() {}",
+                loader: "js",
+            }));
             builder.onLoad({ filter: /.*/, namespace: "desktop-theme" }, () => ({
                 contents: renderRunWieldThemeCss(),
                 loader: "css",
                 resolveDir: desktopRoot,
             }));
             builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
-                const contents = await readFile(args.path, "utf8");
+                const raw = await readFile(args.path, "utf8");
+                const source = target === "renderer" ?
+                    reviewEditorSource(join(desktopRoot, "third_party/plannotator"), args.path, raw) ?? raw : raw;
+                const contents = target === "renderer" ? desktopSemanticSource(args.path, source) ?? source : source;
                 const extension = extname(args.path);
                 const loader =
                     extension === ".tsx" ? "tsx" : extension === ".jsx" ? "jsx" : /tsx?$/.test(extension) ? "ts" : "js";
@@ -205,6 +223,7 @@ export async function checkDesktop(entries?: readonly DesktopEntry[]): Promise<v
     // Include retained standalone browser hosts in the complete ACP/Core dependency boundary.
     const selected: readonly DesktopEntry[] = entries ?? [
         { target: "core", entry: join(desktopRoot, "packages/acp/server.ts") },
+        { target: "core", entry: join(desktopRoot, "packages/acp/workspace-code-review.ts") },
         { target: "core", entry: join(desktopRoot, "packages/browser-review/server/review-server.ts") },
         { target: "core", entry: join(desktopRoot, "apps/cli/cmd/remote/entry.ts") },
         { target: "core", entry: join(desktopRoot, "packages/owner-coordination/session-continuation.ts") },
@@ -214,6 +233,7 @@ export async function checkDesktop(entries?: readonly DesktopEntry[]): Promise<v
         { target: "main", entry: join(desktopRoot, "apps/desktop/main.ts") },
         { target: "preload", entry: join(desktopRoot, "apps/desktop/preload.ts") },
         { target: "renderer", entry: join(desktopRoot, "apps/desktop/renderer/index.tsx") },
+        { target: "renderer", entry: semanticWorkerEntry },
         { target: "renderer", entry: join(desktopRoot, "apps/workspace/client/session-client.ts") },
     ];
     const directory = await mkdtemp(join(tmpdir(), "runwield-desktop-check-"));
@@ -232,7 +252,7 @@ export async function checkDesktop(entries?: readonly DesktopEntry[]): Promise<v
                 target: target === "renderer" ? "chrome156" : "node24",
                 format: "esm",
                 jsx: "automatic",
-                loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".svg": "file", ".png": "file" },
+                loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".svg": "file", ".png": "file", ".wasm": "file" },
                 metafile: true,
                 logLevel: "silent",
                 plugins: [boundaryPlugin(target)],

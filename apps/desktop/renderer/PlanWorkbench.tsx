@@ -1,3 +1,4 @@
+import type { CodeReviewAddress } from "../../workspace/client/code-review-client.ts";
 import type { DesktopWorkflowClient, DesktopWorkflowResults } from "../../workspace/client/workflow-client.ts";
 import "./plan-workbench.css";
 import { useEffect, useState } from "react";
@@ -27,6 +28,7 @@ interface PlanWorkbenchProps {
     connectionId: string;
     reviewEpoch: number;
     openSession(sessionId: string): void;
+    openCodeReview?(address: CodeReviewAddress): void;
     openReview(address: PlanReviewAddress): void;
 }
 
@@ -39,7 +41,7 @@ function errorText(error: Error | string) {
     return error instanceof Error ? error.message : String(error);
 }
 
-export function PlanWorkbench({ projectId, projectLabel, plans, workflow, workflowVisible, projects, ready, connectionId, reviewEpoch, openSession, openReview }: PlanWorkbenchProps) {
+export function PlanWorkbench({ projectId, projectLabel, plans, workflow, workflowVisible, projects, ready, connectionId, reviewEpoch, openSession, openReview, openCodeReview }: PlanWorkbenchProps) {
     const [selected, setSelected] = useState("");
     const [view, setView] = useState<WorkspacePlanBoardView>("active");
     const [query, setQuery] = useState("");
@@ -134,7 +136,12 @@ export function PlanWorkbench({ projectId, projectLabel, plans, workflow, workfl
             return { body: input.body, revision: result.revision, bodyHash: result.bodyHash };
         };
         const onWorkflowResult = (result: DesktopWorkflowResults["act"]) => {
-            if (result.kind === "session") openSession(result.sessionId);
+            if (result.kind === "session") {
+                if (result.decision?.kind === "code_review" && openCodeReview)
+                    openCodeReview({ projectId, sessionId: result.sessionId, operationId: result.decision.operationId,
+                        interactionId: result.decision.interactionId });
+                else openSession(result.sessionId);
+            }
             if (result.kind === "review") {
                 const { planId, sessionId, operationId, interactionId } = result;
                 openReview({ projectId, planId, sessionId, operationId, interactionId });

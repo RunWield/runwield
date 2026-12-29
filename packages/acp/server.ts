@@ -54,6 +54,8 @@ import {
     WORKSPACE_PROJECT_OPERATIONS,
     WORKSPACE_PROJECT_PREFIX,
     WORKSPACE_PLAN_OPERATIONS,
+    WORKSPACE_CODE_REVIEW_OPERATIONS,
+    WORKSPACE_CODE_REVIEW_PREFIX,
     WORKSPACE_WORKFLOW_OPERATIONS,
     WORKSPACE_WORKFLOW_PREFIX,
     WORKSPACE_PLAN_PREFIX,
@@ -1152,6 +1154,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
             parseWorkspaceRequest(JSON.stringify(clientCapabilities ?? {})),
             !!workspace.plans,
             !!workspace.workflow,
+            !!workspace.codeReview,
         );
         if (capability) {
             response._meta = { ...response._meta, [WORKSPACE_EXTENSION]: capability };
@@ -1770,6 +1773,18 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         );
     }
 
+    if (workspace?.codeReview) {
+        const codeReview = workspace.codeReview;
+        for (const operation of WORKSPACE_CODE_REVIEW_OPERATIONS) {
+            app.onRequest(
+                `${WORKSPACE_CODE_REVIEW_PREFIX}${operation}`,
+                (params) => params,
+                (context) => operation === "decide"
+                    ? trackWork(() => codeReview.dispatch(operation, JSON.stringify(context.params)))
+                    : codeReview.dispatch(operation, JSON.stringify(context.params)),
+            );
+        }
+    }
     if (workspace?.workflow) {
         const workflow = workspace.workflow;
         for (const operation of WORKSPACE_WORKFLOW_OPERATIONS) {

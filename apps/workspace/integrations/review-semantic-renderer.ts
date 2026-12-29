@@ -1,3 +1,4 @@
+import { reviewEditorSource } from "../../../scripts/plannotator-review-source.ts";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 
@@ -14,7 +15,9 @@ export function reviewSemanticRendererPlugin(plannotatorDir: string): Plugin {
             }
         },
         transform(code, id) {
-            if (id !== `${reviewEditor}semDiff/createSemDiffWorker.ts`) return null;
+            const adapted = reviewEditorSource(plannotatorDir, id, code);
+            if (id !== `${reviewEditor}semDiff/createSemDiffWorker.ts`) return adapted;
+            code = adapted ?? code;
             // The upstream binary inlines this worker. Workspace serves it as a separate asset with its own CSP.
             const inlineImport = "./semDiffWorker.ts?worker&inline";
             if (!code.includes(inlineImport)) {

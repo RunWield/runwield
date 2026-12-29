@@ -9,7 +9,7 @@ import { Writable } from "node:stream";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import type { InterviewQuestion } from "@runwield/tools";
 import { AcpWorkspaceSessionClient } from "../../apps/desktop/acp/workspace-session-client.ts";
-import type { WorkspaceJsonRecord } from "@runwield/acp/workspace-contract";
+import { WORKSPACE_EXTENSION, type WorkspaceJsonRecord } from "@runwield/acp/workspace-contract";
 import type { SessionBinding, SessionClientView } from "../../apps/workspace/client/session-client.ts";
 
 interface ProviderContent {
@@ -36,6 +36,10 @@ export interface ProviderStep {
     writePlan?: { id?: string; name?: string; body?: string; mode?: "review" };
     background?: string;
     bash?: string;
+    inspectDiff?: string;
+    taskCompleted?: string;
+    approveReview?: boolean;
+    workRecord?: { title: string; summary: string };
     hold?: boolean;
 }
 
@@ -68,6 +72,10 @@ export async function startSessionProvider() {
             const tool = step.writePlan ? { name: "write_plan", args: step.writePlan }
                 : step.background ? { name: "background_task", args: { action: "start", command: step.background } }
                 : step.bash ? { name: "bash", args: { command: step.bash } }
+                : step.inspectDiff ? { name: "review_diff", args: { command: "show", path: step.inspectDiff } }
+                : step.taskCompleted ? { name: "task_completed", args: { message: step.taskCompleted } }
+                : step.workRecord ? { name: "work_record_completed", args: step.workRecord }
+                : step.approveReview ? { name: "review_complete", args: { approved: true } }
                 : step.question ? { name: "user_interview", args: { question: step.question } }
                 : null;
             if (tool) {
@@ -152,12 +160,12 @@ const gitProject = defineCommittedGitFixture();
 export const sourceCliPath = fileURLToPath(new URL("../../apps/cli/cli.ts", import.meta.url));
 
 export async function waitForSession(
-    predicate: () => boolean,
+    predicate: () => boolean | Promise<boolean>,
     diagnostics: () => string = () => "",
     timeout = 20_000,
 ): Promise<void> {
     const deadline = Date.now() + timeout;
-    while (!predicate()) {
+    while (!(await predicate())) {
         if (Date.now() > deadline) throw new Error(`Session wait timed out. ${diagnostics()}`);
         await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -242,8 +250,8 @@ export async function makeSessionProcessFixture() {
         provider,
         sourceCliPath,
         bunExecutable: process.execPath,
-        launch: (workspaceAdmission = false) => {
-            const runtime = launchSessionProcess(project, env, workspaceAdmission);
+        launch: (workspaceAdmission = false, omitCodeReview = false) => {
+            const runtime = launchSessionProcess(project, env, workspaceAdmission, omitCodeReview);
             runtimes.push(runtime);
             return runtime;
         },
@@ -261,7 +269,9 @@ export async function makeSessionProcessFixture() {
 interface WireMethod {
     method?: string;
     id?: string | number;
+    params?: WorkspaceJsonRecord;
     result?: WorkspaceJsonRecord;
+    error?: { code: number; message: string; data?: WorkspaceJsonRecord };
 }
 export interface DelayedWireResponse {
     received: Promise<void>;
@@ -274,6 +284,7 @@ interface ResponseGate extends DelayedWireResponse {
 export interface SessionProcess {
     /** Delay one genuine subprocess response, while later frames continue through the transport. */
     delayNextResponse(method: string): DelayedWireResponse;
+    requestRaw(method: string, params: WorkspaceJsonRecord): Promise<WireMethod>;
     sentMethods: string[];
     child: ChildProcessWithoutNullStreams;
     client: AcpWorkspaceSessionClient;
@@ -283,7 +294,7 @@ export interface SessionProcess {
     wait: (predicate: (view: SessionClientView) => boolean) => Promise<void>;
     shutdown: () => Promise<void>;
 }
-function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspaceAdmission = false): SessionProcess {
+function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspaceAdmission = false, omitCodeReview = false): SessionProcess {
     const child = spawn(process.execPath, [sourceCliPath, "acp"], {
         cwd: project,
         env,
@@ -296,22 +307,31 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
     const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
     const sentMethods: string[] = [];
     let pendingWire = "";
+    const wireDecoder = new TextDecoder();
     const requests = new Map<string | number, string>();
+    const rawResponses = new Map<string | number, (frame: WireMethod) => void>();
     const responseGates = new Map<string, ResponseGate[]>();
     const allGates: ResponseGate[] = [];
     const output = new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
-            pendingWire += Buffer.from(chunk).toString("utf8");
+            pendingWire += wireDecoder.decode(chunk, { stream: true });
             let boundary: number;
             while ((boundary = pendingWire.indexOf("\n")) >= 0) {
-                const frame: WireMethod = JSON.parse(pendingWire.slice(0, boundary));
+                const line = pendingWire.slice(0, boundary + 1);
+                const frame: WireMethod = JSON.parse(line);
                 if (frame.method) {
                     sentMethods.push(frame.method);
                     if (frame.id !== undefined) requests.set(frame.id, frame.method);
                 }
+                if (omitCodeReview && frame.method === "initialize") {
+                    const capabilities = frame.params?.clientCapabilities as WorkspaceJsonRecord | undefined;
+                    const meta = capabilities?._meta as WorkspaceJsonRecord | undefined;
+                    const workspace = meta?.[WORKSPACE_EXTENSION] as WorkspaceJsonRecord | undefined;
+                    if (workspace) delete workspace.codeReview;
+                    controller.enqueue(Buffer.from(`${JSON.stringify(frame)}\n`));
+                } else controller.enqueue(Buffer.from(line));
                 pendingWire = pendingWire.slice(boundary + 1);
             }
-            controller.enqueue(chunk);
         },
     });
     void output.readable.pipeTo(Writable.toWeb(child.stdin)).catch(() => {});
@@ -335,6 +355,12 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
                         const line = pending.slice(0, boundary + 1);
                         pending = pending.slice(boundary + 1);
                         const frame: WireMethod = JSON.parse(line);
+                        const raw = !frame.method && frame.id !== undefined ? rawResponses.get(frame.id) : undefined;
+                        if (raw && frame.id !== undefined) {
+                            rawResponses.delete(frame.id);
+                            raw(frame);
+                            continue;
+                        }
                         const method = !frame.method && frame.id !== undefined ? requests.get(frame.id) : undefined;
                         const gate = method ? responseGates.get(method)?.shift() : undefined;
                         if (method && frame.id !== undefined) requests.delete(frame.id);
@@ -357,6 +383,15 @@ function launchSessionProcess(project: string, env: NodeJS.ProcessEnv, workspace
         current = view;
     });
     return {
+        async requestRaw(method, params) {
+            const id = `test-${crypto.randomUUID()}`;
+            const result = Promise.withResolvers<WireMethod>();
+            rawResponses.set(id, result.resolve);
+            child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+            const timer = setTimeout(() => result.reject(new Error(`No response for ${method}`)), 5000);
+            try { return await result.promise; }
+            finally { clearTimeout(timer); rawResponses.delete(id); }
+        },
         delayNextResponse(method) {
             let captured: (() => void) | null = null;
             let released = false;

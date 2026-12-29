@@ -20,6 +20,9 @@ import type {
 import type { SessionQueuedDraft, WorkspaceSavedSessionClient } from "../../workspace/client/session-client.ts";
 import {
     WORKSPACE_EXTENSION,
+    WORKSPACE_CODE_REVIEW_PREFIX,
+    type WorkspaceCodeReviewOperation,
+    type WorkspaceCodeReviewResults,
     WORKSPACE_PLAN_PREFIX,
     WORKSPACE_WORKFLOW_PREFIX,
     type WorkspaceWorkflowOperation,
@@ -343,7 +346,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                 clientInfo: { name: "RunWield Workspace", version: "1" },
                 clientCapabilities: {
                     elicitation: { form: {} },
-                    ...(this.workspaceAdmission ? { _meta: { [WORKSPACE_EXTENSION]: { version: 1, plans: { version: 1 }, workflow: { version: 1 } } } } : {}),
+                    ...(this.workspaceAdmission ? { _meta: { [WORKSPACE_EXTENSION]: { version: 1, plans: { version: 1 }, workflow: { version: 1 }, codeReview: { version: 1 } } } } : {}),
                 },
             });
             if (this.workspaceAdmission) {
@@ -360,6 +363,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                 this.view.connectionId = workspace.connectionId;
                 this.plansAvailable = workspace.plans?.version === 1;
                 this.workflowAvailable = workspace.workflow?.version === 1;
+                this.emptyView.codeReviewAvailable = workspace.codeReview?.version === 1;
             }
             const capabilities = result.agentCapabilities;
             const meta = capabilities?.sessionCapabilities?._meta?.runwield as RunWieldMetadata | undefined;
@@ -399,6 +403,14 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
                   },
               }
             : {};
+    }
+    async codeReviewRequest<Operation extends WorkspaceCodeReviewOperation, Input extends { context: WorkspaceProjectContext }>(
+        operation: Operation, request: Input,
+    ): Promise<WorkspaceCodeReviewResults[Operation]> {
+        await this.ready();
+        if (!this.emptyView.codeReviewAvailable) throw new Error("Code Review needs a newer runtime");
+        if (request.context.connectionId !== this.view.connectionId) throw new Error("Stale Code Review Project context.");
+        return this.connection.agent.request(`${WORKSPACE_CODE_REVIEW_PREFIX}${operation}`, request);
     }
     async planRequest<Operation extends WorkspacePlanOperation, Input extends { context: WorkspaceProjectContext }>(
         operation: Operation, request: Input,
@@ -728,6 +740,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
         state.observationCursor = snapshot.cursor;
         if (snapshot.generation !== null) state.view.generation = snapshot.generation;
         state.view.planReview = undefined;
+        state.view.codeReview = undefined;
         if (operation) {
             state.view.operationId = String(operation.operationId || "");
             state.view.sessionInfo = jsonRecord(operation.sessionInfo);
@@ -758,7 +771,18 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
             }
             const interaction = operation.liveInteraction as WorkspaceJsonRecord | null;
             const request = interaction?.request as WorkspaceJsonRecord | null;
-            if (this.plansAvailable && request?.type === "plan_review" && typeof request.planId === "string" &&
+            if (request?.type === "code_review" && typeof interaction?.interactionId === "string" && state.context && state.view.durableSessionId) {
+                state.view.codeReview = {
+                    projectId: state.context.projectId,
+                    planId: typeof request.planId === "string" ? request.planId : undefined,
+                    documentRevision: typeof request.documentRevision === "string" ? request.documentRevision : undefined,
+                    operationId: state.view.operationId,
+                    interactionId: interaction.interactionId,
+                    sessionId: state.view.durableSessionId,
+                };
+                state.view.question = null;
+                if (state.view.phase !== "canceling") state.view.phase = "awaiting_answer";
+            } else if (this.plansAvailable && request?.type === "plan_review" && typeof request.planId === "string" &&
                 typeof interaction?.interactionId === "string" && state.context && state.view.durableSessionId) {
                 state.view.planReview = {
                     projectId: state.context.projectId,
@@ -1049,6 +1073,7 @@ export class AcpWorkspaceSessionClient implements WorkspaceSavedSessionClient, W
     private selectedView(): SessionClientView {
         return {
             ...structuredClone(this.view),
+            codeReviewAvailable: this.emptyView.codeReviewAvailable,
             bindings: [...this.bindings.values()].map((state) => ({
                 sessionId: state.view.sessionId,
                 durableSessionId: state.view.durableSessionId,

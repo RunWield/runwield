@@ -1,12 +1,19 @@
 import { build as bundle } from "esbuild";
-import { build } from "vite";
+import { build, type Plugin } from "vite";
+import { reviewEditorSource } from "./plannotator-review-source.ts";
+import { desktopSemanticSource } from "./desktop-semantic-worker.ts";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { reviewCollapseStatePlugin } from "../apps/workspace/integrations/review-collapse-state.ts";
 import { desktopReviewAliases } from "./desktop-review-aliases.ts";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { desktopBuild, desktopRoot } from "./desktop-paths.ts";
 import { renderRunWieldThemeCss } from "@runwield/design-system/theme-bridge";
+
+function browserSemanticWorker(): Plugin {
+    return { name: "runwield-desktop-semantic-worker", enforce: "pre", transform: (code, id) => desktopSemanticSource(id, code) };
+}
 
 await mkdir(desktopBuild, { recursive: true });
 const main = await bundle({
@@ -37,7 +44,15 @@ await build({
     base: "./",
     publicDir: false,
     resolve: { alias: desktopReviewAliases, dedupe: ["react", "react-dom"] },
+    worker: { plugins: () => [browserSemanticWorker()] },
     plugins: [
+        reviewCollapseStatePlugin(),
+        {
+            name: "runwield-plannotator-review-source",
+            enforce: "pre",
+            transform: (code, id) => reviewEditorSource(join(desktopRoot, "third_party/plannotator"), id, code),
+        },
+        browserSemanticWorker(),
         react(),
         tailwindcss(),
         {

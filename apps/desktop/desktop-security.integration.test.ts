@@ -156,6 +156,9 @@ test("main refuses a real IPC request from another WebContents", { timeout: 4000
                     await untrusted.loadURL("data:text/html,<title>Untrusted caller</title>");
                     const channels = [
                         "desktop:session:create",
+                        ...["read", "readFile", "readImage", "decide", "resolveDecision"].map(
+                            (name) => `desktop:code-review:${name}`,
+                        ),
                         ...[
                             "readProject",
                             "listSessions",
@@ -197,7 +200,7 @@ test("main refuses a real IPC request from another WebContents", { timeout: 4000
             },
             { preload, view: { connectionId: view.connectionId, project: view.project, sessionId: view.sessionId } },
         );
-        equal(result.length, 23);
+        equal(result.length, 28);
         ok(result.every((message) => /Untrusted desktop sender/.test(message)));
         equal(fixture.provider.requests.length, 0);
         equal((await readView(desktop)).sessionId, "");

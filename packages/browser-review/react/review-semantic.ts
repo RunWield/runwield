@@ -38,17 +38,17 @@ const grammars = {
     "tree-sitter-typescript.wasm": typescript,
 } satisfies Record<Exclude<(typeof SEM_DIFF_WASM_FILES)[number], typeof SEM_DIFF_RUNTIME_FILE>, string>;
 
-export function useReviewSemantic(source: ReviewSource | undefined, revision: number | string): ReviewSemanticProps {
+export function useReviewSemantic(source: ReviewSource | undefined, revision: number | string, assetOrigin?: string): ReviewSemanticProps {
     const semDiffClient = useMemo(
         () =>
-            source && typeof globalThis.location !== "undefined"
+            source && (assetOrigin || typeof globalThis.location !== "undefined")
                 ? createSemDiffClient({
                       advert: { runtime, grammars },
-                      origin: globalThis.location.origin,
+                      origin: assetOrigin || globalThis.location.origin,
                       createWorker: loadSemDiffWorker,
                   })
                 : null,
-        [source],
+        [source, assetOrigin],
     );
     useEffect(() => () => semDiffClient?.dispose(), [semDiffClient]);
 

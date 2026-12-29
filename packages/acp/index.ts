@@ -27,3 +27,5 @@ export { WorkspaceProjectConnection } from "./workspace-projects.ts";
 export { WorkspacePlanConnection } from "./workspace-plans.ts";
 export { listSessionPage, WorkspaceSessionConnection, type WorkspaceSessionCommandHost } from "./workspace-sessions.ts";
 export { WorkspaceWorkflowConnection } from "./workspace-workflow.ts";
+
+export { WorkspaceCodeReviewConnection } from "./workspace-code-review.ts";

@@ -220,6 +220,11 @@ runtime authority remains in [Core Session continuity](runwield-core-prd.md#sess
 - **WS-DESKTOP-9:** Put an eligible Plan on hold, resume it, mark it User Verified, or close it without verification
   from Plan Home, with or without a Session. Core records one transition. Repeated and stale requests cannot add one.
 
+- **WS-DESKTOP-10:** Open files and images in a live Code Review. Reads come from the displayed comparison inside
+  the reviewed Project.
+- **WS-DESKTOP-11:** Discuss the code or request repairs in the open review. Replies and any new diff arrive in the
+  same window with the review state kept. Approval or final feedback returns to the originating Session.
+
 - Launch without a Project argument and see Projects. Open Project offers a native directory picker; cancellation
   makes no registration write. Review the path and optional name, then Link Project. An optional development
   `--project` supplies a candidate through the same Core checks, not authorization.
@@ -266,8 +271,8 @@ and restored drafts/navigation. A focused rerun verified the history-read repair
 a separate native retry verified actual Stay open and Stop and quit sheet choices, no exit during suspended-runtime
 settlement, canonical receipts, OS Command-N/W/Q, Dock activation, second-launch reopening, and byte-identical restored
 image/draft/queue intent without provider replay. This is macOS source-build evidence, not installed-app or three-platform
-qualification. The current desktop source includes Plan Home workflow progress and actions. Integrated Code Review,
-dashboard/attention navigation, in-app provider setup, browser retirement, updater installation, and
+qualification. The current desktop source includes Plan Home workflow progress and actions and integrated workflow Code
+Review. Guided Review, dashboard/attention navigation, in-app provider setup, browser retirement, updater installation, and
 installed-platform qualification remain with their sibling Plans. An unattended service and remote runtime remain future scope.
 
 Automated native and shared-DOM evidence and a manual macOS arm64 real-provider check are recorded in the

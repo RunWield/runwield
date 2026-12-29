@@ -1,7 +1,8 @@
+import { CODE_REVIEW_CHANNEL, codeReviewRequest, type DesktopCodeReviewEnvelope } from "./code-review-bridge.ts";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { access, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -13,7 +14,7 @@ import { PROJECT_CHANNEL, validateProjectRequest, type DesktopProjectRequest } f
 import type { DesktopRequest } from "./bridge.ts";
 import { PLAN_CHANNEL, validatePlanRequest, type DesktopPlanEnvelope } from "./plan-bridge.ts";
 import { WORKFLOW_CHANNEL, validateWorkflowRequest, type DesktopWorkflowEnvelope } from "./workflow-bridge.ts";
-import { WORKSPACE_PLAN_OPERATIONS, WORKSPACE_WORKFLOW_OPERATIONS } from "@runwield/acp/workspace-contract";
+import { WORKSPACE_CODE_REVIEW_OPERATIONS, WORKSPACE_PLAN_OPERATIONS, WORKSPACE_WORKFLOW_OPERATIONS } from "@runwield/acp/workspace-contract";
 import {
     SAVED_CHANNEL,
     SAVED_OPERATIONS,
@@ -78,9 +79,9 @@ export async function startDesktopSupervisor({
     await app.whenReady();
     const preferences = await DesktopPreferences.open(app.getPath("userData"));
     const rendererRoot = await realpath(fileURLToPath(new URL("./renderer/", import.meta.url)));
-    // The pinned review highlighter installs this static stylesheet. No other inline styles are allowed.
+    // The pinned syntax highlighter installs this static stylesheet.
     const csp =
-        "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-urmBk1S1iPqwoYniOMwnIGetCN0K/WbBhIECscxR4bo='; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'sha256-urmBk1S1iPqwoYniOMwnIGetCN0K/WbBhIECscxR4bo='; font-src 'self'; img-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
     protocol.handle("runwield", async (request) => {
         try {
             const url = new URL(request.url);
@@ -93,8 +94,18 @@ export async function startDesktopSupervisor({
             if (!asset.startsWith(rendererRoot + sep)) return new Response("Refused", { status: 403 });
             const response = await net.fetch(pathToFileURL(asset).href);
             const headers = new Headers(response.headers);
-            headers.set("Content-Security-Policy", csp);
+            // The semantic worker fetches only its packaged WebAssembly assets.
+            const worker = /^\/assets\/semDiffWorker-[\w-]+\.js$/.test(pathname);
+            headers.set("Content-Security-Policy", worker ? csp.replace("connect-src 'none'", "connect-src 'self'") : csp);
             headers.set("X-Content-Type-Options", "nosniff");
+            if (asset === resolve(rendererRoot, "index.html")) {
+                // Pierre creates per-view theme sheets. Only the packaged renderer can mint their nonce.
+                const nonce = randomBytes(18).toString("base64");
+                headers.set("Content-Security-Policy", csp.replace("style-src 'self'", `style-src 'self' 'nonce-${nonce}'`));
+                headers.delete("content-length");
+                const html = (await response.text()).replace("<head>", `<head><meta id="runwield-style-nonce" nonce="${nonce}">`);
+                return new Response(html, { status: response.status, headers });
+            }
             return new Response(response.body, { status: response.status, headers });
         } catch {
             return new Response("Not found", { status: 404 });
@@ -659,6 +670,14 @@ export async function startDesktopSupervisor({
             } finally {
                 pendingWorkflowActions--;
             }
+        });
+    }
+    for (const operation of WORKSPACE_CODE_REVIEW_OPERATIONS) {
+        ipcMain.handle(`${CODE_REVIEW_CHANNEL}${operation}`, (event, payload: DesktopCodeReviewEnvelope) => {
+            trusted(event);
+            if (view.connection !== "ready" || shutdown || recovering || restart || (operation === "decide" && quitChoice))
+                throw new Error("Wait for the runtime connection. Code Review input was not sent.");
+            return client.codeReviewRequest(operation, codeReviewRequest(operation, payload, readContexts.get(payload?.projectId)));
         });
     }
     for (const operation of WORKSPACE_PLAN_OPERATIONS) {

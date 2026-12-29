@@ -34,6 +34,7 @@ export interface WorkspaceCapability {
     sessions?: WorkspaceSessionCapability;
     plans?: { version: 1 };
     workflow?: { version: 1 };
+    codeReview?: { version: 1 };
 }
 
 export const WORKSPACE_PLAN_PREFIX = "_dev.runwield/workspace/plans/";
@@ -475,4 +476,168 @@ export function validateWorkflowFields(
     return Object.keys(input).every((key) =>
         key === "action" || key === "expectedRevision" || key === extra || keys.includes(key) || envelopeKeys.includes(key),
     );
+}
+
+export const WORKSPACE_CODE_REVIEW_PREFIX = "_dev.runwield/workspace/code-review/";
+export const WORKSPACE_CODE_REVIEW_OPERATIONS = ["read", "readFile", "readImage", "decide", "resolveDecision"] as const;
+export type WorkspaceCodeReviewOperation = (typeof WORKSPACE_CODE_REVIEW_OPERATIONS)[number];
+
+export interface WorkspaceCodeReviewAddress {
+    context: WorkspaceProjectContext;
+    sessionId: string;
+    operationId: string;
+    interactionId: string;
+}
+
+export interface WorkspaceCodeReviewRead extends WorkspaceCodeReviewAddress {
+    afterRequestId?: string;
+}
+
+export interface WorkspaceCodeReviewSource extends WorkspaceCodeReviewAddress {
+    documentRevision: string;
+    path: string;
+    side?: "old" | "new";
+}
+
+export interface WorkspaceCodeReviewFile extends WorkspaceCodeReviewSource {
+    oldPath?: string;
+    definition?: string;
+    language?: string;
+}
+
+export interface WorkspaceCodeReviewReceipt extends WorkspaceCodeReviewAddress {
+    requestId: string;
+}
+
+export interface WorkspaceCodeReviewAnnotation {
+    file?: string;
+    line?: number;
+    text: string;
+}
+
+export interface WorkspaceCodeReviewImage {
+    base64: string;
+    mimeType: string;
+    name: string;
+}
+
+export interface WorkspaceCodeReviewDecision extends WorkspaceCodeReviewReceipt {
+    documentRevision: string;
+    kind: "approved" | "feedback" | "conversationTurn";
+    message?: string;
+    annotations?: WorkspaceCodeReviewAnnotation[];
+    editSuggestions?: WorkspaceCodeReviewAnnotation[];
+    images?: WorkspaceCodeReviewImage[];
+}
+
+export interface WorkspaceCodeReviewRequests {
+    read: WorkspaceCodeReviewRead;
+    readFile: WorkspaceCodeReviewFile;
+    readImage: WorkspaceCodeReviewSource;
+    decide: WorkspaceCodeReviewDecision;
+    resolveDecision: WorkspaceCodeReviewReceipt;
+}
+
+export type WorkspaceCodeReviewRefusalCode = "code_review_not_negotiated" | "invalid_params" | "review_unavailable" |
+    "wrong_review_context" | "stale_review" | "outside_review" | "too_large" | "receipt_conflict";
+
+export interface WorkspaceCodeReviewRefusal {
+    code: WorkspaceCodeReviewRefusalCode;
+    changedFiles?: string[];
+}
+
+export interface WorkspaceCodeReviewStatus {
+    stagedFiles: string[];
+    unstagedFiles: string[];
+    untrackedFiles: string[];
+}
+
+export interface WorkspaceCodeReviewEvent {
+    type: "assistant_text_delta";
+    messageId: string;
+    agentName?: string;
+    delta: string;
+}
+
+export interface WorkspaceCodeReviewDisplay {
+    interactionId: string;
+    documentRevision: string;
+    rawPatch: string;
+    gitRef: string;
+    planName: string;
+    planTitle: string;
+    planContent?: string;
+    sourceReadable: boolean;
+    reviewStatus?: WorkspaceCodeReviewStatus;
+    conversationEvents: WorkspaceCodeReviewEvent[];
+    agentLabel: string;
+    targetBranch?: string;
+}
+
+export interface WorkspaceCodeReviewResults {
+    read: WorkspaceCodeReviewDisplay | { status: "pending" };
+    readFile: WorkspaceJsonRecord;
+    readImage: { mimeType: string; base64: string; headers: Record<string, string> };
+    decide: { status: "accepted" | "unknown" };
+    resolveDecision: { status: "accepted" | "unknown" };
+}
+
+export const CODE_REVIEW_IMAGE_LIMIT = 5 * 1024 * 1024;
+export const CODE_REVIEW_TEXT_LIMIT = 256 * 1024;
+const codeReviewContextKeys = ["connectionId", "projectId", "canonicalRoot"];
+const codeReviewAddressKeys = ["context", "sessionId", "operationId", "interactionId"];
+const codeReviewSourceKeys = ["documentRevision", "path", "side"];
+const codeReviewRequestKeys = {
+    read: ["afterRequestId"],
+    readFile: [...codeReviewSourceKeys, "oldPath", "definition", "language"],
+    readImage: codeReviewSourceKeys,
+    decide: ["requestId", "documentRevision", "kind", "message", "annotations", "editSuggestions", "images"],
+    resolveDecision: ["requestId"],
+} satisfies Record<WorkspaceCodeReviewOperation, readonly string[]>;
+
+function codeReviewExact(value: WorkspaceJson | undefined, keys: readonly string[]): value is WorkspaceJsonRecord {
+    return !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => keys.includes(key));
+}
+
+function codeReviewText(value: WorkspaceJson | undefined, bytes: number, empty = false): value is string {
+    return typeof value === "string" && (empty || !!value.trim()) && !value.includes("\0") &&
+        value.length <= bytes && new TextEncoder().encode(value).byteLength <= bytes;
+}
+
+export function validCodeReviewRequest(operation: WorkspaceCodeReviewOperation, value: WorkspaceJson | undefined): boolean {
+    if (!codeReviewExact(value, [...codeReviewAddressKeys, ...codeReviewRequestKeys[operation]]) ||
+        !codeReviewExact(value.context, codeReviewContextKeys) ||
+        !codeReviewText(value.context.connectionId, 128) || !codeReviewText(value.context.projectId, 128) ||
+        !codeReviewText(value.context.canonicalRoot, 1024) ||
+        ![value.sessionId, value.operationId, value.interactionId].every((id) => codeReviewText(id, 128))) return false;
+    if (operation === "read") return value.afterRequestId === undefined || codeReviewText(value.afterRequestId, 128);
+    if (operation === "decide" || operation === "resolveDecision") {
+        if (!codeReviewText(value.requestId, 128)) return false;
+        if (operation === "resolveDecision") return true;
+    }
+    if (typeof value.documentRevision !== "string" || !/^[0-9a-f]{64}$/.test(value.documentRevision)) return false;
+    if (operation !== "decide") return codeReviewText(value.path, 1024) &&
+        (value.side === "old" || value.side === "new" || (operation === "readFile" && value.side === undefined)) &&
+        (value.oldPath === undefined || codeReviewText(value.oldPath, 1024)) &&
+        (value.definition === undefined || codeReviewText(value.definition, 128)) &&
+        (value.language === undefined || codeReviewText(value.language, 128));
+    if (value.kind !== "approved" && value.kind !== "feedback" && value.kind !== "conversationTurn") return false;
+    if (value.message !== undefined && !codeReviewText(value.message, CODE_REVIEW_TEXT_LIMIT, true)) return false;
+    for (const notes of [value.annotations, value.editSuggestions]) {
+        if (notes === undefined) continue;
+        if (!Array.isArray(notes) || notes.length > 2000 || !notes.every((note) =>
+            codeReviewExact(note, ["file", "line", "text"]) && codeReviewText(note.text, CODE_REVIEW_TEXT_LIMIT, true) &&
+            (note.file === undefined || codeReviewText(note.file, 1024)) &&
+            (note.line === undefined || (typeof note.line === "number" && Number.isSafeInteger(note.line) && note.line > 0)))) return false;
+    }
+    if (new TextEncoder().encode(JSON.stringify([value.message, value.annotations, value.editSuggestions])).byteLength > CODE_REVIEW_TEXT_LIMIT) return false;
+    return value.images === undefined || (Array.isArray(value.images) && value.images.length <= 10 && value.images.every((image) => {
+        if (!codeReviewExact(image, ["name", "mimeType", "base64"]) || !codeReviewText(image.name, 1024) ||
+            typeof image.mimeType !== "string" || !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(image.mimeType) ||
+            typeof image.base64 !== "string") return false;
+        const length = image.base64.length;
+        const padding = image.base64.endsWith("==") ? 2 : image.base64.endsWith("=") ? 1 : 0;
+        return length > 0 && length % 4 === 0 && length * 3 / 4 - padding <= CODE_REVIEW_IMAGE_LIMIT &&
+            /^[A-Za-z0-9+/]+={0,2}$/.test(image.base64);
+    }));
 }

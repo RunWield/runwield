@@ -7,6 +7,10 @@
         "paths": {
             "@plannotator/ui/*": ["./third_party/plannotator/packages/ui/*"],
             "@plannotator/core/*": ["./third_party/plannotator/packages/core/*"],
+            "@plannotator/guide-viewer/*": ["./third_party/plannotator/packages/guide-viewer/*"],
+            "@pierre/diffs": ["./node_modules/@pierre/diffs-semantic/dist/index.d.ts"],
+            "@pierre/diffs/react": ["./node_modules/@pierre/diffs-semantic/dist/react/index.d.ts"],
+            "@pierre/diffs/edit": ["./node_modules/@pierre/diffs-semantic/dist/edit/index.d.ts"],
             "@plannotator/shared/*": ["./third_party/plannotator/packages/shared/*"]
         },
         "types": ["react", "react-dom", "vite/client"],

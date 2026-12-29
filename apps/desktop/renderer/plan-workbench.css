@@ -71,3 +71,16 @@
     display: grid;
     gap: var(--rw-space-tight);
 }
+
+.desktop-code-review .desktop-plan-review-actions h1 {
+    margin: 0 auto 0 0;
+    font-size: 1rem;
+}
+
+.desktop-code-review .desktop-plan-review-actions .rw-plannotator-actions {
+    position: static;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}

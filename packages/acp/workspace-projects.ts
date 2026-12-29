@@ -67,6 +67,10 @@ export class WorkspaceProjectConnection {
     get workflowNegotiated(): boolean {
         return this.negotiatedWorkflow && !this.rejected;
     }
+    get codeReviewNegotiated(): boolean {
+        return this.negotiatedCodeReview && !this.rejected;
+    }
+    private negotiatedCodeReview = false;
     private negotiatedPlans = false;
     private negotiatedWorkflow = false;
     private initialized = false;
@@ -74,7 +78,7 @@ export class WorkspaceProjectConnection {
     private rejected = false;
     private readonly connectionId = crypto.randomUUID();
     private readonly planAdmissions = new Map<string, string>();
-    initialize(capabilities: WorkspaceJson | undefined, supportsPlans = false, supportsWorkflow = false): WorkspaceCapability | null {
+    initialize(capabilities: WorkspaceJson | undefined, supportsPlans = false, supportsWorkflow = false, supportsCodeReview = false): WorkspaceCapability | null {
         const input = capabilities ? record(capabilities) : {};
         const extension = input._meta ? record(input._meta)[WORKSPACE_EXTENSION] : undefined;
         if (this.initialized && (this.negotiated || extension !== undefined))
@@ -93,8 +97,11 @@ export class WorkspaceProjectConnection {
         this.negotiatedPlans = supportsPlans && !!plans && record(plans).version === 1;
         const workflow = record(extension).workflow;
         this.negotiatedWorkflow = supportsWorkflow && !!workflow && record(workflow).version === 1;
+        const codeReview = record(extension).codeReview;
+        this.negotiatedCodeReview = supportsCodeReview && !!codeReview && record(codeReview).version === 1;
         return {
             version: 1,
+            ...(this.negotiatedCodeReview ? { codeReview: { version: 1 } } : {}),
             ...(this.negotiatedWorkflow ? { workflow: { version: 1 } } : {}),
             ...(this.negotiatedPlans ? { plans: { version: 1 } } : {}),
             connectionId: this.connectionId,

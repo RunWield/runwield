@@ -1,9 +1,16 @@
 import { useMemo } from "react";
 
-export function useReviewSource(token: string, revision: string | number, readable: boolean) {
+type DesktopReviewSource = (query: Record<string, string>) => Promise<import("@runwield/acp/workspace-contract").WorkspaceJsonRecord>;
+
+export function useReviewSource(token: string | undefined, revision: string | number, readable: boolean, desktopRead?: DesktopReviewSource) {
     return useMemo(() => {
         if (!readable) return undefined;
         return async (query: Record<string, string>, signal: AbortSignal) => {
+            if (desktopRead) {
+                const result = await desktopRead(query);
+                signal.throwIfAborted();
+                return result;
+            }
             const params = new URLSearchParams({ ...query, revision: String(revision) });
             if (token) params.set("token", token);
             const response = await fetch(`/api/file-content?${params}`, { signal });
@@ -13,7 +20,7 @@ export function useReviewSource(token: string, revision: string | number, readab
             }
             return response.json();
         };
-    }, [token, revision, readable]);
+    }, [token, revision, readable, desktopRead]);
 }
 
 export type ReviewSource = NonNullable<ReturnType<typeof useReviewSource>>;

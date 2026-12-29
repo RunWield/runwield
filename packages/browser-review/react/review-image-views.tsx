@@ -11,6 +11,7 @@ export function useReviewImageViews(
     files: AllFilesCodeViewProps["files"],
     snapshotId: string | undefined,
     compact: boolean,
+    fetchImpl?: typeof fetch,
 ) {
     const hasImages = useMemo(
         () =>
@@ -23,9 +24,9 @@ export function useReviewImageViews(
         [files],
     );
     useEffect(() => {
-        if (snapshotId && hasImages) void loadImageSizes(snapshotId);
-    }, [snapshotId, hasImages]);
-    const markdownPreview = useSvgViews(undefined, { files, enabled: Boolean(snapshotId), snapshotId, compact });
+        if (!fetchImpl && snapshotId && hasImages) void loadImageSizes(snapshotId);
+    }, [snapshotId, hasImages, fetchImpl]);
+    const markdownPreview = useSvgViews(undefined, { files, enabled: Boolean(snapshotId), snapshotId, compact, fetchImpl });
     return useMemo(
         (): Pick<
             AllFilesCodeViewProps,
@@ -43,6 +44,7 @@ export function useReviewImageViews(
                           snapshotId={snapshotId}
                           variant="all-files"
                           compact={compact}
+                          fetchImpl={fetchImpl}
                           lfsSupported
                           fallback={fallback}
                           tooLargeFallback={tooLargeFallback}
@@ -63,6 +65,6 @@ export function useReviewImageViews(
                   )
                 : undefined,
         }),
-        [markdownPreview, snapshotId, compact],
+        [markdownPreview, snapshotId, compact, fetchImpl],
     );
 }

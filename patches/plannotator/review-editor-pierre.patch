@@ -1,0 +1,377 @@
+diff --git a/packages/review-editor/components/AllFilesCodeView.tsx b/packages/review-editor/components/AllFilesCodeView.tsx
+index b30aa14a9f..346f02f7c5 100644
+--- a/packages/review-editor/components/AllFilesCodeView.tsx
++++ b/packages/review-editor/components/AllFilesCodeView.tsx
+@@ -1074,7 +1074,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+   // theme pair in step with the UI theme.
+   const workerPoolReady = useIsWorkerPoolReadyOrDisabled();
+   useWorkerPoolThemeSync(pierreTheme.syntaxTheme);
+-  const viewerRef = useRef<CodeViewHandle<DiffAnnotationMetadata> | null>(null);
++  const viewerRef = useRef<CodeViewHandle<DiffAnnotationMetadata, undefined> | null>(null);
+   const scrollRef = useRef<HTMLDivElement>(null);
+   const engagedRef = useRef(false);
+   const readingRef = useRef<Reading | null>(null);
+@@ -1098,7 +1098,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+     pageScrollRef.current = el && scrollsWithPageRef.current ? scrollWithPage(el) : null;
+   }, []);
+   // Every named jump goes through the handle; with the page as the scroller it says so first.
+-  const attachViewer = useCallback((viewer: CodeViewHandle<DiffAnnotationMetadata> | null) => {
++  const attachViewer = useCallback((viewer: CodeViewHandle<DiffAnnotationMetadata, undefined> | null) => {
+     viewerRef.current =
+       viewer && scrollsWithPageRef.current
+         ? {
+@@ -1737,7 +1737,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+   const routeSelectionToToolbar = useCallback(
+     (range: SelectedLineRange, filePath: string) => {
+       if (activeFilePath === filePath) {
+-        toolbarHostRef.current?.handleLineSelectionEnd(range);
++        if (range.side) toolbarHostRef.current?.handleLineSelectionEnd({ ...range, side: range.side });
+       } else {
+         pendingToolbarRange.current = range;
+         setActiveFilePath(filePath);
+@@ -1769,7 +1769,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+   // selection.
+   useEffect(() => {
+     if (pendingToolbarRange.current && activePatch) {
+-      toolbarHostRef.current?.handleLineSelectionEnd(pendingToolbarRange.current);
++      const range = pendingToolbarRange.current;
++      if (range.side) toolbarHostRef.current?.handleLineSelectionEnd({ ...range, side: range.side });
+       pendingToolbarRange.current = null;
+     }
+   }, [activeFilePath, activePatch]);
+@@ -4756,7 +4757,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+   // The host's line marks: buttons inside each file's shadow root, so only a view of one file can say which file's lines.
+   const lineMarksCss = lineMarks.length > 0 ? HOST_LINE_MARKS_CSS : '';
+ 
+-  const options = useMemo<CodeViewOptions<DiffAnnotationMetadata>>(
++  const options = useMemo<CodeViewOptions<DiffAnnotationMetadata, undefined>>(
+     () => ({
+       themeType: pierreTheme.type,
+       unsafeCSS: `${scrollsWithPage ? `${pierreTheme.css}${SCROLLS_WITH_PAGE_CSS}${flushFiles ? FLUSH_FILES_CSS : STUCK_HEADER_LINE_CSS}` : pierreTheme.css}${powerUpActive ? powerUpCss(powerUpMotion, diffIndicators ?? 'bars') : ''}${lineMarksCss}`,
+@@ -4792,10 +4793,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+           __devOnlyValidateItemHeights: true,
+         }),
+       onLineSelectionEnd(range, context) {
+-        handleLineSelectionEnd(range, context.item);
++        handleLineSelectionEnd(range?.side ? { ...range, side: range.side } : null, context.item);
+       },
+       onGutterUtilityClick(range, context) {
+-        handleGutterUtilityClick(range, context.item);
++        if (range.side) handleGutterUtilityClick({ ...range, side: range.side }, context.item);
+       },
+       // P7: token code navigation. CodeView appends the owning-item context as
+       // the final arg to every shared callback (same as the selection/gutter
+@@ -4807,13 +4808,13 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
+         // (no data-char) and token events never fire. Enable it explicitly.
+         useTokenTransformer: true,
+         onTokenClick(props, event, context) {
+-          handleTokenClick(props, event, context.item);
++          if ('side' in props) handleTokenClick(props, event, context.item);
+         },
+         onTokenEnter(props, event, context) {
+-          handleTokenEnter(props, event, context.item);
++          if ('side' in props) handleTokenEnter(props, event, context.item);
+         },
+         onTokenLeave(props, _event, _context) {
+-          handleTokenLeave(props);
++          if ('side' in props) handleTokenLeave(props);
+         },
+       }),
+       // P5: lazily augment an item with full file content when it enters the
+diff --git a/packages/review-editor/components/CallFlowRawView.tsx b/packages/review-editor/components/CallFlowRawView.tsx
+index 352b9b05a4..a3672cf53f 100644
+--- a/packages/review-editor/components/CallFlowRawView.tsx
++++ b/packages/review-editor/components/CallFlowRawView.tsx
+@@ -70,7 +70,7 @@ export function CallFlowRawView({
+   const [searchOpen, setSearchOpen] = useState(false);
+   const [query, setQuery] = useState('');
+   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
+-  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const copyResetTimer = useRef<number | null>(null);
+   const searchInputRef = useRef<HTMLInputElement>(null);
+   const searchTriggerRef = useRef<HTMLButtonElement>(null);
+   const selectSearchInputRef = useRef(false);
+diff --git a/packages/review-editor/components/FileTree.tsx b/packages/review-editor/components/FileTree.tsx
+index dd17c6ea7c..a17bfae8a1 100644
+--- a/packages/review-editor/components/FileTree.tsx
++++ b/packages/review-editor/components/FileTree.tsx
+@@ -463,7 +463,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
+       inputRef={searchInputRef}
+       query={searchQuery}
+       resultCount={searchMatches.length}
+-      isPending={isSearchPending}
++      isPending={isSearchPending === true}
+       onChange={(value) => onSearchChange?.(value)}
+       onKeyDown={(event) => {
+         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+diff --git a/packages/review-editor/edit/pierreEditAdapter.ts b/packages/review-editor/edit/pierreEditAdapter.ts
+index a2df3f0bc9..18c374ed5f 100644
+--- a/packages/review-editor/edit/pierreEditAdapter.ts
++++ b/packages/review-editor/edit/pierreEditAdapter.ts
+@@ -18,15 +18,15 @@
+  * - `Marker` / `SelectionActionContext` have no public export path, so they
+  *   are re-derived structurally from the `Editor` class type.
+  */
+-import type { CodeAnnotation } from '@plannotator/ui/types';
++import type { CodeAnnotation, DiffAnnotationMetadata } from '@plannotator/ui/types';
+ import { hasSuggestion } from '@plannotator/ui/utils/suggestionRemoval';
+ 
+ type EditModule = typeof import('@pierre/diffs/edit');
+ 
+ /** The concrete editor class instance (structural — never import the class type directly elsewhere). */
+-export type PierreEditorInstance = InstanceType<EditModule['Editor']>;
++export type PierreEditorInstance = InstanceType<typeof import('@pierre/diffs/edit').Editor<'file' | 'file-diff', DiffAnnotationMetadata, undefined>>;
+ /** Constructor options for the editor (Pierre's `EditorOptions`). */
+-export type PierreEditorOptions = NonNullable<ConstructorParameters<EditModule['Editor']>[0]>;
++export type PierreEditorOptions = import('@pierre/diffs/edit').EditorOptions<'file' | 'file-diff', DiffAnnotationMetadata, undefined>;
+ /** Pierre's `Marker` type, re-derived structurally (it has no export path). */
+ export type PierreEditorMarker = Parameters<PierreEditorInstance['setMarkers']>[0][number];
+ /** Pierre's `SelectionActionContext`, re-derived structurally from the
+@@ -61,18 +61,11 @@ export async function loadPierreEdit(): Promise<void> {
+   await modulePromise;
+ }
+ 
+-/**
+- * Synchronous editor factory for Pierre's `EditProvider`. Returns undefined
+- * until `loadPierreEdit()` has resolved. This is a defensive guard, not a
+- * documented retry contract: the React CodeView wrapper throws on an
+- * undefined return, which would fail that attach. The session controller
+- * awaits `loadPierreEdit()` before any item enters edit mode, so the guard
+- * is unreachable in the wired flow.
+- */
+-export function createPierreEditor(options: PierreEditorOptions): PierreEditorInstance | undefined {
+-  if (!loadedModule) return undefined;
+-  return new loadedModule.Editor(options);
+-}
++/** Synchronous factory: the caller loads the editor before enabling edit mode. */
++export const createPierreEditor: import('@pierre/diffs/edit').EditorFactory<DiffAnnotationMetadata, undefined> = (type, options, editStateKey) => {
++  if (!loadedModule) throw new Error('Load the review editor before editing.');
++  return new loadedModule.Editor(type, options, editStateKey);
++};
+ 
+ /** Test-only: reset module state so load-order tests are deterministic. */
+ export function __resetPierreEditForTests(): void {
+diff --git a/packages/review-editor/edit/useEditSession.ts b/packages/review-editor/edit/useEditSession.ts
+index ad5c215621..22f3f0aaa9 100644
+--- a/packages/review-editor/edit/useEditSession.ts
++++ b/packages/review-editor/edit/useEditSession.ts
+@@ -4,7 +4,7 @@ import { processFile } from '@pierre/diffs';
+ import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+ import type { CodeViewItem, FileDiffMetadata } from '@pierre/diffs';
+ import { useStableCallback } from '@pierre/diffs/react';
+-import type { CodeViewHandle, CreateEditor } from '@pierre/diffs/react';
++import type { CodeViewHandle, CodeViewProps, EditorFactory } from '@pierre/diffs/react';
+ import type { CodeAnnotation, DiffAnnotationMetadata } from '@plannotator/ui/types';
+ import type { DiffFile } from '../types';
+ import { isContentConsistentWithPatch } from '../utils/patchConsistency';
+@@ -99,7 +99,7 @@ export interface EditSelectionComment {
+ 
+ interface UseEditSessionParams {
+   enabled: boolean;
+-  viewerRef: React.RefObject<CodeViewHandle<DiffAnnotationMetadata> | null>;
++  viewerRef: React.RefObject<CodeViewHandle<DiffAnnotationMetadata, undefined> | null>;
+   itemIdToFileRef: React.RefObject<Map<string, DiffFile>>;
+   fileSetKeyRef: React.RefObject<string>;
+   reviewBaseRef: React.RefObject<string | undefined>;
+@@ -164,31 +164,15 @@ export interface EditSessionApi {
+    * selection would re-open the Selection Action popover over it. */
+   collapseSelection: () => void;
+   /** CodeView prop: fires per document change while a session is active. */
+-  onItemEditChange: (
+-    item: CodeViewItem<DiffAnnotationMetadata>,
+-    file?: { contents: string },
+-  ) => void;
++  onItemEditChange: NonNullable<CodeViewProps<DiffAnnotationMetadata, undefined>['onItemEditChange']>;
+   /** CodeView prop: fires once when a session with changes ends. */
+-  onItemEditComplete: (
+-    item: CodeViewItem<DiffAnnotationMetadata>,
+-    file: { contents: string },
+-  ) => void;
+-  /** EditProvider factory. Returns undefined until the lazy editor chunk has
+-   * loaded — a defensive guard the wired flow never hits (startEdit awaits
+-   * the chunk before any item enters edit mode; the React wrapper would
+-   * throw on an undefined return). Upstream's React `CreateEditor` type does
+-   * not model the undefined return, hence the cast where this is produced. */
+-  createEditor: CreateEditor<DiffAnnotationMetadata>;
++  onItemEditComplete: NonNullable<CodeViewProps<DiffAnnotationMetadata, undefined>['onItemEditComplete']>;
++  /** EditProvider factory. The lazy editor loads before any item enters edit mode. */
++  createEditor: EditorFactory<DiffAnnotationMetadata, undefined>;
+   /** Editor construction options (markers wired via onAttach). Structural
+    * subset of Pierre's EditorOptions so the generic variance stays out of
+    * app code. */
+-  editorOptions: EditSessionEditorOptions;
+-}
+-
+-export interface EditSessionEditorOptions {
+-  enabledSelectionAction: boolean;
+-  renderSelectionAction: (context: PierreSelectionActionContext) => HTMLElement;
+-  onAttach: (editor: unknown) => void;
++  editorOptions: PierreEditorOptions;
+ }
+ 
+ /**
+@@ -535,8 +519,8 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+     })();
+   });
+ 
+-  const onItemEditChange = useStableCallback(
+-    (item: CodeViewItem<DiffAnnotationMetadata>, file?: { contents: string }) => {
++  const onItemEditChange = useStableCallback<EditSessionApi['onItemEditChange']>(
++    ({ file }, item) => {
+       const session = sessionRef.current;
+       if (session && session.itemId === item.id) {
+         session.dirty = true;
+@@ -559,11 +543,12 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+     },
+   );
+ 
+-  const onItemEditComplete = useStableCallback(
+-    (item: CodeViewItem<DiffAnnotationMetadata>, file: { contents: string }) => {
++  const onItemEditComplete: EditSessionApi['onItemEditComplete'] = useStableCallback(
++    (event, item) => {
+       const session = sessionRef.current;
+-      if (!session || session.itemId !== item.id) return;
+-      if (!session.suppressSuggestions) {
++      if (!session || session.itemId !== item.id) return 'reject';
++      const file = 'newFile' in event ? event.newFile : event.file;
++      if (file && !session.suppressSuggestions) {
+         // Copy immediately: `contents` is a live getter over the (already
+         // cleaned-up) session document.
+         const edited = String(file.contents);
+@@ -582,18 +567,10 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+         resetChangeCount();
+         setTimeout(() => writeRestore(session), 0);
+       }
++      return 'reject';
+     },
+   );
+ 
+-  // Cast rationale: our factory returns undefined before the lazy chunk has
+-  // loaded — a guard the wired flow never hits (startEdit awaits the chunk
+-  // before flipping edit on; the React wrapper throws on an undefined
+-  // return). Upstream's React `CreateEditor` type does not model the
+-  // undefined return, hence the cast.
+-  const createEditor = useStableCallback((options: PierreEditorOptions) =>
+-    createPierreEditor(options),
+-  ) as unknown as CreateEditor<DiffAnnotationMetadata>;
+-
+   /** Marker projection is intentionally disabled: wavy underlines read as
+    * errors in every editor's visual language, which misrepresents comments.
+    * Annotations render in their normal slots below the code instead. Kept as
+@@ -606,7 +583,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+     const editor = sessionRef.current?.editor;
+     if (!editor) return;
+     try {
+-      const sel = editor.getState().selections?.at(-1);
++      const sel = editor.getViewState().selections?.at(-1);
+       if (!sel) return;
+       editor.setSelections([{ start: sel.end, end: sel.end, direction: 'none' }]);
+     } catch {
+@@ -667,16 +644,16 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+   // retry loop below only covers the text document initializing after the
+   // callback fires. The Selection Action popover (a plain DOM node rendered
+   // into the editor's shadow DOM) carries the "Make annotation" action.
+-  const editorOptions = useMemo<EditSessionEditorOptions>(
++  const editorOptions = useMemo<PierreEditorOptions>(
+     () => ({
+       enabledSelectionAction: true,
+       renderSelectionAction: (context: PierreSelectionActionContext) =>
+         buildSelectionActionElement((anchorRect) => handleMakeAnnotation(context, anchorRect)),
+-      onAttach: (editor: unknown) => {
++      onAttach: (editor) => {
+         const session = sessionRef.current;
+         if (!session) return;
+         // Stash the instance for selection collapse after annotation submit.
+-        session.editor = editor as PierreEditorInstance;
++        session.editor = editor;
+         // Annotation markers are intentionally not projected; see refreshMarkers.
+       },
+     }),
+@@ -698,7 +675,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
+     collapseSelection,
+     onItemEditChange,
+     onItemEditComplete,
+-    createEditor,
++    createEditor: createPierreEditor,
+     editorOptions,
+   };
+ }
+diff --git a/packages/review-editor/hooks/useAnnotationToolbar.ts b/packages/review-editor/hooks/useAnnotationToolbar.ts
+index 83fad525ea..f635498af8 100644
+--- a/packages/review-editor/hooks/useAnnotationToolbar.ts
++++ b/packages/review-editor/hooks/useAnnotationToolbar.ts
+@@ -369,7 +369,8 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
+ 
+     if (!wasFocused && isFocused && !toolbarStateRef.current) {
+       const key = restoreDraftKeyByFilePath.get(filePath);
+-      const draft = key ? draftStore.get(key) : undefined;
++      if (!key) return;
++      const draft = draftStore.get(key);
+       if (!draft) return;
+ 
+       setCommentText(draft.commentText);
+diff --git a/packages/review-editor/semDiff/createSemDiffWorker.ts b/packages/review-editor/semDiff/createSemDiffWorker.ts
+index 2008839d81..5b8dd8c933 100644
+--- a/packages/review-editor/semDiff/createSemDiffWorker.ts
++++ b/packages/review-editor/semDiff/createSemDiffWorker.ts
+@@ -1,4 +1,3 @@
+-// @ts-expect-error vite ?worker&inline virtual module (no ambient types here)
+ import SemDiffWorker from './semDiffWorker.ts?worker&inline';
+ 
+ export function createSemDiffWorker(): Worker {
+diff --git a/packages/review-editor/utils/exportFeedback.ts b/packages/review-editor/utils/exportFeedback.ts
+index 99e8935b5e..890354d074 100644
+--- a/packages/review-editor/utils/exportFeedback.ts
++++ b/packages/review-editor/utils/exportFeedback.ts
+@@ -471,7 +471,7 @@ function scopeDisplayLabel(scope: string): string {
+ }
+ 
+ function renderScopedGroups(annotations: CodeAnnotation[], headingLevel: string, currentDiff?: FeedbackDiffContext): string {
+-  const scopes = new Set(annotations.map(a => a.diffScope).filter(Boolean));
++  const scopes = new Set(annotations.flatMap(a => a.diffScope ? [a.diffScope] : []));
+   if (scopes.size <= 1) return renderFileGroups(groupByFile(annotations), headingLevel, currentDiff);
+ 
+   let output = '';
+@@ -512,7 +512,7 @@ export function exportReviewFeedback(
+   const prMismatch = singlePrUrl && prMeta && singlePrUrl !== prMeta.url;
+ 
+   if (!isMultiPR && !prMismatch) {
+-    const scopes = new Set(annotations.map(a => a.diffScope).filter(Boolean));
++    const scopes = new Set(annotations.flatMap(a => a.diffScope ? [a.diffScope] : []));
+     const derivedScope = scopes.size === 1 ? [...scopes][0] : undefined;
+     const scopeLabel = derivedScope ?? (scopes.size === 0 ? prReviewScope : undefined);
+ 
+diff --git a/packages/review-editor/utils/wholeFileKeepsPlace.ts b/packages/review-editor/utils/wholeFileKeepsPlace.ts
+index 103dadb79e..1cb8dc657d 100644
+--- a/packages/review-editor/utils/wholeFileKeepsPlace.ts
++++ b/packages/review-editor/utils/wholeFileKeepsPlace.ts
+@@ -98,7 +98,7 @@ const SETTLED_FRAMES = 6;
+ const MOST_FRAMES = 120;
+ const INTENT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+ 
+-export type KeptView = Pick<CodeView, 'getRenderedItems' | 'getTopForItem' | 'render'>;
++export type KeptView<LAnnotation = undefined> = Pick<CodeView<LAnnotation, undefined>, 'getRenderedItems' | 'getTopForItem' | 'render'>;
+ 
+ /**
+  * Holds `page` at `place` through a Whole file change. After each layout in which the file or any box on the page changed
+@@ -111,7 +111,7 @@ export type KeptView = Pick<CodeView, 'getRenderedItems' | 'getTopForItem' | 're
+  * move asked for by name takes over (scrollWithPage.ts, a guide's file jump, Collapse all), or when anything else moves the page: while the hold is on nothing else should.
+  * Returns a cancel.
+  */
+-export function keepPlace(view: KeptView, root: HTMLElement, page: HTMLElement, place: WholeFilePlace, expandUnchanged: boolean, onDone: () => void): () => void {
++export function keepPlace<LAnnotation>(view: KeptView<LAnnotation>, root: HTMLElement, page: HTMLElement, place: WholeFilePlace, expandUnchanged: boolean, onDone: () => void): () => void {
+   if (typeof ResizeObserver === 'undefined') return () => {};
+   const item = () => view.getRenderedItems().find((rendered) => rendered.id === place.id);
+   // Where CodeView's layout has a line (a folded line: where its fold is).
+diff --git a/packages/review-editor/workerPool.tsx b/packages/review-editor/workerPool.tsx
+index bc7c991524..c62e8dabc9 100644
+--- a/packages/review-editor/workerPool.tsx
++++ b/packages/review-editor/workerPool.tsx
+@@ -5,7 +5,6 @@ import type { WorkerInitializationRenderOptions, WorkerPoolOptions } from '@pier
+ // Vite-inlined worker (base64 blob) — required by the single-file HTML build:
+ // the review UI ships as one self-contained file, so there is no separate
+ // asset URL to load a worker script from.
+-// @ts-expect-error vite ?worker&inline virtual module (no ambient types here)
+ import DiffsWorker from '@pierre/diffs/worker/worker.js?worker&inline';
+ 
+ /**

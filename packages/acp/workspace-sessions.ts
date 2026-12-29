@@ -214,6 +214,7 @@ export class WorkspaceSessionConnection {
             store: openOwnerCoordinationStore(),
             ownerProcessKind: "acp",
             integratedPlans: this.projects.plansNegotiated,
+            integratedCodeReview: this.projects.codeReviewNegotiated,
             commands: this.commands,
         }));
     }
@@ -339,6 +340,17 @@ export class WorkspaceSessionConnection {
         const operation = live.operation
             ? parseWorkspaceRequest(JSON.stringify({
                   ...live.operation,
+                  ...(this.projects.codeReviewNegotiated && pending?.request.codeReview && {
+                      liveInteraction: {
+                          interactionId: pending.interactionId,
+                          request: {
+                              type: "code_review",
+                              prompt: pending.request.prompt,
+                              planId: pending.request.codeReview.planId,
+                              documentRevision: pending.request.codeReview.documentRevision,
+                          },
+                      },
+                  }),
                   ...(this.projects.plansNegotiated && pending?.request.planReview && {
                       liveInteraction: {
                           interactionId: pending.interactionId,
@@ -514,6 +526,8 @@ export class WorkspaceSessionConnection {
         const question = this.continuationOwner().getRuntimeInteraction(request.operationId, request.interactionId);
         if (this.projects.plansNegotiated && question?.type === "plan_review")
             throw new Error("Use the Plan review decision operation.");
+        if (this.projects.codeReviewNegotiated && interaction.request.type === "code_review")
+            throw new RequestError(-32002, "Use the Code Review decision operation.", { code: "code_review_decision_required" });
         if (!question) throw new Error("Interaction is no longer waiting.");
         const action = request.response.action;
         const answer = request.response.answer;
@@ -704,7 +718,8 @@ export class WorkspaceSessionConnection {
             const operation = service.getOperation(accepted.operationId);
             if (operation.runwieldSessionId) binding.durableId = operation.runwieldSessionId;
             if (interact && operation.liveInteraction && forwarded !== operation.liveInteraction.interactionId &&
-                (!this.projects.plansNegotiated || operation.liveInteraction.request.type !== "plan_review")) {
+                (!this.projects.plansNegotiated || operation.liveInteraction.request.type !== "plan_review") &&
+                (!this.projects.codeReviewNegotiated || operation.liveInteraction.request.type !== "code_review")) {
                 const interaction = operation.liveInteraction;
                 forwarded = interaction.interactionId;
                 const runtimeRequest = service.getRuntimeInteraction(accepted.operationId, interaction.interactionId);
