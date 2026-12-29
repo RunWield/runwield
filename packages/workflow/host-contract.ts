@@ -32,6 +32,8 @@ import type {
 } from "./state.ts";
 import type { ValidationInteractionType } from "./validation-policy.ts";
 
+export const VALIDATION_OWNER_RESUME_REQUIRED = "owner_resume_required";
+
 export type ValidationReviewerIdentity = ValidationHostIdentity & {
     semanticRound: number;
     reviewMode: "discovery" | "verify";

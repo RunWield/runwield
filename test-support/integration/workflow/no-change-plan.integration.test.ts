@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { stat, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { approvalHash, openPlanStore } from "@runwield/plan-store";
-import { projects, projectGit } from "@runwield/projects";
+import { openRegistry, projects, projectGit } from "@runwield/projects";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseDeliveryReport } from "@runwield/workflow/delivery-report";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
@@ -55,6 +55,7 @@ async function fixture(t: TestContext, { autoRecord = false, classification }: F
     await workflowValidationCommand.save(root, `touch '${marker}'`, "exact-project");
     return {
         ...store,
+        project,
         root,
         cwd,
         branch,
@@ -160,6 +161,22 @@ test("CORE-VAL-13: the no-change question survives a restart", async (t) => {
     assert.equal((await (await f.reopen()).answerInteraction(decision)).kind, "verified");
     assert.deepEqual((await f.plan()).state.completion, completed);
     assert.equal((await f.workRecords.list()).length, 1);
+});
+
+test("CORE-VAL-13: cancellation pauses even when files changed while the question was open", async (t) => {
+    const f = await fixture(t);
+    const decision = request(await f.attempt.advanceHostValidation(), "decision");
+    await writeFile(join(f.cwd, "added.txt"), "New work while the question was open.");
+    const result = await f.attempt.answerInteraction({
+        kind: "decision",
+        identity: decision.identity,
+        answer: { outcome: "canceled" },
+    });
+    assert.equal(result.kind, "paused");
+    await assert.rejects(stat(f.marker), { code: "ENOENT" });
+    const review = request(await f.attempt.advanceHostValidation(), "reviewer");
+    assert.match(review.fullDiff, /New work while the question was open/);
+    await stat(f.marker);
 });
 
 test("CORE-VAL-14: new changes void a no-change confirmation", async (t) => {
@@ -311,6 +328,92 @@ test("a Core host that cannot ask pauses without verifying or running checks", a
     });
 });
 
+test("CORE-VAL-12: Recorder failure still reports no-change completion as User Verified", async (t) => {
+    await withRuntimeCommandFixture("no-change-recorder-failure-", async ({ setModelResponseFactories }) => {
+        const f = await fixture(t, { autoRecord: true });
+        await f.attempt.release();
+        const noSubmission = () => fauxAssistantMessage(fauxText("No sections submitted."));
+        setModelResponseFactories([noSubmission, noSubmission]);
+        const plan = await f.plan();
+        const store = openFileSessionStore();
+        const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: f.root });
+            runtime.setInteractionAdapter(sessionId, {
+                supportsInteraction: (type) => type === "select",
+                requestInteraction: () => Promise.resolve({ outcome: "selected", value: "verify" }),
+            });
+            const completionModes: (string | undefined)[] = [];
+            const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === "system_status" && event.validationProgress?.workRecordFailed)
+                    completionModes.push(event.validationProgress.completionMode);
+            });
+            try {
+                assert.equal(
+                    (await runtime.runValidation(sessionId, { planName: plan.name, triageMeta: { planId: plan.id } }))
+                        ?.kind,
+                    "verified",
+                );
+                assert.deepEqual(completionModes, ["user_verified"]);
+                assert.equal((await f.plan()).state.status, "user_verified");
+                assert.equal((await f.plan()).state.publication.status, "pending");
+            } finally {
+                unsubscribe();
+            }
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+        }
+    });
+});
+
+test("CORE-VAL-12: checkout ownership survives until Git cleanup, and recording resumes after cleanup", async (t) => {
+    const f = await fixture(t, { autoRecord: true });
+    const gitDir = await git(f.root, ["rev-parse", "--absolute-git-dir"]);
+    const snapshot = join(f.root, "registry-during-cleanup.json");
+    const registry = join(f.project.path, "registry.json");
+    const hook = join(gitDir, "hooks", "reference-transaction");
+    await writeFile(
+        hook,
+        `#!/bin/sh\nif [ "$1" = prepared ] && grep -Fq 'refs/heads/${f.branch}' ; then\n    cat ${JSON.stringify(registry)} > ${JSON.stringify(snapshot)}\nfi\n`,
+        { mode: 0o755 },
+    );
+
+    const decision = request(await f.attempt.advanceHostValidation(), "decision");
+    const recorder = request(await f.attempt.answerInteraction(answer(decision)), "recorder");
+    assert.match(await readFile(snapshot, "utf8"), /"worktree": "worktrees\//);
+    await assert.rejects(stat(f.cwd), { code: "ENOENT" });
+    const restarted = await f.reopen();
+    const result = await restarted.continueHostValidation({
+        kind: "recorder",
+        identity: recorder.identity,
+        sections: JSON.stringify({ title: "External handbook", summary: report }),
+    });
+    assert.equal(result.kind, "verified");
+    assert.equal(result.warning, undefined);
+    assert.equal((await f.workRecords.list()).length, 1);
+});
+
+test("R2-5: registry cleanup does not run a caller's removal function", async (t) => {
+    const f = await fixture(t);
+    const plan = await f.plan();
+    const registry = openRegistry(f.project);
+    const registered = await registry.get(plan.id);
+    assert.ok(registered?.worktree);
+    let called = false;
+    const remove = () => {
+        called = true;
+        return Promise.resolve();
+    };
+    // Use a JavaScript call to exercise the public boundary without TypeScript argument checking.
+    await assert.rejects(async () => {
+        await Reflect.apply(registry.cleanupWorktree, registry, [plan.id, remove]);
+    });
+    assert.equal(called, false);
+    assert.deepEqual(await registry.get(plan.id), registered);
+    assert.equal(await git(f.cwd, ["symbolic-ref", "--short", "HEAD"]), f.branch);
+});
+
 test("cleanup preserves ignored files and reports why the User Verified worktree remains", async (t) => {
     const f = await fixture(t);
     const decision = request(await f.attempt.advanceHostValidation(), "decision");
@@ -322,6 +425,54 @@ test("cleanup preserves ignored files and reports why the User Verified worktree
     assert.equal(await readFile(ignored, "utf8"), "Keep this note.\n");
     assert.equal((await f.plan()).state.status, "user_verified");
     assert.equal(await git(f.root, ["branch", "--list", f.branch, "--format=%(refname:short)"]), f.branch);
+});
+
+for (const locked of ["branch", "worktree"] as const) {
+    test(`CORE-VAL-12: a ${locked} lock keeps the worktree and User Verified status`, async (t) => {
+        const f = await fixture(t);
+        const decision = request(await f.attempt.advanceHostValidation(), "decision");
+        const gitDir = await git(f.root, ["rev-parse", "--absolute-git-dir"]);
+        const lock = join(gitDir, "refs", "heads", `${f.branch}.lock`);
+        if (locked === "branch") await writeFile(lock, "", { flag: "wx" });
+        else await git(f.root, ["worktree", "lock", f.cwd]);
+        try {
+            const result = await f.attempt.answerInteraction(answer(decision));
+            assert.equal(result.kind, "verified");
+            assert.match(result.warning ?? "", /Could not clean up/);
+            assert.equal((await f.plan()).state.status, "user_verified");
+            await stat(f.cwd);
+            assert.equal(await git(f.cwd, ["symbolic-ref", "--short", "HEAD"]), f.branch);
+            assert.equal(await git(f.cwd, ["rev-parse", "HEAD"]), f.head);
+            assert.equal((await projectGit.worktree(f.project, (await f.plan()).id))?.path, f.cwd);
+        } finally {
+            if (locked === "branch") await rm(lock, { force: true });
+            else await git(f.root, ["worktree", "unlock", f.cwd]);
+        }
+    });
+}
+
+test("CORE-VAL-12: a registry lock failure keeps the worktree and User Verified status", async (t) => {
+    const f = await fixture(t);
+    const decision = request(await f.attempt.advanceHostValidation(), "decision");
+    const lock = join(f.project.path, "registry.lock");
+    const savedLock = `${lock}.saved`;
+    // A directory cannot be opened as the lock file, even when tests run with elevated permissions.
+    await rename(lock, savedLock);
+    try {
+        await mkdir(lock);
+        const result = await f.attempt.answerInteraction(answer(decision));
+        assert.equal(result.kind, "verified");
+        assert.match(result.warning ?? "", /Could not clean up.*registry\.lock/);
+        const plan = await f.plan();
+        assert.equal(plan.state.status, "user_verified");
+        await stat(f.cwd);
+        assert.equal(await git(f.cwd, ["symbolic-ref", "--short", "HEAD"]), f.branch);
+        assert.equal(await git(f.cwd, ["rev-parse", "HEAD"]), f.head);
+        assert.equal((await projectGit.worktree(f.project, plan.id))?.path, f.cwd);
+    } finally {
+        await rm(lock, { recursive: true, force: true });
+        await rename(savedLock, lock);
+    }
 });
 
 test("a saved Quick Fix with no diff still runs Project checks", async (t) => {

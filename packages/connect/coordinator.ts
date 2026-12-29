@@ -134,7 +134,12 @@ import {
     writeAttachedWorkflowRecord,
 } from "@runwield/workflow/attached-record-store";
 import { getLockHostname, isLockHolderGone } from "@runwield/resources/locks";
-import { type HostValidationReport, sameHostIdentity, ValidationHostRejected } from "@runwield/workflow/host-contract";
+import {
+    type HostValidationReport,
+    sameHostIdentity,
+    ValidationHostRejected,
+    VALIDATION_OWNER_RESUME_REQUIRED,
+} from "@runwield/workflow/host-contract";
 import { readReviewDiff, type ReviewDiffTexts } from "@runwield/workflow/review";
 import { resolveAttachedRoleInstructions } from "./role-instructions.ts";
 import { attachedHost, type AttachedHostId } from "./hosts.ts";
@@ -289,6 +294,7 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
             guidance: record.validation?.reason || "Call start_validation to resume Core validation.",
             resultKind: record.validation?.resultKind,
             recovery: record.validation?.recovery,
+            ...(record.validation?.recovery?.code === VALIDATION_OWNER_RESUME_REQUIRED && { retryWith: "owner" }),
         };
     }
     if (record.state === "reviewed" && record.plan) {

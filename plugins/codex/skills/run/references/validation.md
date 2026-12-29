@@ -4,6 +4,9 @@ For `validation_recovery` with `retryWith: "status"`, publication is confirmed a
 unavailable. Continue calling `status` with the workflow ID, current `waitForRevision`, and a bounded `timeoutMs` until
 the next action changes. Handle the retry automatically.
 
+For `validation_recovery` with `retryWith: "owner"`, show Core's guidance and end this turn. Call `start_validation`
+only after a new request from the user to resume validation.
+
 For `implemented` and other `validation_recovery` actions, call `start_validation` with a new operation ID, current
 workflow ID and revision, and `payload: {}`. Core runs any required checks; do not start a second copy of the full
 command. Wait while Core sends progress. The installed plugin gives each tool up to 3600 seconds; it does not change
@@ -60,7 +63,8 @@ answer. For a Plan with no repository changes, show the completion report and wa
 question. For other decisions, if the request or approved Plan already supplied the answer, show that source and the
 exact answer. Otherwise ask and wait; do not guess a validation command or other consequential choice. Submit `validation_decision` with the
 current action ID and revision. A text request uses `payload.answer: { outcome: "text", value: "the user's text" }`;
-a selection uses `payload.answer: { outcome: "selected", value: "the chosen option value" }`.
+a selection uses `payload.answer: { outcome: "selected", value: "the chosen option value" }`. If the user cancels,
+submit `payload.answer: { outcome: "canceled" }`.
 
 For `code_review`, show `review.url` and wait with bounded `status` calls. Core saves the browser decision for the
 exact diff. Handle `chatPending` through [Review chat](review-chat.md). Feedback starts a fresh repair; Core re-verifies
@@ -74,7 +78,7 @@ returns structured sections without editing files. Submit them unchanged through
 validation error, send the error and new action ID to a fresh Recorder, which fetches its own instructions for the
 allowed retry. Core alone decides when to record a failure and continue publication.
 
-Follow each returned action until Core returns `delivered`. Do not commit, push, merge, edit protected metadata, or
+Follow each returned action until Core returns `delivered` or pauses for the owner (`retryWith: "owner"`). Do not commit, push, merge, edit protected metadata, or
 announce Verified based on a worker's report. Core owns publication and its recovery. For `delivered`, report Core's
 completion mode and Work Record outcome. For `user_verified`, say the owner confirmed completion without repository
 changes and no Git publication ran. Suggest relevant manual checks from the Plan in this conversation.

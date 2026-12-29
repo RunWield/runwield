@@ -13,6 +13,7 @@ import {
     sameHostIdentity,
     ValidationHostRejected,
     ValidationHostShutdown,
+    VALIDATION_OWNER_RESUME_REQUIRED,
     type ValidationHostRequest,
     type ValidationHostResume,
     type ValidationSessionPort,
@@ -430,6 +431,7 @@ async function emitVerifiedReport(
                     text,
                 ),
                 deliveryReport: report,
+                completionMode,
                 workRecordFailed: Boolean(failedRecordPlan) || report?.workRecordFailed === true,
                 workRecordPlanName: failedRecordPlan ?? (report?.workRecordFailed ? report.planName : undefined),
             },
@@ -879,13 +881,14 @@ async function runSteps(
             await markDispatched(pendingRepair);
             continue;
         }
+        const noChangesDecision = saved.step === "no_changes" || saved.step === "no_changes_follow_up";
+        const answeringNoChanges = noChangesDecision && digest && response?.kind === "decision";
         const current =
-            saved.step === "record" || saved.publicationRepair || delivered(attempt.plan)
+            saved.step === "record" || saved.publicationRepair || delivered(attempt.plan) || answeringNoChanges
                 ? undefined
                 : await candidate(await getExecution());
         const repairInFlight = saved.repair?.dispatched || saved.pending?.kind === "repair";
         const expected = saved.step === "repair" ? { ...saved, tree: saved.repair?.baselineTree } : saved;
-        const noChangesDecision = saved.step === "no_changes" || saved.step === "no_changes_follow_up";
         if (
             current &&
             saved.step !== "ci" &&
@@ -1065,18 +1068,22 @@ async function runSteps(
                     : response?.kind === "decision"
                       ? response.answer
                       : undefined;
+                const pending = "The Plan is waiting for the owner's confirmation. Continue validation to answer.";
+                if (
+                    answer?.outcome !== "selected" ||
+                    answer.canceled ||
+                    (answer.value !== "verify" && answer.value !== "engineer_follow_up")
+                )
+                    return pause(answer?.message || pending, VALIDATION_OWNER_RESUME_REQUIRED);
                 const updated = await candidate(await getLocation(source(), args));
                 if (updated.diff.trim()) {
                     await recheckChangedCandidate();
                     break;
                 }
-                const pending = "The Plan is waiting for the owner's confirmation. Continue validation to answer.";
-                if (answer?.outcome !== "selected" || answer.canceled) return pause(answer?.message || pending);
                 if (answer.value === "engineer_follow_up") {
                     await attempt.save({ step: "no_changes_follow_up", pending: undefined, ...settled() });
                     break;
                 }
-                if (answer.value !== "verify") return pause(pending);
                 await attempt.advance({
                     type: "user_verify",
                     at: new Date().toISOString(),
@@ -1145,6 +1152,16 @@ async function runSteps(
                       ? response.answer
                       : undefined;
                 await attempt.assertCurrent();
+                if (noChangesFollowUp && (answer?.outcome !== "text" || answer.canceled || !answer.value?.trim())) {
+                    const reason = "No follow-up instructions were sent. Resume validation to return to the decision.";
+                    const paused = pause(reason, VALIDATION_OWNER_RESUME_REQUIRED);
+                    await attempt.save({
+                        step: "no_changes",
+                        pending: undefined,
+                        ...settled({ kind: "paused", reason, recovery: paused.recovery }),
+                    });
+                    return paused;
+                }
                 const updated = await candidate(await getExecution());
                 if (noChangesFollowUp && updated.diff.trim()) {
                     await recheckChangedCandidate();
@@ -1157,7 +1174,7 @@ async function runSteps(
                 if (followUp) {
                     if (answer?.outcome !== "text" || answer.canceled || !answer.value?.trim())
                         return stop("No follow-up instructions were sent.", "paused", {
-                            step: noChangesFollowUp ? "no_changes" : failure ? "ci_failed" : "semantic_limit",
+                            step: failure ? "ci_failed" : "semantic_limit",
                         });
                     const followUpText = `Engineer follow-up:\n${answer.value.trim()}`;
                     if (noChangesFollowUp) {

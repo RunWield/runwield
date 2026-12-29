@@ -96,7 +96,7 @@ test("validation decisions preserve the user's answer without host metadata or h
 });
 
 for (const host of ["claude-code", "codex"] as const) {
-    test(`${host} closes a no-change Plan only after the owner answers the saved decision`, async () => {
+    test(`CORE-VAL-13: ${host} pauses until the owner resumes the saved no-change decision`, async () => {
         const report = "Updated the external handbook. Check the Shipping page.";
         const fixture = await attachedValidationFixture({ planOnly: true, attrs: { executionReport: report } });
         const transport = new StdioClientTransport({
@@ -149,7 +149,25 @@ for (const host of ["claude-code", "codex"] as const) {
             });
             assert(!text.ok);
             assertEquals((await fixture.plan()).state.status, "implemented");
-            let closed = await call("validation_decision", started.workflow.revision, {
+            let revision = started.workflow.revision;
+            const pauseAnswers: AttachedJsonObject[] = [
+                { outcome: "selected", value: "stop" },
+                { outcome: "canceled" },
+            ];
+            for (const answer of pauseAnswers) {
+                const paused = await call("validation_decision", revision, { actionId, answer });
+                assert(paused.ok && paused.workflow.nextAction.kind === "validation_recovery", JSON.stringify(paused));
+                assertEquals(paused.workflow.nextAction.retryWith, "owner");
+                const status = await fixture.status();
+                assert(status.nextAction.kind === "validation_recovery");
+                assertEquals(status.nextAction.retryWith, "owner");
+                assertEquals((await fixture.plan()).state.status, "implemented");
+                const resumed = await call("start_validation", status.revision, {});
+                assert(resumed.ok && resumed.workflow.nextAction.kind === "validation", JSON.stringify(resumed));
+                assertEquals(resumed.workflow.nextAction.actionId, actionId);
+                revision = resumed.workflow.revision;
+            }
+            let closed = await call("validation_decision", revision, {
                 actionId,
                 answer: { outcome: "selected", value: "verify" },
             });

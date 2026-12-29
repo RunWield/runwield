@@ -651,7 +651,8 @@ without repeating passed CI, Code Review, or recording. The shared merge-repair 
 - **Consented in-place completion:** Given consented non-Git execution, host recording precedes shared Core completion
   and Verified. The outcome reports in-place completion, not Git publication.
 - **No-change completion in Claude Code or Codex:** When an approved Git Plan has no changes, both hosts show the same
-  decision. A `task_completed` message cannot answer it. The owner's **Mark verified** answer closes the workflow as
+  decision. A `task_completed` message cannot answer it. **Come back later** or cancellation pauses validation until
+  the owner asks to resume. The owner's **Mark verified** answer closes the workflow as
   User Verified with no checks, reviews, or publication, as long as the diff is still empty.
 - Given a host message claiming completion, when required checks or delivery evidence are missing, the Plan does not
   become Verified.
