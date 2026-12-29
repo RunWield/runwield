@@ -1231,7 +1231,10 @@ RunWield stops before committing or publishing. RunWield keeps the checkout and 
 path. Publication skips setup and setup prompts when it can fast-forward, confirm delivery, or publish an existing commit.
 
 **Preserve files during cleanup.** RunWield confirms that the published commits are on the current target
-before cleaning up. If it cannot confirm delivery, it keeps the remaining files. If files remain after
+before cleaning up. Ignored setup files in the staging checkout do not block cleanup. If staging contains
+initialized submodules, RunWield checks each one for local files and commits before removing the checkout.
+RunWield keeps staging if it finds unfinished work or cannot confirm that cleanup will preserve local work.
+If RunWield cannot confirm delivery, it keeps the remaining files. If files remain after
 Git detaches the worktree, RunWield saves them in a named folder and reports its location. I choose whether
 to remove a worktree or branch when I open a published Plan's action menu.
 
@@ -1255,6 +1258,10 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
   with its original merge parents. I do not need to resolve or stage the files again.
 - **CORE-PUB-12** When publication can fast-forward, confirm delivery, or publish an existing commit, RunWield
   does not run staging setup or ask for a setup command.
+- **CORE-PUB-13** After confirmed delivery, ignored setup files alone do not leave a staging checkout behind.
+- **CORE-PUB-14** After confirmed delivery, clean initialized submodules do not block staging cleanup, even if
+  they are still at an earlier published pin. RunWield keeps staging if a submodule has local edits or commits
+  that are not reachable from its remote-tracking refs.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in
