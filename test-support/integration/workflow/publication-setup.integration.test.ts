@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { publishExecutionWorktreeIsolated, type StagedPublicationInput } from "@runwield/workflow/isolated-publication";
+import {
+    publishExecutionWorktreeIsolated,
+    removeCleanPublicationStage,
+    type StagedPublicationInput,
+} from "@runwield/workflow/isolated-publication";
 import { git } from "../../git-test-fixture.ts";
 import { dependencyHook, installDependency, unexpectedSetup } from "./testing/publication-setup-fixture.ts";
 import { hostFixture } from "./testing/validation-host-fixture.ts";
@@ -26,7 +31,7 @@ async function publicationFixture(t: TestContext, setupCommand?: string) {
             assertCurrent: async () => {},
             ...context,
         });
-    return { root, cwd, stage, source, publish };
+    return { root, cwd, stage, source, publish, project, planId };
 }
 
 async function diverge(root: string) {
@@ -138,3 +143,68 @@ test("canceling staging setup stops publication before the merge", async (t) => 
     assert.equal(await git(stage, ["rev-parse", "HEAD"]), target);
     await assert.rejects(git(stage, ["rev-parse", "--verify", "MERGE_HEAD"]));
 });
+
+for (const localWork of ["none", "edit", "commit"]) {
+    test(`CORE-PUB-14: cleans up initialized staging submodules without losing local work (${localWork})`, async (t) => {
+        const { root, stage, publish, project, planId } = await publicationFixture(t);
+        const remote = await mkdtemp(join(tmpdir(), "publication-submodule-"));
+        t.after(() => rm(remote, { recursive: true, force: true }));
+        await git(remote, ["init", "-b", "main"]);
+        await writeFile(join(remote, "file.txt"), "before\n");
+        await git(remote, ["add", "file.txt"]);
+        await git(remote, [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-m",
+            "Before",
+        ]);
+        const oldPin = await git(remote, ["rev-parse", "HEAD"]);
+        await git(remote, [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "After",
+        ]);
+        await git(root, ["-c", "protocol.file.allow=always", "submodule", "add", remote, "dependency"]);
+        await git(root, ["commit", "-m", "Add a dependency"]);
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "git -c protocol.file.allow=always submodule update --init --recursive",
+            root,
+        );
+        const commit = await publish();
+        const submodule = join(stage, "dependency");
+        await git(submodule, ["checkout", "--detach", oldPin]);
+        if (localWork === "edit") await writeFile(join(submodule, "file.txt"), "local edit\n");
+        if (localWork === "commit") {
+            await git(submodule, [
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "Local only",
+            ]);
+            await git(submodule, ["checkout", "--detach", oldPin]);
+        }
+
+        await removeCleanPublicationStage(project, planId, commit);
+        if (localWork === "none") {
+            await assert.rejects(lstat(stage), { code: "ENOENT" });
+            assert.ok(!(await git(root, ["worktree", "list", "--porcelain"])).includes(stage));
+        } else if (localWork === "edit") {
+            assert.equal(await readFile(join(submodule, "file.txt"), "utf8"), "local edit\n");
+        } else {
+            assert.match(await git(submodule, ["reflog"]), /Local only/);
+        }
+    });
+}

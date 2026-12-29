@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
@@ -731,6 +731,41 @@ describe("execution with the Plan Store", () => {
         expect(verified.state.status).toBe("verified");
         expect(await finishPlanPublication(project, writer!, executionId!, hash)).toEqual(verified);
         await expect(readFile(join(stage, "source.txt"), "utf8")).rejects.toThrow("ENOENT");
+    });
+
+    test("CORE-PUB-13: removes the publication checkout after a merge that installed ignored dependencies", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        await writeFile(join(cwd, ".gitignore"), ".wld/\ngenerated-dependencies/\n");
+        git(cwd, "add", ".gitignore");
+        git(cwd, "commit", "-qm", "Ignore generated dependencies");
+        const plan = await approve("publish with dependencies");
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.startOrResume();
+        const { executionCwd, executionId, writer } = attempt.state;
+        await writeFile(join(executionCwd!, "source.txt"), "delivered\n");
+        await attempt.acceptCompletion({});
+        await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer!, { type: "set_status", status: "reviewed" });
+        git(cwd, "commit", "-qm", "Advance landing", "--allow-empty");
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "mkdir generated-dependencies && echo installed > generated-dependencies/proof",
+            cwd,
+        );
+        const expectedTree = await captureWorktreeTree(executionCwd!);
+        const hash = approvalHash(plan.body);
+        await publishValidatedPlan(project, writer!, executionId!, hash, { expectedTree });
+        const stage = join(project.path, "staging", plan.id);
+        expect(await readFile(join(stage, "generated-dependencies", "proof"), "utf8")).toBe("installed\n");
+
+        const verified = await finishPlanPublication(project, writer!, executionId!, hash);
+        expect(verified.state.status).toBe("verified");
+        await expect(lstat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(git(cwd, "worktree", "list", "--porcelain")).not.toContain(stage);
     });
 
     test("default standalone delivery keeps its Plan Branch when auto-merge changes", async () => {

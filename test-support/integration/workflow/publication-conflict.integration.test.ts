@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -42,8 +42,9 @@ test("a fresh host publishes staged conflict resolutions after accepting the cur
         "failed",
     );
     assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), target);
-    const recorder = hostRequest(await processTurn(complete(next)), "recorder");
     assert.equal(await readFile(dependency, "utf8"), "installed\n");
+    const recorder = hostRequest(await processTurn(complete(next)), "recorder");
+    await assert.rejects(lstat(repair.cwd), { code: "ENOENT" });
     const delivered = await store.plans.get(planId);
     assert.equal(delivered.state.status, "verified");
     assert.equal(delivered.state.publication.status, "published");
@@ -79,8 +80,14 @@ test("CORE-PUB-11: a saved staged resolution commits after staging setup on retr
     await writeFile(stagedFile, resolved);
     await git(repair.cwd, ["add", "implementation.ts"]);
     const index = await git(repair.cwd, ["ls-files", "--stage"]);
-    const hookProof = join(repair.cwd, ".wld", "hook-git-dir");
-    await writeFile(join(root, ".git", "hooks", "pre-commit"), dependencyHook, { mode: 0o700 });
+    const stageGitDir = await git(repair.cwd, ["rev-parse", "--absolute-git-dir"]);
+    const hookProof = join(root, ".git", "hook-git-dir");
+    await writeFile(
+        join(root, ".git", "hooks", "pre-commit"),
+        dependencyHook +
+            'cp .wld/hook-git-dir .wld/dependency "$(git rev-parse --path-format=absolute --git-common-dir)"\n',
+        { mode: 0o700 },
+    );
     setExactProjectCustomSetting(
         "worktree_setup_command",
         setupCommand(`
@@ -115,13 +122,11 @@ test("CORE-PUB-11: a saved staged resolution commits after staging setup on retr
     assert.equal(plan.state.publication.status, "published");
     const landed = await git(root, ["--git-dir", bare, "rev-parse", "main"]);
     assert.equal(plan.state.publication.commit, landed);
-    assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", landed]), `${target} ${source}`);
-    assert.equal(await git(repair.cwd, ["show", `${landed}:implementation.ts`]), resolved.trim());
-    assert.equal(
-        (await readFile(hookProof, "utf8")).trim(),
-        await git(repair.cwd, ["rev-parse", "--absolute-git-dir"]),
-    );
-    assert.equal(await readFile(join(repair.cwd, ".wld", "dependency"), "utf8"), "installed\n");
+    assert.equal(await git(root, ["show", "-s", "--format=%P", landed]), `${target} ${source}`);
+    assert.equal(await git(root, ["show", `${landed}:implementation.ts`]), resolved.trim());
+    assert.equal((await readFile(hookProof, "utf8")).trim(), stageGitDir);
+    assert.equal(await readFile(join(root, ".git", "dependency"), "utf8"), "installed\n");
+    await assert.rejects(lstat(repair.cwd), { code: "ENOENT" });
     assert.equal(await git(cwd, ["rev-parse", "HEAD"]), source);
     assert.equal(await git(cwd, ["status", "--porcelain"]), "");
     await assert.rejects(readFile(join(cwd, ".wld", "dependency")), { code: "ENOENT" });

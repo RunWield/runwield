@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -115,7 +115,7 @@ test("publication carries staged conflict resolutions forward when the remote la
     setExactProjectCustomSetting("worktree_setup_command", installDependency, root);
     await writeFile(
         join(root, ".git", "hooks", "pre-merge-commit"),
-        "#!/bin/sh\nset -eu\ngrep -qx installed .wld/dependency\ngit rev-parse HEAD > .wld/hook-base\n",
+        '#!/bin/sh\nset -eu\ngrep -qx installed .wld/dependency\ngit rev-parse HEAD > "$(git rev-parse --path-format=absolute --git-common-dir)/hook-base"\n',
         { mode: 0o700 },
     );
     await writeFile(join(landing, "upstream.txt"), "new upstream content\n");
@@ -126,10 +126,10 @@ test("publication carries staged conflict resolutions forward when the remote la
 
     hostRequest(await processTurn(complete(repair)), "recorder");
     const commit = await git(root, ["--git-dir", bare, "rev-parse", "main"]);
-    assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", commit]), `${firstRepair} ${newerTarget}`);
+    assert.equal(await git(root, ["show", "-s", "--format=%P", commit]), `${firstRepair} ${newerTarget}`);
     await git(root, ["merge-base", "--is-ancestor", source, commit]);
-    assert.equal((await readFile(join(repair.cwd, ".wld", "hook-base"), "utf8")).trim(), firstRepair);
-    assert.equal(await readFile(join(repair.cwd, ".wld", "dependency"), "utf8"), "installed\n");
+    assert.equal((await readFile(join(root, ".git", "hook-base"), "utf8")).trim(), firstRepair);
+    await assert.rejects(lstat(repair.cwd), { code: "ENOENT" });
     assert.equal(await git(root, ["--git-dir", bare, "show", "main:implementation.ts"]), resolved.trim());
     assert.equal(await git(root, ["--git-dir", bare, "show", "main:upstream.txt"]), "new upstream content");
     assert.equal(await readFile(join(root, "implementation.ts"), "utf8"), "unsaved primary edits\n");
@@ -203,10 +203,16 @@ test("a live Session publishes a merge committed by its independent publication 
                         }),
                     );
                 },
-                () =>
-                    fauxAssistantMessage(
+                async () => {
+                    assert.equal(await readFile(join(stage, ".wld", "dependency"), "utf8"), "installed\n");
+                    assert.equal(
+                        (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
+                        await git(stage, ["rev-parse", "--absolute-git-dir"]),
+                    );
+                    return fauxAssistantMessage(
                         fauxToolCall("task_completed", { message: "Resolved and committed the merge." }),
-                    ),
+                    );
+                },
                 () =>
                     fauxAssistantMessage(
                         fauxToolCall("manual_qa_completed", { checklistMarkdown: "- [ ] Read feature.txt." }),
@@ -222,11 +228,7 @@ test("a live Session publishes a merge committed by its independent publication 
             });
             assert.equal(result.kind, "verified", JSON.stringify(result));
             assert.ok(repairPrompt.includes(stage));
-            assert.equal(await readFile(join(stage, ".wld", "dependency"), "utf8"), "installed\n");
-            assert.equal(
-                (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
-                await git(stage, ["rev-parse", "--absolute-git-dir"]),
-            );
+            await assert.rejects(lstat(stage), { code: "ENOENT" });
             assert.equal(await git(project.root, ["show", "-s", "--format=%P", "main"]), `${target} ${source}`);
             assert.equal(await readFile(join(project.root, "feature.txt"), "utf8"), "resolved feature\n");
             assert.equal(await readFile(join(executionCwd, "feature.txt"), "utf8"), "delivered feature\n");
