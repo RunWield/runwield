@@ -294,13 +294,19 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return fn(plan);
         });
     }
-    async function lock(ref: string, owner: string, confirm?: (owner: string) => Promise<boolean>) {
+    async function lock(
+        ref: string,
+        owner: string,
+        confirm?: (owner: string) => Promise<boolean>,
+        options?: { allowArchived: true },
+    ) {
         const { id } = await find(ref);
         const previous = await storage.writer(id);
         // Never hold a filesystem lock while the user decides.
         if (previous && !(await confirm?.(previous.owner))) throw new PlanInUse(id, previous.owner);
         return storage.runExclusive(id, async () => {
-            if ((await find(id, true)).archived) throw new Error("Cannot lock an archived Plan.");
+            if (!options?.allowArchived && (await find(id, true)).archived)
+                throw new Error("Cannot lock an archived Plan.");
             await assertWriter(id, previous);
             const writer: PlanWriter = { id, owner, token: randomUUID() };
             await storage.setWriter(id, writer);
@@ -1425,6 +1431,9 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         get,
         getById,
         readSavedById,
+        async *readSavedPlans() {
+            for (const entry of await allPlans()) yield await readPlan(entry);
+        },
         readContext,
         write,
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),
@@ -1456,6 +1465,12 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         saveReview,
         saveConfirmedDeviation,
         decideDeviation,
+        /** Protect maintenance of external resources without editing an active or archived Plan. */
+        withMaintenanceWriter: <T>(writer: PlanWriter, operation: (plan: Plan) => Promise<T>) =>
+            storage.runExclusive(writer.id, async () => {
+                await assertWriter(writer.id, writer);
+                return await operation(await readSavedById(writer.id));
+            }),
         checkWriter: (writer: PlanWriter, expectedHash?: string) =>
             mutate(writer.id, writer, (plan) => {
                 if (expectedHash !== undefined) checkBodyHash(plan.body, expectedHash);

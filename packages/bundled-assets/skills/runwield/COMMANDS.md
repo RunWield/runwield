@@ -35,9 +35,9 @@ Global flags:
 - `wld import`: copy Plans, Work Records and memories from 0.15 once per Project. Preview with `--dry-run`.
 - `wld plans`: list active saved Plans.
 - `wld plans read <plan>`: open active or archived Plan Markdown read-only in a browser.
-- `wld plans doctor`: fix all safe Plan and worktree problems.
-- `wld plans doctor --repair`: same repair behavior, kept for compatibility.
-- `wld plans doctor --check`: report problems without changing files.
+- `wld plans doctor`: check saved Plans and list delivery leftovers without changing files.
+- `wld plans doctor --repair`: remove safe delivery leftovers and restore a missing Project marker. Skip Plans in use.
+- `wld plans doctor --check`: same read-only report as plain `wld plans doctor`.
 - `wld plans share <plan>`: publish an encrypted Shared Space and print secret URLs once.
 - `wld plans pull <url-or-plan>`: fetch remote revisions/comments and update or create a locked local Plan.
 - `wld plans push <plan>`: publish the local shared Plan as the next encrypted remote revision.

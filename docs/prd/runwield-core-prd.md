@@ -1276,13 +1276,18 @@ setup in staging. If setup fails, is canceled, or changes HEAD, the index, proje
 RunWield stops before committing or publishing. RunWield keeps the checkout and reports the problem and the checkout
 path. Publication skips setup and setup prompts when it can fast-forward, confirm delivery, or publish an existing commit.
 
-**Preserve files during cleanup.** RunWield confirms that the published commits are on the current target
-before cleaning up. Ignored setup files in the staging checkout do not block cleanup. If staging contains
-initialized submodules, RunWield checks each one for local files and commits before removing the checkout.
-RunWield keeps staging if it finds unfinished work or cannot confirm that cleanup will preserve local work.
-If RunWield cannot confirm delivery, it keeps the remaining files. If files remain after
-Git detaches the worktree, RunWield saves them in a named folder and reports its location. I choose whether
-to remove a worktree or branch when I open a published Plan's action menu.
+**Remove worktrees and merged branches after delivery.** RunWield removes a delivered Change's worktree and
+merged local branches when `cleanupMergedWorktrees` is `true` (the default). RunWield keeps the landing branch.
+When automatic merge is off, the standalone Plan Branch stays available for my merge or pull request. Set
+`cleanupMergedWorktrees` to `false` to keep the worktree and branches. This setting does not prevent staging cleanup.
+
+**Preserve local work during cleanup.** RunWield keeps anything it cannot confirm is safe to remove and reports its
+location and why it stayed. Ignored setup files outside submodules do not block cleanup. Local edits, ignored files,
+and unpublished commits in submodules block cleanup. Cleanup problems do not change a Verified result.
+
+**Check and repair old delivery leftovers.** `wld plans doctor` reports leftovers from active and archived delivered
+Changes without changing files. `wld plans doctor --repair` removes safe leftovers and skips Plans in use. Both
+commands respect `cleanupMergedWorktrees` for Plan worktrees and branches.
 
 **Continue in the right checkout.** After publication, follow-up messages go to Engineer in the primary
 checkout, including after a Session restart. If an active parent Epic has a next step, the Epic determines
@@ -1308,6 +1313,14 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
 - **CORE-PUB-14** After confirmed delivery, clean initialized submodules do not block staging cleanup, even if
   they are still at an earlier published pin. RunWield keeps staging if a submodule has local edits or commits
   that are not reachable from its remote-tracking refs.
+- **CORE-PUB-15** After confirmed delivery of an Epic child or an automatically merged standalone Plan, RunWield removes
+  its clean worktree and merged branches. The landing branch stays.
+- **CORE-PUB-16** After confirmed delivery of a standalone Plan with automatic merge off, RunWield removes its clean
+  worktree and keeps the Plan Branch available for my merge or pull request.
+- **CORE-PUB-17** When `cleanupMergedWorktrees` is `false`, confirmed delivery leaves the Plan worktree and branches in place.
+- **CORE-PUB-18** If the worktree or a submodule has local work that delivery or the submodule remote does not contain,
+  RunWield keeps the worktree, reports its location, and leaves the Plan Verified.
+- **CORE-PUB-19** `wld plans doctor` lists delivered leftovers without changing files. With `--repair`, RunWield removes only the safe ones.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in

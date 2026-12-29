@@ -73,19 +73,16 @@ test("Epic child Work Record message explains that generation waits for the pare
     );
 });
 
-test("incomplete publication cleanup names the Git objects and recovery commands", () => {
+test("incomplete publication cleanup names the Git work kept after a Verified delivery", () => {
     const message = buildValidationUserMessage({
         kind: "publication_cleanup_incomplete",
         targetBranch: "release/next",
-        worktreePath: "/tmp/demo-worktree",
-        worktreeBranch: "runwield/demo",
-        details: ["Git kept the worktree because it has an untracked file."],
+        details: ["/tmp/demo-worktree (wld/demo): Git kept the worktree because it has an untracked file."],
     });
 
-    assert(message.includes("commits are on release/next"));
+    assert(message.includes("Delivery to release/next is Verified"));
     assert(message.includes("/tmp/demo-worktree"));
-    assert(message.includes("runwield/demo"));
-    assert(message.includes("git -C"));
-    assert(message.includes("git branch -d"));
-    assert(message.includes("wld plans doctor"));
+    assert(message.includes("wld/demo"));
+    assert(message.includes("untracked file"));
+    assert(message.includes("before removing anything"));
 });

@@ -233,6 +233,25 @@ export function openRegistry(project: Project) {
             if (entry?.worktree) await validateWorktree(entry.worktree);
             return entry;
         },
+        async registrations() {
+            return await readRegistry(file);
+        },
+        /** Release a delivered checkout without unlinking any saved Sessions. */
+        releaseWorktree(planId: string, inspectedWorktree: string) {
+            return update(planId, async (previous, registry) => {
+                if (previous?.worktree !== inspectedWorktree)
+                    throw new Error("The Plan's worktree registration changed.");
+                assertUnclaimed(registry, planId, inspectedWorktree);
+                const checkouts = await readCheckouts(checkoutFile);
+                const checkout = checkouts.get(inspectedWorktree.slice("worktrees/".length));
+                if (checkout && (checkout.planId ?? checkout.pendingPlanId) === planId) {
+                    checkouts.delete(checkout.id);
+                    await writeCheckouts(checkouts);
+                }
+                // Keep the worktree link until the checkout record has been removed, so a retry can finish.
+                return { sessions: previous.sessions };
+            });
+        },
         setWorktree(planId: string, relativePath: string | undefined) {
             return update(planId, async (previous, registry) => {
                 const worktree = relativePath === undefined ? undefined : worktreePath(relativePath);

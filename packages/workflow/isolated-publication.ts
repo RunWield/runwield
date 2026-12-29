@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
+import { captureWorktreeTree, isSameFilesystemPath, withWorktreeIndex, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
-import { executionGit } from "./execution-git.ts";
+import { executionGit, inspectExecutionGit } from "./execution-git.ts";
 import { workflowExecutionSetup, type ExecutionSetupInteraction } from "./execution-setup.ts";
 import {
     executionGitWithSignal,
@@ -711,94 +711,126 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
     });
 }
 
-type StageCleanup = "clean" | "initialized_submodules" | "keep";
+export type CheckoutCleanup = { kind: "clean" | "initialized_submodules" } | { kind: "keep"; reason: string };
 
-async function inspectStageCleanup(cwd: string, gitDir: string): Promise<StageCleanup> {
+type RemovableCheckout = Exclude<CheckoutCleanup, { kind: "keep" }>;
+
+export async function inspectCheckoutCleanup(cwd: string): Promise<CheckoutCleanup> {
+    return await inspectCheckout(cwd, await inspectExecutionGit(cwd, ["rev-parse", "--absolute-git-dir"]));
+}
+
+async function inspectCheckout(cwd: string, gitDir: string): Promise<CheckoutCleanup> {
     for (const marker of [
         "MERGE_HEAD",
         "rebase-merge",
         "rebase-apply",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
+        "BISECT_START",
+        "index.lock",
         "sequencer",
     ]) {
-        if (lstatSync(join(gitDir, marker), { throwIfNoEntry: false })) return "keep";
+        if (lstatSync(join(gitDir, marker), { throwIfNoEntry: false }))
+            return { kind: "keep", reason: `A Git operation is in progress at ${cwd} (${marker}).` };
     }
-    if (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all"))
-        return "keep";
-    const headTree = await executionGit(cwd, "rev-parse", "HEAD^{tree}");
-    if ((await executionGit(cwd, "write-tree")) !== headTree) return "keep";
+    if (
+        (await inspectExecutionGit(cwd, [
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignore-submodules=all",
+        ])) ||
+        (await inspectExecutionGit(cwd, ["diff", "--cached", "--name-only", "--ignore-submodules=none", "HEAD", "--"]))
+    )
+        return { kind: "keep", reason: `Git reports changed or untracked files at ${cwd}.` };
 
     const submodules = new Set<string>();
-    for (const entry of (await executionGit(cwd, "ls-files", "--stage", "-z")).split("\0")) {
+    for (const entry of (await inspectExecutionGit(cwd, ["ls-files", "--stage", "-z"])).split("\0")) {
         if (!entry.startsWith("160000 ")) continue;
         const path = entry.slice(entry.indexOf("\t") + 1);
         const submodule = join(cwd, path);
         await assertContainedPath(cwd, submodule);
-        if (!lstatSync(join(submodule, ".git"), { throwIfNoEntry: false })) continue;
+        if (!lstatSync(join(submodule, ".git"), { throwIfNoEntry: false })) {
+            if (lstatSync(submodule, { throwIfNoEntry: false }) && (await readdir(submodule)).length)
+                return { kind: "keep", reason: `The uninitialized submodule at ${submodule} has files.` };
+            continue;
+        }
         submodules.add(path);
-        const submoduleGitDir = await executionGit(submodule, "rev-parse", "--absolute-git-dir");
+        const submoduleGitDir = await inspectExecutionGit(submodule, ["rev-parse", "--absolute-git-dir"]);
         await assertContainedPath(join(gitDir, "modules"), submoduleGitDir);
-        if (lstatSync(join(submoduleGitDir, "worktrees"), { throwIfNoEntry: false })) return "keep";
+        if (lstatSync(join(submoduleGitDir, "worktrees"), { throwIfNoEntry: false }))
+            return { kind: "keep", reason: `The submodule at ${submodule} has linked worktrees.` };
         // A detached commit or a commit reachable only from a reflog can still be local work.
+        if (await inspectExecutionGit(submodule, ["rev-list", "-1", "HEAD", "--all", "--reflog", "--not", "--remotes"]))
+            return {
+                kind: "keep",
+                reason: `The submodule at ${submodule} has commits not found in its remote-tracking refs.`,
+            };
         if (
-            (await executionGit(
-                submodule,
-                "--no-replace-objects",
-                "rev-list",
-                "-1",
-                "HEAD",
-                "--all",
-                "--reflog",
-                "--not",
-                "--remotes",
-            )) ||
-            (await executionGit(submodule, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")) ||
-            (await inspectStageCleanup(submodule, submoduleGitDir)) === "keep"
+            await inspectExecutionGit(submodule, [
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ])
         )
-            return "keep";
+            return { kind: "keep", reason: `The submodule at ${submodule} has ignored files.` };
+        const nested = await inspectCheckout(submodule, submoduleGitDir);
+        if (nested.kind === "keep") return nested;
     }
 
-    const worktree = await captureWorktreeTree(cwd);
-    if (worktree !== headTree) {
+    // Re-read tracked file contents without changing the checkout's index or object database.
+    const diff = await withWorktreeIndex(
+        cwd,
+        (root, env) =>
+            inspectExecutionGit(
+                root,
+                ["diff", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--"],
+                env,
+            ),
+        undefined,
+        { isolateObjects: true },
+    );
+    if (diff) {
         // A merge can update the index's submodule pins without checking out the new submodule commits.
-        const changes = (
-            await executionGit(
-                cwd,
-                "diff",
-                "--raw",
-                "-z",
-                "--no-renames",
-                "--ignore-submodules=none",
-                headTree,
-                worktree,
-            )
-        ).split("\0");
-        if (changes.pop() !== "" || changes.length === 0 || changes.length % 2 !== 0) return "keep";
+        const changes = diff.split("\0");
+        if (changes.pop() !== "" || changes.length === 0 || changes.length % 2 !== 0)
+            throw new Error(`Could not read Git's list of file changes at ${cwd}.`);
         for (let index = 0; index < changes.length; index += 2) {
-            if (!changes[index].startsWith(":160000 160000 ") || !submodules.has(changes[index + 1])) return "keep";
+            if (!changes[index].startsWith(":160000 160000 ") || !submodules.has(changes[index + 1]))
+                return { kind: "keep", reason: `Tracked files at ${cwd} differ from the checkout's commit.` };
         }
     }
-    return submodules.size ? "initialized_submodules" : "clean";
+    return { kind: submodules.size ? "initialized_submodules" : "clean" };
+}
+
+export async function inspectPublicationStageCleanup(project: Project, planId: string, commit: string) {
+    if (!(await stagingExists(project, planId))) return;
+    const path = stagingPath(project, planId);
+    const cleanup: CheckoutCleanup =
+        (await inspectExecutionGit(path, ["rev-parse", "HEAD"])) === commit &&
+        (await inspectExecutionGit(path, ["rev-parse", "--abbrev-ref", "HEAD"])) === "HEAD"
+            ? await inspectCheckoutCleanup(path)
+            : { kind: "keep", reason: "Staging does not have a detached HEAD at the published commit." };
+    return { path, cleanup };
 }
 
 export async function removeCleanPublicationStage(project: Project, planId: string, commit: string) {
-    if (!(await stagingExists(project, planId))) return;
-    const stage = stagingPath(project, planId);
-    if (
-        (await executionGit(stage, "rev-parse", "HEAD")) !== commit ||
-        (await executionGit(stage, "rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD"
-    )
-        return;
-    const cleanup = await inspectStageCleanup(stage, await executionGit(stage, "rev-parse", "--absolute-git-dir"));
-    if (cleanup === "keep") return;
+    const stage = await inspectPublicationStageCleanup(project, planId, commit);
+    if (!stage || stage.cleanup.kind === "keep") return;
+    await removeInspectedCheckout(project, stage.path, stage.cleanup);
+    return true;
+}
+
+export async function removeInspectedCheckout(project: Project, path: string, cleanup: RemovableCheckout) {
     // Git requires force for any initialized submodule, even after the content and history checks pass.
     await executionGit(
         project.root,
         "worktree",
         "remove",
-        ...(cleanup === "initialized_submodules" ? ["--force"] : []),
+        ...(cleanup.kind === "initialized_submodules" ? ["--force"] : []),
         "--",
-        stage,
+        path,
     );
 }

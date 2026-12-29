@@ -137,8 +137,14 @@ wld plans archive <name-or-id>     # move a Plan and its children to the archive
 wld plans archive                  # list archived Plans
 wld plans restore <name-or-id>     # return an archived Plan to the active list
 wld plans delete <name-or-id>      # permanently delete a Plan
-wld plans doctor                   # check Plans, dependencies, and worktrees
+wld plans doctor                  # check Plans and list delivery leftovers without changes
+wld plans doctor --repair         # remove safe delivery leftovers and repair a missing Project marker
 ```
+
+After confirmed delivery, RunWield removes a clean Plan worktree and its merged local branches. If the Plan lands
+on its own Plan Branch, RunWield keeps the branch for your merge or pull request. Set `cleanupMergedWorktrees` to
+`false` to keep the Plan worktree and branches. A cleanup warning does not change a Verified result. Follow-up
+messages in the Session can still use the primary checkout.
 
 After confirmed publication, the TUI and Workspace show the Delivery Report. Use `wld plans report <plan> --json`
 to print the saved JSON. The report stays with the Plan after RunWield removes the execution worktree and when you

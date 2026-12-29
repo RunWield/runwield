@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { approvalHash, openPlanStore, planRevision, type Plan, type PlanSettings } from "@runwield/plan-store";
-import { projectGit, projects } from "@runwield/projects";
+import { openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction, loadPlanActionEvidence, preparePlanWorktreeReset } from "./plan-actions.ts";
 import { parseDeliveryReport } from "./delivery-report.ts";
+import { inspectDeliveredPlanCleanup } from "./delivered-cleanup.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
+import { startActiveExecutionWorkflow } from "./execution-start.ts";
+import { ensurePlanBranch } from "./plan-branch.ts";
 import {
     ValidationHostShutdown,
     type ValidationHostRequest,
@@ -220,6 +223,186 @@ async function gitValidationFixture(
     };
     return { root, git, project, plans, plan, workspace, args };
 }
+
+interface DeliveryFixtureOptions {
+    autoMerge: boolean;
+    epic?: boolean;
+    cleanup?: boolean;
+    record?: boolean;
+}
+
+async function reviewedDeliveryFixture(
+    t: TestContext,
+    { autoMerge, epic, cleanup = true, record = false }: DeliveryFixtureOptions,
+) {
+    const root = await mkdtemp(join(tmpdir(), "runwield-delivered-validation-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await git(root, ["init", "-q", "-b", "main"]);
+    await git(root, ["config", "user.email", "test@example.com"]);
+    await git(root, ["config", "user.name", "Validation test"]);
+    await writeFile(join(root, ".gitignore"), ".wld/\n");
+    await git(root, ["add", ".gitignore"]);
+    await git(root, ["commit", "-qm", "Base"]);
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const registry = openRegistry(project);
+    const base = await git(root, ["rev-parse", "HEAD"]);
+    const parent = epic ? await plans.write({ name: "parent", type: "epic", body: "# Epic" }) : undefined;
+    const epicBranch = "epic/parent";
+    let epicPath;
+    if (parent) {
+        await projectGit.prepareWorktree(project, parent.id, "main");
+        epicPath = (await projectGit.useWorktreeBranch(project, parent.id, epicBranch)).path;
+    }
+    const target = parent ? epicBranch : "main";
+    const landing = parent || autoMerge ? target : "plan/child";
+    const plan = await plans.write({
+        name: "child",
+        parentId: parent?.id,
+        body: "# Change",
+        settings: { classification: "PLANNED_CHANGE", targetBranch: target },
+    });
+    if (parent) await plans.approve(parent.id, approvalHash(parent.body));
+    const sessionId = "planning-session";
+    const planning = await projectGit.createPlanningCheckout(project, {
+        sessionId,
+        targetBranch: target,
+        startCommit: base,
+        planId: plan.id,
+    });
+    await registry.linkSession(plan.id, sessionId);
+    const { branch } = await ensurePlanBranch({
+        projectRoot: root,
+        planId: plan.id,
+        planName: plan.name,
+        sourceBranch: target,
+    });
+    await projectGit.useWorktreeBranch(project, plan.id, branch);
+    await plans.approve(plan.id, approvalHash(plan.body));
+    await workflowExecutionPreferences.update(root, "project", {
+        key: "autoMergePlansIntoTargetBranch",
+        enabled: autoMerge,
+    });
+    await workflowExecutionPreferences.update(root, "project", { key: "cleanupMergedWorktrees", enabled: cleanup });
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: record });
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "test -f delivered.txt");
+    const { writer, executionId } = await startActiveExecutionWorkflow({ project, planId: plan.id });
+    assert.ok(writer && executionId);
+    await writeFile(join(planning.path, "delivered.txt"), "delivered change\n");
+    await git(planning.path, ["add", "delivered.txt"]);
+    await git(planning.path, ["commit", "-qm", "Implementation"]);
+    await plans.advance(writer, { type: "implement", commit: await git(planning.path, ["rev-parse", "HEAD"]) });
+    const args = {
+        projectRoot: root,
+        planName: plan.name,
+        writer,
+        expectedExecutionId: executionId,
+        runtime: { kind: "host" as const },
+    };
+    const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    const reviewer = request(await advance(), "reviewer");
+    const complete = () =>
+        advance({
+            kind: "reviewer",
+            identity: reviewer.identity,
+            outcome: { approved: true },
+            coverage: [{ scope: "full", path: "delivered.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+        });
+    return { root, project, plans, plan, registry, sessionId, planning, branch, landing, epicPath, advance, complete };
+}
+
+for (const [epic, autoMerge] of [
+    [true, false],
+    [true, true],
+    [false, true],
+]) {
+    test(`CORE-PUB-15: confirmed delivery removes the Plan worktree and merged branches (${epic ? "Epic child" : "standalone"}, auto-merge ${autoMerge})`, async (t) => {
+        const { root, plans, plan, registry, sessionId, planning, branch, landing, epicPath, complete } =
+            await reviewedDeliveryFixture(t, { autoMerge, epic });
+        const result = await complete();
+        assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+        assert.equal(result.reason, undefined);
+        const publication = (await plans.get(plan.id)).state.publication;
+        assert.ok(publication.status === "published");
+        assert.equal(publication.landingBranch, landing);
+        assert.equal(await git(root, ["show", `${landing}:delivered.txt`]), "delivered change");
+        await assert.rejects(lstat(planning.path), { code: "ENOENT" });
+        const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
+        assert.ok(!worktrees.includes(planning.path));
+        if (epicPath) assert.ok(worktrees.includes(epicPath));
+        assert.equal(await git(root, ["branch", "--list", branch, planning.branch]), "");
+        assert.equal(await git(root, ["for-each-ref", `refs/runwield/plan-branches/${branch}`]), "");
+        assert.deepEqual(await registry.get(plan.id), { sessions: [sessionId] });
+        assert.ok(!(await registry.checkouts()).some(({ id }) => id === planning.checkout.id));
+    });
+}
+
+test("CORE-PUB-16: an unmerged Plan Branch survives worktree cleanup", async (t) => {
+    const { root, planning, complete, branch, landing } = await reviewedDeliveryFixture(t, { autoMerge: false });
+    assert.equal(landing, branch);
+    const result = await complete();
+    assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal(result.reason, undefined);
+    await assert.rejects(lstat(planning.path), { code: "ENOENT" });
+    assert.equal(await git(root, ["branch", "--list", planning.branch]), "");
+    await git(root, ["switch", branch]);
+    assert.equal(await readFile(join(root, "delivered.txt"), "utf8"), "delivered change\n");
+});
+
+test("CORE-PUB-17: cleanupMergedWorktrees false keeps merged work", async (t) => {
+    const { root, plan, registry, sessionId, planning, branch, complete } = await reviewedDeliveryFixture(t, {
+        autoMerge: true,
+        cleanup: false,
+    });
+    const result = await complete();
+    assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal(result.reason, undefined);
+    assert.equal(await readFile(join(planning.path, "delivered.txt"), "utf8"), "delivered change\n");
+    assert.equal(
+        (
+            await git(root, [
+                "for-each-ref",
+                `refs/heads/${branch}`,
+                `refs/heads/${planning.branch}`,
+                `refs/runwield/plan-branches/${branch}`,
+            ])
+        ).split("\n").length,
+        3,
+    );
+    assert.deepEqual(await registry.get(plan.id), {
+        worktree: `worktrees/${planning.checkout.id}`,
+        branch,
+        sessions: [sessionId],
+    });
+});
+
+test("CORE-PUB-18: an Epic child with local work stays Verified and continues the Epic", async (t) => {
+    const { project, plans, plan, planning, complete, advance } = await reviewedDeliveryFixture(t, {
+        epic: true,
+        autoMerge: false,
+        record: true,
+    });
+    const recorder = request(await complete(), "recorder");
+    const waiting = await inspectDeliveredPlanCleanup(project, await plans.get(plan.id));
+    assert.equal(waiting.kind, "kept");
+    assert.match(waiting.leftovers[0]?.reason ?? "", /pending validation or recording/);
+    assert.equal(await readFile(join(planning.path, "delivered.txt"), "utf8"), "delivered change\n");
+    const leftover = join(planning.path, "local.txt");
+    await writeFile(leftover, "local work\n");
+    const result = await advance({
+        kind: "recorder",
+        identity: recorder.identity,
+        sections: JSON.stringify({ title: "Change", summary: "Delivered the change." }),
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal(result.epicContinuation?.completedPlanId, plan.id);
+    assert.ok(
+        result.reason?.includes(planning.path),
+        result.reason ?? "Expected Verified delivery and its cleanup result.",
+    );
+    assert.equal(await readFile(leftover, "utf8"), "local work\n");
+});
 
 test("CORE-VAL-8: validation resumes a saved CI repair when the target branch exists only on its remote", async (t) => {
     const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
@@ -435,6 +618,7 @@ test("CORE-REV-9: validation and review recover when local target diverges from 
     assert.equal(git(root, "rev-parse", "main"), localMain);
     assert.equal(git(remote, "show", "refs/heads/main:source.txt"), "fixed");
     assert.equal(git(remote, "show", "refs/heads/main:upstream.txt"), "Upstream only");
+    await assert.rejects(lstat(workspace.path), { code: "ENOENT" });
 });
 
 test("CORE-VAL-1 and CORE-VAL-3: publication reports fresh per-test results and a missing tag after resume", async (t) => {

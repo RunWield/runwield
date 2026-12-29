@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -76,21 +76,38 @@ export async function withWorktreeIndex<T>(
     cwd: string,
     read: (root: string, env: Record<string, string>) => Promise<T>,
     signal?: AbortSignal,
+    options?: { isolateObjects: true },
 ): Promise<T> {
     const root = (await git(cwd, ["rev-parse", "--show-toplevel"], undefined, signal)).replace(/\r?\n$/, "");
     const directory = await mkdtemp(join(tmpdir(), "runwield-review-index-"));
     const index = join(directory, "index");
-    const env = { GIT_INDEX_FILE: index };
+    const env: Record<string, string> = { GIT_INDEX_FILE: index };
     try {
-        const realIndex = (await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"], undefined, signal)).replace(/\r?\n$/, "");
+        if (options?.isolateObjects) {
+            env.GIT_NO_LAZY_FETCH = "1";
+            env.GIT_OPTIONAL_LOCKS = "0";
+            const objects = await git(
+                root,
+                ["rev-parse", "--path-format=absolute", "--git-path", "objects"],
+                env,
+                signal,
+            );
+            env.GIT_OBJECT_DIRECTORY = join(directory, "objects");
+            await mkdir(join(env.GIT_OBJECT_DIRECTORY, "info"), { recursive: true });
+            await writeFile(join(env.GIT_OBJECT_DIRECTORY, "info", "alternates"), objects);
+        }
+        const realIndex = (
+            await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"], undefined, signal)
+        ).replace(/\r?\n$/, "");
         try {
             await copyFile(realIndex, index);
         } catch (error) {
             if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
         }
-        await git(root, ["add", "-A", "--", "."], env, signal);
+        const add = options?.isolateObjects ? ["-c", "core.splitIndex=false", "add"] : ["add"];
+        await git(root, [...add, "-A", "--", "."], env, signal);
         // Re-read tracked bytes even when a change leaves the cached size and timestamps intact.
-        await git(root, ["add", "--renormalize", "--", "."], env, signal);
+        await git(root, [...add, "--renormalize", "--", "."], env, signal);
         return await read(root, env);
     } finally {
         await rm(directory, { recursive: true, force: true });

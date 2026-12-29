@@ -153,7 +153,9 @@ that use callbacks or dynamic calls. Use `full` when all tests must run.
 - `compactOnResumeThresholdPercent`: when resume offers compaction.
 - `verification_command`: full command used by Mechanical Validation.
 - `codereview`: human code-review gate; `none`, `ask`, or `always`.
-- `cleanupMergedWorktrees`: whether verified merged worktrees are cleaned up.
+- `cleanupMergedWorktrees`: `true` (default) removes clean Plan worktrees and merged local branches after confirmed
+  delivery. `false` keeps them, including during `wld plans doctor --repair`. RunWield always keeps the landing branch.
+  This setting does not affect staging cleanup.
 - `workRecords.autoGenerateOnPlanCompletion`: automatic Work Record creation after supported terminal outcomes.
 - `plans.archiveRetentionDays`: project-scope-only archived Plan retention delay. Default `14`. `0` makes a covered
   archived Plan due immediately.

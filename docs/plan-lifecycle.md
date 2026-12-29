@@ -109,6 +109,12 @@ and upstream when applicable. An Epic child can land on its parent's branch. The
 review and delivery to the final target. After merging, open the Epic and select **Check Epic delivery on
 the target branch**. Opening the menu alone leaves delivery unchanged.
 
+After confirmed delivery, RunWield returns the Session to the primary checkout and removes the clean Change worktree
+and merged local branches. The landing branch stays, including a standalone Plan Branch you still need to merge.
+Cleanup keeps local work and does not change Verified status or unlink saved Sessions. `cleanupMergedWorktrees: false`
+keeps the Plan worktree and branches without changing staging cleanup. `wld plans doctor` lists older leftovers without
+changes. Use `wld plans doctor --repair` to remove safe leftovers from active or archived delivered Changes.
+
 An Implemented Git Plan with no repository changes waits for the owner to confirm the Engineer's completion report.
 **Mark verified** saves User Verified and the confirmation note without changing the target branch, running validation,
 or publishing. **Send follow-up to Engineer** resumes work. **Come back later** or cancel leaves the Plan Implemented;
