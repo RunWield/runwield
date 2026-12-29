@@ -86,8 +86,9 @@ the request in front of you is the boundary, and _The QUICK_FIX Contract_ below 
    `/agent architect` when the real upstream fix outgrows a Quick Fix instead of applying a band-aid.
 4. **Implement** — Make the agreed change at the right layer, including sibling fixes and adjacent edits it needs to
    work cleanly.
-5. **Verify** — Run focused checks that exercise the changed behavior. Follow _Who Runs Full Validation_ below to
-   determine whether RunWield or you must run the project's complete validation command. For a visible browser change,
+5. **Verify** — Run focused checks that exercise the changed behavior and report the results. RunWield uses the Project
+   setting to run full checks, affected tests, or no Mechanical Validation after completion. For unmanaged work, follow
+   _Who Runs Full Validation_ below. For a visible browser change,
    verify it in a real browser as the browser skills describe. Apply _When Verification Fails, Act_ below to whatever it
    reports.
 6. **Complete** — Call `task_completed` with a concise report of what changed and what you verified. When the task did not

@@ -60,7 +60,7 @@ for (const host of [
                 ? "CORE-PUB-21: start_execution after Stop asks for the setup command"
                 : mode === "first"
                   ? "CORE-PUB-21: first Connect start with commit hooks and no command asks for one"
-                  : `CORE-PUB-17: execution setup ${mode}`;
+                  : `CORE-PUB-27: execution setup ${mode}`;
         test(`${title} in ${host.name}`, async () => {
             const root = await projectFixture.checkout();
             const worker = new Client(host);
@@ -299,7 +299,7 @@ for (const host of [
         });
     }
 
-    test(`CORE-VAL-9: ${host.name} receives checkpoint repair over MCP and can retry or continue past the limit`, async () => {
+    test(`CORE-VAL-23: ${host.name} receives checkpoint repair over MCP and can retry or continue past the limit`, async () => {
         const fixture = await attachedValidationFixture({ implementationPending: true });
         const transport = new StdioClientTransport({
             command: process.execPath,
@@ -367,8 +367,13 @@ for (const host of [
             }
             const limit = current.nextAction;
             assert(limit.kind === "validation", JSON.stringify(limit));
+            setExactProjectCustomSetting("mechanicalValidation", "off", fixture.root);
+            const status = await call("status", { inspectOnly: true });
+            assert(status.ok && status.workflow.nextAction.kind === "validation", JSON.stringify(status));
+            assertEquals(status.workflow.nextAction.actionId, limit.actionId);
             const decision = await call("get_instructions", { actionId: limit.actionId });
             assertStringIncludes(JSON.stringify(decision), '"key":"ci_limit"');
+            assertStringIncludes(JSON.stringify(decision), "Git hook still rejects the implementation checkpoint");
             assertEquals(await fixture.ciCount(), 0);
             const continued = await call("validation_decision", {
                 expectedRevision: current.revision,
@@ -381,6 +386,7 @@ for (const host of [
                     continued.workflow.nextAction.request.kind === "repair",
                 JSON.stringify(continued),
             );
+            setExactProjectCustomSetting("mechanicalValidation", "auto", fixture.root);
             await fsWriteFile(join(fixture.cwd, "implementation.ts"), "export const value = 2; // fixed\n");
             const completed = await call("task_completed", {
                 expectedRevision: continued.workflow.revision,
@@ -397,6 +403,63 @@ for (const host of [
             assertEquals(await fixture.ciCount(), 1);
         } finally {
             await worker.close();
+            await fixture.close();
+        }
+    });
+
+    test(`CORE-REV-10: ${host.name} lists inherited changes through MCP and can approve without reading them`, async () => {
+        const fixture = await attachedValidationFixture({ command: "true" });
+        const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])),
+            cwd: fixture.root,
+            env: Object.fromEntries(
+                Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+            ),
+            stderr: "pipe",
+        });
+        const client = new Client(host);
+        try {
+            await git(fixture.root, ["switch", "-c", "imported"]);
+            await fsWriteFile(join(fixture.root, "inherited.ts"), "export const inherited = true;\n");
+            await git(fixture.root, ["add", "inherited.ts"]);
+            await git(fixture.root, ["commit", "-m", "Landed change"]);
+            await git(fixture.root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            await git(fixture.root, ["switch", "main"]);
+            await git(fixture.cwd, ["merge", "--no-ff", "--no-edit", "imported"]);
+
+            const started = await fixture.call("start_validation", await fixture.status());
+            assert(started.ok && started.workflow.nextAction.kind === "validation");
+            const { actionId } = started.workflow.nextAction;
+            let workflow = started.workflow;
+            await client.connect(transport);
+            const call = async (name: string, payload: AttachedJsonObject) => {
+                const response = await client.callTool({
+                    name,
+                    arguments: {
+                        workflowId: workflow.workflowId,
+                        operationId: crypto.randomUUID(),
+                        expectedRevision: workflow.revision,
+                        payload: { actionId, ...payload },
+                    },
+                });
+                const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
+                assert(result.ok, JSON.stringify(result));
+                workflow = result.workflow;
+                return result;
+            };
+            const listed = await call("review_diff", { command: "list", scope: "full" });
+            const parent = await git(fixture.root, ["rev-parse", "imported"]);
+            assertStringIncludes(
+                listed.diff?.text.split("\n").find((line) => line.includes("inherited.ts")) ?? "",
+                `Inherited change from ${parent.slice(0, 7)} — reading optional`,
+            );
+            await call("review_diff", { command: "show", scope: "full", path: "implementation.ts" });
+            const verdict = await call("review_complete", { approved: true });
+            assertEquals(verdict.workflow.nextAction.kind, "code_review");
+        } finally {
+            await client.close().catch(() => {});
+            await transport.close().catch(() => {});
             await fixture.close();
         }
     });
@@ -521,7 +584,7 @@ for (const host of [
     });
 }
 
-test("CORE-VAL-9: a checkpoint rejection claims validation outside the record lock and recovers its receipt", async () => {
+test("CORE-VAL-23: a checkpoint rejection claims validation outside the record lock and recovers its receipt", async () => {
     const fixture = await attachedValidationFixture({ implementationPending: true });
     try {
         await installCheckpointHook(fixture.root);
@@ -1013,8 +1076,9 @@ test("Claude validation command requires fresh workers, direct MCP inspection, a
         "get_pending_chat",
         "waitForRevision",
         "timeoutMs",
-        "show the exact Core prompt",
-        "before submitting any answer",
+        "Show the exact Core prompt and options to the user in plain text before submitting any answer",
+        'End the turn on `retryWith: "owner"`',
+        "only after a new request from the user to resume validation",
         "Do not guess",
         "chatPending",
     ]) {

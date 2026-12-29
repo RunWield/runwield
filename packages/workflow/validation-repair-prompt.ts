@@ -2,6 +2,7 @@ export type ValidationRepairPromptInput = {
     executionCwd: string;
     repairCwd: string;
     repairsNeeded: string;
+    source?: "owner_follow_up";
     worktreeId?: string;
     worktreeBranch?: string;
     worktreeBaseBranch?: string;
@@ -30,7 +31,9 @@ export function buildValidationRepairPrompt(input: ValidationRepairPromptInput):
     ];
 
     return [
-        "RunWield validation found a problem. Address only the repair context below, verify the repair, and call task_completed when the repair is complete.",
+        input.source === "owner_follow_up"
+            ? "The owner asked for follow-up before confirming the Plan. Follow their instructions and verify the result before calling task_completed."
+            : "RunWield validation found a problem. Address only the repair context below, verify the repair, and call task_completed when the repair is complete.",
         "",
         "If something blocks the repair and leaves any supplied item open, do not call task_completed. Finish what you can, then end your turn in plain text: what you fixed, which item is blocked, what stopped you, and what would unblock it. Validation pauses there and the user decides; a completion signal over an unfinished repair sends the loop back around a problem it cannot solve.",
         "",

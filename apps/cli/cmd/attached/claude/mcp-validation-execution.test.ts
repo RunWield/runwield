@@ -195,8 +195,8 @@ for (const actionKind of ["code_review", "publication_repair"] as const) {
 for (const host of ["claude-code", "codex"] as const) {
     for (const drift of [false, true]) {
         const scenario = drift
-            ? "CORE-VAL-10: task_completed after drift returns the next reviewer action"
-            : "CORE-PUB-15: a rejected repair seal returns the next repair to the host";
+            ? "CORE-VAL-24: task_completed after drift returns the next reviewer action"
+            : "CORE-PUB-25: a rejected repair seal returns the next repair to the host";
         test(`${scenario} (${host})`, async () => {
             const fixture = await attachedValidationFixture({ deliveryBranch: "main" });
             const { client, transport } = createMcpClient(fixture.root, host);
@@ -261,7 +261,7 @@ for (const host of ["claude-code", "codex"] as const) {
     }
 }
 
-test("CORE-VAL-10: Connect consumes a superseded reviewer submission without using its approval", async () => {
+test("CORE-VAL-24: Connect consumes a superseded reviewer submission without using its approval", async () => {
     const fixture = await attachedValidationFixture();
     try {
         await fsWriteFile(join(fixture.cwd, "marker"), "pass");
@@ -286,7 +286,34 @@ test("CORE-VAL-10: Connect consumes a superseded reviewer submission without usi
     }
 });
 
-test("CORE-PUB-16: Connect reports the saved staging files in the delivery warning", async () => {
+test("CORE-VAL-16: Claude Code reaches AI review when checks are off and no command is configured", async () => {
+    const fixture = await attachedValidationFixture({ command: null });
+    const { transport, client } = createMcpClient(fixture.root);
+    try {
+        setExactProjectCustomSetting("mechanicalValidation", "off", fixture.root);
+        const position = await fixture.status();
+        await client.connect(transport);
+        const response = await client.callTool({
+            name: "start_validation",
+            arguments: {
+                operationId: "claude-checks-off",
+                workflowId: fixture.workflowId,
+                expectedRevision: position.revision,
+                payload: {},
+            },
+        });
+        const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
+        assert(result.ok && result.workflow.nextAction.kind === "validation", JSON.stringify(result));
+        assertEquals(result.workflow.nextAction.request.kind, "reviewer");
+        assertEquals(await fixture.ciCount(), 0);
+    } finally {
+        await client.close().catch(() => undefined);
+        await transport.close().catch(() => undefined);
+        await fixture.close();
+    }
+});
+
+test("CORE-PUB-26: Connect reports the saved staging files in the delivery warning", async () => {
     const fixture = await attachedValidationFixture({ deliveryBranch: "main" });
     try {
         await workflowExecutionPreferences.update(fixture.root, "project", {
@@ -313,6 +340,22 @@ test("CORE-PUB-16: Connect reports the saved staging files in the delivery warni
         assertEquals(await git(fixture.root, ["ls-tree", "main", "hook-stray"]), "");
         assertStringIncludes(await git(fixture.root, ["show", "main:implementation.ts"]), "value = 1");
         assertEquals(await fixture.ciCount(), 1);
+    } finally {
+        await fixture.close();
+    }
+});
+
+test("Connect resumes validation instead of replaying a stale command question when checks turn off", async () => {
+    const fixture = await attachedValidationFixture({ command: null });
+    try {
+        const first = await fixture.call("start_validation", await fixture.status());
+        assert(first.ok && first.workflow.nextAction.kind === "validation");
+        assertEquals(first.workflow.nextAction.request.kind, "decision");
+        setExactProjectCustomSetting("mechanicalValidation", "off", fixture.root);
+        const next = await fixture.call("start_validation", await fixture.status());
+        assert(next.ok && next.workflow.nextAction.kind === "validation", JSON.stringify(next));
+        assertEquals(next.workflow.nextAction.request.kind, "reviewer");
+        assertEquals(await fixture.ciCount(), 0);
     } finally {
         await fixture.close();
     }

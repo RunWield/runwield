@@ -5,6 +5,6 @@ export const readPlanDefinition = {
     label: "Read Plan",
     exposure: "direct",
     description:
-        "Read a saved Plan by stable ID. Returns the Markdown body, exact body hash, status, parent and dependency states without editing or opening review.",
+        "Read a saved Plan by stable ID without editing or opening review. Returns the Markdown body, exact body hash, type, status, parent, and dependency states. Epics and Sequences include their children with status and order.",
     parameters: Type.Object({ id: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
 } as const;

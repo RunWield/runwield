@@ -60,7 +60,7 @@ function normalizeFenceLanguage(lang: string) {
 }
 
 function isCompletedBacktickFence(raw: string) {
-    const opening = raw.match(/^(`{3,})[^\n]*(?:\n|$)/);
+    const opening = raw.match(/^ {0,3}(`{3,})[^\n]*(?:\n|$)/);
     if (!opening) return false;
 
     const markerLength = opening[1].length;
@@ -68,7 +68,7 @@ function isCompletedBacktickFence(raw: string) {
     for (let i = lines.length - 1; i > 0; i--) {
         const line = lines[i];
         if (line.trim() === "") continue;
-        const closing = line.match(/^(`{3,})\s*$/);
+        const closing = line.match(/^ {0,3}(`{3,})[ \t]*$/);
         return Boolean(closing && closing[1].length >= markerLength);
     }
     return false;
@@ -96,8 +96,8 @@ function inlineBoundaryText(token: Token | undefined): string {
 }
 
 /**
- * Markdown adapter that renders completed top-level Mermaid fences as compact
- * Unicode diagrams when they fit, otherwise preserving upstream Markdown output.
+ * Markdown adapter that hides completed code fence markers and renders supported
+ * top-level Mermaid diagrams as Unicode when they fit.
  */
 const RuntimeMarkdown = Markdown as unknown as RuntimeMarkdownConstructor;
 
@@ -226,13 +226,17 @@ export class MermaidMarkdown extends RuntimeMarkdown {
 
         this.renderDepth++;
         try {
-            return (Markdown.prototype as unknown as RuntimeMarkdownInstance).renderToken.call(
-                this,
-                token,
-                width,
-                nextTokenType,
-                styleContext,
-            );
+            const lines = super.renderToken(token, width, nextTokenType, styleContext);
+            if (
+                token.type === "code" &&
+                !/^mermaid(?:\s|$)/.test(normalizeFenceLanguage(token.lang ?? "")) &&
+                isCompletedBacktickFence(token.raw)
+            ) {
+                // Keep the highlighted body and any spacing added by pi-tui.
+                lines.shift();
+                lines.splice(lines.at(-1) === "" ? -2 : -1, 1);
+            }
+            return lines;
         } finally {
             this.renderDepth--;
         }

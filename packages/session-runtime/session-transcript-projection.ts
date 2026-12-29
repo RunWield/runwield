@@ -10,7 +10,7 @@ import { readPlanAssociations } from "./plan-association.ts";
 import { normalizeRuntimeUsage } from "./provider-usage.ts";
 import { createSessionRuntimeEvent, RuntimeEventTypes } from "./events.ts";
 import { DELIVERY_REPORT_CUSTOM_TYPE } from "./validation-progress.ts";
-import { describeRuntimeTool } from "./tool-event-title.ts";
+import { describeRuntimeTool, type RuntimeToolTitleArgs } from "./tool-event-title.ts";
 import { normalizeToolResult, formatProviderError, type ToolResult } from "@runwield/pi-ai/turn";
 import { formatTaskCompletedMarkdown, readManualQaChecklistMessage } from "./workflow-messages.ts";
 import {
@@ -285,25 +285,39 @@ export function createReplayEvents(
     };
 
     const events: ProjectedRuntimeEvent[] = [];
-    const acceptedCompletions = new Set(
-        entries.flatMap((entry) => {
-            const value = entry as ReplayTranscriptEntry | null | undefined;
-            return value?.type === "custom" &&
-                value.customType === WORKFLOW_TOOL_EVENT_CUSTOM_TYPE &&
-                value.data?.state === "accepted" &&
-                value.data.kind === "task_completed" &&
-                value.data.toolCallId
-                ? [value.data.toolCallId]
-                : [];
-        }),
-    );
+    const acceptedCompletions = new Set<string>();
+    const savedPlanWriteResults = new Set<string>();
+    for (const entry of entries) {
+        const value = entry as ReplayTranscriptEntry | null | undefined;
+        if (
+            value?.type === "custom" &&
+            value.customType === WORKFLOW_TOOL_EVENT_CUSTOM_TYPE &&
+            value.data?.state === "accepted" &&
+            value.data.kind === "task_completed" &&
+            value.data.toolCallId
+        ) {
+            acceptedCompletions.add(value.data.toolCallId);
+        }
+        const message = value?.type === "message" ? value.message : undefined;
+        if (
+            (message?.role === "toolResult" || message?.role === "tool_result") &&
+            (message.toolName || message.tool_name) === "write_plan"
+        ) {
+            const callId = message.toolCallId || message.tool_call_id;
+            if (callId) savedPlanWriteResults.add(callId);
+        }
+    }
 
     let replayModel: string | null = null;
 
     let replayThinkingLevel: string | null = null;
     let replayAgentName = agentProjectionState.displayName || "Assistant";
 
-    const replayTools = new Map<string, ReturnType<typeof describeRuntimeTool>>();
+    const replayTools = new Map<string, { toolName: string; args: RuntimeToolTitleArgs | undefined }>();
+    const describeReplayTool = (callId: string, toolName: string, details?: ToolResult["details"]) => {
+        const call = replayTools.get(callId);
+        return describeRuntimeTool(call?.toolName ?? toolName, call?.args, details);
+    };
 
     const replayToolStartedAt = new Map<string, number>();
     let skipNextCompactNamedInvocation = "";
@@ -364,13 +378,15 @@ export function createReplayEvents(
         ) {
             const completion = value.data;
             const toolCallId = completion.toolCallId!;
+            // The journal can precede the tool result, which carries the review title and outcome text.
+            if (completion.kind === "plan_review" && savedPlanWriteResults.has(toolCallId)) continue;
             const message = typeof completion.payload?.message === "string" ? completion.payload.message : "";
             events.push({
                 ...common,
                 type: RuntimeEventTypes.TOOL_END,
                 eventId: makeEventId(value, RuntimeEventTypes.TOOL_END, 0, segmentId),
                 toolCallId,
-                ...(replayTools.get(toolCallId) || describeRuntimeTool(completion.kind!, undefined)),
+                ...describeReplayTool(toolCallId, completion.kind!),
                 ...normalizeToolResult({
                     content: [{ type: "text", text: message }],
                     details: completion.payload,
@@ -410,7 +426,7 @@ export function createReplayEvents(
                     eventId: makeEventId(value, RuntimeEventTypes.TOOL_END, 0, segmentId),
                     messageId,
                     toolCallId,
-                    ...(replayTools.get(toolCallId) || describeRuntimeTool(toolName, undefined)),
+                    ...describeReplayTool(toolCallId, toolName, toolResult.details),
                     ...toolResult,
                     isError: Boolean(value.message?.isError || value.message?.is_error),
                     durationMs: finishReplayTool(toolCallId, common.timestamp),
@@ -514,11 +530,8 @@ export function createReplayEvents(
                     const toolName = typed.name || "tool";
                     const args = typed.arguments || typed.input;
                     const toolCallId = typed.id || messageId;
-                    const runtimeTool = describeRuntimeTool(
-                        toolName,
-                        args as Parameters<typeof describeRuntimeTool>[1],
-                    );
-                    replayTools.set(toolCallId, runtimeTool);
+                    const titleArgs = args as RuntimeToolTitleArgs | undefined;
+                    replayTools.set(toolCallId, { toolName, args: titleArgs });
                     const startedAt = typeof common.timestamp === "string" ? Date.parse(common.timestamp) : Number.NaN;
                     if (Number.isFinite(startedAt)) replayToolStartedAt.set(toolCallId, startedAt);
                     events.push({
@@ -527,7 +540,7 @@ export function createReplayEvents(
                         eventId: makeEventId(value, RuntimeEventTypes.TOOL_START, eventBlockIndex, segmentId),
                         messageId,
                         toolCallId,
-                        ...runtimeTool,
+                        ...describeRuntimeTool(toolName, titleArgs),
                         args,
                     });
                     continue;
@@ -540,7 +553,7 @@ export function createReplayEvents(
                         eventId: makeEventId(value, RuntimeEventTypes.TOOL_END, eventBlockIndex, segmentId),
                         messageId,
                         toolCallId,
-                        ...(replayTools.get(toolCallId) || describeRuntimeTool("tool", undefined)),
+                        ...describeReplayTool(toolCallId, "tool"),
                         ...normalizeToolResult(typed.content),
                         isError: Boolean(typed.is_error || typed.isError),
                         durationMs: finishReplayTool(toolCallId, common.timestamp),

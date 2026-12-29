@@ -33,6 +33,7 @@ import {
     sessionProjectMatches,
     writeTextAtomically,
 } from "./file-session-storage.ts";
+import { readLineage } from "./file-session-lineage.ts";
 import { requireLocalSessionStorage } from "./local-storage-guard.ts";
 import {
     decodeSessionTranscript,
@@ -663,9 +664,11 @@ export async function findLatestSavedSession(cwd: string) {
     if (locators.length === 0) return null;
     const baseDir = getRunWieldSessionsBaseDir();
     const manifestsByTranscript = new Map<string, SavedSessionTranscript>();
+    const savedSessionIds = new Set<string>();
     for (const directory of new Set(locators.map((locator) => locator.sessionDir))) {
         for (const { manifest, hasPrimaryManifest } of listManifests(directory, true)) {
             if (!Array.isArray(manifest.segments)) continue;
+            savedSessionIds.add(manifest.runwieldSessionId);
             for (const segment of manifest.segments) {
                 if (typeof segment?.transcriptPath !== "string") continue;
                 const path = sessionStoragePath(segment.transcriptPath, baseDir);
@@ -683,9 +686,14 @@ export async function findLatestSavedSession(cwd: string) {
     });
     for (const locator of sorted) {
         const saved = manifestsByTranscript.get(sessionStoragePath(locator.sessionPath, baseDir));
-        if (!saved?.manifest.archivedAt && saved?.kind !== "semantic_repair" && saved?.kind !== "validation_repair") {
-            return { locator, manifest: saved?.manifest };
+        if (saved?.manifest.archivedAt || saved?.kind === "semantic_repair" || saved?.kind === "validation_repair")
+            continue;
+        if (!saved) {
+            // A manifest already exists: its unlisted successors were never selected.
+            const lineage = readLineage(locator.sessionPath);
+            if (lineage.kind === "valid" && savedSessionIds.has(lineage.lineage.runwieldSessionId)) continue;
         }
+        return { locator, manifest: saved?.manifest };
     }
     return null;
 }

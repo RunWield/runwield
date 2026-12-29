@@ -429,3 +429,11 @@ function get<Name extends ToolName>(name: Name): ToolEntry<Name> {
 }
 
 export const toolRegistry: ToolRegistry = freezeDescriptor({ list, has, get });
+
+interface ExposureDefinition extends NamedTool {
+    readonly codemodeExposure?: "conditional";
+}
+
+export function resolveToolExposure(definition: ExposureDefinition, codemodeActive: boolean): "codemode" | "direct" {
+    return codemodeActive && definition.codemodeExposure === "conditional" ? "codemode" : "direct";
+}

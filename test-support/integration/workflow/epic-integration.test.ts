@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -24,6 +24,7 @@ import {
 } from "@runwield/workflow/epic-integration";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
+import type { ValidationLocalCIOptions } from "@runwield/workflow/host-contract";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { configureFixtureIdentity, defineGitFixture, git } from "../../git-test-fixture.ts";
 
@@ -130,8 +131,9 @@ function gateHost(inspect: (request: Parameters<EpicGateHost["runReviewer"]>[0])
 }
 
 const gateChecks = {
-    async run({ cwd }: { cwd: string }) {
-        const result = await workflowValidationCommand.run({ cwd, settingsPolicy: "exact-project" });
+    async run(options: ValidationLocalCIOptions) {
+        assert.equal(options.affectedSince, undefined, "The Epic gate must request the full command.");
+        const result = await workflowValidationCommand.run({ ...options, settingsPolicy: "exact-project" });
         if (result.kind === "command_missing") throw new Error("The Epic check command is missing.");
         return result;
     },
@@ -213,6 +215,56 @@ test("CORE-EPIC-1: saves scenario results at the Epic head with every claim sour
     assert.match(table, /EPIC-1 \| test passed \| EPIC-1: combined \(passed\) \| Epic, child-a/);
     assert.match(table, /A-1 \| test passed \| A-1: delivered \(passed\) \| child-a/);
     assert.match(table, /B-1 \| no tagged test \| — \| child-b/);
+});
+
+test("the Epic gate runs again at the same commit after a confirmed no-change repair child", async (t) => {
+    const { root, project, plans, epic, slicer } = await fixture(t);
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    const tree = await projectGit.worktree(project, epic.id);
+    assert.ok(tree);
+    const head = await git(tree.path, ["rev-parse", "HEAD"]);
+    const transcript = join(root, "gate-runs");
+    const external = join(project.path, "operations-note.md");
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    await workflowValidationCommand.save(root, `git rev-parse HEAD >> '${transcript}'; test -f '${external}'`);
+    const gate = () =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host: gateHost(() => {}),
+            localCI: gateChecks,
+        });
+    const first = await gate();
+    assert.equal(first.kind, "findings");
+    const child = await plans.get(first.repairChild.childPlanName!);
+    await plans.approve(child.id, approvalHash(child.body));
+    const attempt = await (
+        await openCheckoutWorkflow({ cwd: root, planId: child.id, planName: child.name })
+    ).startOrResume();
+    try {
+        await writeFile(external, "The external prerequisite is now ready.\n");
+        await attempt.acceptCompletion({ executionReport: `Check the note at ${external}.` });
+        const requested = await attempt.advanceHostValidation();
+        assert.equal(requested.kind, "host_request");
+        assert.equal(requested.request.kind, "decision");
+        assert.equal((await gate()).kind, "not_ready");
+        const confirmed = await attempt.answerInteraction({
+            kind: "decision",
+            identity: requested.request.identity,
+            answer: { outcome: "selected", value: "verify" },
+        });
+        assert.equal(confirmed.kind, "verified");
+        assert.equal(confirmed.completionMode, "user_verified");
+        assert.equal((await plans.get(child.id)).state.status, "user_verified");
+    } finally {
+        await attempt.release();
+    }
+    const next = await gate();
+    assert.equal(next.kind, "passed", JSON.stringify(next));
+    assert.equal(next.commit, head);
+    assert.equal(await readFile(transcript, "utf8"), `${head}\n${head}\n`);
 });
 
 test("a gate setup failure saves no report or repair draft", async (t) => {
@@ -791,5 +843,49 @@ for (const { family, automatic } of [
                 }
             },
         );
+    });
+}
+
+for (const mode of ["auto", "off"] as const) {
+    test(`CORE-VAL-18: the Epic gate follows the validation mode (${mode})`, async (t) => {
+        const { root, project, plans, epic, slicer } = await fixture(t, withClaims("# Integration Plan", "GATE-1"));
+        await decompose(slicer, [{ name: "child", body: draft.content }]);
+        await verifyChildByUser(plans, "child");
+        const tree = await projectGit.worktree(project, epic.id);
+        assert.ok(tree);
+        await writeFile(join(tree.path, "gate.test.ts"), 'test("GATE-1: integration", () => true);\n');
+        await git(tree.path, ["add", "."]);
+        await git(tree.path, ["commit", "-m", "Add an integration test"]);
+        setExactProjectCustomSetting("codereview", "none", root);
+        setExactProjectCustomSetting("affected_tests_command", "false {tests}", root);
+        const runsPath = join(project.path, "gate-runs");
+        await workflowValidationCommand.save(root, `echo full >> '${runsPath}'`);
+        setExactProjectCustomSetting("mechanicalValidation", mode, root);
+        let prompt = "";
+        const result = await runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            localCI: gateChecks,
+            host: gateHost(({ userRequest }) => {
+                prompt = userRequest;
+            }),
+        });
+        assert.equal(result.kind, "passed", JSON.stringify(result));
+        const report = parseDeliveryReport((await plans.deliveryReport(epic.id))!);
+        const row = report.rows.find(({ label }) => label === "Project checks");
+        assert.equal(row?.outcome, mode === "auto" ? "Passed" : "Skipped");
+        assert.equal(
+            report.scenarios?.[0]?.result,
+            mode === "auto" ? "tagged; suite passed" : "tagged; no test result",
+        );
+        if (mode === "off") {
+            assert.match(prompt, /Project checks did not run/);
+            assert.match(row.detail, /Project checks did not run/);
+            assert.doesNotMatch(prompt, /Project checks passed/);
+        } else {
+            assert.match(prompt, /Project checks passed/);
+        }
+        if (mode === "off") await assert.rejects(readFile(runsPath, "utf8"), { code: "ENOENT" });
+        else assert.equal(await readFile(runsPath, "utf8"), "full\n");
     });
 }

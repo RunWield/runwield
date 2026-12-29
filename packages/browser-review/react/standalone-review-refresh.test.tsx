@@ -173,7 +173,9 @@ async function withReviewSurface(standaloneReview, verify, options = {}) {
                 ),
         );
         const button = (text) =>
-            [...container.querySelectorAll("button")].find((node) => node.textContent.trim() === text);
+            [...container.querySelectorAll("button")].find(
+                (node) => node.textContent.trim() === text || node.getAttribute("aria-label") === text,
+            );
         await verify({ browser, container, button, submitted });
         await act(() => root.unmount());
         root = null;
@@ -526,21 +528,60 @@ async function enterComment(browser, input, text) {
     });
 }
 
+function pressEscape(browser) {
+    return act(() =>
+        browser.document.dispatchEvent(new browser.KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+}
+
 test("AI review is manual and standalone-only even when the provider is advertised", async () => {
     const { state, network } = aiReviewNetwork();
     await withReviewSurface(
         undefined,
         ({ button }) => {
             assertEquals(button("Run AI Review"), undefined);
+            assertEquals(button("Show AI review details"), undefined);
         },
         network,
     );
     await withReviewSurface(
         { mode: "branch" },
-        ({ button }) => {
+        async ({ container, button }) => {
             assertEquals(Boolean(button("Run AI Review")), true);
             assertStringIncludes(button("Run AI Review").title, "additional LLM call");
+            const toolbar = container.querySelector('[aria-label="Diff view options"]');
+            assertEquals(toolbar.textContent.includes("Starts an extra LLM call"), false);
+            assertEquals(button("Show AI review details").disabled, false);
+            assertEquals(button("Show AI review details").getAttribute("aria-expanded"), "false");
+            await act(() => button("Show AI review details").click());
+            assertEquals(button("Hide AI review details").getAttribute("aria-expanded"), "true");
+            assertEquals(toolbar.querySelector(".rw-review-status-panel")?.textContent, "Starts an extra LLM call");
             assertEquals(state.launches, 0);
+        },
+        network,
+    );
+});
+
+test("AI review shows live details and lets the reviewer dismiss and reopen them while it runs", async () => {
+    const { state, network } = aiReviewNetwork();
+    state.pending = true;
+    await withReviewSurface(
+        { mode: "branch" },
+        async ({ browser, container, button }) => {
+            const toolbar = container.querySelector('[aria-label="Diff view options"]');
+            const status = () => toolbar.querySelector('[role="status"]')?.textContent;
+            await act(() => button("Run AI Review").click());
+            assertStringIncludes(status(), "running · ai-review/fixture-model");
+            await pressEscape(browser);
+            assertEquals(status(), undefined);
+            assertEquals(button("Show AI review details").disabled, false);
+            await waitForUi(() => state.polls > 0);
+            assertEquals(status(), undefined);
+            await act(() => button("Show AI review details").click());
+            assertStringIncludes(status(), "running · fixture-host/fixture-model");
+            assertStringIncludes(status(), "cost $0.001");
+            assertEquals(Boolean(button("Cancel")), true);
+            await act(() => button("Cancel").click());
         },
         network,
     );
@@ -555,10 +596,15 @@ test("AI review annotations can be edited, deleted, rerun, and posted with line 
             await act(() => button("Run AI Review").click());
             assertEquals(Boolean(button("Cancel")), true);
             await waitForUi(() => Boolean(button("Run AI Review")));
-            assertStringIncludes(container.textContent, "Standards 0 · Spec 0 · Tests 3");
+            const toolbar = container.querySelector('[aria-label="Diff view options"]');
+            assertEquals(toolbar.textContent.includes("Standards 0 · Spec 0 · Tests 3"), false);
+            await act(() => button("Show AI review details").click());
+            assertStringIncludes(toolbar.textContent, "Standards 0 · Spec 0 · Tests 3");
             assertStringIncludes(container.textContent, "spec: no spec");
             assertStringIncludes(container.textContent, "fixture-model");
             assertStringIncludes(container.textContent, "cost $0.001");
+            await act(() => button("Hide AI review details").click());
+            assertEquals(toolbar.textContent.includes("Standards 0 · Spec 0 · Tests 3"), false);
             const note = [...container.querySelectorAll(".review-comment-markdown")].find((node) =>
                 node.textContent.includes("keep-1"),
             );
@@ -610,12 +656,16 @@ test("AI review Cancel stops a running job without adding findings", async () =>
     state.pending = true;
     await withReviewSurface(
         { mode: "branch" },
-        async ({ container, button }) => {
+        async ({ browser, container, button }) => {
             await act(() => button("Run AI Review").click());
+            await pressEscape(browser);
+            assertEquals(Boolean(button("Show AI review details")), true);
             await act(() => button("Cancel").click());
             await waitForUi(() => Boolean(button("Run AI Review")));
             assertEquals(state.deleted.length, 1);
             assertStringIncludes(container.textContent, "AI review canceled");
+            await act(() => button("Hide AI review details").click());
+            assertEquals(container.textContent.includes("AI review canceled"), false);
             assertEquals(container.textContent.includes("keep-1"), false);
         },
         network,
@@ -630,8 +680,12 @@ test("failed AI review preserves existing annotations and can be retried", async
         async ({ browser, container, button }) => {
             await addModeAnnotation({ browser, button });
             await act(() => button("Run AI Review").click());
+            await pressEscape(browser);
+            assertEquals(Boolean(button("Show AI review details")), true);
             await waitForUi(() => Boolean(button("Run AI Review")));
             assertStringIncludes(container.textContent, "Model unavailable");
+            await act(() => button("Hide AI review details").click());
+            assertEquals(container.textContent.includes("Model unavailable"), false);
             assertStringIncludes(container.textContent, "Mode review note");
             state.error = "";
             await act(() => button("Run AI Review").click());
@@ -663,13 +717,17 @@ test("AI review drops a result after the active diff changes", async () => {
     };
     await withReviewSurface(
         { mode: "pr", forge: { available: true, postEnabled: true } },
-        async ({ container, button }) => {
+        async ({ browser, container, button }) => {
             await act(() => button("Run AI Review").click());
+            await pressEscape(browser);
+            assertEquals(Boolean(button("Show AI review details")), true);
             await waitForUi(() => state.polls > 0);
             await act(() => button("Approve").click());
             await act(() => release());
             await waitForUi(() => Boolean(button("Run AI Review")));
             assertStringIncludes(container.textContent, "AI review results are for an older diff");
+            await act(() => button("Hide AI review details").click());
+            assertEquals(container.textContent.includes("AI review results are for an older diff"), false);
             assertEquals(container.textContent.includes("keep-1"), false);
         },
         refreshNetwork,
@@ -708,6 +766,7 @@ test("an empty AI rerun reports no issues and clears only unedited AI annotation
             state.empty = true;
             await act(() => button("Run AI Review").click());
             await waitForUi(() => Boolean(button("Run AI Review")));
+            await act(() => button("Show AI review details").click());
             assertStringIncludes(container.textContent, "AI review found no issues");
             assertStringIncludes(container.textContent, "Mode review note");
             assertEquals(container.textContent.includes("keep-1"), false);

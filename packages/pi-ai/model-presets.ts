@@ -18,6 +18,13 @@ export type ModelThinkingLevel = NonNullable<
 /** Default model request limit for one Pi-backed request. */
 export const DEFAULT_MAX_MODEL_REQUESTS = 100;
 
+export type CodemodeMode = "on" | "only" | "off";
+
+export interface ResolvedCodemodeSettings {
+    mode: CodemodeMode;
+    inlineBudget: number;
+}
+
 /** Model declarations that can be set independently for an Agent. */
 export interface AgentModelSettings {
     /** Provider/model reference. */
@@ -29,6 +36,7 @@ export interface AgentModelSettings {
 }
 
 interface PresetAgentModelSettings extends AgentModelSettings {
+    codemode?: Partial<ResolvedCodemodeSettings>;
     /** Positive model request limit for this Agent. */
     maxModelRequests?: number;
 }
@@ -41,6 +49,7 @@ export interface ModelPreset {
     agents?: Record<string, PresetAgentModelSettings>;
     /** Positive model request limit for Agents without an override. */
     maxModelRequests?: number;
+    codemode?: Partial<ResolvedCodemodeSettings>;
     /** Preset-specific vision model, when declared. */
     visionFallback?: ModelPresetVisionFallback;
     /** Image declaration as entered. The image settings owner applies its validation and merge rules. */
@@ -97,6 +106,8 @@ export interface ModelPreferences {
     globalMaxModelRequests(projectRoot: string): number;
     /** Resolve the Agent, active preset, or global limit for one Pi-backed request. */
     maxModelRequests(projectRoot: string, agentName: string): number;
+    /** Resolve Codemode mode and inline budget independently. */
+    codemode(projectRoot: string, agentName: string): ResolvedCodemodeSettings;
     /** Read the persisted default model, provider, and thinking level. */
     defaults(projectRoot?: string): ModelDefaults;
     /** Persist a personal default model. A supplied provider is written with it and an omitted provider stays as set. */
@@ -211,6 +222,32 @@ function maxModelRequests(projectRoot: string, agentName: string): number {
     );
 }
 
+function parseCodemode(value: JsonValue | undefined): Partial<ResolvedCodemodeSettings> | undefined {
+    const record = asRecord(value);
+    if (!record) return undefined;
+    const { mode, inlineBudget } = record;
+    return {
+        ...(mode === "on" || mode === "only" || mode === "off" ? { mode } : {}),
+        ...(typeof inlineBudget === "number" && Number.isFinite(inlineBudget) && inlineBudget >= 0
+            ? { inlineBudget }
+            : {}),
+    };
+}
+
+function codemode(projectRoot: string, agentName: string): ResolvedCodemodeSettings {
+    const active = readActivePreset(projectRoot);
+    const { base, preset } = readAgentModelDeclarations(projectRoot, active, agentName);
+    return {
+        mode: "on",
+        inlineBudget: 3000,
+        ...parseCodemode(getCustomSetting("codemode", "global", projectRoot)),
+        ...parseCodemode(getCustomSetting("codemode", "project", projectRoot)),
+        ...parseCodemode(active.definition?.codemode),
+        ...parseCodemode(base?.codemode),
+        ...parseCodemode(preset?.codemode),
+    };
+}
+
 function parseAgentSettings(declaration: JsonRecord | undefined): AgentModelSettings {
     return {
         model: asString(declaration?.model),
@@ -226,6 +263,7 @@ function parsePreset(value: JsonValue): ModelPreset {
     return {
         description: asString(preset?.description),
         maxModelRequests: asModelRequestLimit(preset?.maxModelRequests),
+        ...(preset?.codemode !== undefined ? { codemode: parseCodemode(preset.codemode) } : {}),
         agents:
             agents &&
             Object.fromEntries(
@@ -234,7 +272,8 @@ function parsePreset(value: JsonValue): ModelPreset {
                     if (!agent) return [];
                     const settings = parseAgentSettings(agent);
                     const maxModelRequests = asModelRequestLimit(agent.maxModelRequests);
-                    return [[name, { ...settings, maxModelRequests }]];
+                    const codemode = parseCodemode(agent.codemode);
+                    return [[name, { ...settings, maxModelRequests, ...(codemode ? { codemode } : {}) }]];
                 }),
             ),
         visionFallback: visionModel === undefined ? undefined : { model: visionModel },
@@ -332,6 +371,7 @@ export const modelPreferences: ModelPreferences = {
     },
     globalMaxModelRequests,
     maxModelRequests,
+    codemode,
     defaults,
     setDefaultModel,
     setDefaultThinkingLevel,

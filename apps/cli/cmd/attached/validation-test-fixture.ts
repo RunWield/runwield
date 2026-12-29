@@ -134,12 +134,12 @@ async function hostFixture(options: HostFixtureOptions) {
 }
 
 /** A real implementation attempt, with the Attached record placed at the validation handoff. */
-export async function attachedValidationFixture(options: HostFixtureOptions = {}) {
+export async function attachedValidationFixture(options: HostFixtureOptions = {}, evidence = EVIDENCE) {
     const fixture = await hostFixture(options);
     const activated = await activate({
         projectRoot: fixture.root,
         operationId: "activate-validation",
-        evidence: EVIDENCE,
+        evidence,
         payload: { requestText: "Implement the value", hostRequestId: "host-validation" },
     });
     assert(activated.ok);
@@ -192,7 +192,7 @@ export async function attachedValidationFixture(options: HostFixtureOptions = {}
                     workflowId: seeded.workflowId,
                     expectedRevision: workflow.revision,
                     operationId,
-                    evidence: EVIDENCE,
+                    evidence,
                     payload,
                 }),
             );

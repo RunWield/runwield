@@ -1,9 +1,16 @@
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile, stat as fsStat } from "node:fs/promises";
+import {
+    mkdtemp as fsMkdtemp,
+    rm as fsRm,
+    writeFile as fsWriteFile,
+    stat as fsStat,
+    readFile as fsReadFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
 
 test("Session-free validation returns command_missing without prompting or starting a command", async () => {
@@ -114,4 +121,57 @@ test("CI awaits candidate capture and honors cancellation during capture", async
     } finally {
         await fsRm(cwd, { recursive: true });
     }
+});
+
+const commandRepository = defineGitFixture(async (root) => {
+    await fsWriteFile(join(root, ".gitignore"), ".wld/\n");
+    await fsWriteFile(join(root, "selected.test.ts"), 'test("selected", () => true);\n');
+    await git(root, ["add", "."]);
+    await git(root, ["commit", "-m", "Base"]);
+});
+
+test("CORE-VAL-15: affected tests fall back to the full command", async (t) => {
+    const cwd = await commandRepository.checkout();
+    t.after(() => fsRm(cwd, { recursive: true }));
+    const base = await git(cwd, ["rev-parse", "HEAD^{tree}"]);
+    await workflowValidationCommand.save(cwd, "printf full-command");
+    for (const [template, affectedSince, fallbackReason] of [
+        [undefined, base, "The affected_tests_command setting is missing or invalid."],
+        ["printf 'affected %s' {tests}", base, "No affected tests were found."],
+        ["printf 'affected %s' {tests}", "invalid-tree", "Affected tests could not be selected."],
+    ] as const) {
+        if (template) setExactProjectCustomSetting("affected_tests_command", template, cwd);
+        const starts: string[] = [];
+        const result = await workflowValidationCommand.run({
+            cwd,
+            affectedSince,
+            onCommandStart(command, check) {
+                starts.push(command);
+                assertEquals(check, { coverage: "full", fallbackReason });
+            },
+        });
+        assertEquals(starts, ["printf full-command"]);
+        if (result.kind !== "completed") throw new Error("Expected the full command to run.");
+        assertEquals(result.check, { coverage: "full", fallbackReason });
+        assertStringIncludes(result.output, "full-command");
+        assertStringIncludes(await fsReadFile(result.logPath!, "utf8"), "$ printf full-command\n");
+    }
+});
+
+test("CORE-VAL-17: full mode ignores affected tests", async (t) => {
+    const cwd = await commandRepository.checkout();
+    t.after(() => fsRm(cwd, { recursive: true }));
+    const affectedSince = await git(cwd, ["rev-parse", "HEAD^{tree}"]);
+    await fsWriteFile(join(cwd, "selected.test.ts"), 'test("edited", () => true);\n');
+    setExactProjectCustomSetting("affected_tests_command", "printf 'affected %s' {tests}", cwd);
+    assertEquals((await workflowValidationCommand.run({ cwd, affectedSince })).kind, "command_missing");
+    await workflowValidationCommand.save(cwd, "printf full-command");
+    const automatic = await workflowValidationCommand.run({ cwd, affectedSince });
+    if (automatic.kind !== "completed") throw new Error("Expected an affected command.");
+    assertEquals(automatic.check, { coverage: "affected", tests: 1 });
+    setExactProjectCustomSetting("mechanicalValidation", "full", cwd);
+    const result = await workflowValidationCommand.run({ cwd, affectedSince });
+    if (result.kind !== "completed") throw new Error("Expected the full command to run.");
+    assertEquals(result.check, { coverage: "full" });
+    assertStringIncludes(result.output, "full-command");
 });

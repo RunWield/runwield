@@ -1,4 +1,4 @@
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TSchema } from "typebox";
 
 export const MAX_CODE_BATCH_OPERATIONS = 5;
 
@@ -29,7 +29,54 @@ const codeBatchParametersSchema = Type.Object(
     { additionalProperties: false },
 );
 
+export const CODE_TOOL_NAMESPACE = { name: "code", description: "Inspect indexed source with Cymbal." };
+const codeTool = { codemodeExposure: "conditional", namespace: CODE_TOOL_NAMESPACE } as const;
+
+const symbolFields = {
+    name: Type.String(),
+    kind: Type.String(),
+    file: Type.String(),
+    rel_path: Type.Optional(Type.String()),
+    start_line: Type.Number(),
+    end_line: Type.Number(),
+    depth: Type.Optional(Type.Number()),
+};
+const symbol = Type.Object(symbolFields, { title: "CodeSymbol" });
+const location = { file: Type.String(), rel_path: Type.Optional(Type.String()), line: Type.Number() };
+const reference = Type.Object(
+    { ...location, name: Type.String(), context: Type.Optional(Type.Array(Type.String())) },
+    { title: "CodeReference" },
+);
+const implementation = Type.Object(
+    {
+        ...location,
+        implementer: Type.String(),
+        target: Type.String(),
+        language: Type.String(),
+        resolved: Type.Boolean(),
+    },
+    { title: "CodeImplementation" },
+);
+const source = Type.Object(
+    {
+        file: Type.String(),
+        lines: Type.Array(Type.Object({ line: Type.Number(), content: Type.String() }, { title: "SourceLine" })),
+        symbol: Type.Optional(symbol),
+        also: Type.Optional(Type.Array(symbol)),
+        match_count: Type.Optional(Type.Number()),
+    },
+    { title: "CodeSource" },
+);
+const arrayResult = <Item extends TSchema>(item: Item) => Type.Object({ results: Type.Array(item) });
+const graphFields = { symbols: Type.Array(Type.String()), resolve_scope: Type.String() };
+const graphEdge = { ...location, caller: Type.String(), depth: Type.Number() };
+const nullable = <Schema extends TSchema>(schema: Schema) => Type.Union([schema, Type.Null()]);
+
 export const codeSearchDefinition = {
+    ...codeTool,
+    outputSchema: arrayResult(
+        Type.Union([symbol, Type.Object({ ...location, snippet: Type.String() }, { title: "CodeTextMatch" })]),
+    ),
     name: "code_search",
     label: "Code Search",
     description:
@@ -40,6 +87,21 @@ export const codeSearchDefinition = {
     }),
 } as const;
 export const codeStructureDefinition = {
+    ...codeTool,
+    outputSchema: Type.Object({
+        repo_root: Type.String(),
+        files: Type.Number(),
+        symbols: Type.Number(),
+        languages: nullable(Type.Record(Type.String(), Type.Number())),
+        entry_points: nullable(Type.Array(symbol)),
+        top_by_refs: nullable(Type.Array(Type.Object({ ...symbolFields, count: Type.Number() }))),
+        top_by_import_fan: nullable(
+            Type.Array(Type.Object({ rel_path: Type.String(), language: Type.String(), count: Type.Number() })),
+        ),
+        top_packages: nullable(
+            Type.Array(Type.Object({ path: Type.String(), symbols: Type.Number(), files: Type.Number() })),
+        ),
+    }),
     name: "code_structure",
     label: "Code Structure",
     description:
@@ -48,6 +110,8 @@ export const codeStructureDefinition = {
     parameters: Type.Object({}),
 } as const;
 export const codeImplsDefinition = {
+    ...codeTool,
+    outputSchema: arrayResult(implementation),
     name: "code_impls",
     label: "Code Impls",
     description:
@@ -56,6 +120,19 @@ export const codeImplsDefinition = {
     parameters: Type.Object({ symbol: Type.String({ description: "Symbol name" }) }),
 } as const;
 export const codeImportersDefinition = {
+    ...codeTool,
+    outputSchema: arrayResult(
+        Type.Object(
+            {
+                file: Type.String(),
+                rel_path: Type.Optional(Type.String()),
+                import: Type.String(),
+                depth: Type.Number(),
+                parent: Type.Optional(Type.String()),
+            },
+            { title: "CodeImporter" },
+        ),
+    ),
     name: "code_importers",
     label: "Code Importers",
     description: "Find files that import a given file or package.",
@@ -63,6 +140,8 @@ export const codeImportersDefinition = {
     parameters: Type.Object({ target: Type.String({ description: "File path or package name" }) }),
 } as const;
 export const codeShowDefinition = {
+    ...codeTool,
+    outputSchema: source,
     name: "code_show",
     label: "Code Show",
     description: "Read source code of a specific symbol or file.",
@@ -70,6 +149,8 @@ export const codeShowDefinition = {
     parameters: Type.Object({ target: Type.String({ description: "Symbol name or file path (e.g. file.js:10-20)" }) }),
 } as const;
 export const codeOutlineDefinition = {
+    ...codeTool,
+    outputSchema: arrayResult(symbol),
     name: "code_outline",
     label: "Code Outline",
     description: "Show symbols defined in a file.",
@@ -77,6 +158,22 @@ export const codeOutlineDefinition = {
     parameters: Type.Object({ file: Type.String({ description: "File path" }) }),
 } as const;
 export const codeBatchDefinition = {
+    ...codeTool,
+    outputSchema: Type.Object({
+        operationCount: Type.Number(),
+        truncated: Type.Boolean(),
+        results: Type.Array(
+            Type.Object(
+                {
+                    operation: codeBatchOperationSchema,
+                    status: Type.Enum(["success", "error"]),
+                    truncated: Type.Boolean(),
+                    text: Type.String(),
+                },
+                { title: "CodeBatchItem" },
+            ),
+        ),
+    }),
     name: "code_batch",
     label: "Code Batch",
     description:
@@ -85,6 +182,8 @@ export const codeBatchDefinition = {
     parameters: codeBatchParametersSchema,
 } as const;
 export const codeRefsDefinition = {
+    ...codeTool,
+    outputSchema: arrayResult(reference),
     name: "code_refs",
     label: "Code Refs",
     description: "Find references to a symbol.",
@@ -92,6 +191,23 @@ export const codeRefsDefinition = {
     parameters: Type.Object({ symbol: Type.String({ description: "Symbol name" }) }),
 } as const;
 export const codeImpactDefinition = {
+    ...codeTool,
+    outputSchema: Type.Object({
+        ...graphFields,
+        total_callers: Type.Number(),
+        metrics: Type.Record(Type.String(), Type.Number()),
+        truncated: Type.Boolean(),
+        results: Type.Array(
+            Type.Object({
+                hit_symbols: Type.Array(Type.String()),
+                row: Type.Object({
+                    ...graphEdge,
+                    symbol: Type.String(),
+                    context: Type.Optional(Type.Array(Type.String())),
+                }),
+            }),
+        ),
+    }),
     name: "code_impact",
     label: "Code Impact",
     description: "Find the impact of changing a symbol.",
@@ -99,6 +215,18 @@ export const codeImpactDefinition = {
     parameters: Type.Object({ symbol: Type.String({ description: "Symbol name" }) }),
 } as const;
 export const codeTraceDefinition = {
+    ...codeTool,
+    outputSchema: Type.Object({
+        ...graphFields,
+        edges: Type.Number(),
+        truncated: Type.Boolean(),
+        results: Type.Array(
+            Type.Object({
+                hit_symbols: Type.Array(Type.String()),
+                row: Type.Object({ ...graphEdge, callee: Type.String() }),
+            }),
+        ),
+    }),
     name: "code_trace",
     label: "Code Trace",
     description: "Trace relationships for a symbol.",
@@ -106,6 +234,27 @@ export const codeTraceDefinition = {
     parameters: Type.Object({ symbol: Type.String({ description: "Symbol name" }) }),
 } as const;
 export const codeInvestigateDefinition = {
+    ...codeTool,
+    outputSchema: Type.Object({
+        ...graphFields,
+        results: Type.Array(
+            Type.Object({
+                symbol: Type.String(),
+                error: Type.Optional(Type.String()),
+                result: Type.Optional(
+                    Type.Object({
+                        symbol,
+                        source: Type.Optional(Type.String()),
+                        investigate_kind: Type.String(),
+                        members: Type.Optional(Type.Array(symbol)),
+                        refs: Type.Optional(Type.Array(reference)),
+                        implements: Type.Optional(Type.Array(implementation)),
+                        implementors: Type.Optional(Type.Array(implementation)),
+                    }),
+                ),
+            }),
+        ),
+    }),
     name: "code_investigate",
     label: "Code Investigate",
     description: "Investigate a symbol in depth.",

@@ -8,14 +8,13 @@ type PlansUnshareArgs = { help: true } | ({ help: false } & UnsharePlanOptions);
 interface UnsharePlanOptions {
     target: string;
     planServer?: string;
-    projectSecrets?: boolean;
     force?: boolean;
     confirm?: (message: string) => boolean | Promise<boolean>;
 }
 
 export function parsePlansUnshareArgs(argv: string[]): PlansUnshareArgs {
     const parsed = parseArgs(argv, {
-        boolean: ["help", "project-secrets", "force"],
+        boolean: ["help", "force"],
         string: ["plan-server"],
         alias: { h: "help" },
     });
@@ -26,7 +25,6 @@ export function parsePlansUnshareArgs(argv: string[]): PlansUnshareArgs {
     return {
         target: positionals[0],
         planServer: typeof parsed["plan-server"] === "string" ? parsed["plan-server"] : undefined,
-        projectSecrets: Boolean(parsed["project-secrets"]),
         force: Boolean(parsed.force),
         help: false,
     };

@@ -117,9 +117,9 @@ restores delivery, not these discussions. A newer question does not displace old
 
 - **Ideator** interviews, researches, and tests assumptions. Ask it to synthesize a PRD when ready. It reports the saved
   path without claiming Core artifact registration. Saving a PRD does not start planning.
-- **Guide** answers from project evidence with citations. It preserves an explanation as ordinary Markdown only when
-  asked, not as source, settings, Plans, PRDs, ADRs, domain glossaries, or other workflow artifacts. Guide is read-mostly,
-  not a host sandbox, and is distinct from Guided Review.
+- **Guide** answers from project evidence with citations. It saves explanations as Markdown or single-page HTML only
+  when asked. It does not edit source, settings, Plans, PRDs, ADRs, domain glossaries, or other workflow artifacts.
+  Guide is read-mostly, not a host sandbox, and is distinct from Guided Review.
 - Both use current layered Agent Definitions, shared practices, Skills, and available native tools. Memory or image
   work requires an already available capability that performs the requested function. This entry adds no tool bridge.
   Missing capabilities must be disclosed, not reported as successful persistence or image creation.

@@ -23,7 +23,13 @@ const extensions = [
 ] as const satisfies readonly ToolName[];
 
 test("the public registry owns the complete inventory and the bundled extension prompt order", () => {
-    deepStrictEqual(Object.keys(publicApi), ["toolRegistry"]);
+    deepStrictEqual(Object.keys(publicApi), [
+        "CODE_TOOL_NAMESPACE",
+        "GIT_TOOL_NAMESPACE",
+        "WEB_TOOL_NAMESPACE",
+        "resolveToolExposure",
+        "toolRegistry",
+    ]);
     const registry: ToolRegistry = toolRegistry;
     const names = registry.list();
     deepStrictEqual(

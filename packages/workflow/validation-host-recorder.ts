@@ -31,7 +31,9 @@ export function parseRecorderSections(json: string): RecorderSections {
 export function recorderPrompt(plan: Plan): string {
     const delivery =
         publishedCommitLines(plan.state.publication) ??
-        "Validation passed in place. Recording must finish before verification.";
+        (plan.state.completion?.kind === "user" && plan.state.completion.withoutRepositoryChanges
+            ? plan.state.completion.note
+            : "Validation passed in place. Recording must finish before verification.");
     return [
         "Create a Work Record for the delivered Plan. Submit the work_record_completed sections.",
         "Read the execution report for the accepted implementation and validation evidence before writing.",

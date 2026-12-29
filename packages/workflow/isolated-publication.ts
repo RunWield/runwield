@@ -1487,14 +1487,94 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
     });
 }
 
+type StageCleanup = "clean" | "initialized_submodules" | "keep";
+
+async function inspectStageCleanup(cwd: string, gitDir: string): Promise<StageCleanup> {
+    for (const marker of [
+        "MERGE_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "sequencer",
+    ]) {
+        if (lstatSync(join(gitDir, marker), { throwIfNoEntry: false })) return "keep";
+    }
+    if (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all"))
+        return "keep";
+    const headTree = await executionGit(cwd, "rev-parse", "HEAD^{tree}");
+    if ((await executionGit(cwd, "write-tree")) !== headTree) return "keep";
+
+    const submodules = new Set<string>();
+    for (const entry of (await executionGit(cwd, "ls-files", "--stage", "-z")).split("\0")) {
+        if (!entry.startsWith("160000 ")) continue;
+        const path = entry.slice(entry.indexOf("\t") + 1);
+        const submodule = join(cwd, path);
+        await assertContainedPath(cwd, submodule);
+        if (!lstatSync(join(submodule, ".git"), { throwIfNoEntry: false })) continue;
+        submodules.add(path);
+        const submoduleGitDir = await executionGit(submodule, "rev-parse", "--absolute-git-dir");
+        await assertContainedPath(join(gitDir, "modules"), submoduleGitDir);
+        if (lstatSync(join(submoduleGitDir, "worktrees"), { throwIfNoEntry: false })) return "keep";
+        // A detached commit or a commit reachable only from a reflog can still be local work.
+        if (
+            (await executionGit(
+                submodule,
+                "--no-replace-objects",
+                "rev-list",
+                "-1",
+                "HEAD",
+                "--all",
+                "--reflog",
+                "--not",
+                "--remotes",
+            )) ||
+            (await executionGit(submodule, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")) ||
+            (await inspectStageCleanup(submodule, submoduleGitDir)) === "keep"
+        )
+            return "keep";
+    }
+
+    const worktree = await captureWorktreeTree(cwd);
+    if (worktree !== headTree) {
+        // A merge can update the index's submodule pins without checking out the new submodule commits.
+        const changes = (
+            await executionGit(
+                cwd,
+                "diff",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--ignore-submodules=none",
+                headTree,
+                worktree,
+            )
+        ).split("\0");
+        if (changes.pop() !== "" || changes.length === 0 || changes.length % 2 !== 0) return "keep";
+        for (let index = 0; index < changes.length; index += 2) {
+            if (!changes[index].startsWith(":160000 160000 ") || !submodules.has(changes[index + 1])) return "keep";
+        }
+    }
+    return submodules.size ? "initialized_submodules" : "clean";
+}
+
 export async function removeCleanPublicationStage(project: Project, planId: string, commit: string) {
     if (!(await stagingExists(project, planId))) return;
     const stage = stagingPath(project, planId);
     if (
         (await executionGit(stage, "rev-parse", "HEAD")) !== commit ||
-        (await executionGit(stage, "status", "--porcelain", "--untracked-files=all", "--ignored")) ||
-        (await captureWorktreeTree(stage)) !== (await executionGit(stage, "rev-parse", "HEAD^{tree}"))
+        (await executionGit(stage, "rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD"
     )
         return;
-    await executionGit(project.root, "worktree", "remove", "--", stage);
+    const cleanup = await inspectStageCleanup(stage, await executionGit(stage, "rev-parse", "--absolute-git-dir"));
+    if (cleanup === "keep") return;
+    // Git requires force for any initialized submodule, even after the content and history checks pass.
+    await executionGit(
+        project.root,
+        "worktree",
+        "remove",
+        ...(cleanup === "initialized_submodules" ? ["--force"] : []),
+        "--",
+        stage,
+    );
 }

@@ -48,6 +48,12 @@ one from metrics, transcript text, or checkpoint feedback.
 If you have a question or need clarification from the user, output your question as plain text and wait for the user's
 reply. DO NOT call `task_completed` if you are asking a question.
 
+## Complete a Plan with no repository changes
+
+When the approved work needs no repository change, call `task_completed` after finishing the work. Report what you did,
+where you did it, and how the owner can check the result. RunWield checks the worktree and asks the owner whether the
+Plan is complete. If an external step is unfinished or blocked, stop in plain text and explain what remains.
+
 ## Blockers
 
 _A Blocker Ends in Prose_ governs here: `task_completed` starts Workflow Validation, so calling it while blocked runs

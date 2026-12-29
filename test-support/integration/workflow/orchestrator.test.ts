@@ -284,7 +284,9 @@ test("QUICK_FIX completion runs real Mechanical Validation around the CI port", 
             ),
         ]);
         const fixture = createSessionFixture(projectRoot);
-        const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 0, output: "ok" }]);
+        const ci = defineLocalCIFixture([
+            { kind: "completed", check: { coverage: "full" }, exitCode: 0, output: "ok" },
+        ]);
 
         await dispatchPostTriage({
             hostedSession: fixture.hostedSession,
@@ -322,7 +324,9 @@ test("QUICK_FIX routing preserves an unfinished Mechanical Validation repair", a
             fauxAssistantMessage(fauxText("Repair blocked by a missing dependency.")),
         ]);
         const fixture = createSessionFixture(projectRoot);
-        const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 1, output: "dependency missing" }]);
+        const ci = defineLocalCIFixture([
+            { kind: "completed", check: { coverage: "full" }, exitCode: 1, output: "dependency missing" },
+        ]);
         try {
             await dispatchPostTriage({
                 hostedSession: fixture.hostedSession,
@@ -874,7 +878,9 @@ for (const enabled of [false, true]) {
                     },
                 ]);
                 publishPlanOutcome(fixture.hostedSession, "approved_execute", "feature-validated");
-                const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 0, output: "fixture CI passed" }]);
+                const ci = defineLocalCIFixture([
+                    { kind: "completed", check: { coverage: "full" }, exitCode: 0, output: "fixture CI passed" },
+                ]);
 
                 const result = await dispatchPostTriage({
                     hostedSession: fixture.hostedSession,

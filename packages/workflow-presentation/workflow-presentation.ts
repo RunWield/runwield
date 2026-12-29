@@ -78,7 +78,7 @@ type StageDefinition = { id: string; label: string };
 const EXECUTABLE_STAGES: StageDefinition[] = [
     { id: "planning", label: "Planning" },
     { id: "execution", label: "Execution" },
-    { id: "mechanical", label: "Verification Command" },
+    { id: "mechanical", label: "Mechanical Validation" },
     { id: "semantic", label: "AI review" },
     { id: "repair", label: "Repair" },
     { id: "code_review", label: "Code Review" },
@@ -88,7 +88,7 @@ const EXECUTABLE_STAGES: StageDefinition[] = [
 
 const QUICK_FIX_STAGES: StageDefinition[] = [
     { id: "execution", label: "Implementation" },
-    { id: "mechanical", label: "Verification Command" },
+    { id: "mechanical", label: "Mechanical Validation" },
     { id: "repair", label: "Repair" },
     { id: "manual_qa", label: "Manual QA" },
     { id: "completion", label: "Completion" },
@@ -242,6 +242,9 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
     const live = input.liveValidationProgress;
     const awaitingResult = live?.outcome === "running" || live?.outcome === "paused";
     const status = clean(input.status);
+    const ciSkipped = live
+        ? live.checks.ci === "skipped"
+        : input.progressFacts?.some((fact) => fact.kind === "mechanical_check" && fact.state === "skipped");
     if (
         (status === PlanStatuses.VERIFIED && !awaitingResult) ||
         status === PlanStatuses.USER_VERIFIED ||
@@ -249,6 +252,7 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
         live?.outcome === "verified"
     ) {
         for (const stage of stages) states.set(stage.id, stage.id === "repair" ? "not_required" : "completed");
+        if (ciSkipped && states.has("mechanical")) states.set("mechanical", "skipped");
         return states;
     }
     for (const fact of input.progressFacts || []) {
@@ -352,6 +356,7 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
             );
         }
     }
+    if (ciSkipped && states.has("mechanical")) states.set("mechanical", "skipped");
     return states;
 }
 
@@ -421,6 +426,7 @@ function detailFor(stage: WorkflowPresentationStage, input: WorkflowPresentation
     if (stage.id === "code_review" && input.hasCodeReview) {
         return "Inspect the changes and approve them or request a repair.";
     }
+    if (stage.id === "mechanical" && stage.state === "skipped") return "Project checks did not run.";
     if (stage.state === "paused") return "Work is paused. Open the Session to review the latest result and continue.";
     if (stage.state === "unavailable") return "Progress could not be read. Open the Session for the latest result.";
     if (stage.state === "blocked") {
@@ -449,7 +455,7 @@ function detailFor(stage: WorkflowPresentationStage, input: WorkflowPresentation
         const results: Record<string, string> = {
             planning: "The Plan is ready for implementation.",
             execution: "Implementation is recorded; validation checks the resulting changes.",
-            mechanical: "The configured verification command passed.",
+            mechanical: "Mechanical Validation is complete.",
             semantic: "The AI review checks passed.",
             code_review: "The code review and delivery checks are satisfied.",
             delivery: "The changes reached their publication target.",
@@ -459,7 +465,7 @@ function detailFor(stage: WorkflowPresentationStage, input: WorkflowPresentation
     }
     if (clean(input.intent) === "QUICK_FIX") {
         if (stage.id === "execution") return "Implement the quick fix in this Session.";
-        if (stage.id === "completion") return "The quick fix checks finished.";
+        if (stage.id === "completion") return "The Quick Fix is complete.";
     }
     if (stage.id === "execution" && clean(input.status) === PlanStatuses.READY_FOR_WORK) {
         return "Ready to implement. Continue from the Session to start work.";
@@ -467,7 +473,7 @@ function detailFor(stage: WorkflowPresentationStage, input: WorkflowPresentation
     const descriptions: Record<string, string> = {
         planning: "Define the scope, approach, and verification steps before implementation.",
         execution: "Implement the Plan and record the changes for validation.",
-        mechanical: "Run the configured verification command.",
+        mechanical: "Run or skip Project checks according to the Project setting.",
         semantic: "Review the implementation against the Plan and check for correctness issues.",
         repair: "Fix the reported issues, then rerun the failed check.",
         manual_qa: "Prepare the manual QA checklist for the quick fix.",
@@ -576,7 +582,7 @@ export function buildWorkflowPresentation(input: WorkflowPresentationInput): Wor
             };
             return { ...stage, detail: detailFor(stage, input) };
         })
-        .filter((stage) => stage.state !== "skipped");
+        .filter((stage) => stage.state !== "skipped" || stage.id === "mechanical");
     const currentStage = stages.find((stage) => stage.current) || stages.at(-1) || null;
     const blocker =
         clean(input.degradedMessage) ||

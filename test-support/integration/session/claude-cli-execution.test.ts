@@ -617,6 +617,132 @@ test("Claude CLI root turn persists normal messages and backend metadata in the 
     });
 });
 
+test("Claude CLI repair startup does not commit dispatch or consume steering before the backend is ready", async () => {
+    await withClaudeExecutionFixture(async (home, cwd, logPath) => {
+        const manager = SessionManager.inMemory(cwd);
+        const hostedSession = createHostedSession(cwd, manager);
+        const agentName = primaryAgentIds.GUIDE;
+        await ensureRootAgentSession({ hostedSession, agentName });
+        hostedSession.beginAgentTransition();
+        const steering = "Keep the original compiler flags.";
+        assertEquals(hostedSession.queueAgentTransitionSteering(steering), true);
+        let dispatches = 0;
+        const turn = {
+            hostedSession,
+            agentName,
+            userRequest: "Repair the failed check.",
+            dispatchKind: "validation_repair" as const,
+            recordDispatch: () => {
+                dispatches++;
+                return Promise.resolve();
+            },
+        };
+        const path = process.env["PATH"];
+        const emptyBin = join(home, "empty-bin");
+        await fsMkdir(emptyBin);
+        process.env["PATH"] = emptyBin;
+        try {
+            const error = await assertRejects(() => runRootTurn(turn), ClaudeCliBackendError, "Claude Code");
+            assertEquals(error.kind, "missing_executable");
+        } finally {
+            if (path === undefined) delete process.env["PATH"];
+            else process.env["PATH"] = path;
+        }
+        assertEquals(dispatches, 0);
+        assertEquals(await fsReadFile(logPath, "utf8"), "");
+        await assertRejects(
+            () =>
+                runRootTurn({
+                    ...turn,
+                    prepareDispatch: () => Promise.reject(new Error("Dispatch refused")),
+                }),
+            Error,
+            "Dispatch refused",
+        );
+        assertEquals(await fsReadFile(logPath, "utf8"), "");
+        await runRootTurn(turn);
+        assertEquals(dispatches, 1);
+        assertStringIncludes(await fsReadFile(logPath, "utf8"), steering);
+        assertEquals(hostedSession.listAgentTransitionSteering(), []);
+    });
+});
+
+test("CORE-VAL-10: a failed first Claude CLI prompt write preserves dispatch and steering for retry", async () => {
+    await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
+        const manager = SessionManager.inMemory(cwd);
+        const hostedSession = createHostedSession(cwd, manager);
+        const agentName = primaryAgentIds.GUIDE;
+        await ensureRootAgentSession({ hostedSession, agentName });
+        hostedSession.beginAgentTransition();
+        const steering = "Keep the original compiler flags.";
+        assertEquals(hostedSession.queueAgentTransitionSteering(steering), true);
+        let dispatches = 0;
+        const turn = {
+            hostedSession,
+            agentName,
+            userRequest: `Repair the failed check. ${"A".repeat(3_000_000)}`,
+            dispatchKind: "validation_repair" as const,
+            recordDispatch: () => {
+                dispatches++;
+                return Promise.resolve();
+            },
+        };
+        // Fill the pipe so a child that exits without reading cannot accept the complete prompt.
+        process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = "before-input";
+        process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"] = "23";
+        try {
+            await assertRejects(() => runRootTurn(turn), ClaudeCliBackendError);
+        } finally {
+            delete process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"];
+            delete process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"];
+        }
+        assertEquals(dispatches, 0);
+        assertEquals(await fsReadFile(logPath, "utf8"), "");
+        assertEquals(
+            manager.getBranch().filter((entry) => entry.type === "message"),
+            [],
+        );
+        await runRootTurn({ ...turn, userRequest: "Repair the failed check." });
+        assertEquals(dispatches, 1);
+        assertStringIncludes(await fsReadFile(logPath, "utf8"), steering);
+        assertEquals(hostedSession.listAgentTransitionSteering(), []);
+    });
+});
+
+test("CORE-VAL-10: an accepted Claude CLI repair prompt survives a failed Plan checkpoint", async () => {
+    await withClaudeExecutionFixture(async (_home, cwd) => {
+        const manager = SessionManager.create(cwd, join(cwd, ".test-sessions"));
+        const hostedSession = createHostedSession(cwd, manager);
+        const agentName = primaryAgentIds.GUIDE;
+        const userRequest = "Repair the failed check.";
+        await ensureRootAgentSession({ hostedSession, agentName });
+        let dispatched = false;
+        await assertRejects(
+            () =>
+                runRootTurn({
+                    hostedSession,
+                    agentName,
+                    userRequest,
+                    dispatchKind: "validation_repair",
+                    recordDispatch: () => Promise.reject(new Error("Checkpoint refused")),
+                    onDispatch: () => {
+                        dispatched = true;
+                    },
+                }),
+            Error,
+            "Checkpoint refused",
+        );
+        assertEquals(dispatched, true);
+        const reopened = SessionManager.open(manager.getSessionFile()!);
+        const messages = reopened.buildSessionContext().messages;
+        assertEquals(
+            messages.map((message) => message.role),
+            ["user"],
+        );
+        assertStringIncludes(JSON.stringify(messages[0]), userRequest);
+    });
+});
+
 test("Claude CLI image turns fail before subprocess start or transcript append", async () => {
     await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
         const manager = SessionManager.inMemory(cwd);

@@ -33,3 +33,11 @@ coverage
 *.db
 *.db-*
 third_party/plannotator/tests/manual/ssh
+
+.wrangler/
+.dev.vars
+.dev.vars.*
+**/.wrangler/
+**/.dev.vars
+**/.dev.vars.*
+**/node_modules

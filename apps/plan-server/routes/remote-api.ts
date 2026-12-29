@@ -12,6 +12,7 @@ import {
     normalizeSharedSpaceLifecyclePayload,
     SHARED_SPACE_IDEMPOTENCY_HEADER,
 } from "@runwield/plan-server/transport";
+import { DEFAULT_REMOTE_MAX_REQUEST_BYTES } from "../server/remote-config.ts";
 import { RemoteWorkspaceError } from "../server/remote-adapter.ts";
 
 import type { CapabilityScope } from "@runwield/plan-server/transport";
@@ -51,8 +52,6 @@ interface RemoteApiJsonFields {
     spaceId?: unknown;
     action?: unknown;
 }
-
-export const DEFAULT_REMOTE_MAX_REQUEST_BYTES = 5 * 1024 * 1024;
 
 export function registerRemoteApiRoutes(app: RemoteApiRouter) {
     app.post("/api/spaces", () =>

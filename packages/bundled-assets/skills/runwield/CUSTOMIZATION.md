@@ -63,7 +63,7 @@ progressive disclosure, and pruning.
 
 Bundled skills:
 
-- `agent-browser-use`: headed browser feedback loop for frontend and browser behavior.
+- `agent-browser-use`: real-browser feedback loop for frontend and browser behavior.
 - `codebase-design`: vocabulary for deep modules, seams, and interface design.
 - `diagnose`: reproduce, minimize, hypothesize, instrument, locate the root-cause fix, fix, and regression-test bugs.
 - `documentation`: write or update Markdown project docs from source evidence.

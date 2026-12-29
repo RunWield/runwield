@@ -246,10 +246,9 @@ checkout:
 
 ## Plan Server development
 
-The checked-in Bun containers are for testing.
-They are not hardened production definitions. Compose keeps loopback publishing, a nonroot process, a read-only root,
-dropped capabilities and no-new-privileges.
-Do not mount sensitive host paths or credentials into this test image.
+The Plan Server uses the same API and SQLite migrations in both deployment targets. See the
+[container operator guide](../apps/plan-server/deploy/container/README.md) and the
+[Cloudflare Workers operator guide](../apps/plan-server/deploy/cloudflare/README.md).
 
 Run the collaboration Plan Server from source without a container:
 
@@ -263,12 +262,13 @@ bun run workspace:remote
 After changing collaboration or its packaging, run this end-to-end check. See the user guide,
 [Self-hosted collaboration](user-documentation/collaboration.md), for setup.
 
-The container wrapper reads `.bun-version` from the checkout and uses Podman by default. To build with raw Docker,
-pass the checkout's exact pin:
+The container wrapper reads `.bun-version` from the checkout and uses Podman by default. The recipe is
+`apps/plan-server/deploy/container/Containerfile`. For binary and image checks, use the container wrapper and
+`bun scripts/check-remote-container.ts podman runwield-plan-server:local` after building that tag.
 
-```sh
-docker build --build-arg BUN_VERSION="$(sh scripts/read-bun-version.sh)" -f Containerfile -t runwield-plan-server:local .
-```
+For Cloudflare, run `bun run workspace:remote:cloudflare:build` at the root. In `apps/plan-server/deploy/cloudflare/`,
+run `bun install --frozen-lockfile`, `bun run typecheck`, `bun run deploy:dry-run`, and `bun run check:local`.
+Wrangler is a dependency of that directory only.
 
 Use this checklist after changing packaging or collaboration behavior:
 

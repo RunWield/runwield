@@ -74,7 +74,7 @@ describe("Plan lifecycle", () => {
         });
     });
 
-    test("CORE-PUB-17: startup setup evidence survives start and clears on execution reset", () => {
+    test("CORE-PUB-27: startup setup evidence survives start and clears on execution reset", () => {
         const execution = { mode: "worktree" as const, baseBranch: "main", baseCommit: "base", baselineTree: "tree" };
         const setupHookAdjustment = {
             site: "setup" as const,

@@ -50,7 +50,9 @@ export type PlanPublication =
     | { status: "in_place" };
 
 export type PlanCompletion =
-    { kind: "runwield"; at: string } | { kind: "user"; at: string; note: string } | { kind: "sequence"; at: string };
+    | { kind: "runwield"; at: string }
+    | { kind: "user"; at: string; note: string; withoutRepositoryChanges?: true }
+    | { kind: "sequence"; at: string };
 
 export interface PlanDeviation {
     previousHash: string;
@@ -132,7 +134,7 @@ export type PlanEvent =
     | { type: "validation"; outcome: PlanValidation }
     | { type: "publication"; outcome: PlanPublication }
     | { type: "verify"; at: string }
-    | { type: "user_verify"; at: string; note: string };
+    | { type: "user_verify"; at: string; note: string; withoutRepositoryChanges?: true };
 
 export function initialState(): PlanState {
     return {
@@ -149,6 +151,14 @@ export function initialState(): PlanState {
 
 export function isComplete(status: PlanStatus): boolean {
     return status === PlanStatuses.VERIFIED || status === PlanStatuses.USER_VERIFIED;
+}
+
+export function isUserVerifiedWithoutChanges(state: PlanState): boolean {
+    return (
+        state.status === PlanStatuses.USER_VERIFIED &&
+        state.completion?.kind === "user" &&
+        state.completion.withoutRepositoryChanges === true
+    );
 }
 
 export function blockingDependencies(dependencies: readonly PlanDependency[]): PlanDependency[] {
@@ -520,10 +530,27 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 throw new Error(`Cannot record User Verification while the Plan is ${state.status}.`);
             }
             if (!event.note.trim()) throw new Error("A User Verification note is required.");
+            if (
+                event.withoutRepositoryChanges &&
+                (state.status !== PlanStatuses.IMPLEMENTED ||
+                    state.execution?.mode !== "worktree" ||
+                    publicationComplete(state.publication))
+            ) {
+                throw new Error("No-change confirmation requires an unpublished, Implemented Git Plan.");
+            }
             return {
                 ...state,
                 status: PlanStatuses.USER_VERIFIED,
-                completion: { kind: "user", at: event.at, note: event.note },
+                ...(event.withoutRepositoryChanges && {
+                    validation: { status: "pending" as const },
+                    publication: { status: "pending" as const },
+                }),
+                completion: {
+                    kind: "user",
+                    at: event.at,
+                    note: event.note,
+                    ...(event.withoutRepositoryChanges && { withoutRepositoryChanges: true as const }),
+                },
             };
     }
 }

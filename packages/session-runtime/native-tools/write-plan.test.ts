@@ -62,6 +62,7 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     });
     const id = first.details?.id;
     assert(id);
+    assert.deepEqual(first.details, { id, name: "account", hash: planBodyHash("scope"), planTitle: "account" });
     assert.equal(session.getWorkflowContext()?.planId, id);
     assert.deepEqual((await plans.get(id)).settings, {
         targetBranch: "main",
@@ -74,14 +75,15 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     await assert.rejects(run({ id }), /Use read_plan/);
     const receipt = await read(id);
     const lock = await plans.lock(id, "Other Session");
-    const update = { id, body: "new scope", expectedHash: receipt.details.hash };
+    const update = { id, body: "# Revised account scope", expectedHash: receipt.details.hash };
     await assert.rejects(run(update), /in use/);
     await plans.unlock(lock);
     const revised = await run({ ...update, settings: { targetBranch: "other" } });
     assert.equal(revised.details?.id, id);
     const revisedHash = revised.details?.hash;
     assert(revisedHash);
-    assert.equal((await read(id)).details.body, "new scope");
+    assert.equal(revised.details?.planTitle, "Revised account scope");
+    assert.equal((await read(id)).details.body, update.body);
     assert.equal((await plans.get(id)).settings.targetBranch, "other");
     assert.equal((await plans.review(id)).previousBody, "scope");
     assert.equal((await plans.get(id)).state.approvedHash, null);
@@ -111,7 +113,20 @@ test("read_plan displays the saved child and its dependency states", async (t) =
     assert.deepEqual((await read(id)).content, [
         {
             type: "text",
-            text: `step-2 (${id})\nHash: ${second.details?.hash}\nStatus: draft\nParent: ${parentId}\nDependencies: step ${dependencyId} (draft)\n\nSecond`,
+            text: [
+                "Current Plan Store metadata:",
+                `Saved ID: ${id}`,
+                "Name: step-2",
+                "Status: draft",
+                "Type: plan",
+                "Placement: active",
+                `Hash: ${second.details?.hash}`,
+                `Parent: account (${parentId})`,
+                `Dependencies: step ${dependencyId} (draft)`,
+                "",
+                "Saved Markdown body (verbatim):",
+                "Second",
+            ].join("\n"),
         },
     ]);
 });
@@ -164,6 +179,7 @@ test("review mode can create one Plan and open one review", async (t) => {
         mode: "review",
     });
     assert.equal(result.details?.outcome, "approved_execute");
+    assert.equal(result.details?.planTitle, "Implementation");
     assert.equal(requests.length, 1);
     assert.deepEqual(
         (await plans.list()).map(({ id }) => id),

@@ -140,10 +140,12 @@ Avoid public phrasing such as "Wield AI" because it risks brand collision and po
   setup. Teams adjust it only where real teams differ: agent instructions and skills, new agents inside the existing
   stages, a replacement prompt for a stage's agent, models and providers, validation commands, review gates, and
   document locations. Teams cannot redefine the main delivery workflow or attach new stages to it; new shapes there,
-  such as Product Planner, enter as designed product capabilities. The planned factory runs auxiliary workflows outside
-  the main delivery workflow (issue triage, dependency updates, security and supply-chain reviews). RunWield ships
-  factory recipes and releases more over time, as with model presets and agents, and teams may also write their own
-  recipes for RunWield to run. A customization request must name the team workflow it fits.
+  such as Product Planner, enter as designed product capabilities. The proposed
+  [Factory](runwield-factory-prd.md) runs the same workflows on another machine, with the owner near the loop instead
+  of at the keyboard. A recipe connects an input, a RunWield workflow, and a destination. RunWield ships recipes and
+  releases more over time, as with model presets and agents, and teams may also write their own recipes for RunWield
+  to run. A recipe wires existing workflows; it cannot change their stages. A customization request must name the team
+  workflow it fits.
 
 <a id="4-core-objects"></a>
 
@@ -385,8 +387,8 @@ remains authoritative for product delivery and recovery.
 
 ### Supported customization boundary
 
-**Scope and maturity:** Target product promise. No surface shows support tiers yet. The factory and its recipes are
-planned work without a PRD; when that PRD exists, it inherits this boundary.
+**Scope and maturity:** Target product promise. No surface shows support tiers yet. Factory recipes are proposed in
+the [Factory PRD](runwield-factory-prd.md), which inherits this boundary.
 
 **Requirement: Make clear which experience RunWield supports.**
 

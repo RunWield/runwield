@@ -131,7 +131,11 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 
 ### Validation and review
 
-- Run Mechanical Validation after direct `QUICK_FIX` work.
+- Choose [Mechanical Validation](user-documentation/settings.md#mechanical-validation) mode: `auto` (default),
+  `full`, or `off`. Auto uses `affected_tests_command` with `{tests}` for Quick Fixes and Plan review repairs when
+  available. If affected tests cannot run, RunWield reports why and runs the full Verification Command. Selection
+  can miss failures. The first Plan check, checks after CI repair on a Plan, and the Epic Integration Gate use the
+  full check in Auto. Off skips checks and keeps reviews available.
 - Run workflow validation after saved executable plan work.
 - Run AI review against the original plan after saved plan implementation, in narrowing rounds: two full plan reviews,
   then verification-only rounds that check the repairs rather than re-reviewing everything.
@@ -142,7 +146,7 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 - Offer another verification round or an immediate code review when automatic rounds run out, rather than stranding the
   work.
 - Discuss code review with a fresh-context agent. In Git projects, reply-only turns keep review and CI results; patch
-  changes rerun CI and reopen the same conversation without another AI review. Non-Git projects still repair on every
+  changes apply the validation policy and reopen the same conversation without another AI review. Non-Git projects still repair on every
   turn. Review rounds continue until you approve or quit.
 - Send validation failures back through repair attempts.
 - Preserve the original execution owner during validation repairs.

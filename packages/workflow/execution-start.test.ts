@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { link, mkdir, mkdtemp, readFile, readdir, readlink, rm, utimes, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
@@ -596,7 +596,7 @@ describe("execution with the Plan Store", () => {
         expect(current.state.executionId).toBeUndefined();
     });
 
-    test("CORE-PUB-17: approved setup edits are recorded in the next commit", async () => {
+    test("CORE-PUB-27: approved setup edits are recorded in the next commit", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const plan = await approve("setup edits");
         const tree = await projectGit.createPlanningCheckout(project, {
@@ -631,7 +631,7 @@ describe("execution with the Plan Store", () => {
         }
     });
 
-    test("CORE-PUB-17: setup moving HEAD leaves startup ready and keeps the worktree", async () => {
+    test("CORE-PUB-27: setup moving HEAD leaves startup ready and keeps the worktree", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const plan = await approve("setup moves HEAD");
         setExactProjectCustomSetting(
@@ -654,7 +654,7 @@ describe("execution with the Plan Store", () => {
         expect(await readFile(join(moved.cwd, "recovery.txt"), "utf8")).toBe("keep");
     });
 
-    test("CORE-PUB-17: a repository setup command cannot override startup approval", async () => {
+    test("CORE-PUB-27: a repository setup command cannot override startup approval", async () => {
         const { cwd, project, approve } = await fixture(true);
         const plan = await approve("approval required");
         await mkdir(join(cwd, ".wld"), { recursive: true });
@@ -830,6 +830,41 @@ describe("execution with the Plan Store", () => {
         expect(verified.state.status).toBe("verified");
         expect(await finishPlanPublication(project, writer!, executionId!, hash)).toEqual(verified);
         await expect(readFile(join(stage, "source.txt"), "utf8")).rejects.toThrow("ENOENT");
+    });
+
+    test("CORE-PUB-13: removes the publication checkout after a merge that installed ignored dependencies", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        await writeFile(join(cwd, ".gitignore"), ".wld/\ngenerated-dependencies/\n");
+        git(cwd, "add", ".gitignore");
+        git(cwd, "commit", "-qm", "Ignore generated dependencies");
+        const plan = await approve("publish with dependencies");
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.startOrResume();
+        const { executionCwd, executionId, writer } = attempt.state;
+        await writeFile(join(executionCwd!, "source.txt"), "delivered\n");
+        await attempt.acceptCompletion({});
+        await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer!, { type: "set_status", status: "reviewed" });
+        git(cwd, "commit", "-qm", "Advance landing", "--allow-empty");
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "mkdir generated-dependencies && echo installed > generated-dependencies/proof",
+            cwd,
+        );
+        const expectedTree = await captureWorktreeTree(executionCwd!);
+        const hash = approvalHash(plan.body);
+        await publishValidatedPlan(project, writer!, executionId!, hash, { expectedTree });
+        const stage = join(project.path, "staging", plan.id);
+        expect(await readFile(join(stage, "generated-dependencies", "proof"), "utf8")).toBe("installed\n");
+
+        const verified = await finishPlanPublication(project, writer!, executionId!, hash);
+        expect(verified.state.status).toBe("verified");
+        await expect(lstat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(git(cwd, "worktree", "list", "--porcelain")).not.toContain(stage);
     });
 
     test("default standalone delivery keeps its Plan Branch when auto-merge changes", async () => {
@@ -1400,8 +1435,8 @@ for (const mode of ["interrupted fold", "staged stray", "untracked stray", "fail
     const interruptFold = mode !== "failed delivery";
     const moved = mode === "staged stray" || mode === "untracked stray";
     const title = moved
-        ? `${mode === "untracked stray" ? "R3-10" : "CORE-PUB-19"}: staging preserves the ${mode} after the landing tip moves during a fold`
-        : `CORE-PUB-14: staging ${interruptFold ? "resumes an interrupted fold" : "reuses an adjusted merge after failed delivery"}`;
+        ? `${mode === "untracked stray" ? "R3-10" : "CORE-PUB-29"}: staging preserves the ${mode} after the landing tip moves during a fold`
+        : `CORE-PUB-24: staging ${interruptFold ? "resumes an interrupted fold" : "reuses an adjusted merge after failed delivery"}`;
     test(title, async () => {
         const { cwd, project } = await fixture(true);
         const base = git(cwd, "rev-parse", "HEAD");
@@ -1535,12 +1570,12 @@ for (const window of [
     const moved = window === "before commit with a moved target";
     const beforeCommit = window !== "after commit";
     const scenario = moved
-        ? "CORE-PUB-19: staging resumes the replacement merge before its checkpoint is saved"
+        ? "CORE-PUB-29: staging resumes the replacement merge before its checkpoint is saved"
         : beforeCheckpoint
-          ? "CORE-PUB-17: staging resumes a setup merge without a checkpoint"
+          ? "CORE-PUB-27: staging resumes a setup merge without a checkpoint"
           : beforeCommit
-            ? "CORE-PUB-17: staging resumes a saved setup merge before commit"
-            : "CORE-PUB-17: staging resumes a hook-adjusted setup merge";
+            ? "CORE-PUB-27: staging resumes a saved setup merge before commit"
+            : "CORE-PUB-27: staging resumes a hook-adjusted setup merge";
     test(scenario, async () => {
         const { cwd, project } = await fixture(true);
         const base = git(cwd, "rev-parse", "HEAD");

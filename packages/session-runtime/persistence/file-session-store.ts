@@ -438,7 +438,6 @@ class RemoteSessionOwner {
             piSessionId,
             transcriptPath,
             currentSegmentId: segmentId,
-            name: null,
             activeAgent: null,
             workflowContext: readPersistedWorkflowContext(manager),
             tutorialContext: readPersistedTutorialContext(manager),
@@ -475,6 +474,11 @@ class RemoteSessionOwner {
             successor,
             response: { operation: this.operation, sequence, contents: JSON.stringify(receipt), evidence: null },
         };
+    }
+
+    async awaitRolloverSettlement(): Promise<void> {
+        // A failed rollover can still have committed its successor. Wait before admitting a recovery read.
+        await this.#rollover?.result.catch(() => {});
     }
 
     close(): void {

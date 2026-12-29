@@ -375,7 +375,7 @@ export type AttachedNextAction = (
     | {
           kind: "validation_recovery";
           guidance: string;
-          retryWith?: "status";
+          retryWith?: "status" | "owner";
           resultKind?: "paused" | "failed";
           recovery?: ValidationRecoveryResult;
       }

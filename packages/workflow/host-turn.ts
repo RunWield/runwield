@@ -8,7 +8,7 @@ import {
     type HostValidationOptions,
     type ValidationHostResume,
 } from "./host-contract.ts";
-import { readSettledHostPublication } from "./host-delivery.ts";
+import { readSettledHostCompletion } from "./host-delivery.ts";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { buildValidationUserMessage } from "./validation-user-messages.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
@@ -37,7 +37,7 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
             const { runValidationAttempt } = await import("./validation-supervisor.ts");
             if (plan.state.status === PlanStatuses.VERIFIED && readValidationCheckpoint(plan)?.step !== "record") {
                 return (
-                    (await readSettledHostPublication(project!, plan)) ??
+                    (await readSettledHostCompletion(project!, plan)) ??
                     hostValidationPause("paused", "The saved publication could not be confirmed in this checkout.")
                 );
             }
@@ -65,8 +65,7 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
                 return {
                     kind: "verified" as const,
                     planName: plan.name,
-                    completionMode:
-                        plan.state.execution?.mode === "worktree" ? ("publication" as const) : ("in_place" as const),
+                    completionMode: result.completionMode,
                     workRecord: result.workRecord,
                     ...(warning && { warning }),
                 };

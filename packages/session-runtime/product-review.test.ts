@@ -117,10 +117,14 @@ test("product review request, saveReviewDecision, and productReviewOutcome prese
         });
         expect(contOutcome.outcome).toBe("product_accepted_continue");
         expect(contOutcome.productDestination).toBe("architect");
-        expect(contOutcome.productHandoff?.initialRequest).toContain("Keep cart items locally.");
-        expect(contOutcome.productHandoff?.initialRequest).toContain("Include mobile offline retry.");
-        expect(contOutcome.productHandoff?.initialRequest).toContain("button.retry");
-        expect(contOutcome.productHandoff?.initialRequest).toContain("Keep retry button visible on narrow screens.");
+        const request = contOutcome.productHandoff?.initialRequest;
+        expect(request).toContain("Keep cart items locally.");
+        expect(request).toContain(`Accepted Product Revision: ${technicalReq.productReview?.acceptedRevisionId}`);
+        expect(request).toContain("## Queued Feedback\n- Include mobile offline retry.");
+        expect(request).toContain("button.retry");
+        expect(request).toContain("Keep retry button visible on narrow screens.");
+        expect(request).not.toContain("Add technical planning outside");
+        expect(request).not.toContain("for explicit technical submission");
 
         const saveOutcome = await productReviewOutcome(plans, saved, {
             approved: true,

@@ -7,6 +7,10 @@ import { deepStrictEqual, match } from "node:assert/strict";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { createSessionRuntimeEvent } from "@runwield/session-runtime/events";
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { createReadPlanTool } from "./native-tools/read-plan.ts";
 
 import type {
     AgentSession,
@@ -33,7 +37,8 @@ type SubscriberDeltaFixture = Pick<
 >;
 
 interface SubscriberToolResultFixture {
-    content: Pick<TextContent, "text">[];
+    content: (Pick<TextContent, "text"> | ToolResult["content"][number])[];
+    details?: { planTitle: string };
 }
 
 interface SubscriberEventPayload {
@@ -249,11 +254,43 @@ test("session subscriber maps one Pi tool lifecycle to one runtime tool lifecycl
         args: { id: "p", mode: "review" },
     });
     emit({ type: "tool_execution_start", toolCallId: "tool-3", toolName: "user_interview", args: {} });
+    emit({ type: "tool_execution_end", toolCallId: "tool-read", toolName: "read_plan", isError: true });
+    emit({
+        type: "tool_execution_end",
+        toolCallId: "tool-draft",
+        toolName: "write_plan",
+        result: { content: [], details: { planTitle: "Save this work" } },
+    });
+    emit({
+        type: "tool_execution_update",
+        toolCallId: "tool-2",
+        toolName: "write_plan",
+        args: {},
+        partialResult: { content: [], details: { planTitle: "Review this work" } },
+    });
+    emit({
+        type: "tool_execution_end",
+        toolCallId: "tool-2",
+        toolName: "write_plan",
+        result: { content: [], details: { planTitle: "Review this work" } },
+    });
 
     const toolEvents = events.filter((event) => event.type.startsWith("tool_"));
     deepStrictEqual(
         toolEvents.map((event) => event.type),
-        ["tool_start", "tool_update", "tool_end", "tool_start", "tool_start", "tool_start", "tool_start"],
+        [
+            "tool_start",
+            "tool_update",
+            "tool_end",
+            "tool_start",
+            "tool_start",
+            "tool_start",
+            "tool_start",
+            "tool_end",
+            "tool_end",
+            "tool_update",
+            "tool_end",
+        ],
     );
     deepStrictEqual(
         toolEvents
@@ -287,9 +324,43 @@ test("session subscriber maps one Pi tool lifecycle to one runtime tool lifecycl
         toolEvents.slice(3, 6).map(({ title }) => title),
         ["Read Plan: p", "Save Plan draft: draft", "Review Plan: p"],
     );
+    deepStrictEqual(
+        toolEvents.slice(7).map(({ title }) => title),
+        [
+            "Read Plan: p",
+            "Save Plan draft: Save this work",
+            "Review Plan: Review this work",
+            "Review Plan: Review this work",
+        ],
+    );
     deepStrictEqual(state.drainInvokedToolNames(), ["bash", "read_plan", "write_plan", "write_plan", "user_interview"]);
     state.unsubscribe();
     deepStrictEqual(unsubscribed(), true);
+});
+
+test("CORE-TUI-PLAN-BLOCK-1: read_plan TOOL_END title uses the Plan title", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "runwield-plan-title-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const { plans } = openPlanStore(await projects.open(cwd));
+    const plan = await plans.write({ name: "show-plan-titles", body: "# Show Plan titles\n\nRead this Plan." });
+    const { session, emit } = makeSubscribableSession();
+    const { hostedSession, events } = makeRuntimeHarness("subscriber-read-plan");
+    const { unsubscribe } = nativePiSessionEvents.attach({ session, agent, hostedSession });
+    t.after(unsubscribe);
+
+    const toolCallId = "read-title";
+    const args = { id: plan.id };
+    emit({ type: "tool_execution_start", toolCallId, toolName: "read_plan", args });
+    const result = await createReadPlanTool(cwd).execute(
+        toolCallId,
+        args,
+        undefined,
+        undefined,
+        {} as ExtensionToolContext,
+    );
+    emit({ type: "tool_execution_end", toolCallId, toolName: "read_plan", result });
+
+    deepStrictEqual(events.find((event) => event.type === "tool_end")?.title, "Read Plan: Show Plan titles");
 });
 
 test("delegated child messages remain visible on the parent HostedSession event surface", () => {

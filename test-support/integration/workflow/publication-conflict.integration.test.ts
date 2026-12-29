@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -41,8 +41,9 @@ test("a fresh host publishes staged conflict resolutions after accepting the cur
         "failed",
     );
     assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), target);
-    const recorder = hostRequest(await processTurn(complete(next)), "recorder");
     assert.equal(await readFile(dependency, "utf8"), "installed\n");
+    const recorder = hostRequest(await processTurn(complete(next)), "recorder");
+    await assert.rejects(lstat(repair.cwd), { code: "ENOENT" });
     const delivered = await store.plans.get(planId);
     assert.equal(delivered.state.status, "verified");
     assert.equal(delivered.state.publication.status, "published");
@@ -78,8 +79,14 @@ test("CORE-PUB-11: a saved staged resolution commits after staging setup on retr
     await writeFile(stagedFile, resolved);
     await git(repair.cwd, ["add", "implementation.ts"]);
     const index = await git(repair.cwd, ["ls-files", "--stage"]);
-    const hookProof = join(repair.cwd, ".wld", "hook-git-dir");
-    await writeFile(join(root, ".git", "hooks", "pre-commit"), dependencyHook, { mode: 0o700 });
+    const stageGitDir = await git(repair.cwd, ["rev-parse", "--absolute-git-dir"]);
+    const hookProof = join(root, ".git", "hook-git-dir");
+    await writeFile(
+        join(root, ".git", "hooks", "pre-commit"),
+        dependencyHook +
+            'cp .wld/hook-git-dir .wld/dependency "$(git rev-parse --path-format=absolute --git-common-dir)"\n',
+        { mode: 0o700 },
+    );
     setExactProjectCustomSetting(
         "worktree_setup_command",
         setupCommand(`
@@ -118,19 +125,17 @@ test("CORE-PUB-11: a saved staged resolution commits after staging setup on retr
     assert.equal(plan.state.publication.status, "published");
     const landed = await git(root, ["--git-dir", bare, "rev-parse", "main"]);
     assert.equal(plan.state.publication.commit, landed);
-    assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", landed]), `${target} ${source}`);
-    assert.equal(await git(repair.cwd, ["show", `${landed}:implementation.ts`]), resolved.trim());
-    assert.equal(
-        (await readFile(hookProof, "utf8")).trim(),
-        await git(repair.cwd, ["rev-parse", "--absolute-git-dir"]),
-    );
-    assert.equal(await readFile(join(repair.cwd, ".wld", "dependency"), "utf8"), "installed\n");
+    assert.equal(await git(root, ["show", "-s", "--format=%P", landed]), `${target} ${source}`);
+    assert.equal(await git(root, ["show", `${landed}:implementation.ts`]), resolved.trim());
+    assert.equal((await readFile(hookProof, "utf8")).trim(), stageGitDir);
+    assert.equal(await readFile(join(root, ".git", "dependency"), "utf8"), "installed\n");
+    await assert.rejects(lstat(repair.cwd), { code: "ENOENT" });
     assert.equal(await git(cwd, ["rev-parse", "HEAD"]), source);
     assert.equal(await git(cwd, ["status", "--porcelain"]), "");
     await assert.rejects(readFile(join(cwd, ".wld", "dependency")), { code: "ENOENT" });
 });
 
-test("CORE-PUB-17: fresh setup edits join an already staged conflict resolution", async (t) => {
+test("CORE-PUB-27: fresh setup edits join an already staged conflict resolution", async (t) => {
     const { repair, root, planId, store, processTurn } = await beforeConflict(t);
     const resolution = "export const value = 3; // resolved";
     await writeFile(join(repair.cwd, "implementation.ts"), `${resolution}\n`);
@@ -149,7 +154,7 @@ test("CORE-PUB-17: fresh setup edits join an already staged conflict resolution"
 });
 
 for (const mode of ["staged", "committed", "hook rejection"]) {
-    test(`CORE-PUB-17: a repository-file setup fix resumes a ${mode} resolution`, async (t) => {
+    test(`CORE-PUB-27: a repository-file setup fix resumes a ${mode} resolution`, async (t) => {
         const { repair, root, planId, store, processTurn } = await beforeConflict(t);
         const resolution = "export const value = 3; // resolved";
         await writeFile(join(repair.cwd, "implementation.ts"), `${resolution}\n`);
@@ -198,7 +203,7 @@ for (const mode of ["staged", "committed", "hook rejection"]) {
     });
 }
 
-test("CORE-PUB-17: a merge committed by the repair records the setup edits it includes", async (t) => {
+test("CORE-PUB-27: a merge committed by the repair records the setup edits it includes", async (t) => {
     const { repair, root, processTurn } = await beforeConflict(t, false, "printf 'setup installed\\n' > installed.txt");
     await writeFile(join(repair.cwd, "implementation.ts"), "export const value = 3; // resolved\n");
     await git(repair.cwd, ["add", "implementation.ts"]);

@@ -76,7 +76,6 @@ test("outcomes use only the saved Plan association in their observation time sco
                 piSessionId: "two-plan-session",
                 transcriptPath,
                 currentSegmentId: "",
-                name: null,
                 activeAgent: null,
                 workflowContext: null,
             };

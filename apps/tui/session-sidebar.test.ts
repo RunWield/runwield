@@ -108,11 +108,11 @@ test("TUI quick fix workflow shows its current CI step without Plan stages or an
         () => snapshot,
     );
     const projection = tuiSessionSidebarProjection(snapshot);
-    assertEquals(projection.workflow.currentStage?.label, "Verification Command");
+    assertEquals(projection.workflow.currentStage?.label, "Mechanical Validation");
     assertEquals(projection.workflow.action, null);
     const workflow = stripAnsi(sidebar.render(34).join("\n"));
     assertStringIncludes(workflow, "QUICK FIX");
-    assertStringIncludes(workflow, "● Verification Command");
+    assertStringIncludes(workflow, "● Mechanical Validation");
     assertEquals(workflow.includes("Planning"), false);
     assertEquals(workflow.includes("AI review"), false);
     assertEquals(workflow.includes("Answer agent"), false);
@@ -171,7 +171,10 @@ test("workflow sidebar follows question state independently of running CI", () =
         });
         assertEquals(answered.workflow.currentStage?.id, "mechanical");
         assertEquals(answered.workflow.action, null);
-        assertEquals(answered.workflow.currentStage?.detail, "Run the configured verification command.");
+        assertEquals(
+            answered.workflow.currentStage?.detail,
+            "Run or skip Project checks according to the Project setting.",
+        );
     }
 });
 

@@ -141,6 +141,8 @@ export interface NativeSystemPromptOptions {
     agent: AgentDefinition;
     /** Effective names in the order they should appear to the model. */
     toolNames: readonly string[];
+    /** Authorized names called only inside Codemode scripts. */
+    codemodeOnlyToolNames?: readonly string[];
     /** Registered definitions, which take precedence over Pi defaults and extension definitions. */
     customTools: readonly PromptToolDefinition[];
     /** Session execution checkout, including a linked worktree when active. */
@@ -165,7 +167,7 @@ export interface NativeSystemPrompt {
 
 /** Assemble the final system prompt and resident-context projection by resolving placeholders. */
 export async function assembleNativeSystemPrompt(options: NativeSystemPromptOptions): Promise<NativeSystemPrompt> {
-    const { agent, toolNames: tools, customTools, cwd, projectStateContext } = options;
+    const { agent, toolNames: tools, codemodeOnlyToolNames = [], customTools, cwd, projectStateContext } = options;
     if (!cwd) throw new Error("assembleNativeSystemPrompt: cwd is required");
     // Pi defaults contribute metadata. The host owns executable tool registration and Plan write guards.
     const piTools = [
@@ -193,7 +195,7 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
 
     finalSystemPrompt = finalSystemPrompt.replace(
         "{{SESSION_NAME_REMINDER}}",
-        buildSessionNameReminder(tools, options),
+        buildSessionNameReminder([...tools, ...codemodeOnlyToolNames], options),
     );
 
     const effectiveToolMap = mapToolDefinitionsByName([...piTools, ...extensionTools, ...customTools]);
@@ -203,13 +205,17 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
             definition?.promptSnippet ||
             definition?.description ||
             (name === "codemode"
-                ? "Run JavaScript against authorized tools; discover tools with ALL_TOOLS and emit filtered output with text(). Workflow decisions remain direct calls."
+                ? "Run JavaScript against authorized tools. See <codemode> or use api(...) for declarations. Emit filtered output with text()."
                 : "Built-in tool");
         const line = `- ${name} - ${description}`;
         const schemaText = serializeToolContextForProjection(name, definition, description);
         return { line, item: createContextProjectionItem(name, schemaText, { name }) };
     });
-    const availableToolsStr = toolItems.map((tool) => tool.line).join("\n");
+    const directToolList = toolItems.map((tool) => tool.line).join("\n");
+    const availableToolsStr =
+        codemodeOnlyToolNames.length === 0
+            ? directToolList
+            : `${directToolList}\n\nCodemode-only tools: ${codemodeOnlyToolNames.map((name) => `\`${name}\``).join(", ")}. Call these inside \`codemode\` via \`await tools.<name>(args)\` as declared in \`<codemode>\`.`;
     finalSystemPrompt = finalSystemPrompt?.replace("{{AVAILABLE_TOOLS}}", availableToolsStr);
 
     const instructionItems: ContextProjectionItem[] = [];
@@ -319,10 +325,10 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
     }
     finalSystemPrompt = finalSystemPrompt.replace("{{SKILLS}}", skillsBlock);
 
-    // Conditionally include the Image Attachments section only when see_image is available
-    // (i.e. the active model is text-only with a vision fallback configured).
+    // A text-only model can inspect attachments through either tool exposure.
+    const scriptOnlySeeImage = codemodeOnlyToolNames.includes("see_image");
     const imageAttachmentsSection =
-        hasImageAttachmentsPlaceholder && tools.includes("see_image")
+        hasImageAttachmentsPlaceholder && (tools.includes("see_image") || scriptOnlySeeImage)
             ? [
                   "## Image Attachments",
                   "",
@@ -333,7 +339,9 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
                   "[Image attached: attachment:<uuid> <mimeType>]",
                   "```",
                   "",
-                  "If `see_image` is listed in your available tools, use it to inspect these markers. Call `see_image` with",
+                  scriptOnlySeeImage
+                      ? "To inspect a marker, use `await tools.see_image(...)` inside `codemode` with"
+                      : "To inspect a marker, call `see_image` with",
                   '`imageRef: "attachment:<uuid>"` (the full reference from the marker) to get a textual description of the image from the',
                   "configured vision fallback model. You can also pass an optional `question` parameter to ask about a specific aspect of",
                   "the image.",

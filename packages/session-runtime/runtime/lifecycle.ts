@@ -1,4 +1,5 @@
 import { catalogedSessionDirectory } from "./cataloged-directory.ts";
+import { readManagedSessionName, readSessionDisplayName } from "../session-name.ts";
 import type { CatalogedSession } from "@runwield/session-runtime/persistence";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import type { CloseSessionResult, CreatedSession } from "../contract.ts";
@@ -84,7 +85,7 @@ export class RuntimeLifecycle {
         this.settings = settings;
         this.turns = turns;
     }
-    private pendingManagedCreationProjects = new Map<string, { cwd: string; name?: string }>();
+    private pendingManagedCreationProjects = new Map<string, { cwd: string }>();
 
     hasPendingProject(sessionId: string) {
         return this.pendingManagedCreationProjects.has(sessionId);
@@ -92,10 +93,6 @@ export class RuntimeLifecycle {
 
     getPendingProject(sessionId: string) {
         return this.pendingManagedCreationProjects.get(sessionId) || null;
-    }
-
-    setPendingProject(sessionId: string, project: { cwd: string; name?: string }) {
-        this.pendingManagedCreationProjects.set(sessionId, project);
     }
 
     clearPendingProject(sessionId: string) {
@@ -247,9 +244,6 @@ export class RuntimeLifecycle {
                 createdSessionManager = true;
             }
             if (!isRuntimeRootSessionManager(sessionManager)) throw new Error("The Session could not be opened");
-            if (pendingProject.name && sessionManager.getSessionName?.() !== pendingProject.name) {
-                sessionManager.appendSessionInfo?.(pendingProject.name);
-            }
             const piSessionId = sessionManager.getSessionId?.();
             if (!piSessionId) throw new Error("The Session could not be persisted");
             const transcriptPath = await this.resolveCreatedSessionPath(hostedSession.cwd, sessionManager);
@@ -258,7 +252,6 @@ export class RuntimeLifecycle {
                 managedProject.projectId,
                 piSessionId,
                 transcriptPath,
-                pendingProject.name,
             );
             this.clearPendingProject(hostedSession.id);
             return managed;
@@ -280,7 +273,7 @@ export class RuntimeLifecycle {
         if (this.services.remotePersistence) {
             const pending = this.pendingManagedCreationProjects.get(hostedSession.id);
             if (!pending) return hostedSession.getManagedMetadata();
-            const managed = await this.services.remotePersistence.create(hostedSession, pending.name);
+            const managed = await this.services.remotePersistence.create(hostedSession);
             this.pendingManagedCreationProjects.delete(hostedSession.id);
             return managed;
         }
@@ -292,7 +285,6 @@ export class RuntimeLifecycle {
         projectId: string,
         piSessionId: string,
         transcriptPath: string,
-        name?: string,
     ) {
         const store = this.services.sessionStoreOwner.ensure();
         const session = await store.ensureSessionCatalogRecord({
@@ -319,11 +311,12 @@ export class RuntimeLifecycle {
             transcriptPath,
             currentSegmentId: segment.segmentId,
             launchCwd: segment.transcriptCwd,
-            name: name ?? session.displayName,
             activeAgent: null,
             workflowContext: null,
             tutorialContext: null,
         };
+        const name = hostedSession.getSessionName();
+        if (name) hostedSession.getRootSessionManager()!.appendSessionInfo?.(name);
         hostedSession.setManagedMetadata(managed);
         return managed;
     }
@@ -375,8 +368,13 @@ export class RuntimeLifecycle {
     ) {
         const cataloged = options?.session;
         if (!cataloged) throw new Error("SessionRuntime.adoptManagedSession requires a cataloged Session");
+        const store = this.services.sessionStore;
+        const manifest = store?.readSessionManifest(cataloged.runwieldSessionId, cataloged.projectId);
         const currentSegment =
-            resumed?.segment ?? this.services.sessionStore?.getCurrentSessionSegment(cataloged.runwieldSessionId);
+            resumed?.segment ?? manifest?.segments.find(({ segmentId }) => segmentId === manifest.currentSegmentId);
+        const name =
+            (store && manifest && readManagedSessionName(store, manifest.segments)) ??
+            readSessionDisplayName([options.name]);
         const hostedSession = this.services.sessionHost.createSession({
             id: crypto.randomUUID(),
             cwd: resumed?.cwd ?? catalogedSessionDirectory(this.services.sessionStore, cataloged, options.cwd),
@@ -387,11 +385,7 @@ export class RuntimeLifecycle {
                 piSessionId: currentSegment?.piSessionId ?? cataloged.piSessionId,
                 transcriptPath: currentSegment?.transcriptPath ?? cataloged.transcriptPath,
                 currentSegmentId: currentSegment?.segmentId || "",
-                launchCwd:
-                    resumed?.launchCwd ??
-                    this.services.sessionStore?.readSessionManifest(cataloged.runwieldSessionId, cataloged.projectId)
-                        ?.transcriptCwd,
-                name: options.name ?? null,
+                launchCwd: resumed?.launchCwd ?? manifest?.transcriptCwd,
                 activeAgent: options.activeAgent ?? null,
                 model: options.model ?? null,
                 provider: options.provider ?? null,
@@ -400,6 +394,7 @@ export class RuntimeLifecycle {
                 tutorialContext: options.tutorialContext ?? null,
             },
         });
+        hostedSession.setSessionName(name);
         if (options.launch) hostedSession.mergePendingManagedTurnIntent(options.launch);
         this.events.attachRuntimeEventSink(hostedSession);
         this.events.emitSessionEvent(hostedSession.id, {

@@ -397,13 +397,10 @@ test("runSettingsCommand saves the selected model preset and returns to Settings
             assertEquals(getCustomSetting("activeModelPreset", "global", projectRoot), "quality");
             assert(harness.messages.includes("Active model preset set to quality."));
 
-            assertEquals(harness.selects.map(({ title }) => title), [
-                "Settings",
-                "Model Presets",
-                "Settings",
-                "Model Presets",
-                "Settings",
-            ]);
+            assertEquals(
+                harness.selects.map(({ title }) => title),
+                ["Settings", "Model Presets", "Settings", "Model Presets", "Settings"],
+            );
             const settingsPrompts = harness.selects.filter((record) => record.title === "Settings");
             const initialPresetsItem = settingsPrompts[0]?.options.find((option) => option.value === "model-presets");
             assertStringIncludes(initialPresetsItem?.description ?? "", "Active: fast");
@@ -563,7 +560,10 @@ test("runSettingsCommand clears the model preset and returns to Settings", async
                 sessionId,
             });
 
-            assertEquals(harness.selects.map(({ title }) => title), ["Settings", "Model Presets", "Settings"]);
+            assertEquals(
+                harness.selects.map(({ title }) => title),
+                ["Settings", "Model Presets", "Settings"],
+            );
             assertEquals(getCustomSetting("activeModelPreset", "global", projectRoot), null);
             assert(harness.messages.includes("Active model preset cleared; base agents config is used."));
             const persisted = JSON.parse(await fsReadFile(settingsPath, "utf8")) as SettingsFileRecord;
@@ -607,6 +607,35 @@ test("Mascot menu toggles global visibility and reports project overrides", asyn
             assertStringIncludes(entry?.description || "", "(project override active)");
         } finally {
             await runtime.closeAllSessions();
+        }
+    });
+});
+
+test("Mechanical validation choices save in both scopes without overriding the Project choice", async () => {
+    await withRuntimeCommandFixture("mechanical-validation-settings-", async ({ projectRoot }) => {
+        const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
+        const harness = makeUiHarness([
+            "mechanicalValidation",
+            "project",
+            "off",
+            "mechanicalValidation",
+            "global",
+            "full",
+            "done",
+        ]);
+        try {
+            await runSettingsCommand([], { uiAPI: harness.uiAPI, sessionRuntime: runtime, sessionId });
+            assertEquals(getCustomSetting("mechanicalValidation", "project", projectRoot), "off");
+            assertEquals(getCustomSetting("mechanicalValidation", "global", projectRoot), "full");
+            assert(harness.messages.some((message) => message.includes("explicit override remains in effect")));
+            assertEquals(
+                harness.selects
+                    .find(({ title }) => title === "Mechanical validation")
+                    ?.options.map(({ value }) => value),
+                ["auto", "full", "off"],
+            );
+        } finally {
+            runtime.closeAllSessions();
         }
     });
 });

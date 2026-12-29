@@ -17,8 +17,10 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
 import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types";
 import { createMultiFileEditTool } from "@runwield/session-runtime/host/native-tools/multi-file-edit";
+import { createWritePlanTool } from "@runwield/session-runtime/host/native-tools/write-plan";
 import type { RuntimeEventDraft } from "@runwield/session-runtime/events";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { createReplayEvents } from "@runwield/session-runtime/transcript";
 
 import { sessionMcpTurn, type ClaudeMcpTurn, type ClaudeMcpTurnConfig } from "@runwield/session-runtime/mcp/turn";
 
@@ -135,6 +137,48 @@ test("Claude MCP serves the declared interview through the active Session", asyn
             assertStringIncludes(text, "1. Answer selected was yes");
             assertStringIncludes(text, '"status": "completed"');
             assertEquals(bridge.acceptedTerminal, false);
+        },
+    );
+});
+
+test("R1-1: Review Plan shows the title saved by the reviewer live and on replay", async () => {
+    await withBridge(
+        (session) => [createWritePlanTool(session.cwd, session, undefined, "planner")],
+        async ({ client, hostedSession, manager, runtimeEvents }) => {
+            const reviewUrl = "http://127.0.0.1:8080/review";
+            hostedSession.setInteractionAdapter({
+                async requestInteraction(request) {
+                    assertEquals(request.type, "plan_review");
+                    await request._meta?.onSurfaceReady?.(reviewUrl);
+                    return {
+                        outcome: "accepted",
+                        _meta: { approved: true, approvalAction: "save", plan: "# Final Plan" },
+                    };
+                },
+            });
+
+            const result = await client.callTool({
+                name: "write_plan",
+                arguments: { name: "review-draft", body: "# Plan ready for review", mode: "review" },
+            });
+            assertEquals(result.isError, false);
+            assertEquals(
+                runtimeEvents.flatMap((event) => {
+                    if (event.type !== "tool_start" && event.type !== "tool_update" && event.type !== "tool_end")
+                        return [];
+                    return [[event.type, event.title]];
+                }),
+                [
+                    ["tool_start", "Review Plan: review-draft"],
+                    ["tool_update", "Review Plan: Plan ready for review"],
+                    ["tool_end", "Review Plan: Final Plan"],
+                ],
+            );
+            const replay = createReplayEvents("review-replay", manager.getBranch());
+            assertEquals(
+                replay.filter((event) => event.type === "tool_end").map((event) => event.title),
+                ["Review Plan: Final Plan"],
+            );
         },
     );
 });

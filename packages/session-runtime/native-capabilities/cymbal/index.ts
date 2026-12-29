@@ -6,7 +6,7 @@ import { createCymbalTools, type CymbalToolHost } from "./tools.ts";
 /**
  * Register Cymbal lifecycle hooks and tools.
  */
-export default function cymbalExtension(pi: ExtensionAPI): void {
+export default function cymbalExtension(pi: ExtensionAPI, { codemodeActive = false } = {}): void {
     const failedToolCalls = new Set<string>();
     const host: CymbalToolHost = {
         cwd: getCwd(),
@@ -20,7 +20,7 @@ export default function cymbalExtension(pi: ExtensionAPI): void {
         failedToolCalls.clear();
     });
 
-    for (const tool of createCymbalTools(host)) {
+    for (const tool of createCymbalTools(host, { codemodeActive })) {
         pi.registerTool({
             ...tool,
             async execute(toolCallId, params, signal, onUpdate, ctx) {

@@ -17,8 +17,17 @@ remain separate from authorization tokens so the server stores only ciphertext
 for Plan/comment semantic content plus minimal routing metadata and capability
 hashes.
 
-The packaged v1 deployment is self-hosted Podman/OCI + SQLite. This decision
-owns the self-hosted protocol, CLI loop, and browser review surface.
+Self-hosted operators can run the Plan Server as a [Bun OCI container](../../apps/plan-server/deploy/container/README.md)
+with a persistent SQLite volume or as a [Cloudflare Worker](../../apps/plan-server/deploy/cloudflare/README.md).
+Both use the same SQLite migrations, Shared Space logic, API routes, and client-side review component. The runtime
+adapters own transactions: Bun uses SQLite transactions; Cloudflare uses Durable Object synchronous transactions.
+
+Cloudflare uses one named SQLite Durable Object so create requests and their replay records share a transaction with
+Shared Spaces. One alarm wakes the object when the next space expires. A separate static review shell reads its space
+ID and secrets from the browser URL without a server render for each share. The container keeps Astro rendering and
+stores SQLite on the operator's volume. Cloudflare manages persistent storage and recovery but applies per-object
+storage and throughput limits. Cloudflare Containers do not provide the persistent disk this database needs.
+Neither deployment serves the local Plan Board.
 
 ## Sharing from the CLI and Desktop
 

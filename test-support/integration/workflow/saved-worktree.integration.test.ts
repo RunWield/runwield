@@ -108,7 +108,7 @@ test("setup failure leaves a Plan ready and keeps the checkout for an explicit c
     await started.release();
 });
 
-test("CORE-PUB-17: startup accepts and records approved setup changes to a tracked file", async (t) => {
+test("CORE-PUB-27: startup accepts and records approved setup changes to a tracked file", async (t) => {
     const { project, root, workflow, plan, plans } = await setupFixture(t);
     setExactProjectCustomSetting(
         "worktree_setup_command",

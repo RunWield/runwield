@@ -16,17 +16,18 @@ import { agentRegistry } from "@runwield/agents";
 const BUNDLED_AGENT_DEFS = fileURLToPath(new URL("./definitions", import.meta.url));
 const SHARED_PRACTICE_DIR = join(BUNDLED_AGENT_DEFS, "shared-practice");
 
-test("managed engineering assigns full validation to RunWield and keeps standalone verification", async () => {
+test("managed engineering follows the Project validation setting and keeps standalone verification", async () => {
     for (const name of ["engineer", "plan-engineer", "frontend-engineer"]) {
         const { systemPrompt } = await agentRegistry.get(name);
         const normalizedPrompt = systemPrompt.replaceAll(/\s+/g, " ");
         assertStringIncludes(normalizedPrompt, "Who Runs Full Validation");
-        assertStringIncludes(normalizedPrompt, "mandatory Mechanical Validation");
+        assertStringIncludes(normalizedPrompt, "RunWield follows the Project setting");
         assertStringIncludes(
             normalizedPrompt,
-            "Outside a managed workflow, run the full project validation command yourself",
+            "Outside a managed workflow, run the Project's full validation command yourself",
         );
-        assertStringIncludes(normalizedPrompt, "full validation is pending");
+        assertStringIncludes(normalizedPrompt, "or skips Mechanical Validation");
+        assertStringIncludes(normalizedPrompt, "Report the commands you ran and their results");
         assertEquals(normalizedPrompt.includes("Run the full command, not just a check"), false);
     }
 });
@@ -87,6 +88,7 @@ const PLANNING_PRACTICE_CONSUMERS: ReadonlyArray<[string, readonly string[]]> = 
             "architecture-vocabulary",
             "domain-design",
             "planning-pending-changes",
+            "saved-plan-orientation",
         ],
     ],
     [
@@ -97,6 +99,7 @@ const PLANNING_PRACTICE_CONSUMERS: ReadonlyArray<[string, readonly string[]]> = 
             "architecture-vocabulary",
             "domain-design",
             "planning-pending-changes",
+            "saved-plan-orientation",
         ],
     ],
     ["ideator", [...PLANNING_DOC_FRAGMENTS]],
@@ -305,6 +308,17 @@ test("planning personas receive the show-the-work practice", async () => {
     for (const [agentName] of PLANNING_PRACTICE_CONSUMERS) {
         const def = await agentRegistry.get(agentName);
         assertStringIncludes(def.systemPrompt, SHOW_THE_WORK_MARKER, `${agentName} is missing show-the-work`);
+    }
+});
+
+test("CORE-PLAN-RESUME-1: Planner and Architect orient the user before editing a saved Plan", async () => {
+    for (const agentName of PLANNING_DOC_AUTHORS) {
+        const { systemPrompt } = await agentRegistry.get(agentName);
+        assertStringIncludes(
+            systemPrompt,
+            "Do not call `write_plan` or edit any Plan until the user answers.",
+            `${agentName} is missing saved-plan-orientation`,
+        );
     }
 });
 

@@ -15,6 +15,7 @@ export type QuickFixMechanicalDecision =
     | { kind: "blocked"; reason: string }
     | { kind: "canceled" }
     | { kind: "passed" }
+    | { kind: "skipped" }
     | { kind: "attempt_limit" }
     | { kind: "repair"; output: string };
 
@@ -25,7 +26,8 @@ export function decideQuickFixMechanicalOutcome(
 ): QuickFixMechanicalDecision {
     if (result.kind === "operational_failure") return { kind: "blocked", reason: result.failure.message };
     if (result.kind === "canceled") return { kind: "canceled" };
-    if (result.exitCode === 0) return { kind: "passed" };
+    if (result.kind === "skipped") return { kind: "skipped" };
+    if (result.exitCode === 0 && !result.timedOut) return { kind: "passed" };
     if (repairAttempts >= QUICK_FIX_REPAIR_ATTEMPT_LIMIT) return { kind: "attempt_limit" };
     return { kind: "repair", output: result.output };
 }

@@ -31,11 +31,12 @@ export interface RunEpicChildContinuationOptions {
 }
 
 /** The prompt handed to the Planner when a child Plan is resumed. */
-function buildResumeRequest(planName: string, attrs: TriageMeta): string {
+function buildResumeRequest(plan: Plan, attrs: TriageMeta): string {
     return [
-        `## Resuming Epic Child Plan: ${planName}`,
+        `## Resuming Epic Child Plan: ${plan.name}`,
         "",
         `RunWield selected this Plan from its parent Epic. Status: ${attrs.status}.`,
+        `Read the selected Plan using \`read_plan\` with \`id\` set to \`${plan.id}\`.`,
         "",
         workflowPrompts.triageReport(attrs),
     ].join("\n");
@@ -80,11 +81,12 @@ export async function runEpicChildContinuation(
 
     let approvalEvidence: PlanActionEvidence | undefined;
     if (resolution.kind === "plan") {
+        const triageMeta = planTriage(plan);
         const outcome = await runPlanningAgent({
             agentName: primaryAgentIds.PLANNER,
-            initialRequest: buildResumeRequest(planName, planTriage(plan)),
+            initialRequest: buildResumeRequest(plan, triageMeta),
             intent: "resume",
-            triageMeta: planTriage(plan),
+            triageMeta,
             sessionManager,
             hostedSession,
             planName,
@@ -92,7 +94,7 @@ export async function runEpicChildContinuation(
         });
         const decision = decidePostPlanning(outcome, {
             planningAgentName: primaryAgentIds.PLANNER,
-            fallbackTriageMeta: planTriage(plan),
+            fallbackTriageMeta: triageMeta,
         });
         if (decision.kind !== "execute_plan") return null;
         approvalEvidence = decision.payload.approval;

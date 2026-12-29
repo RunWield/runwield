@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -9,6 +10,7 @@ import {
     PublicationSetupRejected,
     PublicationSetupMovedHistory,
     publishExecutionWorktreeIsolated,
+    removeCleanPublicationStage,
     sealPublicationRepair,
     type StagedPublicationInput,
 } from "@runwield/workflow/isolated-publication";
@@ -158,7 +160,7 @@ for (const mode of [
     "survive interruption after Git commits",
 ]) {
     const conflict = mode === "use a real unmerged index";
-    test(`CORE-PUB-17: overlapping staging setup edits ${mode}`, async (t) => {
+    test(`CORE-PUB-27: overlapping staging setup edits ${mode}`, async (t) => {
         const { root, cwd, project, planId, stage, publish } = await publicationFixture(t);
         const shared = "one\ntwo\nthree\nfour\nfive\nsix\n";
         await writeFile(join(root, "shared.txt"), shared);
@@ -272,7 +274,7 @@ for (const mode of [
     });
 }
 
-test("CORE-PUB-17: non-overlapping staging setup edits survive interruption after Git commits", async (t) => {
+test("CORE-PUB-27: non-overlapping staging setup edits survive interruption after Git commits", async (t) => {
     const { root, stage, source, publish } = await publicationFixture(t);
     await diverge(root);
     const target = await git(root, ["rev-parse", "HEAD"]);
@@ -304,7 +306,7 @@ test("CORE-PUB-17: non-overlapping staging setup edits survive interruption afte
 
 for (const state of ["unchanged", "with a stray", "with missing setup edits"]) {
     const stray = state === "with a stray";
-    test(`CORE-PUB-17: staging resumes a ready setup receipt ${state}`, async (t) => {
+    test(`CORE-PUB-27: staging resumes a ready setup receipt ${state}`, async (t) => {
         const { root, stage, publish } = await publicationFixture(t);
         await diverge(root);
         setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' > setup.txt", root);
@@ -333,7 +335,7 @@ for (const state of ["unchanged", "with a stray", "with missing setup edits"]) {
     });
 }
 
-test("CORE-PUB-17: staging rejects an unapproved repository setup command even after rebuilding", async (t) => {
+test("CORE-PUB-27: staging rejects an unapproved repository setup command even after rebuilding", async (t) => {
     const { root, stage, source, project, planId, publish } = await publicationFixture(t);
     const primary = await git(root, ["rev-parse", "HEAD"]);
     await mkdir(join(root, ".wld"), { recursive: true });
@@ -384,7 +386,7 @@ test("CORE-PUB-17: staging rejects an unapproved repository setup command even a
 });
 
 for (const advance of ["unchanged", "advanced without a checkpoint", "advanced with a checkpoint"]) {
-    test(`CORE-PUB-17: pre-merge setup repair resumes on ${advance} landing`, async (t) => {
+    test(`CORE-PUB-27: pre-merge setup repair resumes on ${advance} landing`, async (t) => {
         const { root, stage, source, project, planId, publish } = await publicationFixture(t);
         await diverge(root);
         const original = "test -f next-target && printf 'new target\\n' > lockfile || exit 7";
@@ -445,5 +447,70 @@ for (const advance of ["unchanged", "advanced without a checkpoint", "advanced w
             assert.equal(await git(root, ["show", `${commit}:setup.sh`]), original);
         }
         assert.equal(await git(root, ["show", "-s", "--format=%P", commit]), `${target} ${source}`);
+    });
+}
+
+for (const localWork of ["none", "edit", "commit"]) {
+    test(`CORE-PUB-14: cleans up initialized staging submodules without losing local work (${localWork})`, async (t) => {
+        const { root, stage, publish, project, planId } = await publicationFixture(t);
+        const remote = await mkdtemp(join(tmpdir(), "publication-submodule-"));
+        t.after(() => rm(remote, { recursive: true, force: true }));
+        await git(remote, ["init", "-b", "main"]);
+        await writeFile(join(remote, "file.txt"), "before\n");
+        await git(remote, ["add", "file.txt"]);
+        await git(remote, [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-m",
+            "Before",
+        ]);
+        const oldPin = await git(remote, ["rev-parse", "HEAD"]);
+        await git(remote, [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "After",
+        ]);
+        await git(root, ["-c", "protocol.file.allow=always", "submodule", "add", remote, "dependency"]);
+        await git(root, ["commit", "-m", "Add a dependency"]);
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "git -c protocol.file.allow=always submodule update --init --recursive",
+            root,
+        );
+        const commit = await publish();
+        const submodule = join(stage, "dependency");
+        await git(submodule, ["checkout", "--detach", oldPin]);
+        if (localWork === "edit") await writeFile(join(submodule, "file.txt"), "local edit\n");
+        if (localWork === "commit") {
+            await git(submodule, [
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "Local only",
+            ]);
+            await git(submodule, ["checkout", "--detach", oldPin]);
+        }
+
+        await removeCleanPublicationStage(project, planId, commit);
+        if (localWork === "none") {
+            await assert.rejects(lstat(stage), { code: "ENOENT" });
+            assert.ok(!(await git(root, ["worktree", "list", "--porcelain"])).includes(stage));
+        } else if (localWork === "edit") {
+            assert.equal(await readFile(join(submodule, "file.txt"), "utf8"), "local edit\n");
+        } else {
+            assert.match(await git(submodule, ["reflog"]), /Local only/);
+        }
     });
 }

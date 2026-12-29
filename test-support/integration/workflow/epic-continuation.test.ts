@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { presentEpicChildPlan } from "@runwield/session-runtime/host/epic-continuation";
+import { presentEpicChildPlan, runEpicChildContinuation } from "@runwield/session-runtime/host/epic-continuation";
+import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
@@ -83,6 +85,49 @@ test("Epic continuation displays the loading notice and the saved child Plan det
             assert.match(ui.systemCalls[1].message, /Classification: PLANNED_CHANGE/);
             assert.match(ui.systemCalls[1].message, /Child context text/);
             assert.match(ui.systemCalls[1].message, /Child objective text/);
+        } finally {
+            await session.dispose();
+        }
+    });
+});
+
+test("the Planner can read the selected Epic repair child using the resume request", async () => {
+    await withRuntimeCommandFixture("epic-repair-read-", async ({ projectRoot, setModelResponseFactories }) => {
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const epic = await plans.write({ name: "delivery", type: "epic", body: "# Delivery" });
+        const child = await plans.write({
+            name: "integration-repair-1",
+            parentId: epic.id,
+            body: "# Repair\n\nFix the integration check.",
+        });
+        const session = attachRecorder(new HostedSession({ id: "epic-repair-read", cwd: projectRoot }), makeUi());
+        let requestedId: string | undefined;
+        let receivedBody = false;
+        setModelResponseFactories([
+            ({ messages }) => {
+                const request = messages.find(
+                    (message) => message.role === "user" && JSON.stringify(message.content).includes(child.name),
+                );
+                requestedId = JSON.stringify(request ?? {}).match(/`read_plan` with `id` set to `([^`]+)`/)?.[1];
+                return fauxAssistantMessage(fauxToolCall("read_plan", { id: requestedId ?? child.name }));
+            },
+            ({ messages }) => {
+                receivedBody = messages.some(
+                    (message) =>
+                        message.role === "toolResult" &&
+                        JSON.stringify(message.content).includes("Fix the integration check."),
+                );
+                return fauxAssistantMessage(fauxText("Stopped after reading the Plan."));
+            },
+        ]);
+        try {
+            await ensureRootAgentSession({ hostedSession: session, agentName: "planner", cwd: projectRoot });
+            await runEpicChildContinuation({
+                hostedSession: session,
+                resolution: { kind: "plan", completedPlanName: "previous", childPlanName: child.name },
+            });
+            assert.equal(requestedId, child.id);
+            assert.ok(receivedBody, "read_plan returns the selected repair child's body to the Planner");
         } finally {
             await session.dispose();
         }

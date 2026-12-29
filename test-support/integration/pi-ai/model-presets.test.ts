@@ -64,6 +64,41 @@ test("model request limits prefer Agent overrides to the preset and global limit
     });
 });
 
+test("CORE-CODEMODE-3: codemode settings resolve each field across preset, Agent, project, and global scopes", async () => {
+    await withRuntimeCommandFixture("codemode-precedence-", async ({ projectRoot }) => {
+        const settings = () => modelPreferences.codemode(projectRoot, "engineer");
+        assertEquals(settings(), { mode: "on", inlineBudget: 3000 });
+        await setCustomSetting("codemode", { mode: "off", inlineBudget: 2000 }, "global", projectRoot);
+        assertEquals(settings(), { mode: "off", inlineBudget: 2000 });
+        await setCustomSetting("codemode", { mode: "invalid", inlineBudget: 1250 }, "project", projectRoot);
+        assertEquals(settings(), { mode: "off", inlineBudget: 1250 });
+        await setCustomSetting(
+            "modelPresets",
+            {
+                local: { codemode: { mode: "only", inlineBudget: -1 } },
+                override: {
+                    codemode: { mode: "only", inlineBudget: 500 },
+                    agents: { engineer: { codemode: { inlineBudget: 0 } } },
+                },
+            },
+            "project",
+            projectRoot,
+        );
+        await modelPreferences.selectPersonalPreset(projectRoot, "local");
+        assertEquals(settings(), { mode: "only", inlineBudget: 1250 });
+        await setCustomSetting(
+            "agents",
+            { engineer: { codemode: { mode: "on", inlineBudget: 250 } } },
+            "project",
+            projectRoot,
+        );
+        assertEquals(settings(), { mode: "on", inlineBudget: 250 });
+        await modelPreferences.selectPersonalPreset(projectRoot, "override");
+        assertEquals(settings(), { mode: "on", inlineBudget: 0 });
+        assertEquals(modelPreferences.codemode(projectRoot, "router"), { mode: "only", inlineBudget: 500 });
+    });
+});
+
 test("bundled presets refresh disposable files and preserve personal settings", async () => {
     await withRuntimeCommandFixture("bundled-presets-", async ({ homeDir, projectRoot, settingsPath }) => {
         const before = await fsReadFile(settingsPath, "utf8");

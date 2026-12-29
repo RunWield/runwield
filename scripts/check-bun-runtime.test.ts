@@ -70,7 +70,7 @@ test("changing only the checkout version selects a runtime beyond the local comp
 
 test("the container pin is required, checked against the actual runtime, and not duplicated", () => {
     const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-    const recipe = source("../Containerfile");
+    const recipe = source("../apps/plan-server/deploy/container/Containerfile");
     match(recipe, /^ARG BUN_VERSION$/m);
     equal(/^ARG BUN_VERSION=/m.test(recipe), false);
     match(recipe, /^FROM docker\.io\/oven\/bun:\$\{BUN_VERSION\} AS bun-base$/m);
@@ -78,7 +78,7 @@ test("the container pin is required, checked against the actual runtime, and not
     match(recipe, /^FROM bun-base$/m);
     match(recipe, /expected=\$\(sh scripts\/read-bun-version\.sh\).*actual=\$\(bun --version\)/);
     match(recipe, /"\$BUN_VERSION" != "\$expected".*"\$actual" != "\$expected"/);
-    match(source("../compose.yml"), /BUN_VERSION: \$\{BUN_VERSION:\?/);
+    match(source("../apps/plan-server/deploy/container/compose.yml"), /BUN_VERSION: \$\{BUN_VERSION:\?/);
     match(
         source("../.github/workflows/release-containers.yml"),
         /container: \$\{\{ needs\.bun-pin\.outputs\.image \}\}/,
@@ -90,7 +90,7 @@ test("the container pin is required, checked against the actual runtime, and not
         equal(manifest.engines?.bun, undefined, path);
     }
     for (const path of [
-        "../Containerfile",
+        "../apps/plan-server/deploy/container/Containerfile",
         "../.github/workflows/release-containers.yml",
         "../.github/workflows/release-windows.yml",
         "./check-remote-container.ts",
@@ -150,11 +150,14 @@ test(
                     equal(build.status, 0, build.stderr);
                     equal(
                         build.stdout,
-                        `${version}\nbuild\n-f\nContainerfile\n-t\nplan:test\n--build-arg\nBUN_VERSION=${version}\n.\n`,
+                        `${version}\nbuild\n-f\napps/plan-server/deploy/container/Containerfile\n-t\nplan:test\n--build-arg\nBUN_VERSION=${version}\n.\n`,
                     );
                     const compose = run(engine, "compose", "up", "-d");
                     equal(compose.status, 0, compose.stderr);
-                    equal(compose.stdout, `${version}\ncompose\n-f\ncompose.yml\nup\n-d\n`);
+                    equal(
+                        compose.stdout,
+                        `${version}\ncompose\n-f\napps/plan-server/deploy/container/compose.yml\nup\n-d\n`,
+                    );
                 }
             }
         } finally {

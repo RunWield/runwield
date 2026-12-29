@@ -75,7 +75,6 @@ test("a saved local Session writes background output under its stable Session ID
             runwieldSessionId,
             piSessionId: crypto.randomUUID(),
             transcriptPath: join(project.path, "sessions", "execution.jsonl"),
-            name: null,
             activeAgent: null,
             workflowContext: null,
         });

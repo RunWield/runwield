@@ -26,12 +26,39 @@ function fence(body: string) {
     return `before\n\n\`\`\`mermaid\n${body}\n\`\`\`\n\nafter`;
 }
 
-test("MermaidMarkdown matches upstream Markdown for non-Mermaid content", () => {
+test("MermaidMarkdown matches upstream Markdown outside fenced blocks", () => {
     const text = "# Heading\n\nA paragraph with **strong** text and `code`.\n\n- one\n- two";
     const upstream = new Markdown(text, 0, 0, getMarkdownTheme());
     const mermaid = new MermaidMarkdown(text, 0, 0, getMarkdownTheme());
 
     assertEquals(mermaid.render(80), upstream.render(80));
+});
+
+test("MermaidMarkdown displays completed code blocks without fence markers", () => {
+    const text = [
+        "```text\nQuick Fix -> merge\n```",
+        "```diff\n-old\n+new\n```",
+        "  ```typescript\n  const done = true;\n  ```",
+        "> ```\n> **literal code**\n> ```",
+        "````\n``` inside the block\n````",
+    ].join("\n\n");
+    const rendered = plain(renderMermaidMarkdown(text));
+
+    for (const content of ["Quick Fix -> merge", "-old", "+new", "const done = true;", "**literal code**"]) {
+        assertStringIncludes(rendered, content);
+    }
+    const backticks = rendered.match(/```[^\n]*/g)?.map((line) => line.trimEnd());
+    assertEquals(backticks, ["``` inside the block"], "Keep only the backticks in the code itself");
+});
+
+test("MermaidMarkdown keeps ordinary fence markers until the closing fence arrives", () => {
+    const markdown = new MermaidMarkdown("```text\nwork in progress\n``", 0, 0, getMarkdownTheme());
+    assertStringIncludes(plain(markdown.render(80)), "```text");
+
+    markdown.setText("```text\nwork in progress\n```");
+    const rendered = plain(markdown.render(80));
+    assertStringIncludes(rendered, "work in progress");
+    assert(!rendered.includes("```"));
 });
 
 test("MermaidMarkdown renders URLs with BEL-delimited terminal hyperlinks", () => {

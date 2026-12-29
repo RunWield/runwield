@@ -2,6 +2,7 @@ import { test } from "node:test";
 import { match as assertMatch } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { Value } from "typebox/value";
 import { toolRegistry } from "@runwield/tools";
 import { createKetchTools, type KetchToolHost } from "./tools.ts";
 import type { HelperBinaryExecResult } from "../helper-binary-exec.ts";
@@ -51,6 +52,13 @@ function firstText(result: Awaited<ReturnType<typeof executeTool>>): string {
     return result.content[0]?.type === "text" ? result.content[0].text : "";
 }
 
+function assertTyped(
+    name: "web_search" | "web_fetch" | "web_docs_search" | "web_code_search",
+    result: Awaited<ReturnType<typeof executeTool>>,
+) {
+    assertEquals(Value.Check(toolRegistry.get(name).definition.outputSchema, result.structuredContent), true);
+}
+
 test("web_search builds pinned search arguments and formats title URL rows", async () => {
     const { calls, getTool } = setup(() => ({
         code: 0,
@@ -66,6 +74,7 @@ test("web_search builds pinned search arguments and formats title URL rows", asy
         cwd: "/repo/runwield",
     });
     assertEquals(firstText(result), "RunWield - https://example.test/runwield");
+    assertTyped("web_search", result);
 });
 
 test("web_search can fuse page content and truncate it", async () => {
@@ -85,6 +94,11 @@ test("web_search can fuse page content and truncate it", async () => {
 
     assertEquals(calls[0]?.args, ["search", "-b", "brave", "--json", "--scrape", "--max-chars", "25", "docs"]);
     assertMatch(firstText(result), /web_search output truncated at 25 characters/);
+    assertTyped("web_search", result);
+    assertEquals(result.structuredContent, {
+        results: [{ title: "Doc", url: "https://example.test/doc", content: "" }],
+        truncated: true,
+    });
 });
 
 test("web_fetch scrapes one URL and truncates Markdown", async () => {
@@ -99,6 +113,13 @@ test("web_fetch scrapes one URL and truncates Markdown", async () => {
     assertEquals(calls[0]?.args, ["scrape", "https://example.test", "--json"]);
     assertStringIncludes(firstText(result), "abc");
     assertMatch(firstText(result), /web_fetch output truncated at 3 characters/);
+    assertTyped("web_fetch", result);
+    assertEquals(result.structuredContent, {
+        url: "https://example.test",
+        title: "Example",
+        markdown: "abc",
+        truncated: true,
+    });
 });
 
 test("web_code_search builds pinned code arguments and formats code rows", async () => {
@@ -138,6 +159,11 @@ test("web_code_search builds pinned code arguments and formats code rows", async
     ]);
     assertStringIncludes(firstText(result), "owner/repo src/main.ts line 12");
     assertStringIncludes(firstText(result), "https://github.com/owner/repo/blob/main/src/main.ts#L12");
+    assertTyped("web_code_search", result);
+    const value = result.structuredContent;
+    if (!Value.Check(toolRegistry.get("web_code_search").definition.outputSchema, value))
+        throw new Error("Invalid code search result");
+    assertEquals(value.results[0]?.line, 12);
 });
 
 test("web_docs_search formats docs rows and returns setup guidance on missing Context7 key", async () => {
@@ -176,6 +202,9 @@ test("web_docs_search formats docs rows and returns setup guidance on missing Co
     ]);
     assertStringIncludes(firstText(success), "Bun SQLite stores values.");
     assertStringIncludes(firstText(missingKey), "ketch config set context7_api_key");
+    assertTyped("web_docs_search", success);
+    assertEquals(missingKey.isError, true);
+    assertEquals(missingKey.structuredContent, undefined);
 });
 
 test("empty JSON arrays return no results and unknown JSON shapes return raw text", async () => {
@@ -185,8 +214,12 @@ test("empty JSON arrays return no results and unknown JSON shapes return raw tex
         stderr: "",
     }));
 
-    assertEquals(firstText(await executeTool(getTool("web_search"), { query: "nothing" })), "No results found.");
-    assertEquals(firstText(await executeTool(getTool("web_code_search"), { query: "raw" })), '{"unexpected":true}');
+    const empty = await executeTool(getTool("web_search"), { query: "nothing" });
+    assertEquals(firstText(empty), "No results found.");
+    assertTyped("web_search", empty);
+    const raw = await executeTool(getTool("web_code_search"), { query: "raw" });
+    assertEquals(firstText(raw), '{"unexpected":true}');
+    assertEquals(raw.structuredContent, undefined);
 });
 
 test("non-key failures include exit code, cleaned ketch message, and alternate backends", async () => {
@@ -198,6 +231,8 @@ test("non-key failures include exit code, cleaned ketch message, and alternate b
 
     const result = await executeTool(getTool("web_code_search"), { query: "Session" });
 
+    assertEquals(result.isError, true);
+    assertEquals(result.structuredContent, undefined);
     assertEquals(
         firstText(result),
         "Error (exit 4): grep.app returned status 504 Alternate backends accepted by backend: sourcegraph, github.",
@@ -214,4 +249,15 @@ test("web_fetch default ceiling uses explicit truncation marker", async () => {
     const result = await executeTool(getTool("web_fetch"), { url: "https://example.test" });
 
     assertMatch(firstText(result), /web_fetch output truncated at 50000 characters/);
+    assertTyped("web_fetch", result);
+});
+
+test("ketch execution errors keep readable text and omit structured results", async () => {
+    const { getTool } = setup(() => {
+        throw new Error("missing ketch");
+    });
+    const result = await executeTool(getTool("web_fetch"), { url: "https://example.test" });
+    assertEquals(result.isError, true);
+    assertEquals(result.structuredContent, undefined);
+    assertMatch(firstText(result), /Error running ketch: missing ketch/);
 });

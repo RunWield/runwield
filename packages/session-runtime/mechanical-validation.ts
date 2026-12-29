@@ -60,6 +60,9 @@ async function runLocalCI({
     hostedSession,
     cwd,
     afterCommandSaved,
+    affectedSince,
+    scenarioTests,
+    onCommandStart,
     settingsPolicy = "ordinary-project",
 }: LocalCIOptions): Promise<ValidationLocalCIResult> {
     if (!cwd) throw new Error("runLocalCI: cwd is required");
@@ -74,8 +77,12 @@ async function runLocalCI({
         const commandOptions: ValidationCommandOptions = {
             cwd,
             settingsPolicy,
+            affectedSince,
+            scenarioTests,
             signal: abortController.signal,
-            onCommandStart(command) {
+            async onCommandStart(command, check) {
+                if (onCommandStart) await onCommandStart(command, check);
+                else emitSystemStatus(hostedSession, buildValidationUserMessage({ kind: "ci_running", check }));
                 runtimeTool = describeRuntimeTool("bash", { command });
                 emitHostedSessionRuntimeEvent(hostedSession, {
                     type: RuntimeEventTypes.TOOL_START,
@@ -109,7 +116,7 @@ async function runLocalCI({
                 }),
             };
         }
-        if (runtimeTool) {
+        if (runtimeTool && result.kind !== "skipped") {
             const output =
                 result.kind === "operational_failure" ||
                 (result.kind === "canceled" && result.output === "Validation canceled.")

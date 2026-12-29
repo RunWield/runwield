@@ -1,8 +1,9 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertContainedPath, atomicWriteTextFile, openNativeFileLock } from "@runwield/resources/fs";
 import type { Project } from "./index.ts";
 import { isPlanningSetup, type PlanningSetupFile } from "./planning-setup.ts";
+import { removeUnchangedWorktree } from "./worktree-git.ts";
 
 export interface Registration {
     worktree?: string;
@@ -115,6 +116,23 @@ export function planningCheckoutBranch(id: string) {
     return `wld/${id}`;
 }
 
+export function resolveWorktreeRegistration(
+    project: Project,
+    planId: string,
+    worktree: string,
+    branch: string | undefined,
+    checkouts: PlanningCheckout[],
+) {
+    const checkout = !branch && checkouts.find(({ planId: owner }) => owner === planId);
+    if (checkout && worktree !== planningCheckoutWorktree(checkout.id))
+        throw new Error("The Plan's worktree registration conflicts with its planning checkout.");
+    return {
+        path: join(project.path, worktree),
+        branch: branch ?? planningCheckoutBranch(checkout ? checkout.id : planId),
+        missingPlanningBranch: checkout ? checkout.id : undefined,
+    };
+}
+
 export function openRegistry(project: Project) {
     const file = join(project.path, "registry.json");
     const checkoutFile = join(project.path, "checkouts.json");
@@ -169,6 +187,45 @@ export function openRegistry(project: Project) {
         }
     }
 
+    function forget(planId: string, cleanup?: { baseBranch: string; expectedHead: string }) {
+        validateId(planId);
+        return locked(async () => {
+            const registry = await readRegistry(file);
+            const checkouts = await readCheckouts(checkoutFile);
+            const owned = [...checkouts.values()].filter((checkout) => checkout.planId === planId);
+            const previous = registry.get(planId);
+            if (cleanup && previous?.worktree) {
+                await validateWorktree(previous.worktree);
+                const { path, branch } = resolveWorktreeRegistration(
+                    project,
+                    planId,
+                    previous.worktree,
+                    previous.branch,
+                    owned,
+                );
+                await removeUnchangedWorktree(project, path, branch, cleanup.baseBranch, cleanup.expectedHead);
+                await validateWorktree(previous.worktree);
+                const present = await lstat(path).catch((error: Error & { code?: string }) => {
+                    if (error.code !== "ENOENT") throw error;
+                    return undefined;
+                });
+                if (present) throw new Error(`The registered worktree still exists at ${path}.`);
+            }
+            if (cleanup && previous?.sessions.length) {
+                if (previous.worktree) {
+                    registry.set(planId, { sessions: previous.sessions });
+                    await writeRegistry(registry);
+                }
+            } else if (registry.delete(planId)) {
+                await writeRegistry(registry);
+            }
+            if (owned.length) {
+                for (const { id } of owned) checkouts.delete(id);
+                await writeCheckouts(checkouts);
+            }
+        });
+    }
+
     return {
         async get(planId: string) {
             validateId(planId);
@@ -219,20 +276,10 @@ export function openRegistry(project: Project) {
                 return { ...previous, sessions: [...sessions, sessionId] };
             });
         },
-        /** Forget the Plan and any planning checkout record it owned. */
-        remove(planId: string) {
-            validateId(planId);
-            return locked(async () => {
-                const registry = await readRegistry(file);
-                const checkouts = await readCheckouts(checkoutFile);
-                const owned = [...checkouts.values()].filter((checkout) => checkout.planId === planId);
-                if (registry.delete(planId)) await writeRegistry(registry);
-                if (owned.length) {
-                    for (const { id } of owned) checkouts.delete(id);
-                    await writeCheckouts(checkouts);
-                }
-            });
-        },
+        /** Hold the registry lock across Git cleanup. Clear checkout ownership only after cleanup succeeds. */
+        cleanupWorktree: (planId: string, baseBranch: string, expectedHead: string) =>
+            forget(planId, { baseBranch, expectedHead }),
+        remove: (planId: string) => forget(planId),
         async checkouts() {
             return [...(await readCheckouts(checkoutFile)).values()];
         },

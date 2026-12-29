@@ -606,17 +606,24 @@ export async function runEpicIntegrationGate(
             if (checks.result.kind === "canceled") return { kind: "paused", reason: "Project checks canceled." };
             if (checks.result.kind === "operational_failure")
                 return { kind: "paused", reason: checks.result.failure.message };
+            const check = checks.result;
+            const skipped = check.kind === "skipped";
+            const checksSummary = skipped
+                ? "Project checks did not run because Mechanical Validation is off."
+                : checks.finding
+                  ? `${checks.finding.title}. ${checks.finding.detail}`
+                  : "Project checks passed.";
             const scenarios = await collectScenarioEvidence({
                 cwd: path,
                 commit: head,
                 claimed: [...claimedScenarios(epic.body, "Epic"), ...state.children.flatMap((child) => child.claims)],
-                suitePassed: !checks.finding,
+                suitePassed: check.kind === "completed" && check.check.coverage === "full" && !checks.finding,
                 resultsPath: workflowValidationCommand.resultsPath(path),
-                runStartedAt: checks.result.runStartedAt,
+                runStartedAt: check.kind === "completed" ? check.runStartedAt : undefined,
             });
             const prompt = buildIntegrationReviewRequest(
                 state,
-                checks.finding?.detail ?? "Project checks passed.",
+                checksSummary,
                 await filesByChild(project.root, state),
                 scenarios,
             );
@@ -633,11 +640,9 @@ export async function runEpicIntegrationGate(
                     rows: [
                         {
                             label: "Project checks",
-                            outcome: checks.finding ? "Failed" : "Passed",
-                            detail: checks.finding
-                                ? `${checks.finding.title}. ${checks.finding.detail}`
-                                : "Verification Command passed.",
-                            tone: checks.finding ? "warning" : "success",
+                            outcome: skipped ? "Skipped" : checks.finding ? "Failed" : "Passed",
+                            detail: checksSummary,
+                            tone: skipped ? "neutral" : checks.finding ? "warning" : "success",
                         },
                         { label: `Integration review (round ${round})`, ...review },
                         codeReviewReportRow(human),

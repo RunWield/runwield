@@ -6,7 +6,8 @@ export const INIT_VERIFICATION_COMMAND_PLACEHOLDER = 'echo "verification not imp
 type InitVerificationCommandParameters = Static<typeof initVerificationCommandDefinition.parameters>;
 
 export type PreparedProjectCommands =
-    { ok: true; verificationCommand?: string; setupCommand?: string } | { ok: false; reason: string };
+    | { ok: true; verificationCommand?: string; setupCommand?: string; affectedTestsCommand?: string }
+    | { ok: false; reason: string };
 
 /** Trim the supplied commands and preserve omissions so the caller can write only the requested settings. */
 export function prepareProjectCommands(params: InitVerificationCommandParameters): PreparedProjectCommands {
@@ -14,10 +15,17 @@ export function prepareProjectCommands(params: InitVerificationCommandParameters
     const command = params.command?.trim() || "";
     const usePlaceholder = params.verificationNotImplemented === true;
     const setupCommand = params.setupCommand?.trim();
-    if ((hasVerification && usePlaceholder === Boolean(command)) || (!hasVerification && setupCommand === undefined)) {
+    const affectedTestsCommand = params.affectedTestsCommand?.trim();
+    if (affectedTestsCommand !== undefined && !affectedTestsCommand.includes("{tests}")) {
+        return { ok: false, reason: "The affectedTestsCommand must contain {tests}." };
+    }
+    if (
+        (hasVerification && usePlaceholder === Boolean(command)) ||
+        (!hasVerification && setupCommand === undefined && affectedTestsCommand === undefined)
+    ) {
         return {
             ok: false,
-            reason: "Provide a non-empty verification command or verificationNotImplemented true, a setupCommand (empty means no setup), or both resolved commands.",
+            reason: "Provide a non-empty verification command or verificationNotImplemented true, a setupCommand (empty means no setup), or an affectedTestsCommand.",
         };
     }
     return {
@@ -26,5 +34,6 @@ export function prepareProjectCommands(params: InitVerificationCommandParameters
             ? { verificationCommand: usePlaceholder ? INIT_VERIFICATION_COMMAND_PLACEHOLDER : command }
             : {}),
         ...(setupCommand !== undefined ? { setupCommand } : {}),
+        ...(affectedTestsCommand !== undefined ? { affectedTestsCommand } : {}),
     };
 }

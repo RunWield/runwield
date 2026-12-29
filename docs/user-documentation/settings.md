@@ -504,6 +504,36 @@ or Project settings. The Project values take precedence. RunWield saves these ch
 generation preference with the publication attempt before preparing delivery artifacts. Later edits apply to new
 publications.
 
+## Mechanical Validation
+
+In `/settings`, select **Mechanical validation**. Choose **This project** or **All projects**.
+The Project choice takes precedence. RunWield reads `mechanicalValidation` from the primary checkout, not from an
+execution worktree. An invalid value uses `full`.
+
+| `mechanicalValidation` | What runs                                                                                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto` (default)       | Affected tests for Quick Fixes and Plan review repairs when available. Full checks for the first Plan check, CI repairs on a Plan, and the Epic Integration Gate. |
+| `full`                 | Always run `verification_command`, the full Verification Command.                                                                                                 |
+| `off`                  | Skip Mechanical Validation. RunWield does not ask for a command. Review and delivery continue.                                                                    |
+
+Set `affected_tests_command` in the Project’s `.wld/settings.json`, or confirm one during Init. RunWield replaces
+each `{tests}` with quoted paths to selected test files, relative to the checkout where it runs the command.
+Write `{tests}` as a separate argument without quotes. Use simple commands joined with `&&` if needed. Put shell
+expansions, redirections, or other shell syntax in a script and pass `{tests}` to that script.
+Include lint, type checks, or builds if you want them to run. The Verification Command remains required when checks
+are enabled. If the affected command is missing or invalid, selection fails, or no runnable tests are selected,
+RunWield runs the full Verification Command and shows why.
+
+| Runner | Example `affected_tests_command`                                            |
+| ------ | --------------------------------------------------------------------------- |
+| Vitest | `npm run lint && npx vitest run {tests}`                                    |
+| pytest | `ruff check . && pytest --junitxml=scenario-results.xml {tests}`            |
+| Bun    | `bun test --reporter=junit --reporter-outfile=scenario-results.xml {tests}` |
+
+Affected-test selection can miss tests. Cymbal matches names in source code and cannot follow every callback or
+dynamic call. Use `full` when every test must run. To show fresh [scenario evidence](workflows.md#scenario-evidence),
+make both commands write JUnit XML to `test_results_path`.
+
 ## Manual QA checklist
 
 ### `generateManualQaChecklist`
@@ -527,7 +557,7 @@ For example, set **All projects** to **On**, then set **This project** to **Off 
 
 The Project with the override stays off. Other Projects without an override inherit On.
 
-When on, RunWield generates a checklist after a Quick Fix passes its checks or a Plan finishes verified delivery.
+When on, RunWield generates a checklist after a Quick Fix passes or skips its checks, or a Plan finishes verified delivery.
 For an Epic child, RunWield saves the checklist as an attachment. Turning generation off keeps saved checklists
 available. This setting does not change validation, Work Records, or conversational suggestions in Connect.
 
@@ -591,8 +621,10 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `imageGeneration`                          | object            | unset                                           | global + project | Image model used by the `create_image` tool. See [`imageGeneration`](#imagegeneration).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `compactOnResumeThresholdPercent`          | integer           | `1`-`100`, default `50`                         | global + project | `/resume` offers compaction when estimated context reaches this percentage of the selected model context window.                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `worktree_setup_command`                   | string            | unset                                           | project          | Approved setup command run in the execution worktree before its first preparation commit and Git hooks. For example, `bun run install:locked`. Use an idempotent command that leaves versioned files unchanged and writes dependencies only to ignored paths. An empty string declares that no setup is required. Without configuration, commit hooks prompt for a command or confirmation that setup is already complete; no installer is inferred. Failed or canceled setup pauses execution and preserves command output for retry. |
-| `verification_command`                     | string            | no default                                      | project          | Command used by Workflow Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                                    |
-| `test_results_path`                        | string            | unset                                           | project          | File or directory of [JUnit results](workflows.md#scenario-evidence) written by the Verification Command. Use a relative path inside the execution checkout.                                                                                                                                                                                                                                                                                                                                                                           |
+| `verification_command`                     | string            | no default                                      | project          | Full command used by Mechanical Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                             |
+| `mechanicalValidation`                     | string            | `auto`                                          | global, project  | [Choose full, affected, or skipped checks](#mechanical-validation).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `affected_tests_command`                   | string            | unset                                           | project          | Command for selected files. Include `{tests}`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `test_results_path`                        | string            | unset                                           | project          | File or directory of [JUnit results](workflows.md#scenario-evidence) written by either validation command. Use a relative path inside the execution checkout.                                                                                                                                                                                                                                                                                                                                                                          |
 | `codereview`                               | string            | `none`, `ask`, `always`; default `ask`          | global + project | Optional Plannotator human code review gate after local validation and semantic review pass, before merge-back. Invalid values fall back to `none`.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `guidedReview`                             | string            | `none`, `ask`, `auto`, `always`; default `auto` | global + project | Guided Review Explainer generation policy inside human code review. Invalid values fall back to `none`; manual generation remains available when supported.                                                                                                                                                                                                                                                                                                                                                                            |
 | `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | Stored preference for keeping merged worktrees. Confirmed publication completes its recorded checkout cleanup and preserves leftover files.                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -873,7 +905,7 @@ under `none`. Approval can proceed to publication without AI review approval. Th
 From either path, code review chat lets you ask questions or request edits. The Reviewer-Feedback Engineer receives
 your conversation, annotations, and images in a fresh session. For Git projects, RunWield compares the reviewed patch
 before and after the turn, not the Agent's report. An unchanged patch keeps the review decision, evidence, Plan status,
-and CI results; no CI run starts. A changed patch records “Changes requested”, runs CI after repair, and reopens code
+and check results; no check starts. A changed patch records “Changes requested”, applies the Project’s validation policy after repair, and reopens code
 review with the new diff and the same conversation, without another AI review. Scope changes need a confirmed
 [Plan Deviation](../prd/runwield-core-prd.md#plan-deviations); chat agreement alone does not replace the Plan.
 
@@ -1288,9 +1320,8 @@ RunWield and Pi migrate a few older key shapes while loading settings:
 
 ## codemode
 
-Pi-backed Agents read `codemode` through the usual RunWield settings files; project fields override global fields.
-There is no separate codemode `.pi` configuration. Availability is controlled by the Agent's tool list, as described
-under [customization](customization.md#codemode).
+Use `codemode` in global or project settings to configure Pi-backed Agents. An Agent must include `codemode` in its
+tool list to use it. See [Codemode customization](customization.md#codemode).
 
 ```jsonc
 {
@@ -1301,6 +1332,21 @@ under [customization](customization.md#codemode).
 }
 ```
 
-`mode: "on"` keeps ordinary tool declarations alongside codemode. `"only"` presents callable tools through codemode,
-while workflow decisions remain directly declared. `inlineBudget` is the nonnegative estimated-token budget for inline
-tool declarations; `0` relies on script discovery. Neither setting expands tool authority.
+- `mode: "on"` (default): authorized `code_*`, `web_*`, and `git_*` tools run inside Codemode only. Other tools
+  remain directly available when authorized.
+- `mode: "only"`: other script-callable tools also move out of direct model requests. Workflow decisions stay direct.
+- `mode: "off"`: the Session does not offer Codemode. Authorized code, web, and Git tools are available directly.
+- `inlineBudget`: nonnegative estimated-token budget for inline declarations. The default is `3000`. Set `0` to
+  discover namespaced tools with `api()` instead.
+
+Each field uses the first valid value in this order:
+
+1. `modelPresets.<activeModelPreset>.agents.<agentName>.codemode`
+2. `agents.<agentName>.codemode`
+3. `modelPresets.<activeModelPreset>.codemode`
+4. Project `codemode`
+5. Global `codemode`
+6. Defaults
+
+To use direct calls with a local model, add `"codemode": { "mode": "off" }` to its model preset. Neither field adds
+tools to an Agent's allowed list.

@@ -46,6 +46,7 @@ interface RunPromptOptions {
     transitionSteering?: AgentTransitionSteeringEntry[];
     onTransitionSteeringConsumed?: () => void;
     requestId?: string;
+    beforeDispatch?: () => Promise<void>;
 }
 
 export interface AgentTransitionSteeringEntry {
@@ -103,6 +104,7 @@ export async function runPrompt({
     transitionSteering = [],
     onTransitionSteeringConsumed,
     requestId = `prompt:${crypto.randomUUID()}`,
+    beforeDispatch,
 }: RunPromptOptions): Promise<AgentMessage[]> {
     const projectRoot = cwd || (session as SessionModelContext).runWieldProjectRoot || hostedSession?.cwd || getCwd();
     const baseImages = images || [];
@@ -230,7 +232,10 @@ export async function runPrompt({
                 await nativePiPromptCompaction.preparePrompt({ session, prompt: preparedImages, agentName });
             }
             signal?.throwIfAborted();
-            if (!hostedSession) break;
+            if (!hostedSession) {
+                if (beforeDispatch) await beforeDispatch();
+                break;
+            }
 
             await hostedSession.waitForAgentSteeringPreparations();
             signal?.throwIfAborted();
@@ -245,6 +250,12 @@ export async function runPrompt({
             // Claim the wake at dispatch so cancellation during preparation leaves user steering untouched.
             hostedSession.claimGeneratedTaskDispatch();
             const consumedSteering = hostedSession.consumeAgentTransitionSteering();
+            try {
+                if (beforeDispatch) await beforeDispatch();
+            } catch (error) {
+                hostedSession.restoreAgentTransitionSteering(consumedSteering);
+                throw error;
+            }
             transitionSteering.splice(0, transitionSteering.length, ...consumedSteering);
             publishTransitionSteeringConsumption(hostedSession, consumedSteering);
             onTransitionSteeringConsumed?.();

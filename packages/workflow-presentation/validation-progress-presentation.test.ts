@@ -29,13 +29,13 @@ function progress(
 }
 
 test("validation progress labels use owner terms", () => {
-    assertEquals(validationStageLabel("ci"), "Verification Command");
+    assertEquals(validationStageLabel("ci"), "Mechanical Validation");
     assertEquals(validationStageLabel("semantic_review"), "AI review");
     assertEquals(validationStageLabel("human_review"), "Code review");
     assertEquals(validationStageLabel("engineer_repair"), "Repair");
     assertEquals(validationStageLabel("merge"), "Merge worktree");
     assertEquals(validationStageLabel("terminal"), "Validation result");
-    assertEquals(validationCheckLabel("ci"), "Verification Command");
+    assertEquals(validationCheckLabel("ci"), "Mechanical Validation");
     assertEquals(validationCheckLabel("semanticReview"), "AI review");
     assertEquals(validationCheckLabel("humanReview"), "Code review");
     assertEquals(validationCheckLabel("merge"), "Merge worktree");
@@ -48,6 +48,12 @@ test("validation progress headings hide raw stages and counters", () => {
         progress({ kind: "workflow", outcome: "paused", stage: "human_review" }),
         progress({ kind: "workflow", outcome: "failed", stage: "terminal" }),
         progress({ kind: "workflow", outcome: "verified", stage: "terminal" }),
+        progress({
+            kind: "workflow",
+            outcome: "verified",
+            stage: "terminal",
+            checks: { ...BASE_CHECKS, ci: "skipped" },
+        }),
         progress({
             kind: "mechanical",
             outcome: "failed",
@@ -64,17 +70,18 @@ test("validation progress headings hide raw stages and counters", () => {
     const headings = cases.map(validationProgressHeading);
 
     assertEquals(headings, [
-        "Verification Command running",
+        "Mechanical Validation running",
         "AI review running",
         "Code review paused",
         "Validation failed",
         "Validation passed",
-        "Verification Command failed",
-        "Verification Command done",
+        "Validation complete",
+        "Mechanical Validation failed",
+        "Mechanical Validation done",
     ]);
     for (const heading of headings) {
         assertEquals(heading.includes("semantic_review"), false, heading);
-        assertEquals(heading.includes("Mechanical"), false, heading);
+        assertEquals(heading.includes("engineer_repair"), false, heading);
         assertEquals(heading.includes("Semantic Code Review"), false, heading);
         assertEquals(heading.includes("4"), false, heading);
     }
@@ -95,6 +102,6 @@ test("validation check summary uses shared labels without raw check names", () =
         }),
     );
 
-    assertEquals(summary, "Verification Command done, AI review passed, Code review skipped, Merge worktree running");
+    assertEquals(summary, "Mechanical Validation done, AI review passed, Code review skipped, Merge worktree running");
     assertEquals(summary.includes("semanticReview"), false);
 });

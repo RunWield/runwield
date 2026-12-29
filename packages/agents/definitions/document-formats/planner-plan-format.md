@@ -88,15 +88,15 @@ confirms it. An existing declared value is already confirmed; preserve it unless
 
 ## Verification Plan
 
-- Automated: exact command (s) to run. Only add focused tests or validation steps here, not the project's full CI;
-  RunWield will run the full CI always after plan implementation.
+- Automated: list the exact focused tests and checks the Engineer runs and reports. RunWield uses the Project
+  setting to run full checks, affected tests, or no Mechanical Validation after completion.
 - Manual: precise user flows / checks
 - Expected results for key scenarios
 - For each claimed scenario: name the exact existing or planned test and the result it must prove. Follow the
   [engineering practice for test names](../shared-practice/engineering-practice.md#engineering-practice). For a manual
   test, name the test and state what to observe.
-- For browser UI work: the exact headed-browser checks a Frontend Engineer must perform, and the dev-server command and
-  URL if known.
+- For browser UI work: the exact real-browser checks a Frontend Engineer must perform (headless; do not ask for headed),
+  and the dev-server command and URL if known.
 - When existing tests cover code this Plan reshapes: which behavior must still be protected afterwards, and which
   behavior is expected to stop existing. Without that split, a test that no longer compiles gets deleted and the suite
   still passes.

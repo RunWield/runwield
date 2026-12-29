@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, getSystemMessageText } from "@earendil-works/pi-ai";
@@ -17,7 +18,7 @@ import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
 import { makePublicationOutcomeFixture } from "../workflow/testing/publication-outcome-fixture.ts";
 
-test("CORE-VAL-9: rejected implementation checkpoint routes to Core repair and validates after fix", async () => {
+test("CORE-VAL-23: rejected implementation checkpoint routes to Core repair and validates after fix", async () => {
     await withRuntimeCommandFixture(
         "checkpoint-repair-",
         async ({ homeDir, projectRoot, setModelResponseFactories }) => {
@@ -126,7 +127,7 @@ test("CORE-VAL-9: rejected implementation checkpoint routes to Core repair and v
     );
 });
 
-test("CORE-PUB-17: failed execution setup repairs in Core before plans.start", async () => {
+test("CORE-PUB-27: failed execution setup repairs in Core before plans.start", async () => {
     await withRuntimeCommandFixture(
         "startup-setup-repair-",
         async ({ homeDir, projectRoot, setModelResponseFactories }) => {
@@ -211,7 +212,7 @@ test("CORE-PUB-17: failed execution setup repairs in Core before plans.start", a
     );
 });
 
-test("CORE-PUB-17: startup setup that moves HEAD pauses Core without starting the Plan", async () => {
+test("CORE-PUB-27: startup setup that moves HEAD pauses Core without starting the Plan", async () => {
     await withRuntimeCommandFixture("startup-history-move-", async ({ homeDir, projectRoot }) => {
         await git(projectRoot, ["init", "-b", "main"]);
         await configureFixtureIdentity(projectRoot);
@@ -381,6 +382,63 @@ test("an interrupted semantic repair resumes its saved Plan and worktree in one 
             } finally {
                 await handle.close();
                 await fixture.cleanup();
+            }
+        },
+    );
+});
+
+test("Core rechecks an edit made just before the saved repair prompt", async () => {
+    await withRuntimeCommandFixture(
+        "repair-dispatch-drift-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            const { plans, planId, executionCwd, state, dispose } = await makePublicationOutcomeFixture(projectRoot);
+            setExactProjectCustomSetting(
+                "verification_command",
+                `grep -qx 'updated feature' feature.txt || { echo 'Check failed on the old feature'; exit 1; }`,
+                projectRoot,
+            );
+            setExactProjectCustomSetting("codereview", "none", projectRoot);
+            await workflowExecutionPreferences.update(projectRoot, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: false,
+            });
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "repair-dispatch-drift");
+            let edited = false;
+            const unsubscribe = handle.runtime.subscribeSessionEvents(handle.adoptedSessionId, (event) => {
+                if (event.type !== "agent_changed" || event.agentName !== "reviewer-feedback-engineer" || edited)
+                    return;
+                writeFileSync(join(executionCwd, "feature.txt"), "updated feature\n");
+                edited = true;
+            });
+            try {
+                const prompts: string[] = [];
+                setModelResponseFactories([
+                    (context) => {
+                        prompts.push(JSON.stringify(context.messages));
+                        return fauxAssistantMessage(
+                            fauxToolCall("review_diff", { command: "show", path: "feature.txt" }),
+                        );
+                    },
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                ]);
+                const result = await handle.runtime.runValidation(handle.adoptedSessionId, {
+                    planName: (await plans.get(planId)).name,
+                    executionContext: state,
+                });
+                assert(edited, "Expected a checkout edit when the repair Agent activated.");
+                assert.equal(prompts.length, 1);
+                assert.doesNotMatch(prompts[0], /Check failed on the old feature/);
+                const saved = await plans.get(planId);
+                assert.equal(result?.kind, "verified", JSON.stringify(result));
+                assert.equal(saved.validationCounts?.ciRuns, 2);
+                assert.equal(saved.validationCounts?.ciRepairs ?? 0, 0);
+                assert.equal(await git(projectRoot, ["show", "main:feature.txt"]), "updated feature");
+            } finally {
+                unsubscribe();
+                await handle.close();
+                await fixture.cleanup();
+                await dispose();
             }
         },
     );
@@ -682,7 +740,7 @@ test("loading another Plan does not resume the Session's pending validation repa
     );
 });
 
-test("CORE-PUB-17: a saved Core staging setup repair can continue before a merge exists", async () => {
+test("CORE-PUB-27: a saved Core staging setup repair can continue before a merge exists", async () => {
     await withRuntimeCommandFixture(
         "staging-setup-repair-",
         async ({ homeDir, projectRoot, setModelResponseFactories }) => {
@@ -751,6 +809,44 @@ test("CORE-PUB-17: a saved Core staging setup repair can continue before a merge
                 await handle.close();
                 await fixture.cleanup();
                 await git(projectRoot, ["worktree", "remove", "--force", stage]).catch(() => {});
+                await dispose();
+            }
+        },
+    );
+});
+
+test("R4-16: two dispatched publication repairs preserve the recovery pause", async () => {
+    await withRuntimeCommandFixture(
+        "exhausted-publication-repair-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            const { project, plans, planId, state, dispose } = await makePublicationOutcomeFixture(projectRoot);
+            await writeFile(join(projectRoot, "feature.txt"), "landing feature\n");
+            await git(projectRoot, ["commit", "-am", "Change the landing branch"]);
+            setExactProjectCustomSetting("verification_command", "true", projectRoot);
+            setExactProjectCustomSetting("codereview", "none", projectRoot);
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "publication-repair");
+            try {
+                const reportUnresolved = () =>
+                    fauxAssistantMessage(fauxToolCall("task_completed", { message: "Checked the staging checkout." }));
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" })),
+                    () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                    reportUnresolved,
+                    reportUnresolved,
+                ]);
+                const result = await handle.runtime.runValidation(handle.adoptedSessionId, {
+                    planName: (await plans.get(planId)).name,
+                    executionContext: state,
+                });
+                const checkpoint = readValidationCheckpoint(await plans.get(planId));
+                assert.equal(checkpoint?.publicationRepair?.unresolvedCompletions, 2);
+                assert.equal(result?.kind, "paused", JSON.stringify(result));
+                assert.match(result.reason ?? "", /Two publication repairs did not pass staging checks/);
+                assert.match(await git(join(project.path, "staging", planId), ["ls-files", "-u"]), /feature.txt/);
+            } finally {
+                await handle.close();
+                await fixture.cleanup();
                 await dispose();
             }
         },

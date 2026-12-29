@@ -1,5 +1,7 @@
 import { Type } from "typebox";
 
+export const GIT_TOOL_NAMESPACE = { name: "git", description: "Inspect repository status and diffs." };
+
 export const GIT_STATUS_TOOL_NAME = "git_status";
 export const DEFAULT_MAX_UNTRACKED = 200;
 export const MAX_UNTRACKED_LIMIT = 1000;
@@ -28,11 +30,37 @@ const PARAMETERS = Type.Object(
     { additionalProperties: false },
 );
 
+const nullableString = Type.Union([Type.String(), Type.Null()]);
+const statusEntry = Type.Object(
+    { path: Type.String(), status: Type.String(), oldPath: Type.Optional(Type.String()) },
+    { title: "GitStatusEntry" },
+);
+const outputSchema = Type.Object({
+    branch: nullableString,
+    oid: nullableString,
+    detached: Type.Boolean(),
+    unborn: Type.Boolean(),
+    upstream: nullableString,
+    ahead: Type.Number(),
+    behind: Type.Number(),
+    operation: Type.Union([Type.Enum(["merge", "rebase", "cherry-pick", "revert", "bisect"]), Type.Null()]),
+    clean: Type.Boolean(),
+    conflicted: Type.Array(Type.String()),
+    staged: Type.Array(statusEntry),
+    unstaged: Type.Array(statusEntry),
+    untracked: Type.Array(Type.String()),
+    untrackedTotal: Type.Number(),
+    untrackedTruncated: Type.Boolean(),
+});
+
 export const gitStatusDefinition = {
+    codemodeExposure: "conditional",
+    namespace: GIT_TOOL_NAMESPACE,
+    outputSchema,
     name: GIT_STATUS_TOOL_NAME,
     label: "Git Status",
     description:
-        "Read-only repository status returned as compact JSON: branch, OID, detached/unborn state, upstream ahead/behind, active Git operation, conflicted, staged, unstaged, and capped untracked paths. Runs against the Session cwd without optional index locks.",
+        "Inspect the Session checkout without optional index locks: branch, tracking state, operation, conflicts, and grouped changes.",
     promptSnippet: "git_status({ path?, includeUntracked?, maxUntracked? }): Inspect repository status as JSON.",
     parameters: PARAMETERS,
 } as const;

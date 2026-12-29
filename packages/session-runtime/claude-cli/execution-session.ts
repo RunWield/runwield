@@ -228,6 +228,8 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
         let command: PreparedClaudeCliCommand | null = null;
         let process: ClaudeCliProcessResult | null = null;
         let statusEmitted = false;
+        const dispatchReady = options.recordDispatch && Promise.withResolvers<boolean>();
+        let awaitingDispatch = Boolean(dispatchReady);
         let assistantAuthenticationFailed = false;
         this.turnAbortController = new AbortController();
         const combinedSignal = options.signal
@@ -242,7 +244,7 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
             message?: string,
         ) => {
             if (options.signal?.reason instanceof WorkflowStepCompleted) return;
-            if (statusEmitted) return;
+            if (statusEmitted || awaitingDispatch) return;
             statusEmitted = true;
             const entry = buildBackendStatusEntry(kind, {
                 exitCode,
@@ -368,6 +370,7 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
                         onUnexpectedDisconnect: () => {
                             if (!combinedSignal.aborted) emitFailure("bridge_disconnected", null);
                         },
+                        dispatchReady: dispatchReady?.promise,
                         beforeRuntimeToolEvent: () => flushRuntimeDeltas(),
                         readPendingSteering: () => this.getSteeringMessages(),
                         onTerminalAccepted: () => process?.kill(),
@@ -396,6 +399,9 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
                 throw error;
             }
 
+            if (options.prepareDispatch) await options.prepareDispatch();
+            combinedSignal.throwIfAborted();
+
             let inputAccepted = false;
             let inputPublished = false;
             const pendingOutputEffects: (() => void)[] = [];
@@ -407,7 +413,10 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
             const initialInput = process.sendUserMessage(preparedTurn.stdinText);
             this.activeProcess = process;
             const earlyInputs = earlySteering.map((message) => process!.sendUserMessage(message.text, message.id));
-            const input = Promise.all([initialInput, ...earlyInputs]).then(
+            // A later steering write cannot undo acceptance of the repair prompt.
+            const allInputs = Promise.all([initialInput, ...earlyInputs]);
+            if (dispatchReady) void allInputs.catch(() => {});
+            const input = (dispatchReady ? initialInput : allInputs).then(
                 () => {
                     inputAccepted = true;
                 },
@@ -538,8 +547,8 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
                 (reason) => ({ error: reason instanceof Error ? reason : new Error(String(reason)) }),
             );
 
-            // Reading starts alongside stdin. Defer transcript effects until the complete
-            // initial input is accepted, but allow EOF or a parser failure to end startup.
+            // Read stdout alongside stdin. Defer transcript effects until input is accepted,
+            // but allow EOF or a parser failure to end startup.
             await Promise.race([input, stdout]);
             if (!inputAccepted) {
                 const [status, output] = await Promise.all([
@@ -558,10 +567,18 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
                     );
                 }
             }
-            combinedSignal.throwIfAborted();
+            if (!dispatchReady) combinedSignal.throwIfAborted();
             const { userMessage } = preparedTurn;
-            this.sessionManager.appendMessage(userMessage);
-            this.messages.push(userMessage as AgentMessage);
+            try {
+                this.sessionManager.appendMessage(userMessage);
+                this.messages.push(userMessage as AgentMessage);
+            } finally {
+                // The prompt write succeeded even if saving the Session message fails.
+                if (options.recordDispatch) await options.recordDispatch();
+            }
+            awaitingDispatch = false;
+            dispatchReady?.resolve(true);
+            combinedSignal.throwIfAborted();
             this.sessionManager.appendCustomEntry("runwield.execution_backend", {
                 version: 1,
                 backend: "claude-cli",
@@ -658,6 +675,7 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
             emitFailure("canceled", cancellation.exitCode);
             throw cancellation;
         } finally {
+            dispatchReady?.resolve(false);
             this.activeProcess = null;
             try {
                 try {

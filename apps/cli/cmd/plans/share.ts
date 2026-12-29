@@ -3,31 +3,28 @@ import { parseArgs } from "../../args.ts";
 import { openPlanSharing } from "@runwield/plan-server";
 import { openLocalProject } from "./local-store.ts";
 
-type PlansShareArgs =
-    | { help: true; projectSecrets: boolean }
-    | { help: false; target: string; planServer?: string; projectSecrets: boolean };
+type PlansShareArgs = { help: true } | { help: false; target: string; planServer?: string };
 
 /** @param {string[]} argv */
 export function parsePlansShareArgs(argv: string[]): PlansShareArgs {
     const parsed = parseArgs(argv, {
-        boolean: ["help", "project-secrets"],
+        boolean: ["help"],
         string: ["plan-server"],
         alias: { h: "help" },
     });
     const positionals = parsed._.map(String);
-    if (parsed.help) return { help: true, projectSecrets: Boolean(parsed["project-secrets"]) };
+    if (parsed.help) return { help: true };
     if (positionals.length === 0) throw new Error("Missing Plan name or id for share.");
     if (positionals.length > 1) throw new Error(`Unexpected share argument: ${positionals[1]}`);
     return {
         planServer: typeof parsed["plan-server"] === "string" ? parsed["plan-server"] : undefined,
-        projectSecrets: Boolean(parsed["project-secrets"]),
         help: false,
         target: positionals[0],
     };
 }
 
 function printShareHelp() {
-    console.log(`Usage: ${CLI_BIN} plans share <plan-name-or-id> [--plan-server <url>] [--project-secrets]
+    console.log(`Usage: ${CLI_BIN} plans share <plan-name-or-id> [--plan-server <url>]
 
 Publishes an active saved Plan to a Plan Server with share retry support and prints secret reviewer/maintainer URLs once.`);
 }

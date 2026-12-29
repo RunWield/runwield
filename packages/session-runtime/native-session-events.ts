@@ -77,7 +77,7 @@ function attach({
     let currentAssistantMessageId: string | null = null;
     let currentThinkingMessageId: string | null = null;
     const toolStartedAt: Map<string, number> = new Map();
-    const runtimeTools: Map<string, ReturnType<typeof describeRuntimeTool>> = new Map();
+    const runtimeToolArgs = new Map<string, Parameters<typeof describeRuntimeTool>[1]>();
     const runtimeAgentName = agent.displayName || agent.name;
     let cancellationSignal: AbortSignal | undefined;
 
@@ -272,7 +272,7 @@ function attach({
                 invokedToolNames.push(event.toolName);
                 toolStartedAt.set(callId, Date.now());
                 const runtimeTool = describeRuntimeTool(event.toolName, event.args);
-                runtimeTools.set(event.toolCallId, runtimeTool);
+                runtimeToolArgs.set(callId, event.args);
                 if (hostedSession?.cwd) {
                     void sessionExecutionRecording.legacyTools.start(
                         event.toolCallId,
@@ -336,12 +336,17 @@ function attach({
                         ].join("\n"),
                     );
                 }
+                const result = normalizeToolResult(event.partialResult);
                 emitRuntimeEvent({
                     type: RuntimeEventTypes.TOOL_UPDATE,
                     toolCallId: event.toolCallId,
                     ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-                    ...(runtimeTools.get(event.toolCallId) || describeRuntimeTool(event.toolName, event.args)),
-                    ...normalizeToolResult(event.partialResult),
+                    ...describeRuntimeTool(
+                        event.toolName,
+                        runtimeToolArgs.get(event.toolCallId) ?? event.args,
+                        result.details,
+                    ),
+                    ...result,
                 });
                 break;
             }
@@ -374,17 +379,18 @@ function attach({
                         ].join("\n"),
                     );
                 }
+                const result = normalizeToolResult(event.result);
                 emitRuntimeEvent({
                     type: RuntimeEventTypes.TOOL_END,
                     toolCallId: event.toolCallId,
                     ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-                    ...(runtimeTools.get(event.toolCallId) || describeRuntimeTool(event.toolName, undefined)),
+                    ...describeRuntimeTool(event.toolName, runtimeToolArgs.get(callId), result.details),
                     isError: Boolean(event.isError),
-                    ...normalizeToolResult(event.result),
+                    ...result,
                     durationMs,
                 });
                 toolStartedAt.delete(event.toolCallId);
-                runtimeTools.delete(event.toolCallId);
+                runtimeToolArgs.delete(callId);
                 break;
             }
             case "turn_start": {
@@ -470,7 +476,7 @@ function attach({
             cancellationSignal = undefined;
             invokedToolNames = [];
             toolStartedAt.clear();
-            runtimeTools.clear();
+            runtimeToolArgs.clear();
             thinkingActive = false;
             currentAssistantMessageId = null;
             currentThinkingMessageId = null;

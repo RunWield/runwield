@@ -12,6 +12,8 @@ export type NonGitExecutionKind = "featurePlan" | "quickFix";
 /** The scopes exposed in the settings menu. */
 export type ExecutionPreferenceScope = "global" | "project";
 
+export type MechanicalValidationMode = "auto" | "full" | "off";
+
 interface ExecutionPublicationPolicy {
     plans: boolean;
     workRecords: boolean;
@@ -20,6 +22,7 @@ interface ExecutionPublicationPolicy {
 
 /** Effective preferences for execution and publication in a Project. */
 export interface WorkflowExecutionPreferenceSnapshot {
+    readonly mechanicalValidation: MechanicalValidationMode;
     readonly cleanupMergedWorktrees: boolean;
     readonly autoMergePlansIntoTargetBranch: boolean;
     readonly generateManualQaChecklist: boolean;
@@ -79,7 +82,10 @@ export const workflowExecutionPreferences: WorkflowExecutionPreferences = {
         const project = readCustomSettings("project", projectRoot);
         const plans = mergedSection(personal.plans, project.plans);
         const records = mergedSection(personal.workRecords, project.workRecords);
+        const mode =
+            project.mechanicalValidation === undefined ? personal.mechanicalValidation : project.mechanicalValidation;
         return {
+            mechanicalValidation: mode === undefined ? "auto" : mode === "auto" || mode === "off" ? mode : "full",
             cleanupMergedWorktrees:
                 (project.cleanupMergedWorktrees === undefined
                     ? personal.cleanupMergedWorktrees

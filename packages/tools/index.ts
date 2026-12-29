@@ -1,4 +1,7 @@
-export { toolRegistry } from "./registry.ts";
+export { CODE_TOOL_NAMESPACE } from "./definitions/cymbal.ts";
+export { WEB_TOOL_NAMESPACE } from "./definitions/ketch.ts";
+export { GIT_TOOL_NAMESPACE } from "./definitions/git-status.ts";
+export { resolveToolExposure, toolRegistry } from "./registry.ts";
 export type { ExtensionToolName, ToolEntry, ToolName, ToolParameters, ToolRegistry } from "./registry.ts";
 export type { RoutingIntent, WorkKind } from "./routing.ts";
 export type {

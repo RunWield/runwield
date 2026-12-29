@@ -8,6 +8,7 @@ import {
     extractProductAgreement,
     initialState,
     isRunningPlanStatus,
+    isUserVerifiedWithoutChanges,
     productAgreementHash,
     transition,
     validateProductHistory,
@@ -272,7 +273,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
     const get = async (ref: string, options?: ReadPlanOptions) =>
         reconcileSequence(await readPlan(await find(ref), options?.refreshTitle));
-    const getById = async (id: string) => reconcileSequence(await readPlan(await find(id, true)));
+    const readSavedById = async (id: string) => readPlan(await find(id, true));
+    const getById = async (id: string) => reconcileSequence(await readSavedById(id));
     async function assertWriter(id: string, writer?: PlanWriter) {
         const held = await storage.writer(id);
         if (writer && (writer.id !== id || held?.token !== writer.token)) throw new Error("Plan lock lost");
@@ -852,13 +854,38 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         );
     }
     async function readContext(plan: Plan) {
+        const type = plan.type === "change" ? "plan" : plan.type;
+        const active =
+            plan.parentId || plan.dependencies.length || type !== "plan" ? await storage.listPlanSummaries(false) : [];
+        const byId = new Map(active.map((entry) => [entry.id, entry]));
+        if ((plan.parentId && !byId.has(plan.parentId)) || plan.dependencies.some((id) => !byId.has(id))) {
+            for (const entry of await storage.listPlanSummaries(true)) {
+                if (!byId.has(entry.id)) byId.set(entry.id, entry);
+            }
+        }
+        let parent = plan.parentId ? byId.get(plan.parentId) : undefined;
+        // A valid summary does not guarantee the parent body can be opened.
+        if (parent && (parent.status === null || !(await readPlan(parent).catch(() => null)))) parent = undefined;
+        const children =
+            type === "plan"
+                ? []
+                : active
+                      .filter(({ parentId }) => parentId === plan.id)
+                      .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name))
+                      .map(({ id, name, title, status, order }) => ({ id, name, title, status, order }));
         return {
             id: plan.id,
             name: plan.name,
             hash: planBodyHash(plan.body),
             status: plan.state.status,
             parentId: plan.parentId ?? null,
-            dependencies: await dependencyStates(plan),
+            type,
+            parent: parent ? { id: parent.id, title: parent.title } : null,
+            children,
+            dependencies: plan.dependencies.map((id) => {
+                const entry = byId.get(id);
+                return { id, name: entry?.name, status: entry?.status ?? null };
+            }),
         };
     }
     function transitionPlan(plan: Plan, event: PlanEvent) {
@@ -866,7 +893,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         const next = { ...plan, state };
         if (
             state.status === PlanStatuses.DRAFT ||
-            state.status === PlanStatuses.USER_VERIFIED ||
+            (state.status === PlanStatuses.USER_VERIFIED && !isUserVerifiedWithoutChanges(state)) ||
             state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
             event.type === "begin_execution_reset"
         )
@@ -1397,6 +1424,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         summaries,
         get,
         getById,
+        readSavedById,
         readContext,
         write,
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),

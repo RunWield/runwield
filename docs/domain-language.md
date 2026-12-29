@@ -299,8 +299,9 @@ _Avoid_: QUICK_FIX, feature, coding task
 **QUICK_FIX**: A Routing Intent for a bounded code implementation with no planning phase and no Plan file. _Avoid_:
 Operational, hotfix, patch, feature
 
-**PLANNED_CHANGE**: The Routing Intent and executable Plan Classification for material code work requiring a reviewed
-Plan, independent of Work Kind. _Avoid_: FEATURE when referring to workflow, planned feature
+**PLANNED_CHANGE**: The Routing Intent and executable Plan Classification for work requiring a reviewed Plan,
+independent of Work Kind. A Git Plan can finish without repository changes. The owner confirms the Engineer's report
+and the Plan becomes User Verified without publication. _Avoid_: FEATURE when referring to workflow, planned feature
 
 **Work Kind**: The Plan metadata field describing requested work as `BUG_FIX`, `FEATURE`, `REFACTOR`, `MAINTENANCE`,
 or `DOCUMENTATION`, independently from Plan Classification. `BUG_FIX` means restoring intended behavior; `FEATURE` means
@@ -515,11 +516,15 @@ Verified plan, archived plan, on-hold plan
 Revisions happen only when the Plan must change. _Avoid_: Feedback loop, approval cycle
 
 **Semantic Review**: The internal state-machine term for the automated Reviewer check during Workflow Validation. It
-compares the approved Plan with the proposed branch patch. A **full AI review** reads the required full patch from the
-recorded target/execution common ancestor to the current files. A **short AI review** reads the required repair diff and
+compares the approved Plan with the proposed branch patch. A **full AI review** reads the required parts of the full patch
+from the recorded target/execution common ancestor to the current files. A **short AI review** reads the required repair diff and
 accounts for open Review Issues. Scope, not round number, distinguishes the two. TUI and Workspace call this **AI review**. **Run AI Review** in
 Standalone Code Review is not Semantic Review. _Avoid_: Code Review, Forge
 review, automated tests
+
+**Inherited change**: A file change in the review patch that RunWield proved was imported unchanged from a merged
+parent already on the Project's default branch. The change stays in the full patch. Reading it is optional for full
+Semantic Review coverage. _Avoid_: skipped file, ignored change
 
 **Standalone Code Review**: Code Review of a PR, branch, or uncommitted changes without a Plan or Plan lifecycle.
 Started with `wld review`. Run AI Review runs the bundled `review` skill and adds its findings as annotations.
@@ -669,9 +674,9 @@ reviewer
 **Architect**: The planning Agent for PROJECT Epics. _Avoid_: Designer, lead
 
 **Guide**: The read-mostly Agent for `INQUIRY` work that answers directly from project evidence without a Socratic
-interview. It can preserve an explanation as ordinary Markdown only when asked, or create a requested image when a
-suitable capability is available. It does not author workflow artifacts or implement changes. Guide is not Guided
-Review. _Avoid_: Explainer, investigator, researcher, Guided Review
+interview. Guide can save an explanation as ordinary Markdown or single-page HTML only when asked, or create a
+requested image when a suitable capability is available. Guide does not author workflow artifacts or implement
+changes. Guide is not Guided Review. _Avoid_: Explainer, investigator, researcher, Guided Review
 
 **Ideator**: The strategic product and research Agent that conducts Socratic interviews to sharpen vague ideas before
 planning or implementation, with requested PRD synthesis. In Connect, saving a PRD does not start planning.
@@ -761,7 +766,9 @@ outcomes. _Avoid_: Agent-specific handler, special agent handler
 
 **Codemode**: Pi-backed JavaScript composition of an Agent's authorized tools in a QuickJS sandbox. Scripts filter output,
 can call configured non-chat models, and retain successful small JSON stores on their Session branch. Codemode adds no
-tool authority; workflow decisions remain direct calls. _Avoid_: Shell, arbitrary host JavaScript, MCP connection host
+tool authority; workflow decisions remain direct calls. While active, Codemode is the only way to call authorized
+`code_*`, `web_*`, and `git_*` tools, and scripts receive typed results. Without Codemode, those tools are available
+directly. _Avoid_: Shell, arbitrary host JavaScript, MCP connection host
 
 **Workflow Orchestrator**: The runtime coordinator that consumes workflow Custom Tool outcomes and starts the next Agent
 Session. _Avoid_: Router, dispatcher agent
@@ -774,7 +781,7 @@ Agent Session and returns only its result. Its bash tool access is narrowed by t
 write role; any command list is the intersection of parent and child limits. Neither omitted nor `null` child policy
 clears a parent limit. Read delegates default to inspection commands, while write delegates have no default command
 list. A read-only delegation may run as a Background Task; a write delegation may not. Guide's explicitly requested
-ordinary Markdown writing is a separate docs-only capability, not delegated shell authority. _Avoid_: Context-free
+Markdown or HTML writing uses docs tools and grants no shell permissions. _Avoid_: Context-free
 session, Task worker, workflow handoff
 
 **Background Task**: A shell command, read-only Delegated Agent Session, or relative timer that does not block the
@@ -871,11 +878,11 @@ permission. It distinguishes a check due after repair from a check that already 
 the checkpoint. It is cleared when validation ends, review reopens, or the implementation attempt is replaced.
 _Avoid_: Second status, Session state
 
-**Validation Counts**: Plan metadata that records completed Verification Command runs, started CI and AI repairs,
+**Validation Counts**: Plan metadata that records completed full and affected Mechanical Validation checks, started CI and AI repairs,
 accepted full and short AI reviews, and numeric counts for each accepted round. Findings sum new, still failing, and
 reopened issues; recurrences sum still failing and reopened issues. Counts and spent automatic allowances stay with
 retained work after the Validation Checkpoint is cleared. Only deletion or a finished destructive reset to draft removes
-them. Optional Usage observations are independent. _Avoid_: Review Issue Ledger, Session counter, metrics journal
+them. Skipped checks do not count. Optional Usage observations are independent. _Avoid_: Review Issue Ledger, Session counter, metrics journal
 
 **Session-Independent Validation Engine**: Workflow Validation sequencing, convergence policy, and gate predicates run
 on the shared engine (`packages/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
@@ -884,9 +891,14 @@ without a Session and returns typed reviewer, repair, decision, and Recorder req
 resume from the Validation Checkpoint through the delivery gates. _Avoid_: Second validation implementation,
 session-coupled engine
 
-**Mechanical Validation**: RunWield's automated command validation loop. In no-plan QUICK_FIX work it runs local CI only
-without semantic review or Plan status transitions; inside Workflow Validation for executable Plans it runs the
-repository's configured CI before Semantic Review. _Avoid_: Workflow Validation, Reviewer review, agent self-check
+**Mechanical Validation**: RunWield’s automated check for Quick Fixes, executable Plans, and Epic Integration.
+The Project setting determines whether RunWield runs the full Verification Command, runs affected tests, or skips
+checks. The full check can follow a failure; affected tests can follow a review repair. _Avoid_: Workflow Validation,
+Reviewer review, Agent self-check
+
+**Verification Command**: The confirmed Project command that runs the full check.
+
+**Affected Tests Command**: The Project command that runs only the test files selected for a change.
 
 **Plan Amendment**: A retired name for a broad automatic gate that tried to adopt execution-worktree Plan edits during
 Workflow Validation. The active validation path does not show an automatic Plan Amendment approval gate and does not

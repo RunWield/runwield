@@ -306,10 +306,11 @@ open delivery resume. Handoff receipts save neither role prompts nor dispatch se
 **Requirement: Preserve role meaning without claiming unavailable tools.**
 
 Ideator retains its interview, research, and requested PRD synthesis. Guide remains read-mostly: it answers from
-project evidence and writes an ordinary Markdown explanation only when asked. Guide does not edit source, settings,
-Plans, PRDs, ADRs, domain glossaries, Work Records, or other workflow artifacts. Its role boundaries are instructions,
-not a host permission sandbox. Native file, search, web, delegation, and plain-text questions provide available host
-equivalents. Work Records can be read as project artifacts with their status notices intact.
+project evidence and saves explanations as ordinary Markdown or single-page HTML only when asked. Guide does not
+edit source, settings, Plans, PRDs, ADRs, domain glossaries, Work Records, or other workflow artifacts. Its role
+boundaries are instructions, not a host permission sandbox. Connect uses available host file, search, web, and
+delegation tools and asks questions in plain text. Guide can read Work Records as project artifacts with their status
+notices intact.
 
 Already available host/MCP Memory or image capabilities may be used only when they provide the requested function.
 Missing capabilities require an honest limit, not a persistence or image-file claim. This entry adds no tool bridge.
@@ -333,8 +334,8 @@ reads and `write_plan` to save a draft. Draft saves keep the pending planning ac
   Router hands off to Ideator and Guide respectively. Closing the routing record does not end the discussion.
 - **Fresh definitions:** Change a project Agent or Skill override between reads. The next role response uses the new
   content and shared practices, not a saved handoff prompt or packaged copy.
-- **Tool limits:** Guide cites project evidence, creates no unsolicited file, and preserves an explanation as ordinary
-  Markdown only when asked. An unavailable image or Memory capability produces a limit, not a false success claim.
+- **Tool limits:** Guide cites project evidence and saves explanations as ordinary Markdown or single-page HTML only
+  when asked. If the host has no image or Memory capability, Guide states the limit.
 - **PRD to Plan:** Ideator interviews across replies and saves a PRD only when asked, without Core registration.
   Only a later explicit planning request enters normal Router/Planner preparation and review using task and references.
 - **No conversation resume:** Keep an older delivery workflow open, then use both conversational entry paths. Connect
@@ -620,10 +621,16 @@ revision. Core starts no model turn for chat.
 
 Git delivery uses Core's publication authority, recorded landing branch, sealing, and recovery. Local checks, staged
 metadata, host prose, or a successful subprocess alone cannot claim publication. Only shared publication proof permits
-Verified and closure with reason `delivered`, which removes active host restrictions. Non-Git work instead uses
+RunWield Verified and closure as published, with reason `delivered`, which removes active host restrictions. Non-Git work instead uses
 consented shared Core in-place completion: host recording runs before Verified, and the outcome makes no Git
 publication claim. Canonical Plans, Work Records, and recovery evidence remain. Normal proven cleanup can remove the
 execution worktree; interrupted or uncertain delivery retains work and recovery artifacts.
+
+For an approved Git Plan with no repository changes, Claude Code and Codex show the saved Core decision with the
+Engineer's completion report. Only an explicit owner answer submitted for the current decision can confirm completion.
+Core checks the diff again, records User Verified if still empty, and closes the workflow as `delivered` with
+`completionMode: user_verified`. The host makes no Git publication claim. Dismissal leaves the Plan Implemented and
+keeps the question available for resume.
 
 A repairable publication conflict issues a durable repair action for a fresh host worker in the publication root.
 The worker resolves and stages conflicted files; Core completes the merge and publication. Completion resumes delivery
@@ -643,6 +650,10 @@ without repeating passed CI, Code Review, or recording. The shared merge-repair 
   Git publication closes it as `delivered` and releases host restrictions without claiming an onward merge.
 - **Consented in-place completion:** Given consented non-Git execution, host recording precedes shared Core completion
   and Verified. The outcome reports in-place completion, not Git publication.
+- **No-change completion in Claude Code or Codex:** When an approved Git Plan has no changes, both hosts show the same
+  decision. A `task_completed` message cannot answer it. **Come back later** or cancellation pauses validation until
+  the owner asks to resume. The owner's **Mark verified** answer closes the workflow as
+  User Verified with no checks, reviews, or publication, as long as the diff is still empty.
 - Given a host message claiming completion, when required checks or delivery evidence are missing, the Plan does not
   become Verified.
 - When the user submits browser review feedback, the host retrieves the durable Feedback and image paths, revises, and

@@ -49,12 +49,8 @@ test("real mixed-tool turn reconstructs ordered calls and batch children from sh
                 fauxAssistantMessage(fauxToolCall("memory", { action: "recall", scope: "project", query: "fixture" })),
             () =>
                 fauxAssistantMessage(
-                    fauxToolCall("code_batch", {
-                        operations: [
-                            { op: "show", target: "FixtureSymbol" },
-                            { op: "outline", file: "readme.txt" },
-                            { op: "show", target: "FixtureSymbol" },
-                        ],
+                    fauxToolCall("codemode", {
+                        code: `await tools.code_batch({operations:[{op:"show",target:"FixtureSymbol"},{op:"outline",file:"readme.txt"},{op:"show",target:"FixtureSymbol"}]});`,
                     }),
                 ),
             () => fauxAssistantMessage(fauxToolCall("bash", { command: "git status --short" })),
@@ -90,13 +86,25 @@ test("real mixed-tool turn reconstructs ordered calls and batch children from sh
                 assertEquals(turnEnd.turnId, null);
                 assert(turnStart.seq < latency.seq && latency.seq < turnEnd.seq);
             }
+            const declared = ordered.filter((row) => row.event === "tool_exposure").map((row) => row.toolName);
+            assert(declared.includes("codemode"));
+            assert(!declared.includes("code_batch"));
+            assert(!declared.includes("web_search"));
+            assert(!declared.includes("git_status"));
             const starts = ordered.filter((row) => row.event === "tool_call_started");
             const names = starts.map((row) => row.toolName);
-            assertEquals(names, ["read", "memory", "code_batch", "bash", "read", "delegate_agent"]);
+            assertEquals(names, ["read", "memory", "codemode", "code_batch", "bash", "read", "delegate_agent"]);
             assertEquals(names.filter((name) => name === "read").length, 2);
             assertEquals(
                 names.slice(1).map((name, index) => `${names[index]}->${name}`),
-                ["read->memory", "memory->code_batch", "code_batch->bash", "bash->read", "read->delegate_agent"],
+                [
+                    "read->memory",
+                    "memory->codemode",
+                    "codemode->code_batch",
+                    "code_batch->bash",
+                    "bash->read",
+                    "read->delegate_agent",
+                ],
             );
             const batch = starts.find((row) => row.toolName === "code_batch");
             assert(batch);
@@ -110,7 +118,7 @@ test("real mixed-tool turn reconstructs ordered calls and batch children from sh
                     [2, "show"],
                 ],
             );
-            assertEquals(ordered.find((row) => row.event === "execution_finished")?.callCount, 6);
+            assertEquals(ordered.find((row) => row.event === "execution_finished")?.callCount, 7);
             assertEquals(child.parentExecutionId, parent.executionId);
             assertEquals(child.parentToolCallId, starts.at(-1)?.callId);
             assertEquals(

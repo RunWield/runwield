@@ -1,6 +1,7 @@
 import { VALIDATION_PROTOCOL_CORRECTION_LIMIT } from "./validation-recovery.ts";
 import { buildValidationUserMessage } from "./validation-user-messages.ts";
 import { agentRegistry } from "@runwield/agents";
+import type { InheritedReviewChange } from "@runwield/projects";
 import { normalizeReviewOutcome } from "./review-outcome.ts";
 import {
     ValidationHostRejected,
@@ -9,8 +10,8 @@ import {
     type ValidationReviewData,
     type ValidationReviewOutcome,
 } from "./host-contract.ts";
-import { ReviewInspection } from "./review-inspection.ts";
-import { buildDiffInspectionSection, requiredReviewDiffFiles } from "./review-diff.ts";
+import { ReviewInspection, type ReviewDiffSize } from "./review-inspection.ts";
+import { buildDiffInspectionSection, inheritedReviewParent, requiredReviewDiffFiles } from "./review-diff.ts";
 import { renderOpenItems, renderResolvedItems, unaccountedOpenItems, type ReviewLedger } from "./review-ledger.ts";
 import type { LiveValidationSessionPort } from "./validation-types.ts";
 import type { ScenarioEvidence } from "./scenario-evidence.ts";
@@ -21,20 +22,20 @@ type ReviewerResponse = Extract<ValidationHostResume, { kind: "reviewer" }>;
 function requiredCoverage(request: ReviewerRequest) {
     const scope = request.requiredScope;
     const diff = scope === "full" ? request.fullDiff : request.repairDiff;
-    return requiredReviewDiffFiles(diff).map(({ path, byteLength }) => ({
-        scope,
-        path,
-        byteLength,
-    }));
+    const parentFor = inheritedReviewParent(scope === "full" ? request.inherited : undefined);
+    const required: ReviewDiffSize[] = [];
+    const readable = requiredReviewDiffFiles(diff).map((entry) => {
+        const file = { scope, path: entry.path, byteLength: entry.byteLength };
+        if (!parentFor(entry)) required.push(file);
+        return file;
+    });
+    return { required, readable };
 }
 
 export function validateReviewerResponse(request: ReviewerRequest, response: ReviewerResponse, ledger: ReviewLedger) {
     if (!response.outcome || response.failure) return undefined;
-    const inspection = ReviewInspection.fromRecorded(
-        requiredCoverage(request),
-        request.requiredScope,
-        response.coverage,
-    );
+    const { required, readable } = requiredCoverage(request);
+    const inspection = ReviewInspection.fromRecorded(required, request.requiredScope, response.coverage, readable);
     const missing = inspection.feedback();
     if (missing) throw new ValidationHostRejected(missing);
     const report = normalizeReviewOutcome(response.outcome, ledger);
@@ -63,8 +64,9 @@ export async function runSemanticReviewer(
     const review: ValidationReviewData = {
         fullDiff: request.fullDiff,
         repairDiff: request.repairDiff,
+        inherited: request.inherited,
         requiredScope: request.requiredScope,
-        inspection: new ReviewInspection(requiredCoverage(request)),
+        inspection: new ReviewInspection(requiredCoverage(request).required),
     };
     let prompt = request.prompt;
     for (let correction = 0; ; correction++) {
@@ -111,6 +113,7 @@ export function reviewerPrompt(
     ledger: ReviewLedger,
     scope: ReviewerRequest["requiredScope"] = "full",
     scenarioEvidence?: ScenarioEvidence,
+    inherited?: InheritedReviewChange[],
 ): string {
     return [
         `Review the implementation against the approved Plan. Read the ${scope} diff with review_diff and submit review_complete.`,
@@ -130,7 +133,7 @@ export function reviewerPrompt(
                         `- ${id}: ${result}${matches.length ? ` — ${JSON.stringify(matches)}` : ""}`,
                 ),
             ].join("\n"),
-        buildDiffInspectionSection(diff),
+        buildDiffInspectionSection(diff, { scope, inherited }),
     ]
         .filter(Boolean)
         .join("\n\n");

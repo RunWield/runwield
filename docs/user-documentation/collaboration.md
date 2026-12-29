@@ -6,96 +6,30 @@ with it.
 
 This guide uses placeholder addresses such as `https://plans.example.com`; replace them with your own.
 
-The current `Containerfile` and `compose.yml` are **test-only, non-hardened Bun definitions**. They retain a nonroot
-user, loopback publishing, persistent `/data`, and Compose read-only/capability restrictions. Do not mount credentials or
-sensitive host directories into these test containers. The deployment profiles below describe operational requirements,
-not production qualification of the current image.
+Choose a deployment:
+
+- [OCI container operator guide](../../apps/plan-server/deploy/container/README.md): use Podman or Docker and a persistent SQLite volume.
+- [Cloudflare Workers operator guide](../../apps/plan-server/deploy/cloudflare/README.md): use a SQLite-backed Durable Object and Workers Static Assets.
+
+Both options use the same Shared Space API and encrypted browser review. The container serves plain HTTP and binds
+to loopback by default. Cloudflare serves HTTPS at the Worker hostname.
 
 Upgrade the Plan Server before creating new shares with `wld`. The updated client uses a random request ID so
 you can retry a share after a lost reply and recover its original links. Existing reviewer and maintainer links
 continue to work after the upgrade.
 
-## Deployment profiles
+## Access and rate limits
 
-### Private or VPN deployment
+The Plan Server has no user accounts or password for creating Shared Spaces. Anyone who can reach
+`POST /api/spaces/replay` can attempt to create a share. Keep trusted deployments on a private network or VPN.
+For public deployments, use the rate limits in the operator guide for your target. TLS proxies and access controls must
+preserve `Authorization: Bearer ...` and keep it out of logs. Use the externally reachable HTTPS origin as the
+Plan Server URL.
 
-For a trusted LAN/VPN/private network, keep retention disabled and expose the service only to the network boundary you
-control. The default Compose file binds the container to host loopback, so remote access still requires an intentional
-proxy, SSH tunnel, VPN port forward, or equivalent network configuration.
-
-### Accountless public deployment
-
-The Plan Server has no user accounts and no password for creating Shared Spaces. Anyone who can reach `POST /api/spaces/replay`
-can attempt to create encrypted Shared Spaces. For an internet-facing instance, run the Plan Server behind Nginx or an
-equivalent reverse proxy that owns public TLS, request-size limits, and per-IP rate limits. Enable optional inactivity
-retention if you want abandoned public links to be removed automatically.
-
-RunWield itself serves plain HTTP inside the deployment boundary. Do not mount certificates into the container or expect
-it to terminate HTTPS.
-
-## Run the Plan Server with Podman Compose
-
-From the repository root:
-
-```bash
-sh scripts/plan-server-container.sh compose up -d
-curl http://127.0.0.1:8080/healthz
-curl http://127.0.0.1:8080/readyz
-```
-
-The script reads the Bun version from `.bun-version` in this checkout. It uses Podman by default; set
-`RUNWIELD_CONTAINER_ENGINE=docker` to use Docker and Docker Compose.
-
-`/healthz` reports that the server is running. `/readyz` also checks that it can open its database.
-
-The compose service publishes `127.0.0.1:8080:8080` by default and persists SQLite data in the
-`runwield-plan-server-data` Podman volume at `/data/runwield-shared-spaces.sqlite` inside the container.
-
-Useful environment variables:
-
-| Variable                            | Default                               | Purpose                                                        |
-| ----------------------------------- | ------------------------------------- | -------------------------------------------------------------- |
-| `RUNWIELD_REMOTE_HOST`              | `0.0.0.0`                             | Bind host inside the container.                                |
-| `RUNWIELD_REMOTE_PORT`              | `8080`                                | HTTP port inside the container.                                |
-| `RUNWIELD_REMOTE_DB_PATH`           | `/data/runwield-shared-spaces.sqlite` | SQLite database path.                                          |
-| `RUNWIELD_WORKSPACE_REMOTE_DB_PATH` | unset                                 | Backward-compatible alternate database path variable.          |
-| `RUNWIELD_REMOTE_MAX_REQUEST_BYTES` | `5242880`                             | Maximum JSON request body size; keep proxy limits in sync.     |
-| `RUNWIELD_REMOTE_RETENTION_DAYS`    | unset / `0`                           | Optional inactivity retention. Use `7` for public trial hosts. |
-
-## Public URL and reverse proxy
-
-The URL used by `wld plans share` must be the externally reachable Plan Server URL. For local testing that is usually:
-
-```text
-http://127.0.0.1:8080
-```
-
-For a team deployment, put the container behind a reverse proxy with TLS and use a public base URL such as:
-
-```text
-https://plans.example.com
-```
-
-Start from `docs/examples/runwield-plan-server.nginx.conf` if you use Nginx. Incorporate it into your own TLS server
-block, set `server_name`, and keep `client_max_body_size` aligned with `RUNWIELD_REMOTE_MAX_REQUEST_BYTES`.
-
-Reverse proxies must preserve `Authorization: Bearer ...` unchanged for browser and CLI API calls. Do **not** use
-ordinary HTTP Basic Auth in front of the Plan Server unless you have separately designed and tested a configuration that
-does not consume or replace the bearer `Authorization` header. Prefer VPN, mTLS, IP allow-lists, cookie-based SSO, or a
-private network if you need additional instance-level access control.
-
-Browser URL fragments such as `#key=...&cap=...` are not sent to the server by browsers, but the remote review client
-reads the fragment and sends the bearer capability in an `Authorization` header for API calls. Configure proxy logs not
-to record authorization headers.
-
-## Request limits, rate limits, and retention
+## Request limits and retention
 
 The Plan Server rejects JSON request bodies larger than `RUNWIELD_REMOTE_MAX_REQUEST_BYTES` with `413`. This protects
-the app if the proxy is misconfigured. Your reverse proxy should enforce the same or smaller body limit so oversized
-requests fail before reaching Bun.
-
-The Nginx example applies a stricter rate limit to `POST /api/spaces/replay` than to ordinary review traffic. Anyone can call
-that endpoint, so on a public server, watch disk use and request rates.
+both deployment targets. Set a proxy limit no higher than the application limit.
 
 Inactivity retention is optional:
 
@@ -212,86 +146,20 @@ capabilities authorize API requests and are stored on the server only as hashes.
 Local collaboration secret stores are plaintext JSON files with restrictive file permissions where the platform allows
 that. Treat the files and maintainer URLs like passwords.
 
-## Backup, restore, and upgrades
-
-SQLite runs with WAL for file-backed databases. For a repeatable cold backup, stop the service so SQLite checkpoints WAL
-state, copy the whole volume directory with ownership preserved, then run a real SQLite integrity check against the
-copied database before trusting the backup:
-
-```bash
-sh scripts/plan-server-container.sh compose stop runwield-plan-server
-mkdir -p backups
-backup_dir="backups/runwield-plan-server-data-$(date +%Y%m%d%H%M%S)"
-podman run --rm \
-  -v runwield-plan-server-data:/data:ro \
-  -v "$PWD/backups:/backup" \
-  busybox sh -c "mkdir -p /backup/$(basename "$backup_dir") && cp -a /data/. /backup/$(basename "$backup_dir")/"
-
-sqlite3 "$backup_dir/runwield-shared-spaces.sqlite" 'PRAGMA integrity_check;'
-sh scripts/plan-server-container.sh compose up -d
-curl http://127.0.0.1:8080/readyz
-```
-
-`PRAGMA integrity_check;` must print exactly `ok`. Any other output indicates the copied database is not a known-good
-backup; keep the service stopped if you are diagnosing a production incident, preserve the failed backup for analysis,
-and restore from an older backup that passes the check.
-
-To test or perform a cold restore, stop the service, replace the volume contents from a backup directory that already
-passed `PRAGMA integrity_check;`, start the service, then verify both SQLite integrity and application readiness:
-
-```bash
-restore_dir="backups/runwield-plan-server-data-YYYYMMDDHHMMSS"
-sqlite3 "$restore_dir/runwield-shared-spaces.sqlite" 'PRAGMA integrity_check;'
-
-sh scripts/plan-server-container.sh compose stop runwield-plan-server
-podman run --rm \
-  -v runwield-plan-server-data:/data \
-  -v "$PWD/$restore_dir:/restore:ro" \
-  busybox sh -c 'rm -rf /data/* /data/.[!.]* /data/..?* 2>/dev/null || true; cp -a /restore/. /data/'
-
-# Optional but recommended: copy the restored database out and verify the restored volume contents.
-restored_check_dir="$(mktemp -d)"
-podman run --rm \
-  -v runwield-plan-server-data:/data:ro \
-  -v "$restored_check_dir:/check" \
-  busybox sh -c 'cp -a /data/. /check/'
-sqlite3 "$restored_check_dir/runwield-shared-spaces.sqlite" 'PRAGMA integrity_check;'
-
-sh scripts/plan-server-container.sh compose up -d
-curl http://127.0.0.1:8080/readyz
-```
-
-Both integrity checks must print `ok`. `/readyz` then proves the Plan Server process can open the restored database, but
-it is not a substitute for `PRAGMA integrity_check;`. Finish a restore drill by opening a known reviewer URL or pulling
-a known maintainer URL so you know ciphertext rows, revisions, comments, and capability hashes survived the restore.
-
-Before rebuilding or upgrading, take a backup and verify it with `PRAGMA integrity_check;`. Database migrations are
-forward-only unless explicitly documented otherwise. Do not start an older image against a newer migrated database;
-restore a compatible pre-upgrade database if you need to roll back.
-
-Avoid these unsafe patterns:
-
-- copying only `runwield-shared-spaces.sqlite` while the service is live and ignoring `-wal`/`-shm` files;
-- storing the SQLite database on a shared NFS/network filesystem;
-- running multiple Plan Server containers against the same SQLite file;
-- treating the source-built local OCI image as a published, signed, multi-architecture release artifact.
-
 ## Secret storage
 
-By default, maintainer secrets are stored in:
+Sharing credentials — the content key and the reviewer and maintainer capabilities — are stored per Plan in the
+RunWield project directory:
 
 ```text
-~/.wld/collaboration-secrets.json
+~/.wld/projects/<project-id>/plan-server/<sha256-of-plan-id>.json
 ```
 
-With `--project-secrets`, RunWield uses the machine-owned project-local file:
-
-```text
-.wld/internal/collaboration-secrets.json
-```
-
-The project-local secret store is covered by the managed `.wld/internal/` ignore rule. Anyone with a maintainer URL can
-import maintainer capability material and then pull, push, or unshare the Shared Space.
+The file has restrictive permissions. Treat its contents, and the maintainer URL built from them, like passwords.
+The share command prints the reviewer and maintainer URLs once. If you lose them, rebuild both URLs from this file:
+it stores the server URL, Shared Space id, content key, and both capabilities. No `wld` command reprints them.
+Anyone with a maintainer URL can import maintainer capability material and then pull, push, or unshare the Shared
+Space.
 
 ## Recovery cases
 

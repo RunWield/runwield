@@ -120,7 +120,7 @@ for (const site of [
     "source_seal",
     "staging_merge",
 ] as const) {
-    test(`CORE-PUB-14: the ${site} fold refuses to replace a moved HEAD and resumes without running the hook`, async (t) => {
+    test(`CORE-PUB-24: the ${site} fold refuses to replace a moved HEAD and resumes without running the hook`, async (t) => {
         const { cwd, hook } = await fixture(t);
         const original = await git(cwd, ["rev-parse", "HEAD"]);
         const expectedTree = await git(cwd, ["write-tree"]);

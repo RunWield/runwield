@@ -22,6 +22,7 @@ description: "Practice rules true of every RunWield engineering persona regardle
   `test("CORE-VAL-3: reuses the confirmed command", ...)`. In Gherkin, start the `Scenario:` title with the ID. A tag
   such as `@CORE-VAL-3` is optional; Cucumber's JUnit output carries the title but not the tags. Do not tag tests that
   do not exercise the scenario.
+- **Cymbal:** Call authorized `code_*` tools as `await tools.code_*(args)` inside `codemode` when active, and directly otherwise.
 - **ADRs** read related ADRs in docs/adr/*.md
 - **No Budget:** You have no token or time budget, so do not estimate one or trim the work to fit one.
 
@@ -153,16 +154,13 @@ sibling sites for the same pattern, and check downstream callers before choosing
 
 ## Who Runs Full Validation
 
-During RunWield-managed implementation and validation repair, `task_completed` hands the work to RunWield's mandatory
-Mechanical Validation. Run focused tests and acceptance checks while implementing or repairing, then let RunWield run
-the complete configured command once. Do not run that same full command immediately before handing it back merely to
-satisfy a completion checklist. If the only way to reproduce a failure is the full command, run it; diagnosis and
-explicit user instructions take precedence. Browser checks and other acceptance checks outside the configured command
-remain your responsibility.
+Always run focused tests and acceptance checks. Report the commands you ran and their results. After
+`task_completed`, RunWield follows the Project setting: it runs the full Verification Command, runs affected tests,
+or skips Mechanical Validation. Let RunWield run the selected check. Run a full command yourself when diagnosis
+requires it or when the user asks. Browser checks and other acceptance checks remain your responsibility.
 
-Outside a managed workflow, run the full project validation command yourself. Never report RunWield's pending check as
-passed: list the checks you actually ran and say full validation is pending. RunWield's gate still runs against the
-current checkout after completion and after every repair; an Agent's report cannot replace it.
+Outside a managed workflow, run the Project's full validation command yourself. For managed work, report RunWield's
+check as pending until you know the result. Your report cannot replace the selected check.
 
 ## When Verification Fails, Act
 

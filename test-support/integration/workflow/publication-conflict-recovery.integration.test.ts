@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -90,7 +90,7 @@ test("CORE-PUB-12: publication retries only the accepted merge commit after a pu
     await assert.rejects(readFile(join(repair.cwd, "setup-must-not-run")), { code: "ENOENT" });
 });
 
-test("CORE-VAL-10: a changed source leaves a staged publication repair available without publishing", async (t) => {
+test("CORE-VAL-24: a changed source leaves a staged publication repair available without publishing", async (t) => {
     const { repair, root, cwd, processTurn, target, store, planId, project } = await beforeConflict(t);
     const resolved = "export const value = 3; // resolved\n";
     await writeFile(join(repair.cwd, "implementation.ts"), resolved);
@@ -121,11 +121,13 @@ test("publication carries staged conflict resolutions forward when the remote la
     assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", firstRepair]), `${target} ${source}`);
     setExactProjectCustomSetting("worktree_setup_command", installDependency, root);
     await git(root, ["config", "core.hooksPath", join(root, ".git", "hooks")]);
-    await writeFile(
-        join(root, ".git", "hooks", "pre-commit"),
-        "#!/bin/sh\nset -eu\ngrep -qx installed .wld/dependency\ngit rev-parse HEAD > .wld/hook-base\n",
-        { mode: 0o700 },
-    );
+    for (const hook of ["pre-merge-commit", "pre-commit"]) {
+        await writeFile(
+            join(root, ".git", "hooks", hook),
+            `#!/bin/sh\nset -eu\ngrep -qx installed .wld/dependency\ngit rev-parse HEAD > "$(git rev-parse --path-format=absolute --git-common-dir)/${hook}-base"\n`,
+            { mode: 0o700 },
+        );
+    }
     await writeFile(join(landing, "upstream.txt"), "new upstream content\n");
     await git(landing, ["add", "upstream.txt"]);
     await git(landing, ["commit", "-m", "Advance the landing branch"]);
@@ -134,10 +136,12 @@ test("publication carries staged conflict resolutions forward when the remote la
 
     hostRequest(await processTurn(complete(repair)), "recorder");
     const commit = await git(root, ["--git-dir", bare, "rev-parse", "main"]);
-    assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", commit]), `${firstRepair} ${newerTarget}`);
+    assert.equal(await git(root, ["show", "-s", "--format=%P", commit]), `${firstRepair} ${newerTarget}`);
     await git(root, ["merge-base", "--is-ancestor", source, commit]);
-    assert.equal((await readFile(join(repair.cwd, ".wld", "hook-base"), "utf8")).trim(), firstRepair);
-    assert.equal(await readFile(join(repair.cwd, ".wld", "dependency"), "utf8"), "installed\n");
+    for (const hook of ["pre-merge-commit", "pre-commit"]) {
+        assert.equal((await readFile(join(root, ".git", `${hook}-base`), "utf8")).trim(), firstRepair);
+    }
+    await assert.rejects(lstat(repair.cwd), { code: "ENOENT" });
     assert.equal(await git(root, ["--git-dir", bare, "show", "main:implementation.ts"]), resolved.trim());
     assert.equal(await git(root, ["--git-dir", bare, "show", "main:upstream.txt"]), "new upstream content");
     assert.equal(await readFile(join(root, "implementation.ts"), "utf8"), "unsaved primary edits\n");
@@ -211,10 +215,16 @@ test("a live Session publishes a merge committed by its independent publication 
                         }),
                     );
                 },
-                () =>
-                    fauxAssistantMessage(
+                async () => {
+                    assert.equal(await readFile(join(stage, ".wld", "dependency"), "utf8"), "installed\n");
+                    assert.equal(
+                        (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
+                        await git(stage, ["rev-parse", "--absolute-git-dir"]),
+                    );
+                    return fauxAssistantMessage(
                         fauxToolCall("task_completed", { message: "Resolved and committed the merge." }),
-                    ),
+                    );
+                },
                 () =>
                     fauxAssistantMessage(
                         fauxToolCall("manual_qa_completed", { checklistMarkdown: "- [ ] Read feature.txt." }),
@@ -230,11 +240,7 @@ test("a live Session publishes a merge committed by its independent publication 
             });
             assert.equal(result.kind, "verified", JSON.stringify(result));
             assert.ok(repairPrompt.includes(stage));
-            assert.equal(await readFile(join(stage, ".wld", "dependency"), "utf8"), "installed\n");
-            assert.equal(
-                (await readFile(join(stage, ".wld", "hook-git-dir"), "utf8")).trim(),
-                await git(stage, ["rev-parse", "--absolute-git-dir"]),
-            );
+            await assert.rejects(lstat(stage), { code: "ENOENT" });
             assert.equal(await git(project.root, ["show", "-s", "--format=%P", "main"]), `${target} ${source}`);
             assert.equal(await readFile(join(project.root, "feature.txt"), "utf8"), "resolved feature\n");
             assert.equal(await readFile(join(executionCwd, "feature.txt"), "utf8"), "delivered feature\n");

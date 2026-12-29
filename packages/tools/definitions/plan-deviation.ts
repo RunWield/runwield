@@ -4,7 +4,7 @@ const PARAMETERS = Type.Object(
     {
         supersededRequirement: Type.String({
             minLength: 1,
-            description: "Exact effective Plan requirement the user's instruction replaces.",
+            description: "Quote the saved Plan requirement verbatim. Include enough text to identify one occurrence.",
         }),
         replacementRequirement: Type.String({
             minLength: 1,

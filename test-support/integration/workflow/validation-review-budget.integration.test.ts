@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { captureReviewCandidate, type ReviewSnapshot } from "@runwield/projects";
+import {
+    inheritedReviewComparison,
+    inheritedReviewFixture,
+    inheritedReviewPath,
+    requiredReviewPaths,
+} from "../../fixtures/inherited-review.ts";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -13,7 +20,11 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 
 const diff = "diff --git a/example.ts b/example.ts\n--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-old\n+new\n";
 
-function review(cwd: string, hosted: HostedSession) {
+function review(
+    cwd: string,
+    hosted: HostedSession,
+    candidate: Pick<ReviewSnapshot, "diff" | "inherited"> = { diff, inherited: [] },
+) {
     const ledger = createLedger();
     return runSemanticReviewer(
         createValidationSessionPort(hosted),
@@ -28,11 +39,19 @@ function review(cwd: string, hosted: HostedSession) {
                 diffHash: "candidate",
             },
             cwd,
-            prompt: reviewerPrompt("# Budget\n\nCheck the changed file.", diff, ledger),
+            prompt: reviewerPrompt(
+                "# Budget\n\nCheck the changed file.",
+                candidate.diff,
+                ledger,
+                "full",
+                undefined,
+                candidate.inherited,
+            ),
             reviewMode: "discovery",
             requiredScope: "full",
-            fullDiff: diff,
+            fullDiff: candidate.diff,
             repairDiff: "",
+            inherited: candidate.inherited,
         },
         ledger,
     );
@@ -86,6 +105,49 @@ test("a live Reviewer returns accepted coverage and leaves a plain-text stopping
             ]);
             const outcome = await review(projectRoot, hosted);
             assert.equal(outcome.approved, true);
+        } finally {
+            await hosted.dispose();
+        }
+    });
+});
+
+test("CORE-REV-10 CORE-REV-11: Semantic Review accepts a merge verdict without reading inherited changes and rejects it until conflict and post-merge edits are read", async (t) => {
+    await withRuntimeCommandFixture("review-merge-", async ({ setModelResponseFactories }) => {
+        const cwd = await inheritedReviewFixture.checkout();
+        t.after(() => rm(cwd, { recursive: true, force: true }));
+        const candidate = await captureReviewCandidate(cwd, inheritedReviewComparison);
+        const hosted = new HostedSession({ id: crypto.randomUUID(), cwd });
+        try {
+            const approve = () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true }));
+            let feedback = "";
+            let listing = "";
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "list" })),
+                approve,
+                ({ messages }) => {
+                    for (const message of messages) {
+                        if (message.role !== "toolResult") continue;
+                        const text = message.content
+                            .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                            .join("\n");
+                        if (message.toolName === "review_complete") feedback = text;
+                        if (message.toolName === "review_diff") listing = text;
+                    }
+                    return fauxAssistantMessage(
+                        fauxToolCall("review_diff", { command: "show", path: requiredReviewPaths[0] }),
+                    );
+                },
+                ...requiredReviewPaths
+                    .slice(1)
+                    .map((path) => () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path }))),
+                approve,
+            ]);
+            const outcome = await review(cwd, hosted, candidate).catch((error: Error) => error);
+            for (const path of requiredReviewPaths) assert.ok(feedback.includes(`"path":"${path}"`), feedback);
+            assert.ok(!feedback.includes(inheritedReviewPath), "The early verdict required the inherited snapshot");
+            if (outcome instanceof Error) throw outcome;
+            assert.equal(outcome.approved, true);
+            assert.match(listing, /snapshots\/big\.snap[^\n]*Inherited change from [\da-f]{7} — reading optional/);
         } finally {
             await hosted.dispose();
         }
