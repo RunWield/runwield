@@ -28,9 +28,9 @@ export function branchHead(root: string, branch: string) {
 export async function folderState(path: string) {
     const folder = await lstat(path).catch((error: Error & { code?: string }) => {
         if (error.code === "ENOENT") return undefined;
-        throw new Error("The saved worktree folder could not be read.");
+        throw new Error(`The saved worktree folder at ${path} could not be read.`, { cause: error });
     });
-    if (folder && !folder.isDirectory()) throw new Error("The saved worktree is not a directory.");
+    if (folder && !folder.isDirectory()) throw new Error(`The saved worktree at ${path} is not a directory.`);
     return folder;
 }
 

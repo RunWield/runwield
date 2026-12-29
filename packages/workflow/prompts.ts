@@ -74,6 +74,7 @@ export interface EngineerRequest {
     prototypeAnnotations?: readonly PrototypeHandoffAnnotation[];
     collaborationStyle?: ActiveExecutionWorkflow["collaborationStyle"];
     routerMessage?: string;
+    worktreeRecreated?: true;
 }
 
 /** Display routing facts for a specialist handoff or a saved Plan. */
@@ -322,8 +323,16 @@ function engineerRequest({
     prototypeAnnotations,
     collaborationStyle,
     routerMessage,
+    worktreeRecreated,
 }: EngineerRequest): string {
     const lines = [`## Approved Plan: ${planName}`, ""];
+
+    if (worktreeRecreated) {
+        lines.push(
+            "RunWield recreated the execution worktree. Uncommitted changes from the earlier conversation are gone. Check the current files and commits before continuing.",
+            "",
+        );
+    }
 
     if (routerMessage) {
         lines.push("## Router Handoff Message", routerMessage, "");

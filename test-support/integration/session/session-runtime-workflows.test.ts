@@ -45,9 +45,11 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { getHomeDir } from "@runwield/resources/home";
 import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
+import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
+import { readRequestAttemptEntries, recordRequestAttemptSnapshot } from "@runwield/session-runtime/request-attempts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     InteractiveSessionRuntime as SessionRuntime,
@@ -391,6 +393,97 @@ test("SessionRuntime emits one ordered lifecycle for one prompt", async () => {
     assertEquals(
         events.every((event) => event.sessionId === sessionId),
         true,
+    );
+});
+
+test("SessionRuntime sends the full Plan after recreating a worktree and makes declining an informational cancel", async () => {
+    await withRuntimeCommandFixture(
+        "runtime-recreate-worktree-",
+        async ({ projectRoot: cwd, setModelResponseFactory }) => {
+            await git(cwd, ["init", "-q", "-b", "main"]);
+            await configureFixtureIdentity(cwd);
+            await git(cwd, ["commit", "--allow-empty", "-qm", "Base"]);
+            const { plans } = openPlanStore(await projects.open(cwd));
+            const plan = await plans.write({
+                name: "recover-worktree",
+                body: "# Saved Plan\n\nAdd a distinct regression test.",
+            });
+            const approved = await plans.approve(plan.id, approvalHash(plan.body));
+            const sessionHost = new SessionHost();
+            const runtime = new SessionRuntime({
+                sessionHost,
+                sessionStore: openFileSessionStore(),
+                ownsSessionStore: true,
+                ownerProcessKind: "test",
+                ownerInstanceId: crypto.randomUUID(),
+            });
+            const { sessionId } = await runtime.createSession({ cwd, selectDefaultAgent: true });
+            const statuses: string[] = [];
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === RuntimeEventTypes.SYSTEM_STATUS && event.message.includes("Execution canceled"))
+                    statuses.push(event.level);
+            });
+            const input = { planName: plan.name, triageMeta: planTriage(approved) };
+            try {
+                const first = await runtime.executePlan(sessionId, input);
+                const path = first.executionContext?.executionCwd;
+                assert(path);
+                // Reopen from the Project checkout, where the user can load the saved Plan.
+                assertEquals(
+                    (await runtime.switchAgent(sessionId, { agentName: "router", cwd, releaseActiveWorkflow: true }))
+                        .ok,
+                    true,
+                );
+                const transcript = sessionHost.requireSession(sessionId).getRootSessionManager();
+                assert(transcript);
+                const request = readRequestAttemptEntries(transcript).at(-1);
+                assert(request?.taskId === plan.name && request.requestRecorded);
+                // Model an interruption after the transcript saved the original prompt, before the turn settled.
+                recordRequestAttemptSnapshot(transcript, { ...request, phase: "started" });
+                await fsRm(path, { recursive: true });
+                const requests: string[] = [];
+                setModelResponseFactory(({ messages }) => {
+                    const message = messages.findLast(({ role }) => role === "user");
+                    if (message?.role === "user") {
+                        requests.push(
+                            typeof message.content === "string"
+                                ? message.content
+                                : message.content
+                                      .filter((part) => part.type === "text")
+                                      .map(({ text }) => text)
+                                      .join("\n"),
+                        );
+                    }
+                    return fauxAssistantMessage(fauxText("Engineer received the Plan."));
+                });
+                let option = 1;
+                runtime.setInteractionAdapter(sessionId, {
+                    requestInteraction(request) {
+                        assertEquals(request.type, RuntimeInteractionTypes.SELECT);
+                        assertStringIncludes(request.prompt ?? "", path);
+                        return { outcome: "selected", value: request.options?.[option]?.value };
+                    },
+                });
+                const canceled = await runtime.executePlan(sessionId, input);
+                assertEquals(canceled.canceled, true);
+                assertEquals(canceled.error, undefined);
+                assertEquals(requests, []);
+                assertEquals(statuses, ["info"]);
+                assertEquals((await plans.get(plan.id)).state.executionId, first.executionContext?.executionId);
+
+                option = 0;
+                const result = await runtime.executePlan(sessionId, input);
+                assertEquals(result.error, undefined);
+                assert(result.executionContext?.executionId !== first.executionContext?.executionId);
+                assertEquals(requests.length, 1);
+                assertStringIncludes(requests[0]!, "Add a distinct regression test.");
+                assertStringIncludes(requests[0]!, "RunWield recreated the execution worktree.");
+                assertStringIncludes(requests[0]!, "Uncommitted changes from the earlier conversation are gone.");
+                assert(!requests[0]!.includes("Continue the active agent task"));
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        },
     );
 });
 

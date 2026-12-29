@@ -1,3 +1,5 @@
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import { openPlanStore, planRevision, type PlanWriter } from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
 import { captureForegroundProcess, isMissingExecutableError } from "@runwield/resources/process";
@@ -30,6 +32,53 @@ export interface ExecutionStartOptions {
 }
 
 type Plans = ReturnType<typeof openPlanStore>["plans"];
+type MissingWorktree = NonNullable<Awaited<ReturnType<typeof projectGit.inspectMissingWorktree>>>;
+
+export class ExecutionStartCanceled extends Error {
+    constructor() {
+        super("Execution canceled. The Plan was left unchanged.");
+        this.name = "ExecutionStartCanceled";
+    }
+}
+
+async function confirmRecreation(host: ExecutionPreparationHost | undefined, name: string, missing: MissingWorktree) {
+    const commits = missing.keepsCommits
+        ? `Commits on ${missing.branch} since the saved baseline are kept.`
+        : "No commits from the earlier attempt were found. Work starts again from the saved baseline.";
+    const response = await host?.requestInteraction({
+        type: "select",
+        prompt: [
+            `The worktree for "${name}" is missing:`,
+            `  ${missing.path}`,
+            "RunWield can recreate it, but cannot recover uncommitted changes from the earlier attempt.",
+            commits,
+        ].join("\n"),
+        options: [
+            { value: "proceed", label: "Yes, recreate the worktree and execute the Plan" },
+            { value: "cancel", label: "No, leave the Plan unchanged" },
+        ],
+    });
+    if (response?.outcome === "canceled" || (response?.outcome === "selected" && response.value === "cancel"))
+        throw new ExecutionStartCanceled();
+    if (response?.outcome !== "selected" || response.value !== "proceed")
+        throw new Error(
+            `The worktree at ${missing.path} is missing. Load the Plan in wld and choose Resume execution.`,
+        );
+    host?.assertLive();
+}
+
+async function checkPublicationStaging(project: Project, planId: string) {
+    const path = join(project.path, "staging", planId);
+    try {
+        await lstat(path);
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+        throw error;
+    }
+    throw new Error(
+        `Saved publication staging exists at ${path}. Continue publication recovery before recreating the worktree.`,
+    );
+}
 
 async function confirm(host: ExecutionPreparationHost | undefined, prompt: string, label: string) {
     const response = await host?.requestInteraction({
@@ -123,20 +172,44 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
             ))) ??
         (await plans.lock(selected.id, "execution", (owner) => confirmTakeover(host, selected.name, owner)));
     let started = false;
+    let releaseWriterOnFailure = !retained;
     try {
         const current = await plans.get(writer.id);
         if (current.id !== selected.id) throw new Error("The Plan writer belongs to a different Plan.");
         if (options.expectedRevision && planRevision(current) !== options.expectedRevision)
             throw new Error("Plan revision changed after review. Open the current Plan before starting execution.");
-        const plan = await reviewedPlan(plans, writer, host);
-        const revision = planRevision(plan);
+        let plan = await reviewedPlan(plans, writer, host);
+        let revision = planRevision(plan);
         await plans.checkStart(writer, revision);
         host?.assertLive();
         const recorded = plan.state.execution;
         let location;
         if (recorded?.mode === "worktree") {
+            const missing = await projectGit.inspectMissingWorktree(project, plan.id, recorded);
+            if (missing) {
+                await checkPublicationStaging(project, plan.id);
+                await confirmRecreation(host, plan.name, missing);
+                await checkPublicationStaging(project, plan.id);
+                host?.assertLive();
+                plan = await plans.restartExecution(writer, revision);
+                revision = planRevision(plan);
+                await projectGit.recreateWorktree(project, plan.id, recorded, missing);
+            }
             location = await executionLocation(project, plan);
             if (location.executionMode !== "worktree") throw new Error("The Plan has no worktree execution.");
+            const setup = await workflowExecutionSetup.readStatus(location.executionCwd);
+            // Only recreation can leave a started attempt waiting for its first setup receipt.
+            if (setup !== "prepared" && (setup !== null || plan.state.worktreeRecreationPending)) {
+                if (setup !== "ready") {
+                    await workflowExecutionSetup.prepare(location.executionCwd, {
+                        projectRoot: project.root,
+                        interaction: host?.setupInteraction,
+                        targetCommit: recorded.targetCommit,
+                    });
+                }
+                await indexWorktree(location.executionCwd, host);
+                await workflowExecutionSetup.complete(location.executionCwd);
+            }
         } else {
             const delivery = await resolveExecutionDelivery(project, plan);
             if (delivery.kind === "in_place") {
@@ -231,6 +304,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
             planName: active.name,
             projectRoot: project.root,
             executionId: active.state.executionId,
+            ...(plan.state.worktreeRecreationPending && { worktreeRecreated: true }),
             executionStarted: true,
             executionAttemptStartedAtMs: (options.now ?? Date.now)(),
             executionAgent: executionRoles.planPolicyOwner(triageMeta),
@@ -252,7 +326,14 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
         host?.setActiveWorkflow(workflow);
         started = true;
         return workflow;
+    } catch (error) {
+        if (error instanceof ExecutionStartCanceled) releaseWriterOnFailure = true;
+        throw error;
     } finally {
-        if (!started && !retained) await plans.unlock(writer).catch(() => {});
+        if (!started && releaseWriterOnFailure) {
+            await plans.unlock(writer).catch((error) => {
+                if (!(error instanceof Error) || error.message !== "Plan lock lost") throw error;
+            });
+        }
     }
 }

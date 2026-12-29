@@ -76,6 +76,12 @@ Work Record lists it.
 Work that stops partway through, from a crash, a failed check, or you stopping it, can be continued. Run
 `wld load-plan <name>` and RunWield offers what can be done next. See [Plan recovery](#plan-recovery).
 
+If the Plan's worktree is missing, run `wld load-plan <name>` from the Project checkout and choose **Resume execution**.
+RunWield shows the missing path and tells you whether it found commits to keep. Press Enter to accept
+**Yes, recreate the worktree and execute the Plan**. The Plan keeps its approval and baseline and starts a new attempt.
+RunWield cannot recover uncommitted changes from the missing worktree. Choose **No, leave the Plan unchanged** or close
+the question to keep the Plan and repository as they are. You can try again later.
+
 ## Projects
 
 Large work becomes an **Epic**: a container Plan that holds the design and a list of smaller Planned Changes.

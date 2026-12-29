@@ -44,6 +44,74 @@ describe("Plan lifecycle", () => {
         expect(reset).toEqual({ ...initialState(), executionId: "second", execution });
     });
 
+    test("restarting a missing worktree attempt keeps approval and clears old evidence", () => {
+        const baseline = {
+            mode: "worktree" as const,
+            baseBranch: "main",
+            baseCommit: "base",
+            baselineTree: "tree",
+            targetCommit: "target",
+            landingBranch: "landing",
+        };
+        const approved = approvedPlan();
+        const revised = body + "Keep this accepted change.";
+        const started = transition(
+            transition(approved, {
+                type: "accept_deviation",
+                body: revised,
+                reviewedHash: approvalHash(revised),
+                reason: "Owner approved.",
+            }),
+            {
+                type: "start",
+                body: revised,
+                dependencies: [],
+                execution: baseline,
+                executionId: "old",
+            },
+        );
+        const previous = {
+            ...started,
+            status: "failed" as const,
+            approvedDelivery: { kind: "git" as const, target: "main", merge: "user" as const },
+            progress: "Old report",
+            execution: { ...baseline, implementationCommit: "implementation" },
+            validation: { status: "passed" as const },
+            publication: { status: "failed" as const, reason: "Old publication attempt" },
+        };
+        const restart = { type: "restart_execution" as const, executionId: "new" };
+        expect(transition(previous, restart)).toEqual({
+            ...previous,
+            progress: null,
+            executionId: "new",
+            execution: baseline,
+            worktreeRecreationPending: true,
+            validation: { status: "pending" },
+            publication: { status: "pending" },
+        });
+        expect(() => transition(approved, restart)).toThrow("cannot restart");
+        expect(() => transition({ ...previous, execution: { mode: "non_git_in_place" } }, restart)).toThrow(
+            "cannot restart",
+        );
+        expect(() =>
+            transition(transition(previous, { type: "begin_execution_reset", executionId: "reset" }), restart),
+        ).toThrow("unfinished");
+        expect(() =>
+            transition(
+                {
+                    ...previous,
+                    publication: { status: "published", landingBranch: "landing", commit: "implementation" },
+                },
+                restart,
+            ),
+        ).toThrow("cannot restart");
+        expect(() => transition({ ...previous, publication: { status: "in_place" } }, restart)).toThrow(
+            "cannot restart",
+        );
+        expect(() => transition(previous, { ...restart, executionId: "old" })).toThrow("cannot restart");
+        expect(() => transition({ ...previous, status: "implemented" }, restart)).toThrow("Cannot start");
+    });
+
     test("checks dependencies and approval before starting or resuming execution", () => {
         const approved = approvedPlan();
         const dependencies = [

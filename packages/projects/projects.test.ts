@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, write
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { getHomeDir } from "@runwield/resources/home";
-import { openRegistry, ProjectChoiceRequiredError, projects } from "./index.ts";
+import { openRegistry, ProjectChoiceRequiredError, projectGit, projects } from "./index.ts";
 
 let fixture: string;
 let savedProjects: string;
@@ -51,6 +51,54 @@ test("concurrent first opens share a Project and create one saved folder", async
     const nested = join(root, "nested");
     await mkdir(nested);
     expect(await projects.open(nested)).toEqual(first);
+});
+
+test("recreation verifies a recorded implementation commit and claims the expected worktree only after confirmation", async () => {
+    const root = await folder("recreation");
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "user.name", "Test User");
+    git(root, "config", "user.email", "test@example.com");
+    await writeFile(join(root, "source.txt"), "base\n");
+    git(root, "add", "source.txt");
+    git(root, "commit", "-qm", "Base");
+    function rev(cwd: string, ref: string) {
+        return execFileSync("git", ["-C", cwd, "rev-parse", ref], { encoding: "utf8" }).trim();
+    }
+    const baseCommit = rev(root, "HEAD");
+    const baselineTree = rev(root, "HEAD^{tree}");
+    const project = await projects.open(root);
+    const planId = "missing";
+    const registry = openRegistry(project);
+    const path = join(project.path, "worktrees", planId);
+    const branch = `wld/${planId}`;
+    git(root, "worktree", "add", "--detach", path, baseCommit);
+    await writeFile(join(path, "source.txt"), "implementation\n");
+    git(path, "commit", "-qam", "Implementation");
+    const implementationCommit = rev(path, "HEAD");
+    git(root, "worktree", "remove", path);
+
+    const execution = { baseCommit, baselineTree, implementationCommit };
+    const missing = await projectGit.inspectMissingWorktree(project, planId, execution);
+    expect(missing).toMatchObject({ path, branch, startCommit: implementationCommit, keepsCommits: true });
+    expect(await registry.get(planId)).toBeUndefined();
+    git(root, "branch", branch, baseCommit);
+    await expect(projectGit.recreateWorktree(project, planId, execution, missing!)).rejects.toThrow(
+        "changed after confirmation",
+    );
+    expect(await registry.get(planId)).toBeUndefined();
+    git(root, "branch", "-d", branch);
+    await projectGit.recreateWorktree(project, planId, execution, missing!);
+    expect(rev(path, "HEAD")).toBe(implementationCommit);
+    expect(await registry.get(planId)).toMatchObject({ worktree: `worktrees/${planId}` });
+
+    await registry.setWorktree(planId, undefined);
+    await writeFile(join(path, "user.txt"), "Pending work in the surviving folder.\n");
+    const unregistered = await projectGit.inspectMissingWorktree(project, planId, execution);
+    expect(unregistered).toMatchObject({ path, branch, startCommit: implementationCommit });
+    expect(await registry.get(planId)).toBeUndefined();
+    await projectGit.recreateWorktree(project, planId, execution, unregistered!);
+    expect((await projectGit.worktree(project, planId))?.path).toBe(path);
+    expect(await readFile(join(path, "user.txt"), "utf8")).toBe("Pending work in the surviving folder.\n");
 });
 
 test("a Git URI recovers the saved ID at a different checkout and leaves credentials out of both files", async () => {

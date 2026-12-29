@@ -83,6 +83,7 @@ export interface PlanState {
     closedAt?: string;
     executionId?: string;
     execution?: PlanExecution;
+    worktreeRecreationPending?: true;
     executionResetPending?: true;
 }
 
@@ -95,6 +96,7 @@ export interface HeldWorktree {
 export type PlanEvent =
     | { type: "manual_move"; status: PlanStatus }
     | { type: "reset_to_draft" }
+    | { type: "restart_execution"; executionId: string }
     | { type: "begin_execution_reset"; executionId: string }
     | { type: "finish_execution_reset" }
     | { type: "return_to_planning" }
@@ -207,7 +209,7 @@ function confirmReviewedBody(body: string, reviewedHash: string): void {
     }
 }
 
-function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }>): PlanState {
+function assertStartableStatus(state: PlanState) {
     if (state.executionResetPending)
         throw new Error("Confirm the unfinished worktree reset before resuming execution.");
     const status = state.status === PlanStatuses.ON_HOLD ? state.heldFromStatus : state.status;
@@ -219,6 +221,10 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     ) {
         throw new Error(`Cannot start execution while the Plan is ${state.status}.`);
     }
+}
+
+function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }>): PlanState {
+    assertStartableStatus(state);
     if (state.approvedHash === null) {
         throw new Error("Approve the Plan before starting execution.");
     }
@@ -227,8 +233,9 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     }
     const dependencyBlocker = incompleteDependenciesMessage(event.dependencies);
     if (dependencyBlocker) throw new Error(dependencyBlocker);
+    const { worktreeRecreationPending: _pending, ...started } = state;
     return {
-        ...state,
+        ...started,
         status: PlanStatuses.IN_PROGRESS,
         heldFromStatus: null,
         holdReason: undefined,
@@ -343,6 +350,28 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             )
                 throw new Error("This Plan cannot be reset to draft without resetting its worktree.");
             return { ...initialState(), deviations: state.deviations };
+        case "restart_execution": {
+            assertStartableStatus(state);
+            const { execution } = state;
+            if (
+                execution?.mode !== "worktree" ||
+                !state.executionId ||
+                publicationComplete(state.publication) ||
+                !event.executionId ||
+                event.executionId === state.executionId
+            )
+                throw new Error("This Plan cannot restart its worktree execution.");
+            const { implementationCommit: _implementationCommit, ...baseline } = execution;
+            return {
+                ...state,
+                execution: baseline,
+                executionId: event.executionId,
+                worktreeRecreationPending: true,
+                progress: null,
+                validation: { status: "pending" },
+                publication: { status: "pending" },
+            };
+        }
         case "begin_execution_reset": {
             const { execution, approvedHash, deviations } = state;
             if (

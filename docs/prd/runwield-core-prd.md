@@ -957,6 +957,8 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 
 #### Execution worktrees and preparation
 
+**Scenario ID prefix:** `CORE-EXEC`.
+
 **Execute approved work in isolation.** Approved Git work starts from **Ready for Work** in an isolated worktree.
 Existing changes in the user's checkout stay in place. First execution reuses the Plan's planning checkout, refreshes
 the saved target, and keeps local-only or local-ahead target commits. Only commits made since the planning base replay
@@ -968,7 +970,8 @@ original baseline.
 command the user confirms, before the first commit that runs the Project's Git hooks. If hooks exist and there
 is no command, RunWield asks for a command or confirmation that setup is unnecessary. RunWield remembers that
 choice and any correction for future worktrees. A worktree can override the Project default. If preparation
-fails or is canceled, the Plan stays ready and the worktree and setup output remain available for retry.
+fails or is canceled before first execution, the Plan stays ready. After recreation, resuming retries unfinished
+setup without asking to recreate the worktree again. The worktree and setup output remain available for retry.
 Resuming a prepared worktree reuses its setup. User changes already present in that worktree remain available
 for implementation and stay out of the preparation commit.
 
@@ -978,12 +981,17 @@ RunWield merges compatible changes from the target branch and reports conflicts 
 A reused worktree keeps its own setup. Validated Init output and RunWield's settings changes land with
 the work. Unrelated user edits and staging stay intact, including if local publication stops midway.
 
-**Pick up the same worktree after an interruption.** RunWield continues in the original worktree, including
-when a repair was resolving a merge conflict. If it can safely recover a missing worktree at its original
-location, it does so and continues. If the location is now used for unrelated work or the branch cannot be
-confirmed, RunWield preserves the changes and reports the problem. Missing code does not prevent opening or
-editing the saved Plan. After an interrupted SSH worktree replacement, opening the Plan can recover the
-replacement once RunWield confirms it is safe. Later Plan edits stay intact.
+**Pick up the same worktree after an interruption.** If the worktree is still available, RunWield keeps the same
+attempt, baseline, and files. Before first execution, RunWield can restore a missing planning checkout without
+asking. After an interrupted SSH worktree replacement, opening the Plan can recover the replacement once RunWield
+confirms it is safe. Missing code does not prevent opening or editing the saved Plan.
+
+**Ask before recreating a started execution's worktree.** When the user resumes execution in `wld` and the worktree
+is missing, RunWield shows the path, warns that it cannot recover uncommitted changes, and says whether it found
+commits it can keep. **Yes** is the default. RunWield recreates the worktree, keeps verified commits or starts from
+the saved baseline, and continues in a new attempt. The approval and review baseline stay. Earlier completion and
+validation results no longer apply. **No** or closing the question leaves the Plan and repository unchanged. If
+RunWield cannot verify that recreation is safe, it reports the problem without changing the files.
 
 **Acceptance scenarios**
 
@@ -993,7 +1001,10 @@ replacement once RunWield confirms it is safe. Later Plan edits stay intact.
   dependency setup or Git hooks. Execution preparation and implementation commits run the Project's hooks.
 - If a Git hook needs dependencies, the approved setup finishes before that hook runs and before Engineer starts.
 - If a checkout has local edits before execution, I can start the approved work in isolation and keep those edits.
-- If a worktree is interrupted or missing while I am retrying, I keep the same saved Plan and recoverable work.
+- **CORE-EXEC-23** Given a started Plan whose worktree is missing, when I execute it and accept the default answer,
+  then RunWield recreates the worktree, keeps the commits it can verify, and continues execution as a new attempt.
+- **CORE-EXEC-24** Given a started Plan whose worktree is missing, when I decline to recreate it, then the Plan and
+  repository stay unchanged and I can choose again later.
 - If I have approved planned work in a non-Git Project and setup is interrupted, I can resume in the same files.
   [Connect isolated implementation](runwield-connect-prd.md#isolated-implementation)
 
@@ -1045,11 +1056,11 @@ commands, including their shell syntax and checkout-specific fixes.
 `mechanicalValidation` from the primary checkout, with a Project setting taking precedence over a personal setting.
 I can ask for a full run earlier. Outside managed work, the Agent runs the Project’s checks.
 
-| Mode | Mechanical Validation |
-| --- | --- |
+| Mode             | Mechanical Validation                                                                                                                                                                                                                                                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auto` (default) | Run the full Verification Command for the first Plan check, after a failed Plan check, and at the Epic Integration Gate. For Quick Fixes and Plan review repairs, run affected tests when available. Review repairs compare against the last passing full check. An independent change to the candidate requires a new full Plan check. |
-| `full` | Always run the full Verification Command. An invalid setting also uses this mode. |
-| `off` | Skip Project checks without asking for a command. Review and delivery continue. |
+| `full`           | Always run the full Verification Command. An invalid setting also uses this mode.                                                                                                                                                                                                                                                       |
+| `off`            | Skip Project checks without asking for a command. Review and delivery continue.                                                                                                                                                                                                                                                         |
 
 For affected tests, RunWield substitutes the selected files for `{tests}` in `affected_tests_command`. When selection
 or command preparation fails, including when this setting is absent, RunWield runs the full Verification Command and
