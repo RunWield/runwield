@@ -1629,245 +1629,142 @@ theme activates only its theme content. See the [theme reference](../user-docume
 
 ### Project context and initialization
 
-Users can open a saved Project before it contains any Plans. The
+**Scope and maturity:** Project context and Init are available today. A concise Project Brief and
+further code search and impact analysis improvements are planned.
+
+**Requirement: Recognize the Project.** Users can open a Project before it has any Plans. The
 [Project identity rules](#project-identity) apply across CLI, TUI, Workspace, Connect, and ACP.
+Opening the same Project from two clients, subfolders, or linked worktrees gives users the same
+saved work. Each Session works in the folder the user chose.
 
-Project context and Init are available today. A shorter Project Brief and further code-intelligence improvements
-are planned. Opening a remote connection alone creates neither an initialized Project nor a saved Session. See
-[Remote connection](#remote-connection) for supported setups.
+**Requirement: Confirm work in sensitive folders.** When a user starts local CLI or TUI work in
+their home folder, a filesystem root, or a system directory, RunWield shows the path and asks
+“System or home folder detected. Continue?” **Quit** is the default. Canceling stops startup before
+any Project work or Session creation. **Continue** applies only to this launch. Noninteractive
+commands require an explicit `--allow-system-directory` acknowledgment.
 
-**Requirement: Confirm home and system folder use.**
+RunWield skips automatic Init, Tutorial, and starter offers in these folders. Users can still
+request Init or the Tutorial and review the usual consent prompts.
 
-Before local project CLI dispatch or direct TUI startup, RunWield warns “System or home folder detected. Continue?” with
-the selected path and Continue/Quit choices. Quit is the default; cancellation stops before project work or Session
-creation. The policy matches the current account home, filesystem roots, and a fixed cross-platform system-directory
-list by exact normalized or canonical equality. Symlink aliases match; ordinary descendants and similarly named folders
-do not. Consent applies only to the same inspected directory in this invocation, not a persistent trusted-folder
-setting.
+**Requirement: Keep remote history with the right Project.** SSH aliases for the same account,
+host, and Project open the same history. When a changed address or host key makes a match uncertain,
+RunWield shows the possible matches and asks before reusing history. For a changed key, users see
+both fingerprints. RunWield remembers the choice. Canceling stops startup without saving a choice.
 
-Noninteractive project commands refuse with nonzero status and stderr guidance unless a leading
-`--allow-system-directory` flag acknowledges the directory. This flag does not consume piped request input, change
-`--continue`, or bypass Init's file consent. Help, version, global commands, Workspace services, ACP, MCP, and remote
-connections retain their existing behavior. This warning is consent, not a security sandbox or universal unsafe-path
-detector.
-
-Opening a subdirectory or linked worktree opens the same Project. If two clients open a new Project at the
-same time, both find it under the same ID. A different repository opened at a previously used path must meet
-the same [Project matching rules](#project-identity) before it can access the saved Project.
-
-Running `wld` directly in an SSH shell uses that account's saved Sessions. With an explicitly mounted
-personal Plan Store, the user can open the matching laptop Project's Plans and Work Records. Moving the remote
-checkout preserves its saved Sessions when RunWield can match the Project. A different repository in the old
-location cannot open those Sessions.
-
-With `wld remote`, users access their laptop's Plans, Work Records, and Sessions. Commands and Git changes run
-on the remote host. A dropped connection leaves saved work available on the laptop. See
-[Session continuity](#session-continuity) for saved remote history.
-
-**Requirement: Keep project knowledge correctly scoped.** Keep the remote project locator separate from execution cwd.
-
-Laptop history identifies a remote project by exact host identity plus its canonical remote project root. Host identity
-uses the effective hostname, user, and port from OpenSSH configuration and the verified host key fingerprint. The typed
-SSH alias is a display label, not identity. Aliases with all the same values reuse identity. A partly matching identity
-asks once before the TUI opens: with the same root and user, either the non-null fingerprint matches but the hostname or
-port changed, or the hostname and port match but the fingerprint changed. The question lists each matching saved project.
-A key change shows both fingerprints and states that OpenSSH accepted the new key. Yes reuses the selected saved
-project's identity, history, and Memory key. No keeps a distinct target. Both answers are saved. Cancellation or invalid
-input stops startup without saving an answer. A different user, root, or address together with a different key never
-asks and never reuses history. If OpenSSH reports a host certificate but no stable host key fingerprint, the fingerprint
-is `null`; exact matching then uses hostname, user, port, and that `null` value. Two `null` fingerprints do not prove a
-shared key. A change between `null` and a known fingerprint at the same address requires confirmation. OpenSSH host
-verification still applies. A failed SSH handshake cannot establish identity; its diagnostic remains visible even if
-SSH closes the resolver request pipe before reading it.
-
-The root is remote `primaryRoot`, then `gitRoot`, then `cwd` when the preceding value is absent. A worktree shares its
-primary checkout's project identity; each Session stores execution cwd separately. Neither temporary personal mount
-paths nor laptop paths identify the project. Local history surfaces do not treat a remote root as a laptop directory.
-Records without a remote locator remain local. Remote Memory binding is separate from Session identity and follows
-[project knowledge](#project-context-and-initialization). A confirmed host uses the saved project's Memory key and any
-existing collection binding.
-
-**Remote project locator acceptance scenarios:**
-
-- Given two remote hosts with same-named folders, their Session project identities remain distinct. Two aliases with
-  the same effective hostname, user, port, fingerprint, and project root reuse history without a question.
-- Given a saved DNS target and an IP target with the same user, root, and host key, Yes reuses the saved project's
-  Sessions and Memory collection. A later IP connection does not ask again.
-- Given a changed key at the same hostname and port, the question shows both fingerprints. No keeps history separate,
-  and a later connection with that identity does not ask again.
-- Given a different user or root, no confirmation appears and history stays separate, even with a matching host key.
-- Given a host-verification failure before SSH reads the resolver request, startup rejects with the SSH diagnostic,
-  not a request-pipe error, and establishes no host identity.
-- Given a remote worktree, its history belongs to the primary checkout's project while tools use its own execution cwd.
-- Given a certificate connection without a reported stable fingerprint, an exact hostname, user, port, and `null`
-  fingerprint match reuses its host identity. A different hostname cannot match on `null` fingerprints alone; a change
-  between `null` and a known fingerprint at the same address asks for confirmation.
-
-- Given an exact home or listed system directory, when project startup begins, no project work starts before Continue.
-  Quit, Escape, Ctrl-C, and cancellation stop startup. A later process asks again.
-- Given Continue, automatic Init, Tutorial, and empty-folder starter offers are absent and their stored markers are
-  unchanged. Explicit Init and Onboard remain available with their normal consent.
-- Given an ordinary descendant such as `~/projects/app`, `/opt/app`, or `/tmp/app`, startup keeps its normal offers.
-- Given piped `guided-review` input at home, startup refuses before reading it unless the leading acknowledgement is
-  supplied.
-
-**Requirement: Preserve useful project facts and retrieve relevant context.**
-
-- **Mnemoteca:** project/global persistent memory for preferences, project facts, and critical context. The Memory tool,
-  core injection, and local `/sleep` share one collection resolver. Git worktrees and subfolders use the main checkout’s
-  collection; existing main-checkout names stay unchanged.
-- **Init:** `wld init` / `/init` explores the project, confirms verification setup, writes context, stores memories, and
-  records initialization. It does not search for fake test seams or require a test-seam risk report; that audit is an
-  explicit bundled `/test-seams` Prompt Template invocation.
-- **Sleep:** `wld sleep` / `/sleep` runs local memory and context cleanup prompts. Remote `/sleep` is deferred and
-  reports that it is not available without a backup, Agent switch, or Memory operation.
-- **Cymbal:** external semantic/structural code intelligence for search, symbol lookup, impact analysis, tracing, and
-  related code queries.
-  [Native capability ownership](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-capabilities.md)
-- **Snip:** optional, fail-open filtering of command output into compact diagnostics. RunWield wraps only an eligible
-  leading plain command, preserving shell syntax, exit status, and output destinations under the Snip filtering contract.
-  Unsupported constructs, live expansions, and stderr redirections pass through unchanged.
-- **Project context:** `docs/domain-language.md`, memories, settings, and Plan files provide durable project knowledge.
-
-**Requirement: Read and update the same local memories.** Remote recall, store, delete, and core injection
-use the authenticated laptop service. Writes are acknowledged after Mnemoteca completes; retries keep one request id.
-Only the bound collection and global scope are available. Personal Memory requires no server-side Mnemoteca binary. The
-remote key is the lower-case resolved SSH hostname, user, port, and primary project root, without the host key. A
-confirmed host uses the saved project's collection binding. The default collection is the admitted Project ID.
-The laptop independently verifies it before serving remote Memory. With no saved binding, an exact folder-name match to a local Session project asks whether it
-is the same project. Yes shares the local resolver’s collection; No keeps the normal remote
-collection. Several matches are listed separately. Either answer is saved before opening the TUI, and reconnect does not
-ask again. A Memory collection without a local Session project never triggers a question. Shared Memory does not merge
-Sessions. [Work Record search](#work-records) includes changes another host saved to the same Project.
-With managed SSH, a save reports success once the change is saved on the laptop.
-
-**Remote Memory acceptance scenarios:**
-
-- A same-project Yes answer makes a local memory available remotely and a remote store available locally before
-  disconnect.
-- A No answer or no local namesake creates a separate collection. Reconnect reuses the saved binding. Without a local
-  namesake, no question appears.
-- A repeated write request adds one memory. A request for another project’s collection is refused.
-- Given global and selected project memories, remote recall returns the correct scopes. A successful store or delete
-  is visible locally before disconnect.
-- Given unrelated same-named remote folders, their project memories remain distinct unless the user selects shared
-  project memories.
-- A core memory stored from the main checkout appears in a worktree prompt. Remote `/sleep` starts no backup, Agent
-  switch, or Memory operation.
-
-**Requirement: Discover and retain both project commands during Init.** Init discovers repository-supported verification
-and fresh-worktree setup candidates, asks the user to confirm each (including no setup required), and saves them in
-`.wld/settings.json` through one tool that accepts either command or both. Omitted commands remain unchanged. Discovery
-must not run installers. Init cannot claim completion until both choices are saved. Explicit `/init` may run again for
-an older initialized project whose setup command is missing.
-
-**Requirement: Init asks before it writes project files.** Before Init starts its Agent or writes files, it asks
-permission and lists `.wld/settings.json` (project settings, Verification Command, and worktree setup command),
-`docs/domain-language.md`
-(project glossary), and `.gitignore` (managed runtime ignore rules), and discloses internal state, indexing, and
-project memories. This applies to CLI Init, `/init`, startup, and Tutorial entry. Init runs on surfaces that can show
-this confirmation; elsewhere it stops and explains. Accepting continues. Declining or
-canceling stops Init with its files as they were and tells the user to run `/init` later.
-
-**Requirement: Keep memory current and subordinate to project authority.** Agent memory keeps current durable
-decisions, preferences, constraints, rationale, and reusable lessons. Agents store a durable lesson when one exists and
-keep routine bookkeeping such as release dates, commit hashes, PR inventories, test counts, and completion receipts out
-of memory. Historical detail stays when it explains a current decision. Proposed work stays labeled as proposed.
-
-Core Memories are strong guidance; other Memories are useful, non-authoritative context. Neither overrides the user,
-current project documentation, the applicable Plan, or code as evidence of implemented behavior. The user decides
-intent, docs and Plans define requirements and scope, and code shows what is implemented. Agents resolve memory
-conflicts against those authorities and treat current implementation as context for requested changes, not a veto.
-
-Sleep applies the same policy: it corrects outdated guidance, removes routine bookkeeping, and keeps useful decisions
-and lessons, stating the current rule directly. Cleanup keeps a backup and deletion manifest, verifies replacements
-before it removes source memories, and leaves unrelated memories unchanged.
-
-**Requirement: Glossaries follow the project.** A project can keep one glossary for several contexts or a map of
-separate glossaries. Agents discover model boundaries from behavior, terminology, and ownership.
-
-**Requirement: Efficient, accurate code tools.** Failed edits report the underlying error, and Agents retrieve the
-source they need. Agents can request up to five known source or outline reads at once; results keep request order and
-each reports its own success, failure, and truncation within a shared response limit. Agents request narrower reads
-for truncated content. Failed code queries report failure; a successful empty query reports success.
+Running `wld` in an SSH shell uses that account's Sessions. [Managed remote connections](#remote-connection)
+use the laptop's [remote Session history](#laptop-owned-remote-session-saves). Connecting alone
+neither initializes a Project nor saves a Session.
 
 **Acceptance scenarios:**
 
-- Given an existing project, when Init completes, the glossary and saved facts provide terminology and context for
-  later work.
-- Given a fresh project, Init lists the three files and their purposes before it writes or starts a model turn.
-  Declining leaves the files as they were and suggests `/init`.
-- Given a routine release or successful test run, the Agent stores at most a reusable lesson from it.
-- Given a Memory that conflicts with the user, current docs, the Plan, or code, the Agent follows the authority and
-  corrects the memory.
-- Given a superseded or mixed Memory, Sleep keeps a verified current lesson and the backup keeps the old record.
-- Given a glossary map, Agents follow its links regardless of code layout.
-- Given batched reads where one target is missing, the successful results stay visible in request order.
-- Given a shell loop, conditional, function, group, heredoc, or stderr redirection, Snip leaves the command unchanged.
-- Given an eligible leading command followed by a pipeline or `&&`/`||` chain, Snip wraps only that command, runs it
-  once, preserves its exit status and output destinations, and leaves the rest of the shell program unchanged.
+- A user continues in their home folder and sees no setup offers. Starting in an ordinary Project
+  under that folder still offers setup.
+- A user moves a remote checkout. RunWield recognizes the same Project and preserves access to its
+  Sessions. A different repository at the old path cannot open them.
+- Two unrelated servers have folders with the same name. Each keeps its own Session history.
 
-**Target: concise project briefing.** Compressed project context where it is useful, without filling every prompt.
-Future code-intelligence work addresses demonstrated gaps in finding code, understanding dependencies, and assessing
-change impact.
+#### Project knowledge and Memory
+
+**Requirement: Recall the right memories.** Mnemoteca keeps Project memories separate from global
+preferences. A Project's checkouts, worktrees, and subfolders share its memories. Remote users can
+read, save, and delete memories on the laptop for the selected Project and global scope.
+
+When a remote folder matches the name of a local Project with saved Sessions, users can share
+that Project's memories or keep them separate. RunWield remembers the choice. Sharing
+memories leaves each Project's Sessions separate.
+
+**Requirement: Keep guidance current.** Agents remember decisions, preferences, constraints,
+rationale, and reusable lessons. They distinguish proposals from decisions and omit routine
+bookkeeping. Core Memories carry extra weight. When a memory conflicts with current evidence,
+Agents correct it. The user decides intent, current documentation and Plans define scope, and
+the code shows what the product does today.
+
+Users can run `wld sleep` or `/sleep` locally to update stale guidance and remove obsolete memories.
+Cleanup keeps a backup and leaves unrelated memories intact. Remote `/sleep` is deferred.
+
+**Requirement: Use the Project's terminology.** Agents follow the Project's glossary or its map of
+domain-specific glossaries, even when the code is organized differently.
+
+**Requirement: Find and understand code.** Agents use Cymbal to search code, find symbols, trace
+dependencies, and assess the impact of a change. Users and Agents can distinguish an empty search
+result from a failed query. Reads identify missing or incomplete results, and failed edits explain
+the cause. Optional Snip filtering shortens command output while preserving command behavior,
+exit status, and output destinations.
+
+**Acceptance scenarios:**
+
+- A user shares memories between a local and a remote Project. A decision saved remotely is
+  available on the laptop before disconnecting. Reconnecting keeps the sharing choice.
+- A command in the current Plan supersedes an old memory. The Agent follows the Plan and corrects
+  the memory.
+- An Agent asks for several files. One is missing. The Agent gets the other files and can tell
+  which read failed.
 
 #### Init offers (ID prefix: CORE-INIT)
 
-**Requirement: Offer Init once per Project.** Startup and the Tutorial share the same Init decision. RunWield records
-an answer for the Project ID, so the decision applies in all checkouts and subfolders of that Project. Successful
-Init also ends automatic offers. RunWield leaves old directory-based Init decisions in place and ignores them. An
-existing Project can receive one new offer.
+**Requirement: Offer Init once per Project.** Startup and the [Tutorial](#tutorial) share the
+user's decision across the Project. Answering the offer or completing Init ends automatic offers.
+Users can still run `wld init` or `/init` explicitly.
 
-An answer to the offer does not grant permission to write files or mark Init complete. If the primary checkout has no
-nonempty glossary or still needs a setup command, the user can run `/init` or `wld init` without another automatic
-offer. If no Project ID is available, RunWield can ask in the current Session without creating a Project to save the
-answer.
+**Requirement: Ask before changing Project files.** Before starting the Init Agent or writing
+files, RunWield asks for permission and explains which files it may create or change.
+
+- `.wld/settings.json` holds Project settings, the Verification Command, and worktree setup.
+- `docs/domain-language.md` records the Project's terms and concepts.
+- `.gitignore` keeps RunWield's runtime files out of Git and preserves unrelated rules.
+
+The prompt also explains that RunWield keeps workflow state, indexes the codebase, and saves
+Project memories. If the user declines or cancels, Init leaves the files unchanged and explains
+how to run `/init` later. If the interface cannot ask for consent, Init stops and explains why.
+
+**Requirement: Confirm how to prepare and verify the Project.** Init inspects the Project without
+running installers. Users confirm the Verification Command and how to prepare a new worktree,
+including whether it needs any setup. Init saves both choices before reporting completion.
 
 **Acceptance scenarios:**
 
-- **CORE-INIT-3:** Given an eligible Project, when I decline Init at startup or in the Tutorial, then neither asks
-  again in another Session, subfolder, or linked worktree of that Project.
-- **CORE-INIT-4:** Given an old path record or a different Project at the same path, when I open a Project with a new
-  ID, then it inherits neither offer nor completion. The original ID keeps its decisions across locations.
-- **CORE-INIT-5:** Given successful Init, when I open a worktree, then RunWield recognizes completion using the primary
-  checkout’s glossary. If that glossary is missing or empty, I can run Init explicitly without another automatic offer.
-- **CORE-INIT-6:** Given I accept the Init offer but refuse permission to write files, when I reopen the Project, then
-  Init remains incomplete and available explicitly without another offer.
+- **CORE-INIT-3:** A user declines Init at startup in a worktree. Neither startup nor the Tutorial
+  asks again in any checkout or subfolder of that Project.
+- **CORE-INIT-4:** The Init decision follows a Project when it moves. A different Project at the
+  old path gets its own offer and starts without the previous Project's completion status.
+- **CORE-INIT-5:** A linked worktree recognizes completed Init. If the main checkout's glossary is
+  missing or empty, the user can rerun Init without another automatic offer.
+- **CORE-INIT-6:** A user accepts the offer but declines file changes. Init stays incomplete.
+  The user can run it manually without another automatic offer.
 
 ### Tutorial
 
-**Scope and maturity:** Current TUI baseline. Workspace-native Tutorial controls are deferred.
+**Scope and maturity:** Available in the TUI. Workspace Tutorial controls are deferred.
 
-Home and classified system folders are not eligible for automatic offers, even after Continue.
+**Requirement: Let users choose a guided first change.** After model setup, RunWield offers the
+Tutorial once in an eligible new Session, including in an empty Project. Before users choose
+**Start** or **Skip**, the offer names the Project and explains that the Tutorial uses the
+configured model to make a real change. Users review the Plan before implementation, and the
+usual checks and delivery approvals apply. The [Init offer](#init-offers-id-prefix-core-init)
+remains a separate decision.
 
-**Requirement: Offer an optional guided first change.** On one eligible new TUI Session, RunWield offers a Tutorial
-after model setup and the Init decision. The offer shows the current project and states that starting makes a real
-project change, uses the configured model, needs Plan Review, and keeps normal checks and delivery approvals. Start and
-Skip are explicit choices. The offer and Skip use no model and save no Session, Plan, or file; a separately accepted
-Init writes its own files. Skip or cancellation turns off automatic offers for this user in all projects. `/onboard`
-and interactive `wld onboard` stay available and show the same consent first; non-interactive `wld onboard` exits
-without work. An Empty Project Directory receives the same offer after model setup. After Start, the optional Init
-step follows the shared [Init offer rule](#init-offers-id-prefix-core-init) before Tutorial discovery.
+Viewing or skipping the offer uses no model and saves no Session, Plan, or Project file.
+Skipping or canceling the offer ends automatic Tutorial offers across all Projects for that user.
+Users can still start with `/onboard` or interactive `wld onboard`. Both ask for consent.
+Noninteractive `wld onboard` exits without starting work.
 
-**Requirement: Teach through a real workflow.** After Start, Planner inspects a bounded area and suggests up to three
-small changes; in an Empty Project Directory, up to three small starter projects. The selected change uses the normal
-Plan Review, execution, checks, AI review, optional Code Review, delivery, and Work Record generation. Teaching messages
-follow real workflow events and have no workflow authority. A RunWield Verified and published change receives the
-Tutorial recap; other outcomes keep their own labels. At the Plan Review checkpoint, the user can continue with
-guidance, continue without it, or cancel. Guidance state survives execution and repair transcript rollover; on resume,
-RunWield asks before it restores guidance.
+**Requirement: Guide a real change.** After **Start**, Planner suggests up to three small
+improvements or, for an empty folder, starter projects. Planner waits for the user to choose
+a suggestion or propose their own change before drafting a Plan. At [Plan Review](#plan-review),
+users can continue with guidance, continue without it, or cancel. RunWield asks before restoring
+guidance when the user resumes a Session.
+
+**Requirement: Show what the user accomplished.** Users see a recap once the change is
+RunWield Verified and published. They can revisit it when they reopen the Session. Other outcomes
+keep their actual status.
 
 **Acceptance scenarios:**
 
-- Given an eligible new TUI Session, the offer shows the warning and project path; Skip returns to ordinary input and
-  ends automatic offers everywhere.
-- Given a permanent Skip, `/onboard` still shows the warning before setup, Init, or model work.
-- Given an Empty Project Directory, Start leads Planner to offer up to three starter projects before any Plan or file.
-- Given Start and a selected improvement, one draft Plan enters Plan Review with its normal meanings.
-- Given Init's placeholder Verification Command, teaching identifies it as a placeholder.
-- Given confirmed RunWield Verified publication, the recap uses the Plan, Work Record, and review artifacts; reopening
-  the Session restores the recap from delivery evidence.
-- Given a completed Tutorial, the [next-step menu](#tui-conversation) appears at the input area.
+- A user skips the Tutorial in one Project. Another Project offers Init independently. The user
+  can still run `/onboard` and see the warning before starting.
+- A user chooses a starter project in an empty folder and reviews the draft Plan before any
+  implementation begins. Guidance identifies a placeholder Verification Command.
+- After verified publication, the user sees the recap and [next-step menu](#tui-conversation).
 
 ### Compaction and image context
 
