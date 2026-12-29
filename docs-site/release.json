@@ -1,5 +1,5 @@
 {
-    "version": "Preview",
-    "sourceRef": "main",
-    "releaseUrl": "https://github.com/gandazgul/runwield/releases/latest"
+  "version": "v0.16.5",
+  "sourceRef": "d7a9a40d966008b5e751023f6c1a290cf4ac68e3",
+  "releaseUrl": "https://github.com/gandazgul/runwield/releases/tag/v0.16.5"
 }
