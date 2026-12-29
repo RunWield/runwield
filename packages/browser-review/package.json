@@ -43,6 +43,10 @@
         "./standalone/review-target": "./standalone/review-target.ts",
         "./static/workspace-shell": "./static/workspace-shell.ts",
         "./workspace-styles": "./workspace-styles.ts",
+        "./workspace-styles/navigation.css": "./static/workspace-styles/navigation.css",
+        "./workspace-styles/owner-pages.css": "./static/workspace-styles/owner-pages.css",
+        "./workspace-styles/session-layout.css": "./static/workspace-styles/session-layout.css",
+        "./workspace-styles/settings.css": "./static/workspace-styles/settings.css",
         "./workspace-styles/session-composer.css": "./static/workspace-styles/session-composer.css",
         "./workspace-styles/session-timeline.css": "./static/workspace-styles/session-timeline.css"
     },

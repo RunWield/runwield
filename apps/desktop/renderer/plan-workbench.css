@@ -4,7 +4,7 @@
 @import "../../../packages/browser-review/static/workspace-styles/workflow.css";
 
 .desktop-plan-board {
-    padding: var(--rw-space-panel);
+    padding-top: var(--rw-space-panel);
     min-width: 0;
     overflow: auto;
 }
@@ -18,9 +18,42 @@
     gap: 0.5rem;
 }
 
-.desktop-plan-board-toolbar h1 {
-    font-size: 1.25rem;
-    margin-right: auto;
+.desktop-plan-board-header {
+    display: flex;
+    align-items: center;
+    gap: var(--rw-space-panel);
+    min-width: 0;
+    flex: 2 1 0;
+}
+
+.desktop-plan-board-toolbar {
+    order: 1;
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+}
+
+.desktop-plan-board-toolbar input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    background: var(--rw-page-bg);
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-control);
+    color: var(--rw-text);
+    padding: var(--rw-space-control-y) var(--rw-space-control-x);
+}
+
+@media (max-width: 860px) {
+    .workspace-main-header:has(.desktop-plan-board-header) {
+        flex-wrap: wrap;
+        height: auto;
+        min-height: var(--rw-workspace-header-height);
+    }
+
+    .desktop-plan-board-header {
+        flex-basis: 100%;
+        padding-inline: var(--rw-space-panel);
+    }
 }
 
 .desktop-plan-board .card-hit-area {
@@ -30,6 +63,7 @@
 }
 
 .desktop-plan-home {
+    contain: paint;
     flex: 1;
     min-height: 0;
     overflow: hidden;

@@ -3,7 +3,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { join } from "node:path";
 import { makeSessionProcessFixture } from "../../test-support/desktop/session-process-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
-import { launchDesktop } from "./testing/desktop-fixture.ts";
+import { fillMessage, launchDesktop } from "./testing/desktop-fixture.ts";
 import { DesktopDraftStore, type DesktopDraftEntry } from "./draft-store.ts";
 import type { DesktopWorkbenchClient } from "../workspace/client/desktop-workbench.ts";
 
@@ -30,14 +30,14 @@ test(
             desktop = await launchDesktop(fixture);
             const { application, page, runtimePid } = desktop;
             const mainPid = application.process().pid!;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Keep work until deliberate Quit.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Keep work until deliberate Quit.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Quit must not lose this running work.", { exact: true }).waitFor();
-            const savedId = await page.getByLabel("Saved Session ID").inputValue();
+            const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
             ok(savedId);
-            await page.getByLabel("Message", { exact: true }).fill("Never automatically send this queue after Quit.");
+            await fillMessage(page, "Never automatically send this queue after Quit.");
             await page.getByRole("button", { name: "Queue", exact: true }).click();
             await page
                 .getByRole("list", { name: "Unsent follow-ups" })
@@ -72,7 +72,7 @@ test(
                     .count(),
                 1,
             );
-            await page.getByLabel("Message", { exact: true }).fill("Flush the final unsent composer before exit.");
+            await fillMessage(page, "Flush the final unsent composer before exit.");
             await application.evaluate(({ dialog }, pid) => {
                 dialog.showMessageBox = () => {
                     process.kill(pid, "SIGSTOP");
@@ -154,12 +154,12 @@ test("Stop and quit preserves a queue whose preparation completes during shutdow
         fixture.provider.enqueue({ text: "Hold the turn before queue dispatch.", hold: true }, { text: unexpected });
         desktop = await launchDesktop(fixture);
         const { application, page } = desktop;
-        await page.getByRole("button", { name: "New Session", exact: true }).click();
-        await page.getByText("Ready", { exact: true }).waitFor();
-        await page.getByLabel("Message", { exact: true }).fill("First turn before Quit.");
+        await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+        await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+        await fillMessage(page, "First turn before Quit.");
         await page.getByRole("button", { name: "Send", exact: true }).click();
         await page.getByText("Hold the turn before queue dispatch.", { exact: true }).waitFor();
-        await page.getByLabel("Message", { exact: true }).fill(queuedText);
+        await fillMessage(page, queuedText);
         await page.getByRole("button", { name: "Queue", exact: true }).click();
         await page.getByRole("list", { name: "Unsent follow-ups" }).getByText(queuedText, { exact: true }).waitFor();
 

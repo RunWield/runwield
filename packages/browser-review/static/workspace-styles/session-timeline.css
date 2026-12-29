@@ -396,3 +396,21 @@
     border-radius: var(--rw-radius-card);
     background: var(--rw-surface-muted);
 }
+
+/* Keep transcript typography the same in hosts with a global reset. */
+.session-message.role-user p {
+    margin-block: 1em;
+}
+
+.session-message .markdown-view h1 {
+    font-size: 2em;
+    font-weight: 700;
+}
+.session-message .markdown-view h2 {
+    font-size: 1.5em;
+    font-weight: 700;
+}
+.session-message .markdown-view h3 {
+    font-size: 1.17em;
+    font-weight: 700;
+}

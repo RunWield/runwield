@@ -219,11 +219,16 @@ runtime authority remains in [Core Session continuity](runwield-core-prd.md#sess
   browser. Reads change no saved work. A live decision opens the review or owning Session in the same window.
 - **WS-DESKTOP-9:** Put an eligible Plan on hold, resume it, mark it User Verified, or close it without verification
   from Plan Home, with or without a Session. Core records one transition. Repeated and stale requests cannot add one.
-
 - **WS-DESKTOP-10:** Open files and images in a live Code Review. Reads come from the displayed comparison inside
   the reviewed Project.
 - **WS-DESKTOP-11:** Discuss the code or request repairs in the open review. Replies and any new diff arrive in the
   same window with the review state kept. Approval or final feedback returns to the originating Session.
+- **WS-DESKTOP-13:** With registered Projects and saved Sessions, navigate Desktop using the shared Workspace theme,
+  sidebar, contextual headers, and Projects and Project Settings cards. Saved rows show live status when relevant.
+  Healthy Projects show their names and root labels without runtime status tuples or duplicate Session rows.
+- **WS-DESKTOP-14:** Open a saved Session, read its history, compose a message, and open the Session or Workflow tab
+  in the right sidebar. The view shows Session context without internal IDs or test controls. Clearing the text and
+  removing all images retires the saved draft and its request ID.
 
 - Launch without a Project argument and see Projects. Open Project offers a native directory picker; cancellation
   makes no registration write. Review the path and optional name, then Link Project. An optional development

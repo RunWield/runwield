@@ -4,10 +4,10 @@ import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { makeSessionProcessFixture } from "../../test-support/desktop/session-process-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
-import { launchDesktop } from "./testing/desktop-fixture.ts";
+import { fillMessage, launchDesktop, openComposer } from "./testing/desktop-fixture.ts";
 
 test(
-    "Electron streams live source output, closes, reloads canonical history, and continues",
+    "WS-DESKTOP-14: Electron streams live source output, closes, reloads canonical history, and continues",
     { timeout: 60000 },
     async () => {
         const fixture = await makeSessionProcessFixture();
@@ -43,24 +43,41 @@ test(
             if (sandbox.platform === "darwin" || sandbox.platform === "win32")
                 ok(sandbox.renderers.every((value) => value === true));
             ok(desktop.runtimePid !== desktop.application.process().pid && desktop.runtimePid !== process.pid);
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await page.waitForFunction(() => document.activeElement?.id === "session-message", undefined, {
                 timeout: 2000,
             });
             equal(
-                await page.getByLabel("Saved Session ID").inputValue(),
+                await page.locator(".session-surface-detail").getAttribute("data-session-id"),
                 "",
                 "opening a composer does not save a Session",
             );
+            const session = page.locator(".session-surface-detail");
+            equal(await session.locator(".session-detail-layout .session-stream-panel .session-composer").count(), 1);
+            equal(
+                await session.getByRole("button", { name: /^(New Session|Load|Close Session|Discard draft)$/ }).count(),
+                0,
+            );
+            equal(await session.getByLabel("Saved Session ID").count(), 0);
+            equal(await session.locator(".session-client-header, .session-client-identity").count(), 0);
+            await page.getByRole("button", { name: "Show Session sidebar" }).click();
+            const sessionContext = page.getByRole("complementary", { name: "Session context" });
+            for (const field of ["Agent", "Model", "Thinking", "Archive state"]) {
+                await sessionContext.getByText(field, { exact: true }).waitFor();
+            }
+            equal(await sessionContext.getByText("Operation", { exact: true }).count(), 0);
+            await page.getByRole("tab", { name: "Workflow" }).click();
+            await sessionContext.getByText("This Session does not have an active Plan workflow.").waitFor();
+            await page.getByRole("button", { name: "Collapse Session sidebar" }).click();
             const prompt = "Remember native token amber-931 for continuation.";
-            await page.getByLabel("Message", { exact: true }).fill(prompt);
+            await fillMessage(page, prompt);
             await page.getByRole("button", { name: "Send", exact: true }).click();
             const live = page.getByText("Native live first chunk.", { exact: true });
             await live.waitFor();
             await page.waitForFunction(() => {
                 const panel = document.querySelector('[aria-label="Conversation"]');
-                const message = [...document.querySelectorAll(".session-client-conversation p")].find(
+                const message = [...document.querySelectorAll(".session-timeline-scroll p")].find(
                     (element) => element.textContent === "Native live first chunk.",
                 );
                 const bounds = panel?.getBoundingClientRect();
@@ -82,14 +99,10 @@ test(
             ok(JSON.stringify(fixture.provider.requests[0].messages).includes(prompt));
             equal(fixture.provider.requests[0].authorization, "Bearer fixture-key");
             fixture.provider.release();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.waitForFunction(() =>
-                [...document.querySelectorAll("button")].some(
-                    (button) => button.textContent === "Stop" && button.disabled,
-                ),
-            );
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "hidden" });
             for (const command of ["/help", "/context"]) {
-                await page.getByLabel("Message", { exact: true }).fill(command);
+                await fillMessage(page, command);
                 await page.getByRole("button", { name: "Send", exact: true }).click();
                 await page.waitForFunction(
                     () => (document.querySelector("#session-message") as HTMLTextAreaElement)?.value === "",
@@ -97,16 +110,17 @@ test(
                 equal(fixture.provider.requests.length, 1, "native commands do not create provider turns");
             }
             await page.getByText("Context Usage", { exact: false }).first().waitFor();
-            const savedId = await page.getByLabel("Saved Session ID").inputValue();
+            const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
             ok(savedId);
-            await page.getByRole("button", { name: "Close Session", exact: true }).click();
-            await page.getByText("No Session open", { exact: true }).waitFor();
+            equal(await session.getByText(savedId, { exact: true }).count(), 0);
+            await page.getByRole("button", { name: "Projects", exact: true }).click();
             await desktop.close();
             const reopened = await launchDesktop(fixture);
             desktops.push(reopened);
-            await reopened.page.getByLabel("Saved Session ID").fill(savedId);
-            await reopened.page.getByRole("button", { name: "Load", exact: true }).click();
-            await reopened.page.getByText("Ready", { exact: true }).waitFor();
+            const savedRow = reopened.page.getByRole("button", { name: prompt, exact: true });
+            if (!(await savedRow.isVisible())) await reopened.page.locator(".workspace-sidebar-project-toggle").click();
+            await savedRow.click();
+            await reopened.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await reopened.page.getByText("Native live first chunk.", { exact: true }).waitFor();
             equal(
                 await reopened.page
@@ -115,13 +129,12 @@ test(
                     .count(),
                 1,
             );
-            const canonicalId = await reopened.page.getByLabel("Saved Session ID").inputValue();
-            await reopened.page
-                .getByLabel("Message", { exact: true })
-                .fill("Continue with the remembered native token.");
+            const canonicalId = await reopened.page.locator(".session-surface-detail").getAttribute("data-session-id");
+            ok(canonicalId);
+            await fillMessage(reopened.page, "Continue with the remembered native token.");
             await reopened.page.getByRole("button", { name: "Send", exact: true }).click();
             await reopened.page.getByText("Native continuation complete.", { exact: true }).waitFor();
-            await reopened.page.getByText("Ready", { exact: true }).waitFor();
+            await reopened.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const context = JSON.stringify(fixture.provider.requests[1].messages);
             ok(context.includes(prompt));
             ok(context.includes("Native live first chunk."));
@@ -181,16 +194,16 @@ for (const selection of [
                 );
                 desktop = await launchDesktop(fixture);
                 const { page } = desktop;
-                await page.getByRole("button", { name: "New Session", exact: true }).click();
-                await page.getByText("Ready", { exact: true }).waitFor();
-                await page.getByLabel("Message", { exact: true }).fill("Ask the native interview.");
+                await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+                await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+                await fillMessage(page, "Ask the native interview.");
                 await page.getByRole("button", { name: "Send", exact: true }).click();
                 await page.getByRole("heading", { name: "Choose a native answer", exact: true }).waitFor();
                 await page.getByRole("radio", { name: selection.label, exact: true }).check();
                 if (selection.other) await page.getByLabel("Other answer", { exact: true }).fill(selection.other);
                 await page.getByRole("button", { name: "Submit answer", exact: true }).click();
                 await page.getByText("Native answer received.", { exact: true }).waitFor();
-                await page.getByText("Ready", { exact: true }).waitFor();
+                await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
                 equal(fixture.provider.requests.length, 2);
                 const results = fixture.provider.requests[1].messages.filter((message) => message.role === "tool");
                 equal(results.length, 1);
@@ -232,21 +245,21 @@ for (const pendingQuestion of [false, true]) {
                 );
                 desktop = await launchDesktop(fixture);
                 const { page } = desktop;
-                await page.getByRole("button", { name: "New Session", exact: true }).click();
-                await page.getByText("Ready", { exact: true }).waitFor();
-                await page.getByLabel("Message", { exact: true }).fill("Run work that I will stop.");
+                await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+                await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+                await fillMessage(page, "Run work that I will stop.");
                 await page.getByRole("button", { name: "Send", exact: true }).click();
                 await page
                     .getByText(pendingQuestion ? "Question to stop" : "Native held output.", { exact: true })
                     .waitFor();
                 await page.getByRole("button", { name: "Stop", exact: true }).click();
-                await page.getByText("Ready", { exact: true }).waitFor();
+                await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
                 equal(await page.getByRole("button", { name: "Submit answer", exact: true }).count(), 0);
                 equal(fixture.provider.requests.length, 1);
-                await page.getByLabel("Message", { exact: true }).fill("Native next prompt.");
+                await fillMessage(page, "Native next prompt.");
                 await page.getByRole("button", { name: "Send", exact: true }).click();
                 await page.getByText("Native next turn succeeded.", { exact: true }).waitFor();
-                await page.getByText("Ready", { exact: true }).waitFor();
+                await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
                 equal(await page.getByText("Native next prompt.", { exact: true }).count(), 1);
                 equal(fixture.provider.requests.length, 2);
                 deepEqual(fixture.provider.failures, []);
@@ -275,13 +288,15 @@ test(
             );
             const desktop = await launchDesktop(fixture);
             desktops.push(desktop);
-            await desktop.page.getByRole("button", { name: "New Session", exact: true }).click();
-            await desktop.page.getByText("Ready", { exact: true }).waitFor();
-            await desktop.page.getByLabel("Message", { exact: true }).fill("Ask a question before closing.");
+            await desktop.page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await desktop.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(desktop.page, "Ask a question before closing.");
             await desktop.page.getByRole("button", { name: "Send", exact: true }).click();
             await desktop.page.getByRole("heading", { name: "Close while I wait", exact: true }).waitFor();
-            await desktop.page.waitForFunction(() => Boolean(document.querySelector<HTMLInputElement>("#saved-session-id")?.value));
-            const saved = await desktop.page.getByLabel("Saved Session ID").inputValue();
+            await desktop.page.waitForFunction(() =>
+                Boolean(document.querySelector(".session-surface-detail")?.getAttribute("data-session-id")),
+            );
+            const saved = await desktop.page.locator(".session-surface-detail").getAttribute("data-session-id");
             ok(saved);
             await desktop.close();
             equal(
@@ -291,12 +306,12 @@ test(
             );
             const reopened = await launchDesktop(fixture);
             desktops.push(reopened);
-            equal(await reopened.page.getByLabel("Saved Session ID").inputValue(), saved);
-            await reopened.page.getByText("Ready", { exact: true }).waitFor();
-            await reopened.page.getByLabel("Message", { exact: true }).fill("Continue after closing the globalThis.");
+            equal(await reopened.page.locator(".session-surface-detail").getAttribute("data-session-id"), saved);
+            await reopened.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(reopened.page, "Continue after closing the globalThis.");
             await reopened.page.getByRole("button", { name: "Send", exact: true }).click();
             await reopened.page.getByText("Continued after native shutdown.", { exact: true }).waitFor();
-            await reopened.page.getByText("Ready", { exact: true }).waitFor();
+            await reopened.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             deepEqual(reopened.errors, []);
             deepEqual(fixture.provider.failures, []);
         } finally {
@@ -319,16 +334,17 @@ test(
             fixture.provider.enqueue({ text: "Output before runtime death.", hold: true });
             desktop = await launchDesktop(fixture);
             const { page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Do not replay this prompt.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Do not replay this prompt.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Output before runtime death.", { exact: true }).waitFor();
-            const savedId = await page.getByLabel("Saved Session ID").inputValue();
+            const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
+            ok(savedId);
             process.kill(desktop.runtimePid, "SIGKILL");
             await page.getByText("Disconnected", { exact: true }).waitFor();
             equal(await page.getByRole("button", { name: "Send", exact: true }).isDisabled(), true);
-            equal(await page.getByText("Ready", { exact: true }).count(), 0);
+            equal(await page.locator('.session-surface-detail[data-phase="idle"]').count(), 0);
             equal(fixture.provider.requests.length, 1);
             equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Do not replay this prompt.");
             const quitFailure = await desktop.application.evaluate(
@@ -343,10 +359,13 @@ test(
             process.kill(desktop.application.process().pid!, 0);
             await page.getByRole("button", { name: "Restart runtime", exact: true }).click();
             await page.waitForFunction(
-                (savedId) => document.querySelector<HTMLInputElement>("#saved-session-id")?.value === savedId,
+                (savedId) =>
+                    document
+                        .querySelector('.session-surface-detail[data-connection="ready"]')
+                        ?.getAttribute("data-session-id") === savedId,
                 savedId,
             );
-            equal(await page.getByLabel("Saved Session ID").inputValue(), savedId);
+            equal(await page.locator(".session-surface-detail").getAttribute("data-session-id"), savedId);
             await page
                 .getByRole("region", { name: "Conversation", exact: true })
                 .getByText("Do not replay this prompt.", { exact: true })
@@ -377,18 +396,19 @@ test(
             );
             desktop = await launchDesktop(fixture);
             const { page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const png = await readFile(
                 new URL("../../packages/browser-review/static/pwa/icon-192.png", import.meta.url),
             );
             const input = page.locator('.session-composer input[type="file"]');
             await input.setInputFiles({ name: "selected.png", mimeType: "image/png", buffer: png });
+            await openComposer(page);
             await page.getByRole("list", { name: "Attached images", exact: true }).getByRole("img").waitFor();
             equal(await page.getByLabel("Message", { exact: true }).inputValue(), "");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Selected image received.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             ok(fixture.provider.requests[0].raw.includes("image_url"));
             await page.evaluate(
                 (bytes) => {
@@ -401,11 +421,12 @@ test(
                 },
                 [...png],
             );
+            await openComposer(page);
             await page.getByRole("list", { name: "Attached images", exact: true }).getByRole("img").waitFor();
             equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Text accompanying paste.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Pasted image received.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await page.evaluate(
                 (bytes) => {
                     const transfer = new DataTransfer();
@@ -416,8 +437,9 @@ test(
                 },
                 [...png],
             );
+            await openComposer(page);
             await page.getByRole("list", { name: "Attached images", exact: true }).getByRole("img").waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Keep this draft and valid image.");
+            await fillMessage(page, "Keep this draft and valid image.");
             await input.setInputFiles({
                 name: "oversized.png",
                 mimeType: "image/png",
@@ -429,10 +451,11 @@ test(
             await page.getByRole("button", { name: "Remove", exact: true }).click();
             equal(await page.getByRole("list", { name: "Attached images", exact: true }).count(), 0);
             await input.setInputFiles({ name: "replacement.png", mimeType: "image/png", buffer: png });
+            await openComposer(page);
             await page.getByRole("list", { name: "Attached images", exact: true }).getByRole("img").waitFor();
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Dropped image received.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(fixture.provider.requests.length, 3);
             equal(fixture.provider.requests.filter((request) => request.raw.includes("image_url")).length, 3);
             deepEqual(fixture.provider.failures, []);
@@ -461,12 +484,12 @@ test(
             );
             desktop = await launchDesktop(fixture);
             const { page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Ask before queue dispatch.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Ask before queue dispatch.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByRole("heading", { name: "Answer before queued work", exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("A removable follow-up");
+            await fillMessage(page, "A removable follow-up");
             await page.getByRole("button", { name: "Queue", exact: true }).click();
             const queue = page.getByRole("list", { name: "Unsent follow-ups", exact: true });
             await queue.getByText("A removable follow-up", { exact: true }).waitFor();
@@ -477,18 +500,18 @@ test(
                     document.querySelector<HTMLTextAreaElement>("#session-message")?.value === "A removable follow-up",
             );
             equal(await page.getByLabel("Message", { exact: true }).inputValue(), "A removable follow-up");
-            await page.getByLabel("Message", { exact: true }).fill("Remove this edited follow-up");
+            await fillMessage(page, "Remove this edited follow-up");
             await page.getByRole("button", { name: "Queue", exact: true }).click();
             await queue.getByText("Remove this edited follow-up", { exact: true }).waitFor();
             await queue.getByRole("button", { name: "Remove queued message", exact: true }).click();
             await queue.waitFor({ state: "hidden" });
-            await page.getByLabel("Message", { exact: true }).fill("Dispatch this exact queued follow-up once");
+            await fillMessage(page, "Dispatch this exact queued follow-up once");
             await page.getByRole("button", { name: "Queue", exact: true }).click();
             await queue.getByText("Dispatch this exact queued follow-up once", { exact: true }).waitFor();
             await page.getByRole("textbox", { name: "Answer", exact: true }).fill("Exact native answer.");
             await page.getByRole("button", { name: "Submit answer", exact: true }).click();
             await page.getByText("Queued follow-up ran.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(fixture.provider.requests.length, 3);
             const conversation = page.getByRole("region", { name: "Conversation", exact: true });
             equal(
@@ -521,8 +544,8 @@ test(
             );
             desktop = await launchDesktop(fixture);
             const { page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await page.waitForFunction(
                 () =>
                     !document.querySelector<HTMLSelectElement>('.session-composer select[aria-label="Agent"]')
@@ -534,17 +557,17 @@ test(
                     document.querySelector<HTMLSelectElement>('.session-composer select[aria-label="Agent"]')?.value ===
                     "ideator",
             );
-            await page.getByRole("button", { name: "Session context", exact: true }).click();
+            await page.getByRole("button", { name: "Show Session sidebar", exact: true }).click();
             await page
                 .getByRole("complementary", { name: "Session context" })
-                .getByText("ideator", { exact: true })
+                .getByText("Ideator", { exact: true })
                 .waitFor();
             equal(
-                await page.getByLabel("Saved Session ID").inputValue(),
+                await page.locator(".session-surface-detail").getAttribute("data-session-id"),
                 "",
                 "staging choices must not save an empty Session",
             );
-            await page.getByLabel("Message", { exact: true }).fill("Start background work with the chosen Agent.");
+            await fillMessage(page, "Start background work with the chosen Agent.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page
                 .getByRole("region", { name: "Conversation", exact: true })
@@ -553,25 +576,21 @@ test(
             equal(fixture.provider.requests.length, 2);
             equal(await page.getByRole("button", { name: "Stop", exact: true }).isEnabled(), true);
             await page.getByRole("button", { name: "Stop", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.waitForFunction(() =>
-                [...document.querySelectorAll<HTMLButtonElement>("button")].some(
-                    (button) => button.textContent === "Stop" && button.disabled,
-                ),
-            );
-            equal(await page.getByRole("button", { name: "Stop", exact: true }).isDisabled(), true);
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "hidden" });
+            equal(await page.getByRole("button", { name: "Stop", exact: true }).count(), 0);
             equal(fixture.provider.requests.length, 2);
-            const tool = page.locator("details.session-tool").first();
+            const tool = page.locator('[data-source="committed"] details.session-tool').first();
             await tool.waitFor();
             await tool.evaluate((element) => element.setAttribute("data-retention-marker", "expanded-tool"));
             await tool.locator("summary").focus();
             await page.keyboard.press("Enter");
             equal(await tool.getAttribute("open"), "");
             fixture.provider.enqueue({ text: "Next committed turn preserves expanded evidence." });
-            await page.getByLabel("Message", { exact: true }).fill("Continue without folding earlier evidence.");
+            await fillMessage(page, "Continue without folding earlier evidence.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Next committed turn preserves expanded evidence.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(await tool.getAttribute("data-retention-marker"), "expanded-tool");
             equal(await tool.getAttribute("open"), "");
             equal(fixture.provider.requests.length, 3);

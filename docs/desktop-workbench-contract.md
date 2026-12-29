@@ -32,6 +32,36 @@ named operations and cloned views, not IPC objects. The renderer has no Node int
 remain enabled. Main refuses navigation, popups, permissions, and asset traversal. External HTTP(S) links require
 deliberate user activation and validation; generated content cannot open them automatically.
 
+## Workspace shell parity: macOS source check
+
+For **WS-DESKTOP-13** and **WS-DESKTOP-14**, compare the dark RunWield theme in Electron (`runwield://app/`) and
+browser Workspace (`http://127.0.0.1:8795`). The source check used the same disposable Workbench and Studio Projects
+and saved Sessions. Captures from the check are under `/tmp/wld-parity-ccc5e0c8.fWFlKl/captures/` on the check machine.
+
+| State | Desktop capture | Browser capture |
+| --- | --- | --- |
+| Projects with the Workspace sidebar, 1280 × 800 | `desktop-projects-1280.png` | `browser-projects-1280.png` |
+| Project Settings, General and Archived Sessions, 1280 × 800 | `desktop-settings-general-1280.png`, `desktop-settings-archived-1280.png` | `browser-settings-general-1280.png`, `browser-settings-archived-1280.png` |
+| Saved Session and its context tabs, 1280 × 800 | `desktop-session-1280.png`, `desktop-context-session-1280.png`, `desktop-context-workflow-1280.png` | `browser-session-1280.png`, `browser-context-session-1280.png`, `browser-context-workflow-1280.png` |
+| Session context and Workspace navigation overlays, 720 × 800 | `desktop-context-720.png`, `desktop-navigation-720.png` | `browser-context-720.png`, `browser-navigation-720.png` |
+| Projects with the navigation collapsed, 1280 × 800 | `desktop-projects-collapsed-1280.png` | `browser-projects-collapsed-1280.png` |
+| Projects, General and Archived Sessions, 720 × 800 | `desktop-projects-720.png`, `desktop-settings-general-720.png`, `desktop-settings-archived-720.png` | `browser-projects-720.png`, `browser-settings-general-720.png`, `browser-settings-archived-720.png` |
+| Two Projects with live Sessions and a pending question, 1280 × 800 | `desktop-parallel-question-1280.png` | `browser-parallel-question-1280.png` |
+| Held stream and Steer composer, 1280 × 800 | `desktop-streaming-1280.png`, `desktop-steer-1280.png` | `browser-streaming-1280.png`, `browser-steer-1280.png` |
+
+The parallel desktop capture shows **Working** in Workbench while Studio shows **Answer needed**. The browser ran
+both turns on the same saved Sessions and showed the pending question without the desktop binding badges. In both
+clients, Stop settled the Workbench stream after switching back from Studio. At 720 px, opening Desktop Session
+context made the chat inert and Escape restored focus to **Show Session sidebar**. The navigation overlay made the
+main surface inert. Escape and the backdrop returned focus to **Show sidebar**. Keyboard focus expanded the compact
+composer, and the arrow key switched the Session context tab. Plan Board, Plan Home, and Plan Review also opened in
+the same Desktop window (`desktop-board-1280.png`, `desktop-plan-home-1280.png`, and
+`desktop-plan-review-1280.png`).
+
+Desktop uses a native folder picker, local runtime recovery, and Session status from its ACP connection. The browser
+retains its own top-level destinations, authentication, and Session actions. Shared layout and styles do not expose
+wire IDs, operation IDs, or draft recovery controls. Desktop keeps recovery and saved Session loading in the bridge.
+
 ## Protocol baseline
 
 Primary sources checked **2026-11-05**:

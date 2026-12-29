@@ -11,7 +11,7 @@ import type {
     WorkspaceSavedSessionClient,
 } from "../workspace/client/session-client.ts";
 import type { WorkspaceDraftClient } from "../workspace/client/session-drafts.ts";
-import { launchDesktop } from "./testing/desktop-fixture.ts";
+import { fillMessage, launchDesktop } from "./testing/desktop-fixture.ts";
 
 interface DesktopGlobals {
     runwieldSession: WorkspaceSessionClient;
@@ -42,13 +42,13 @@ for (const reopen of ["activate", "second launch"] as const) {
                 desktop = await launchDesktop(fixture);
                 const { application, page, runtimePid } = desktop;
                 const mainPid = application.process().pid;
-                await page.getByRole("button", { name: "New Session", exact: true }).click();
-                await page.getByText("Ready", { exact: true }).waitFor();
-                await page.getByLabel("Message", { exact: true }).fill("Keep this operation running without a window.");
+                await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+                await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+                await fillMessage(page, "Keep this operation running without a window.");
                 await page.getByRole("button", { name: "Send", exact: true }).click();
                 await page.getByText("Output before view detaches.", { exact: true }).waitFor();
                 const before = await readView(page);
-                const savedId = await page.getByLabel("Saved Session ID").inputValue();
+                const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
                 ok(savedId);
                 const identity = await application.evaluate(({ BrowserWindow }) => {
                     const window = BrowserWindow.getAllWindows()[0];
@@ -66,9 +66,9 @@ for (const reopen of ["activate", "second launch"] as const) {
                 if (reopen === "activate") await application.evaluate(({ app }) => app.emit("activate"));
                 else equal(await desktop.secondLaunch(), 0);
                 const next = await replacement;
-                await next.getByRole("button", { name: "Session", exact: true }).click();
+
                 await next.getByText("Output while no window exists.", { exact: false }).waitFor();
-                equal(await next.getByLabel("Saved Session ID").inputValue(), savedId);
+                equal(await next.locator(".session-surface-detail").getAttribute("data-session-id"), savedId);
                 const current = await readView(next);
                 equal(current.phase, "streaming");
                 ok(before.operationId);
@@ -83,7 +83,7 @@ for (const reopen of ["activate", "second launch"] as const) {
                 process.kill(runtimePid, 0);
                 equal(fixture.provider.requests.length, 1);
                 fixture.provider.release();
-                await next.getByText("Ready", { exact: true }).waitFor();
+                await next.locator('.session-surface-detail[data-phase="idle"]').waitFor();
                 equal(await next.getByText("Output while no window exists.", { exact: false }).count(), 1);
                 deepEqual(desktop.errors, []);
                 deepEqual(fixture.provider.failures, []);
@@ -115,16 +115,16 @@ for (const loss of ["window close", "renderer loss", "Quit", "main loss"] as con
             );
             desktop = await launchDesktop(fixture);
             let page = desktop.page;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Create durable identity first.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Create durable identity first.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Accepted baseline for durable draft identity.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            const savedId = await page.getByLabel("Saved Session ID").inputValue();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
             const text = "  Keep exact private text\nwith trailing space  ";
             const image = Buffer.from("YWJj", "base64");
-            await page.getByLabel("Message", { exact: true }).fill(text);
+            await fillMessage(page, text);
             await page
                 .locator('.session-composer input[type="file"]')
                 .setInputFiles({ name: "private.png", mimeType: "image/png", buffer: image });
@@ -183,8 +183,8 @@ for (const loss of ["window close", "renderer loss", "Quit", "main loss"] as con
                 desktop = await launchDesktop(fixture);
                 page = desktop.page;
             }
-            await page.getByLabel("Saved Session ID").waitFor();
-            equal(await page.getByLabel("Saved Session ID").inputValue(), savedId);
+            await page.locator('.session-surface-detail[data-session-id]:not([data-session-id=""])').waitFor();
+            equal(await page.locator(".session-surface-detail").getAttribute("data-session-id"), savedId);
             await page.waitForFunction(
                 (expected) => document.querySelector<HTMLTextAreaElement>("#session-message")?.value === expected,
                 text,
@@ -207,7 +207,7 @@ for (const loss of ["window close", "renderer loss", "Quit", "main loss"] as con
             equal(fixture.provider.requests.length, 1);
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Explicit restored send accepted.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await page.waitForFunction(
                 () => document.querySelector<HTMLTextAreaElement>("#session-message")?.value === "",
             );
@@ -237,12 +237,12 @@ test(
             );
             desktop = await launchDesktop(fixture);
             const { application, page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Ask a question.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Ask a question.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByRole("heading", { name: "Keep this question during replacement", exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Preserved queued intent.");
+            await fillMessage(page, "Preserved queued intent.");
             await page.getByRole("button", { name: "Queue", exact: true }).click();
             await page
                 .getByRole("list", { name: "Unsent follow-ups", exact: true })
@@ -251,7 +251,7 @@ test(
             await page.waitForFunction(
                 () => document.querySelector<HTMLTextAreaElement>("#session-message")?.value === "",
             );
-            await page.getByLabel("Message", { exact: true }).fill("Different unsent composer.");
+            await fillMessage(page, "Different unsent composer.");
             await page.waitForFunction(async () => {
                 const client = (globalThis as DraftDesktopWindow).runwieldSession;
                 const view = await new Promise<SessionClientView>((resolve) => {
@@ -280,7 +280,7 @@ test(
             const replacement = application.waitForEvent("window");
             await application.evaluate(({ app }) => app.emit("activate"));
             const next = await replacement;
-            await next.getByRole("button", { name: "Session", exact: true }).click();
+
             await next.getByRole("button", { name: "Send queued message", exact: true }).waitFor();
             await next.waitForFunction(
                 () =>
@@ -290,12 +290,12 @@ test(
             await next.getByRole("textbox", { name: "Answer", exact: true }).fill("Deliberate answer.");
             await next.getByRole("button", { name: "Submit answer", exact: true }).click();
             await next.getByText("The first operation settled.", { exact: true }).waitFor();
-            await next.getByText("Ready", { exact: true }).waitFor();
+            await next.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             await new Promise((resolve) => setTimeout(resolve, 600));
             equal(fixture.provider.requests.length, 2, "restoring a queued draft cannot dispatch it at idle");
             await next.getByRole("button", { name: "Send queued message", exact: true }).click();
             await next.getByText("The restored follow-up ran once.", { exact: true }).waitFor();
-            await next.getByText("Ready", { exact: true }).waitFor();
+            await next.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(fixture.provider.requests.length, 3);
             equal(await next.getByLabel("Message", { exact: true }).inputValue(), "Different unsent composer.");
             await next.getByRole("list", { name: "Unsent follow-ups", exact: true }).waitFor({ state: "hidden" });
@@ -323,16 +323,14 @@ test(
             );
             desktop = await launchDesktop(fixture);
             let page = desktop.page;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Create receipt baseline.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Create receipt baseline.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Receipt baseline.", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            const savedId = await page.getByLabel("Saved Session ID").inputValue();
-            await page
-                .getByLabel("Message", { exact: true })
-                .fill("Keep this submitted continuation until receipt resolution.");
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
+            await fillMessage(page, "Keep this submitted continuation until receipt resolution.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Accepted held continuation.", { exact: true }).waitFor();
             equal(fixture.provider.requests.length, 2);
@@ -340,7 +338,7 @@ test(
             fixture.provider.release();
             desktop = await launchDesktop(fixture);
             page = desktop.page;
-            equal(await page.getByLabel("Saved Session ID").inputValue(), savedId);
+            equal(await page.locator(".session-surface-detail").getAttribute("data-session-id"), savedId);
             await page.getByText("Receipt baseline.", { exact: true }).waitFor();
             equal(fixture.provider.requests.length, 2, "restart cannot resubmit saved input");
             const restored = await readView(page);
@@ -382,14 +380,14 @@ test(
             fixture.provider.enqueue({ text: "Named background binding accepted." });
             desktop = await launchDesktop(fixture);
             const { page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const { connectionId, project, sessionId } = await readView(page);
             const binding = { connectionId, project, sessionId };
-            await page.getByLabel("Message", { exact: true }).fill("Background binding private input.");
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Selected binding must keep this exact draft.");
+            await fillMessage(page, "Background binding private input.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Selected binding must keep this exact draft.");
             const firstDraft = await page.evaluate(
                 (binding) => (globalThis as DraftDesktopWindow).runwieldSession.readDraft(binding),
                 binding,
@@ -444,10 +442,10 @@ test(
         try {
             desktop = await launchDesktop(fixture);
             const { page } = desktop;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const text = "Keep this input until Core accepts its original receipt.";
-            await page.getByLabel("Message", { exact: true }).fill(text);
+            await fillMessage(page, text);
             await page.waitForFunction(async (text) => {
                 const client = (globalThis as DraftDesktopWindow).runwieldSession;
                 const current = await new Promise<SessionClientView>((resolve) => {
@@ -509,7 +507,7 @@ test(
             equal(submitted.expectedGeneration, 0);
             equal(fixture.provider.requests.length, 1);
             fixture.provider.release();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(await page.getByLabel("Message", { exact: true }).inputValue(), "");
             deepEqual(await (await DesktopDraftStore.open(profile)).list(), []);
             deepEqual(fixture.provider.failures, []);
@@ -535,13 +533,14 @@ test("queue waits for deliberate Send when the first turn settles with no window
         fixture.provider.enqueue({ text: "Held before detach", hold: true }, { text: "Deliberate follow-up only" });
         desktop = await launchDesktop(fixture);
         const { application, page } = desktop;
-        await page.getByRole("button", { name: "New Session", exact: true }).click();
-        await page.getByText("Ready", { exact: true }).waitFor();
-        await page.getByLabel("Message", { exact: true }).fill("First held turn");
+        await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+        await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+        await fillMessage(page, "First held turn");
         await page.getByRole("button", { name: "Send", exact: true }).click();
         await page.getByText("Held before detach", { exact: true }).waitFor();
-        const savedId = await page.getByLabel("Saved Session ID").inputValue();
-        await page.getByLabel("Message", { exact: true }).fill("Follow-up must wait for me");
+        const savedId = await page.locator(".session-surface-detail").getAttribute("data-session-id");
+        ok(savedId);
+        await fillMessage(page, "Follow-up must wait for me");
         await page.getByRole("button", { name: "Queue", exact: true }).click();
         await page.getByRole("list", { name: "Unsent follow-ups", exact: true }).waitFor();
         await application.evaluate(({ BrowserWindow }) => {
@@ -565,7 +564,7 @@ test("queue waits for deliberate Send when the first turn settles with no window
         const next = await replacement;
         await next.getByRole("button", { name: "Send queued message", exact: true }).click();
         await next.getByText("Deliberate follow-up only", { exact: true }).waitFor();
-        await next.getByText("Ready", { exact: true }).waitFor();
+        await next.locator('.session-surface-detail[data-phase="idle"]').waitFor();
         equal(fixture.provider.requests.length, 2);
         deepEqual(fixture.provider.failures, []);
     } finally {
@@ -591,9 +590,9 @@ test(
             );
             desktop = await launchDesktop(fixture);
             let page = desktop.page;
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Create saved identity");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Create saved identity");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Discard baseline", { exact: true }).waitFor();
             const current = await readView(page);
@@ -616,7 +615,7 @@ test(
                 { binding, queued },
             );
             await page.getByRole("list", { name: "Unsent follow-ups", exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Discard only this private composer");
+            await fillMessage(page, "Discard only this private composer");
             await page
                 .locator('.session-composer input[type="file"]')
                 .setInputFiles({ name: "composer.png", mimeType: "image/png", buffer: Buffer.from("ZGVm", "base64") });
@@ -660,9 +659,23 @@ test(
             const replacement = desktop.application.waitForEvent("window");
             await desktop.application.evaluate(({ app }) => app.emit("activate"));
             page = await replacement;
-            await page.getByRole("button", { name: "Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByRole("button", { name: "Discard draft", exact: true }).click();
+
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "");
+            await page
+                .getByRole("list", { name: "Attached images" })
+                .getByRole("img", { name: "composer.png" })
+                .waitFor();
+            const imageOnly = await page.evaluate(async (binding) => {
+                const client = (globalThis as DraftDesktopWindow).runwieldSession;
+                return (await client.readDraft(binding)).composer;
+            }, binding);
+            equal(imageOnly?.requestId, before.composer.requestId);
+            await page.getByRole("button", { name: "Remove", exact: true }).click();
+            await page.waitForFunction(async (binding) => {
+                const client = (globalThis as DraftDesktopWindow).runwieldSession;
+                return (await client.readDraft(binding)).composer === null;
+            }, binding);
             await page.waitForFunction(
                 () => document.querySelector<HTMLTextAreaElement>("#session-message")?.value === "",
             );
@@ -700,7 +713,7 @@ test(
             equal(fixture.provider.requests.length, 1);
             await page.getByRole("button", { name: "Send queued message", exact: true }).click();
             await page.getByText("Preserved follow-up accepted", { exact: true }).waitFor();
-            await page.getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(fixture.provider.requests.length, 2);
             ok(JSON.stringify(fixture.provider.requests[1].messages).includes(queued.text));
             deepEqual(await (await DesktopDraftStore.open(profile)).list(), []);

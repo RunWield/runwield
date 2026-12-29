@@ -294,6 +294,7 @@ export class WorkspaceSessionConnection {
         });
         return {
             sessionId: request.sessionId,
+            title: (string("name") || session.displayName) ?? undefined,
             generation: result.generation,
             archivedAt: session.archivedAt || null,
             events,

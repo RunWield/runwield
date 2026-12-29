@@ -82,7 +82,7 @@ test("WS-PLAN-1: desktop Plan Home shows draft actions and live decisions first"
         equal(await workflow.getByRole("region", { name: "Workflow action" }).count(), 0);
         equal(await workflow.getByRole("region", { name: "Plan lifecycle actions" }).count(), 0);
         await page.getByRole("button", { name: "Back to Plans" }).click();
-        await page.getByRole("tab", { name: "Active", exact: true }).click();
+        await page.getByRole("tab", { name: "Plan Board", exact: true }).click();
 
         const runtime = fixture.launch(true);
         const registration = await runtime.client.registerProject({ root: fixture.project });
@@ -100,12 +100,14 @@ test("WS-PLAN-1: desktop Plan Home shows draft actions and live decisions first"
         await waitForSession(() => fixture.provider.requests.length === 1);
         await openPlan(page, draft);
         await workflow.getByRole("button", { name: "Answer agent", exact: true }).waitFor({ timeout: 12000 });
-        await workflow.getByRole("list", { name: "Workflow stages" })
-            .getByText("The agent needs your answer in the Session before continuing.", { exact: true }).waitFor();
+        await workflow
+            .getByRole("list", { name: "Workflow stages" })
+            .getByText("The agent needs your answer in the Session before continuing.", { exact: true })
+            .waitFor();
         equal(await workflow.getByRole("button", { name: "Resume planning", exact: true }).count(), 0);
         await workflow.getByRole("button", { name: "Answer agent", exact: true }).click();
         await page.getByText(question.question.prompt, { exact: true }).waitFor();
-        equal(await page.getByLabel("Saved Session ID").inputValue(), started.sessionId);
+        equal(await page.locator(".session-surface-detail").getAttribute("data-session-id"), started.sessionId);
     });
 });
 
@@ -159,7 +161,7 @@ test("desktop workflow actions stay in the same window", timeout, async () => {
             .getByText("Planning stays in the window.", { exact: true })
             .first()
             .waitFor();
-        ok(await page.getByLabel("Saved Session ID").inputValue());
+        ok(await page.locator(".session-surface-detail").getAttribute("data-session-id"));
         await showPlans(page);
         await openPlan(page, change);
         await workflow.getByRole("button", { name: "Review Plan", exact: true }).click();
@@ -195,7 +197,7 @@ test("desktop workflow actions stay in the same window", timeout, async () => {
         await hold.getByRole("button", { name: "Confirm", exact: true }).click();
         await page.getByText("Status: On Hold", { exact: true }).waitFor();
         await page.getByRole("button", { name: "Back to Plans" }).click();
-        equal(await page.getByRole("tab", { name: "On hold", exact: true }).getAttribute("aria-selected"), "true");
+        equal(await page.getByRole("tab", { name: "On Hold", exact: true }).getAttribute("aria-selected"), "true");
         await openPlan(page, life);
         await writeFile(join(tree.path, "changed.txt"), "Changed while held.");
         await lifecycle.getByRole("button", { name: "Resume from hold", exact: true }).click();
@@ -225,7 +227,7 @@ test("desktop workflow actions stay in the same window", timeout, async () => {
         await verify.getByRole("button", { name: "Confirm", exact: true }).click();
         await page.getByText("Status: User Verified", { exact: true }).waitFor();
         await page.getByRole("button", { name: "Back to Plans" }).click();
-        await page.getByRole("tab", { name: "Active", exact: true }).click();
+        await page.getByRole("tab", { name: "Plan Board", exact: true }).click();
         await openPlan(page, close);
         await lifecycle.getByRole("button", { name: "Close without verification", exact: true }).click();
         const closeDialog = page.getByRole("dialog", { name: "Close without verification" });
@@ -233,7 +235,11 @@ test("desktop workflow actions stay in the same window", timeout, async () => {
         await closeDialog.getByRole("button", { name: "Confirm", exact: true }).click();
         await page.getByText("Status: Closed without Verification", { exact: true }).waitFor();
         equal(application.windows().length, 1);
-        deepEqual(await application.evaluate(() => Reflect.get(globalThis, "workflowAttempts")), { windows: 0, links: 0, external: 0 });
+        deepEqual(await application.evaluate(() => Reflect.get(globalThis, "workflowAttempts")), {
+            windows: 0,
+            links: 0,
+            external: 0,
+        });
         deepEqual(await page.evaluate(() => Reflect.get(globalThis, "workflowAttempts")), { prompt: 0 });
         equal(page.frames().length, 1);
         equal(page.url(), "runwield://app/");
@@ -304,52 +310,60 @@ process.exitCode = await child.exited;
 });
 
 for (const waitingForTakeover of [false, true]) {
-    test(`native Quit asks before stopping ${waitingForTakeover ? "a pending takeover" : "an unbound Plan Review"}`, timeout, async () => {
-        await withDesktop(async ({ plans, launch }) => {
-            const plan = await plans.write({ name: "quit-review", body: "# Review before quitting" });
-            await plans.approve(plan.id, approvalHash(plan.body));
-            const writer = waitingForTakeover ? await plans.lock(plan.id, "previous writer") : undefined;
-            try {
-                const { application, page } = await launch();
-                await showPlans(page);
-                await openPlan(page, plan);
-                const workflow = page.getByRole("complementary", { name: "Plan workflow" });
-                await workflow.getByRole("button", { name: "Review Plan", exact: true }).click();
-                const waiting = waitingForTakeover
-                    ? workflow.getByRole("button", { name: "Answer agent", exact: true })
-                    : page.getByRole("region", { name: "Plan Review window" })
-                        .getByRole("heading", { name: "Review before quitting", exact: true }).first();
-                await waiting.waitFor();
-                equal(await page.getByLabel("Saved Session ID").inputValue(), "");
-                await application.evaluate(({ app, dialog }) => {
-                    dialog.showMessageBox = (first, second?) => {
-                        const options = second || first;
-                        const buttons = typeof options === "object" && options !== null && "buttons" in options
-                            ? options.buttons : [];
-                        Object.assign(process, { quitButtons: buttons });
-                        return Promise.resolve({ response: 0, checkboxChecked: false });
-                    };
-                    app.quit();
-                });
-                let buttons: string[] | undefined;
-                for (let attempt = 0; attempt < 100 && !buttons; attempt++) {
-                    buttons = await application.evaluate(() => Reflect.get(process, "quitButtons"));
-                    if (!buttons) await new Promise((resolve) => setTimeout(resolve, 20));
+    test(
+        `native Quit asks before stopping ${waitingForTakeover ? "a pending takeover" : "an unbound Plan Review"}`,
+        timeout,
+        async () => {
+            await withDesktop(async ({ plans, launch }) => {
+                const plan = await plans.write({ name: "quit-review", body: "# Review before quitting" });
+                await plans.approve(plan.id, approvalHash(plan.body));
+                const writer = waitingForTakeover ? await plans.lock(plan.id, "previous writer") : undefined;
+                try {
+                    const { application, page } = await launch();
+                    await showPlans(page);
+                    await openPlan(page, plan);
+                    const workflow = page.getByRole("complementary", { name: "Plan workflow" });
+                    await workflow.getByRole("button", { name: "Review Plan", exact: true }).click();
+                    const waiting = waitingForTakeover
+                        ? workflow.getByRole("button", { name: "Answer agent", exact: true })
+                        : page
+                              .getByRole("region", { name: "Plan Review window" })
+                              .getByRole("heading", { name: "Review before quitting", exact: true })
+                              .first();
+                    await waiting.waitFor();
+                    equal(await page.locator(".session-surface-detail").getAttribute("data-session-id"), "");
+                    await application.evaluate(({ app, dialog }) => {
+                        dialog.showMessageBox = (first, second?) => {
+                            const options = second || first;
+                            const buttons =
+                                typeof options === "object" && options !== null && "buttons" in options
+                                    ? options.buttons
+                                    : [];
+                            Object.assign(process, { quitButtons: buttons });
+                            return Promise.resolve({ response: 0, checkboxChecked: false });
+                        };
+                        app.quit();
+                    });
+                    let buttons: string[] | undefined;
+                    for (let attempt = 0; attempt < 100 && !buttons; attempt++) {
+                        buttons = await application.evaluate(() => Reflect.get(process, "quitButtons"));
+                        if (!buttons) await new Promise((resolve) => setTimeout(resolve, 20));
+                    }
+                    deepEqual(buttons, ["Stay open", "Stop and quit"]);
+                    await waiting.waitFor();
+                    equal((await plans.readById(plan.id)).state.status, "approved");
+                    const closed = application.waitForEvent("close");
+                    await application.evaluate(({ app, dialog }) => {
+                        dialog.showMessageBox = () => Promise.resolve({ response: 1, checkboxChecked: false });
+                        app.quit();
+                    });
+                    await closed;
+                } finally {
+                    if (writer) await plans.unlock(writer);
                 }
-                deepEqual(buttons, ["Stay open", "Stop and quit"]);
-                await waiting.waitFor();
-                equal((await plans.readById(plan.id)).state.status, "approved");
-                const closed = application.waitForEvent("close");
-                await application.evaluate(({ app, dialog }) => {
-                    dialog.showMessageBox = () => Promise.resolve({ response: 1, checkboxChecked: false });
-                    app.quit();
-                });
-                await closed;
-            } finally {
-                if (writer) await plans.unlock(writer);
-            }
-        });
-    });
+            });
+        },
+    );
 }
 
 test("WS-DESKTOP-9: a lost hold reply leaves a refresh notice after progress removes the dialog", timeout, async () => {
@@ -358,7 +372,9 @@ test("WS-DESKTOP-9: a lost hold reply leaves a refresh notice after progress rem
         const plan = await plans.approve(draft.id, approvalHash(draft.body));
         const proxy = join(fixture.home, "drop-hold-reply.ts");
         const release = join(fixture.home, "release-hold-reply");
-        await writeFile(proxy, `import { createInterface } from 'node:readline';
+        await writeFile(
+            proxy,
+            `import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 const child = Bun.spawn([process.execPath, ${JSON.stringify(fixture.sourceCliPath)}, 'acp'], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
 const prefix = '_dev.runwield/workspace/workflow/';
@@ -386,7 +402,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 child.stdin.end();
 await output;
 process.exitCode = await child.exited;
-`);
+`,
+        );
         const { application, page } = await launch(proxy);
         await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show());
         try {

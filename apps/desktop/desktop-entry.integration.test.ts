@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeSessionProcessFixture } from "../../test-support/desktop/session-process-fixture.ts";
 import type { DesktopProjectClient } from "../workspace/client/project-client.ts";
 import type { SessionClientView, WorkspaceSavedSessionClient } from "../workspace/client/session-client.ts";
-import { launchDesktop } from "./testing/desktop-fixture.ts";
+import { fillMessage, launchDesktop, openComposer } from "./testing/desktop-fixture.ts";
 
 type Desktop = Awaited<ReturnType<typeof launchDesktop>>;
 interface HistoryEvidence {
@@ -47,7 +47,7 @@ function view(desktop: Desktop) {
 }
 
 test(
-    "no-argument native entry retries registration and manages real roots without deleting files",
+    "WS-DESKTOP-13: no-argument native entry retries registration and manages real roots without deleting files",
     { timeout: 60000 },
     async () => {
         const fixture = await makeSessionProcessFixture();
@@ -78,7 +78,12 @@ test(
             deepEqual((await list(desktop)).projects, []);
             await page.getByLabel("Project root", { exact: true }).fill(fixture.project);
             await page.getByRole("button", { name: "Link Project", exact: true }).click();
+            await page.locator(".workspace-settings-content .project-list-row").waitFor();
+            equal(await page.locator(".workspace-settings-content .owner-card.project-link-card").count(), 1);
+            equal(await page.getByText(/enabled · (healthy|available)/).count(), 0);
             await page.getByRole("button", { name: "Settings", exact: true }).click();
+            equal(await page.locator(".workspace-settings-content .owner-card.project-settings-card").count(), 2);
+            equal(await page.locator(".project-workbench-header").count(), 0);
             const original = (await list(desktop)).projects[0];
             equal(original.displayName, "Native entry Project");
             await page.getByRole("button", { name: "Disable", exact: true }).click();
@@ -189,8 +194,8 @@ test(
             desktop = await launchDesktop(fixture, { entry: true });
             await link(desktop, fixture.project);
             await desktop.page.getByRole("button", { name: "Open", exact: true }).click();
-            await desktop.page.getByRole("button", { name: "New Session", exact: true }).click();
-            await desktop.page.getByLabel("Message", { exact: true }).fill("Requires configured provider.");
+            await desktop.page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await fillMessage(desktop.page, "Requires configured provider.");
             await desktop.page.getByRole("button", { name: "Send", exact: true }).click();
             await desktop.page
                 .getByText(/wld login/)
@@ -214,20 +219,18 @@ test(
             await writeFile(authPath, authBefore);
             fixture.provider.enqueue({ text: "Configured after restart." });
             desktop = await launchDesktop(fixture);
-            await desktop.page.getByRole("button", { name: "Session", exact: true }).click();
-            await desktop.page.getByRole("button", { name: "New Session", exact: true }).click();
-            await desktop.page.getByText("Ready", { exact: true }).waitFor();
-            await desktop.page.getByLabel("Message", { exact: true }).fill("Use existing configuration.");
+
+            await desktop.page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await desktop.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(desktop.page, "Use existing configuration.");
             await desktop.page.getByRole("button", { name: "Send", exact: true }).click();
             await desktop.page.getByText("Configured after restart.", { exact: true }).waitFor();
-            await desktop.page.getByText("Ready", { exact: true }).waitFor();
+            await desktop.page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             equal(fixture.provider.requests.length, 1);
             equal(fixture.provider.requests[0].authorization, "Bearer fixture-key");
             const saved = await view(desktop);
             ok(saved.durableSessionId);
             ok(!JSON.stringify(saved).includes("fixture-key"));
-            await desktop.page.getByRole("button", { name: "Close Session", exact: true }).click();
-            await desktop.page.getByText("No Session open", { exact: true }).waitFor();
             await desktop.page.getByRole("button", { name: "Projects", exact: true }).click();
             await desktop.page.getByRole("button", { name: "Settings", exact: true }).click();
             await desktop.page.getByRole("button", { name: "Full Session rescan", exact: true }).click();
@@ -271,32 +274,32 @@ test(
                         host.historyEvidence.alerts.push(alert.textContent || "");
                 }).observe(document.body, { subtree: true, childList: true, characterData: true });
             });
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Keep this binding.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Keep this binding.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Held entry turn.", { exact: true }).waitFor();
             deepEqual(await page.getByRole("alert").allTextContents(), [], "first held turn has no history error");
             const before = await view(desktop);
-            await page.getByLabel("Message", { exact: true }).fill("Draft for the first Project only.");
+            await fillMessage(page, "Draft for the first Project only.");
             await page.getByRole("button", { name: "Projects", exact: true }).click();
             await picker(desktop, second);
             await page.getByRole("button", { name: "Open Project", exact: true }).click();
             await page.getByRole("button", { name: "Link Project", exact: true }).click();
             await page.getByRole("button", { name: "Open", exact: true }).nth(1).click();
-            await page.getByText("No Session open", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="empty"]').waitFor();
             const next = await view(desktop);
             equal(next.connectionId, before.connectionId);
             equal(next.project, await realpath(second));
             equal(next.sessionId, "");
             equal(next.bindings?.find((binding) => binding.sessionId === before.sessionId)?.phase, "streaming");
             equal(fixture.provider.requests.length, 1);
-            await page.getByRole("button", { name: "New Session", exact: true }).click();
-            await page.getByLabel("Message", { exact: true }).fill("Ask in the second Project.");
+            await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+            await fillMessage(page, "Ask in the second Project.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByRole("heading", { name: "Answer only the second Project", exact: true }).waitFor();
             const waiting = await view(desktop);
-            await page.getByLabel("Message", { exact: true }).fill("Queued only for the waiting Session.");
+            await fillMessage(page, "Queued only for the waiting Session.");
             await page.getByRole("button", { name: "Queue", exact: true }).click();
             await page
                 .getByRole("list", { name: "Unsent follow-ups" })
@@ -305,15 +308,16 @@ test(
             await page.waitForFunction(
                 () => (document.querySelector("#session-message") as HTMLTextAreaElement)?.value === "",
             );
-            await page.getByLabel("Message", { exact: true }).fill("Draft for the waiting Session only.");
+            await fillMessage(page, "Draft for the waiting Session only.");
             const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
             await page
                 .locator('input[type="file"]')
                 .setInputFiles({ name: "waiting.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+            await openComposer(page);
             await page.getByRole("img", { name: "waiting.png", exact: true }).waitFor();
             await sidebar.getByRole("button", { name: "+ New Session", exact: true }).click();
-            await page.locator(".session-client-status").getByText("Ready", { exact: true }).waitFor();
-            await page.getByLabel("Message", { exact: true }).fill("Run a second Session in this Project.");
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+            await fillMessage(page, "Run a second Session in this Project.");
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await page.getByText("Held parallel turn.", { exact: true }).waitFor();
             deepEqual(
@@ -325,13 +329,11 @@ test(
             ok(parallel.sessionId !== waiting.sessionId);
             equal(parallel.project, waiting.project);
             equal(await page.getByRole("list", { name: "Unsent follow-ups" }).count(), 0);
-            await page.getByLabel("Message", { exact: true }).fill("Draft for the parallel Session only.");
-            await sidebar.getByTitle(waiting.sessionId, { exact: true }).click();
+            await fillMessage(page, "Draft for the parallel Session only.");
+            await sidebar.getByRole("button", { name: "Ask in the second Project.", exact: true }).click();
             await page.getByRole("heading", { name: "Answer only the second Project", exact: true }).waitFor();
-            equal(
-                await page.getByLabel("Message", { exact: true }).inputValue(),
-                "Draft for the waiting Session only.",
-            );
+            equal(await page.locator("#session-message").inputValue(), "Draft for the waiting Session only.");
+            await openComposer(page);
             await page.getByRole("img", { name: "waiting.png", exact: true }).waitFor();
             equal(
                 await page.getByRole("img", { name: "waiting.png", exact: true }).getAttribute("src"),
@@ -355,23 +357,20 @@ test(
             ok(!answerContext.includes("Keep this binding."));
             ok(!answerContext.includes("Run a second Session in this Project."));
             ok(!answerContext.includes("Draft for"));
-            await sidebar.getByTitle(before.sessionId, { exact: true }).click();
+            await sidebar.getByRole("button", { name: "Keep this binding.", exact: true }).click();
             await page.getByText("Held entry turn.", { exact: true }).waitFor();
-            equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Draft for the first Project only.");
+            equal(await page.locator("#session-message").inputValue(), "Draft for the first Project only.");
             equal(await page.getByRole("img", { name: "waiting.png", exact: true }).count(), 0);
             equal((await view(desktop)).connectionId, before.connectionId);
             await page.getByRole("button", { name: "Stop", exact: true }).click();
-            await page.locator(".session-client-status").getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const stopped = await view(desktop);
             equal(stopped.bindings?.find((binding) => binding.sessionId === parallel.sessionId)?.phase, "streaming");
-            await sidebar.getByTitle(parallel.sessionId, { exact: true }).click();
+            await sidebar.getByRole("button", { name: "Run a second Session in this Project.", exact: true }).click();
             await page.getByText("Held parallel turn.", { exact: true }).waitFor();
-            equal(
-                await page.getByLabel("Message", { exact: true }).inputValue(),
-                "Draft for the parallel Session only.",
-            );
+            equal(await page.locator("#session-message").inputValue(), "Draft for the parallel Session only.");
             fixture.provider.release();
-            await page.locator(".session-client-status").getByText("Ready", { exact: true }).waitFor();
+            await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
             const settled = await view(desktop);
             ok(settled.generation !== null);
             const history = await page.evaluate(
@@ -579,9 +578,9 @@ for (const failure of ["credentials", "network", "optional-cli"]) {
                 await link(desktop, fixture.project);
                 const { page } = desktop;
                 await page.getByRole("button", { name: "Open", exact: true }).click();
-                await page.getByRole("button", { name: "New Session", exact: true }).click();
-                await page.getByText("Ready", { exact: true }).waitFor();
-                await page.getByLabel("Message", { exact: true }).fill("Report the real provider failure.");
+                await page.getByRole("button", { name: "+ New Session", exact: true }).click();
+                await page.locator('.session-surface-detail[data-phase="idle"]').waitFor();
+                await fillMessage(page, "Report the real provider failure.");
                 await page.getByRole("button", { name: "Send", exact: true }).click();
                 const expected =
                     failure === "credentials"
