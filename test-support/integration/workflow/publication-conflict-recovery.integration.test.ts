@@ -25,7 +25,7 @@ import {
 } from "./testing/publication-setup-fixture.ts";
 import { complete, hostRequest } from "./testing/validation-host-fixture.ts";
 
-test("CORE-PUB-15: two unresolved completions persist across processes without offering a third repair", async (t) => {
+test("two unresolved completions persist across processes without offering a third repair", async (t) => {
     const { repair, processTurn, store, planId, root, target, cwd } = await beforeConflict(t);
     const first = await processTurn(complete(repair));
     const second = hostRequest(first, "repair");

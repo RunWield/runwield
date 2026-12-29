@@ -219,8 +219,8 @@ async function resultForTree(
     return { commit, adjustment: { site, files, expectedTree, committedTree } };
 }
 
-async function foldCommit(cwd: string, commit: string, tree: string, signal?: AbortSignal) {
-    const git = (...args: string[]) => executionGitWithSignal(cwd, signal, ...args);
+/** Create a commit with the original parents and message, without changing HEAD or the index. */
+export async function createCommitWithTree(cwd: string, commit: string, tree: string, signal?: AbortSignal) {
     const original = await captureForegroundProcess("git", { cwd, signal, args: ["cat-file", "commit", commit] });
     if (!original.success)
         throw new Error(decoder.decode(original.stderr).trim() || `Could not read commit ${commit}.`);
@@ -232,15 +232,18 @@ async function foldCommit(cwd: string, commit: string, tree: string, signal?: Ab
         .filter((line) => line.startsWith("parent "))
         .flatMap((line) => ["-p", line.slice("parent ".length)]);
     const directory = await mkdtemp(join(tmpdir(), "runwield-hook-message-"));
-    let folded;
     try {
         const message = join(directory, "message");
         await writeFile(message, original.stdout.subarray(separator + 2));
-        folded = await git("commit-tree", tree, ...parents, "-F", message);
+        return await executionGitWithSignal(cwd, signal, "commit-tree", tree, ...parents, "-F", message);
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
-    await git("update-ref", "HEAD", folded, commit);
+}
+
+async function foldCommit(cwd: string, commit: string, tree: string, signal?: AbortSignal) {
+    const folded = await createCommitWithTree(cwd, commit, tree, signal);
+    await executionGitWithSignal(cwd, signal, "update-ref", "HEAD", folded, commit);
     return folded;
 }
 

@@ -806,7 +806,8 @@ async function runSteps(
             : { step: "ci" as const, implementationCheckpoint: undefined };
 
     async function recheckChangedCandidate(completion?: { id: string; generation: string }) {
-        if (checkpoint().publicationRepair || checkpoint().stagingMerge?.fold) {
+        const { publicationRepair, sealedSource, stagingMerge } = checkpoint();
+        if (publicationRepair || sealedSource || stagingMerge) {
             const path = await preserveSupersededPublicationStage({
                 project,
                 planId: attempt.plan.id,

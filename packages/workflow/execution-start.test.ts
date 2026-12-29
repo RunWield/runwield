@@ -1396,12 +1396,12 @@ exec git "$@"
     });
 });
 
-for (const mode of ["interrupted fold", "moved landing", "failed delivery"] as const) {
+for (const mode of ["interrupted fold", "staged stray", "untracked stray", "failed delivery"] as const) {
     const interruptFold = mode !== "failed delivery";
-    const title =
-        mode === "moved landing"
-            ? "CORE-PUB-19: staging finishes the interrupted fold before merging onto the moved landing tip"
-            : `CORE-PUB-14: staging ${interruptFold ? "resumes an interrupted fold" : "reuses an adjusted merge after failed delivery"}`;
+    const moved = mode === "staged stray" || mode === "untracked stray";
+    const title = moved
+        ? `${mode === "untracked stray" ? "R3-10" : "CORE-PUB-19"}: staging preserves the ${mode} after the landing tip moves during a fold`
+        : `CORE-PUB-14: staging ${interruptFold ? "resumes an interrupted fold" : "reuses an adjusted merge after failed delivery"}`;
     test(title, async () => {
         const { cwd, project } = await fixture(true);
         const base = git(cwd, "rev-parse", "HEAD");
@@ -1429,6 +1429,7 @@ printf 'formatted\n' > source.txt
         );
         const saved: { merge?: StagingMerge } = {};
         let stop = interruptFold;
+        let stopBeforeCheckpoint = false;
         const preserved: string[] = [];
         const publish = () =>
             publishExecutionWorktreeIsolated({
@@ -1441,6 +1442,8 @@ printf 'formatted\n' > source.txt
                     preserved.push(path);
                 },
                 onStagingMerge(merge) {
+                    if (stopBeforeCheckpoint)
+                        return Promise.reject(new Error("Interrupted before saving the new merge"));
                     saved.merge = merge;
                     if (merge.fold && stop) return Promise.reject(new Error("Interrupted after saving the fold"));
                     return Promise.resolve();
@@ -1451,13 +1454,30 @@ printf 'formatted\n' > source.txt
         await expect(publish()).rejects.toThrow(interruptFold ? "Could not integrate" : "has local edits");
         expect(git(cwd, "rev-parse", "main")).toBe(target);
         if (interruptFold) {
-            expect(saved.merge?.fold?.site).toBe("staging_merge");
+            const fold = saved.merge?.fold;
+            if (!fold) throw new Error("Expected a saved fold checkpoint");
+            expect(fold.site).toBe("staging_merge");
             expect(git(stage, "status", "--porcelain")).toContain("source.txt");
             stop = false;
-            if (mode === "moved landing") {
+            if (moved) {
+                await writeFile(join(stage, "stray.txt"), "stray after fold checkpoint\n");
+                if (mode === "staged stray") {
+                    git(stage, "add", "stray.txt");
+                    expect(git(stage, "write-tree")).not.toBe(fold.tree);
+                } else {
+                    expect(git(stage, "write-tree")).toBe(fold.tree);
+                    expect(git(stage, "status", "--porcelain", "--", "stray.txt")).toBe("?? stray.txt");
+                }
                 const next = git(cwd, "commit-tree", "main^{tree}", "-p", target, "-m", "New landing tip");
                 git(cwd, "update-ref", "refs/heads/main", next, target);
                 target = next;
+                const stale = saved.merge;
+                stopBeforeCheckpoint = true;
+                await expect(publish()).rejects.toThrow("Interrupted before saving the new merge");
+                expect(saved.merge).toBe(stale);
+                expect(git(stage, "rev-parse", "HEAD")).toBe(target);
+                expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
+                stopBeforeCheckpoint = false;
             }
         } else {
             const original = saved.merge?.commit;
@@ -1483,8 +1503,15 @@ printf 'formatted\n' > source.txt
         }
         const landed = await publish();
         expect(saved.merge?.fold).toBeUndefined();
-        if (interruptFold) expect(preserved).toEqual([]);
-        else expect(await readFile(join(preserved[0]!, "stray.txt"), "utf8")).toBe("stray after merge\n");
+        if (mode === "interrupted fold") expect(preserved).toEqual([]);
+        else {
+            expect(preserved).toHaveLength(1);
+            expect(await readFile(join(preserved[0]!, "stray.txt"), "utf8")).toBe(
+                moved ? "stray after fold checkpoint\n" : "stray after merge\n",
+            );
+            expect(await readdir(preserved[0]!)).toEqual(["stray.txt"]);
+            expect(git(cwd, "ls-tree", "main", "stray.txt")).toBe("");
+        }
         expect(saved.merge?.adjustment).toEqual({
             site: "staging_merge",
             files: ["source.txt"],
@@ -1494,18 +1521,26 @@ printf 'formatted\n' > source.txt
         expect(landed).toBe(git(cwd, "rev-parse", "main"));
         expect(git(cwd, "show", "-s", "--format=%P", landed)).toBe(`${target} ${sourceCommit}`);
         expect(git(cwd, "show", "main:source.txt")).toBe("formatted");
-        expect(await readFile(join(stage, ".hook-counter"), "utf8")).toBe(mode === "moved landing" ? "1\n1\n" : "1\n");
+        expect(await readFile(join(stage, ".hook-counter"), "utf8")).toBe(moved ? "1\n1\n" : "1\n");
     });
 }
 
-for (const window of ["before commit", "before commit with a moved target", "after commit"] as const) {
+for (const window of [
+    "before checkpoint",
+    "before commit",
+    "before commit with a moved target",
+    "after commit",
+] as const) {
+    const beforeCheckpoint = window === "before checkpoint";
     const moved = window === "before commit with a moved target";
     const beforeCommit = window !== "after commit";
     const scenario = moved
-        ? "CORE-PUB-19: staging merges again when the landing branch moves before commit"
-        : beforeCommit
-          ? "CORE-PUB-17: staging resumes a saved setup merge before commit"
-          : "CORE-PUB-17: staging resumes a hook-adjusted setup merge";
+        ? "CORE-PUB-19: staging resumes the replacement merge before its checkpoint is saved"
+        : beforeCheckpoint
+          ? "CORE-PUB-17: staging resumes a setup merge without a checkpoint"
+          : beforeCommit
+            ? "CORE-PUB-17: staging resumes a saved setup merge before commit"
+            : "CORE-PUB-17: staging resumes a hook-adjusted setup merge";
     test(scenario, async () => {
         const { cwd, project } = await fixture(true);
         const base = git(cwd, "rev-parse", "HEAD");
@@ -1537,6 +1572,7 @@ if test ! -f '${marker}'; then touch '${marker}'; kill -TERM "$PPID"; fi
         }
         let saved: StagingMerge | undefined;
         let stop = beforeCommit;
+        let saveCheckpoint = !beforeCheckpoint;
         const publish = () =>
             publishExecutionWorktreeIsolated({
                 project,
@@ -1545,7 +1581,7 @@ if test ! -f '${marker}'; then touch '${marker}'; kill -TERM "$PPID"; fi
                 landingBranch: "main",
                 stagingMerge: saved,
                 onStagingMerge(merge) {
-                    saved = merge;
+                    if (!stop || saveCheckpoint) saved = merge;
                     return stop ? Promise.reject(new Error("Interrupted before commit")) : Promise.resolve();
                 },
                 async assertCurrent() {},
@@ -1555,9 +1591,15 @@ if test ! -f '${marker}'; then touch '${marker}'; kill -TERM "$PPID"; fi
         expect(git(cwd, "rev-parse", "main")).toBe(target);
         if (beforeCommit) expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
         if (moved) {
+            const stale = saved;
             const next = git(cwd, "commit-tree", "main^{tree}", "-p", target, "-m", "New landing tip");
             git(cwd, "update-ref", "refs/heads/main", next, target);
             target = next;
+            saveCheckpoint = false;
+            await expect(publish()).rejects.toThrow("Interrupted before commit");
+            expect(saved).toBe(stale);
+            expect(git(stage, "rev-parse", "HEAD")).toBe(target);
+            expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
         }
         const committed = beforeCommit ? undefined : git(stage, "rev-parse", "HEAD");
         stop = false;

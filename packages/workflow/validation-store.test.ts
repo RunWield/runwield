@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -1244,6 +1244,39 @@ test("CORE-PUB-17: failed staging setup gives the repair turn the command output
     assert.equal(plan.validationCounts?.fullReviews, 1);
 });
 
+test("CORE-PUB-17: a setup-only repair checkpoint resumes after Git starts the merge", async (t) => {
+    const { root, git, approve, review, saved, advance, args, source, target } = await reviewedPublication(
+        t,
+        "staging_merge",
+    );
+    setExactProjectCustomSetting("worktree_setup_command", "test -f setup-fixed", root);
+    const repair = request(await approve(review), "repair");
+    await writeFile(join(repair.cwd, "setup-fixed"), "repaired setup\n");
+    const sealed = await runValidationAttempt({
+        ...args,
+        hostResume: finishRepair(repair),
+        singleStep: true,
+    });
+    assert.equal(sealed.continueValidation, true);
+    const before = readValidationCheckpoint(await saved())?.stagingMerge;
+    assert.equal(before?.setupAdjustment?.expectedTree, git(root, "rev-parse", `${target}^{tree}`));
+    assert.deepEqual(before?.setupAdjustment?.files, ["setup-fixed"]);
+
+    // Recreate the Git state after merge --no-commit but before RunWield applied the setup tree.
+    git(repair.cwd, "restore", "--source=HEAD", "--staged", "--worktree", "--", "setup-fixed");
+    git(repair.cwd, "merge", "--no-ff", "--no-commit", source);
+    assert.notEqual(git(repair.cwd, "write-tree"), before?.setupAdjustment?.committedTree);
+    request(await advance(), "recorder");
+    assert.equal(git(root, "show", "main:source.txt"), "after");
+    assert.equal(git(root, "show", "main:setup-fixed"), "repaired setup");
+    const { publication } = (await saved()).state;
+    assert.ok(publication.status === "published");
+    assert.deepEqual(
+        publication.hookAdjustments?.map(({ site, files }) => ({ site, files })),
+        [{ site: "setup", files: ["setup-fixed"] }],
+    );
+});
+
 test("CORE-PUB-17: staging setup retries use a repair-edited command", async (t) => {
     const { root, git, approve, review, saved, advance } = await reviewedPublication(t, "staging_merge");
     setExactProjectCustomSetting("worktree_setup_command", "echo broken setup >&2; exit 7", root);
@@ -1369,6 +1402,54 @@ test("CORE-PUB-17: reintegration rebuilds after setup moves HEAD and records the
     assert.equal(adjustments?.[0]?.committedTree, adjustments?.[1]?.expectedTree);
     assert.equal(git(root, "show", "main:reintegration-lock.txt"), "reintegrated");
     assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${pending.evidence.previousRepairCommit} ${next}`);
+});
+
+test("a clean reintegration resumes between Git merge and commit", async (t) => {
+    const { root, git, repair, saved, args, advance, next } = await reintegrationHook(t, "true");
+    const sealed = await runValidationAttempt({
+        ...args,
+        hostResume: finishRepair(repair),
+        singleStep: true,
+    });
+    assert.equal(sealed.continueValidation, true);
+    const publish = await runValidationAttempt({ ...args, singleStep: true });
+    assert.equal(publish.continueValidation, true);
+    const pending = readValidationCheckpoint(await saved())?.publicationRepair;
+    assert.ok(pending?.evidence.previousRepairCommit);
+    assert.equal(pending.commit, undefined);
+    // The next Git operation would start merging the new landing tip into the accepted repair.
+    git(repair.cwd, "merge", "--no-ff", "--no-commit", next);
+    request(await advance(), "recorder");
+    assert.equal(git(root, "show", "-s", "--format=%P", "main"), `${pending.evidence.previousRepairCommit} ${next}`);
+    assert.equal(git(root, "show", "main:source.txt"), "repair formatted");
+});
+
+test("CORE-PUB-13: interrupted reintegration records re-staged hook edits when setup is a no-op", async (t) => {
+    const { root, git, repair, complete, advance, saved, install, next } = await reintegrationHook(
+        t,
+        "printf 'reintegration hook edit\\n' > source.txt; git add source.txt",
+    );
+    await install("post-commit", `if test "$(git rev-parse HEAD^2)" = ${next}; then kill -TERM "$PPID"; fi`);
+    await complete(repair);
+    const pending = readValidationCheckpoint(await saved())?.publicationRepair;
+    assert.ok(pending?.evidence.previousRepairCommit);
+    assert.equal(pending.commit, undefined);
+    const committed = git(repair.cwd, "rev-parse", "HEAD");
+    assert.equal(
+        git(repair.cwd, "show", "-s", "--format=%P", committed),
+        `${pending.evidence.previousRepairCommit} ${next}`,
+    );
+
+    const recorder = request(await advance(), "recorder");
+    const { publication, adjustment } = assertPublishedHook(await saved(), "repair_reintegration");
+    assert.equal(publication.commit, committed);
+    assert.equal(adjustment.expectedTree, git(root, "rev-parse", `${pending.evidence.previousRepairCommit}^{tree}`));
+    assert.equal(adjustment.committedTree, git(root, "rev-parse", "main^{tree}"));
+    assert.match(
+        recorder.prompt,
+        new RegExp(`source\\.txt[^\n]*${adjustment.expectedTree}[^\n]*${adjustment.committedTree}`),
+    );
+    assert.equal(git(root, "show", "main:source.txt"), "reintegration hook edit");
 });
 
 test("CORE-PUB-17: reintegration recovers overlapping setup after Git commits", async (t) => {
@@ -2440,6 +2521,73 @@ test("CORE-VAL-10: a repair report after drift starts review of the new candidat
     assert.equal(git(preserved, "rev-parse", "MERGE_HEAD"), source);
     assert.equal(git(preserved, "show", ":source.txt"), "resolved");
 });
+
+for (const mode of ["before checkpoint on restart", "after checkpoint on restart", "during publication"] as const) {
+    const sameCall = mode === "during publication";
+    const checkpointSaved = mode !== "before checkpoint on restart";
+    test(`${sameCall ? "R3-9" : "CORE-VAL-10"}: source drift ${mode} revalidates and publishes`, async (t) => {
+        const { root, git, target, source, workspace, project, plan, args, advance, approve, review, saved } =
+            await reviewedPublication(t, "staging_merge");
+        const decision = request(await advance(verdict(review, { approved: true })), "decision");
+        const stage = join(project.path, "staging", plan.id);
+        const metadata = join(project.path, "plans", plan.name, plan.id + ".json");
+        const cancellation = new AbortController();
+        let reachedMerge = false;
+        Object.defineProperty(cancellation.signal, "throwIfAborted", {
+            value() {
+                if (reachedMerge) return;
+                const current: Plan = JSON.parse(readFileSync(metadata, "utf8"));
+                const checkpoint = readValidationCheckpoint(current);
+                if (
+                    Boolean(checkpoint?.stagingMerge) !== checkpointSaved ||
+                    !existsSync(join(stage, ".git")) ||
+                    !existsSync(join(git(stage, "rev-parse", "--absolute-git-dir"), "MERGE_HEAD"))
+                )
+                    return;
+
+                assert.equal(checkpoint?.sealedSource?.commit, source);
+                assert.equal(checkpoint?.stagingMerge?.commit, undefined);
+                assert.equal(git(stage, "rev-parse", "MERGE_HEAD"), source);
+                reachedMerge = true;
+                if (sameCall) {
+                    writeFileSync(join(workspace.path, "source.txt"), "updated during staging\n");
+                } else {
+                    cancellation.abort();
+                    throw cancellation.signal.reason;
+                }
+            },
+        });
+        const publication = runValidationAttempt({
+            ...args,
+            runtime: { kind: "host", signal: cancellation.signal },
+            hostResume: {
+                kind: "decision",
+                identity: decision.identity,
+                answer: { outcome: "approved" },
+            },
+        });
+        if (!sameCall) {
+            await assert.rejects(publication, ValidationHostShutdown);
+            const oldCheckpoint = readValidationCheckpoint(await saved());
+            assert.equal(oldCheckpoint?.sealedSource?.commit, source);
+            assert.equal(Boolean(oldCheckpoint?.stagingMerge), checkpointSaved);
+            assert.equal(oldCheckpoint?.stagingMerge?.commit, undefined);
+            assert.equal(git(stage, "rev-parse", "MERGE_HEAD"), source);
+            await writeFile(join(workspace.path, "source.txt"), "updated during staging\n");
+        }
+        const next = request(await (sameCall ? publication : advance()), "reviewer");
+        assert.equal(reachedMerge, true);
+        assert.match(next.fullDiff, /\+updated during staging/);
+        assert.equal(git(root, "rev-parse", "main"), target);
+        request(await approve(next), "recorder");
+        assert.equal(git(root, "show", "main:source.txt"), "updated during staging");
+        assert.equal((await saved()).validationCounts?.ciRuns, 2);
+        const preserved = join(project.path, "staging-preserved", plan.id);
+        const [old] = await readdir(preserved);
+        assert.ok(old);
+        assert.equal(git(join(preserved, old, "checkout"), "rev-parse", "MERGE_HEAD"), source);
+    });
+}
 
 test("CORE-VAL-10: a reviewer response for a changed candidate starts validation again", async (t) => {
     const { workspace, advance, review, saved } = await reviewedPublication(t, "source_seal");

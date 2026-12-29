@@ -27,9 +27,8 @@ test("a fresh host publishes staged conflict resolutions after accepting the cur
     assert.equal(pending.state.validation.status, "passed");
     assert.equal(pending.state.publication.status, "failed");
     const premature = await processTurn(complete(repair));
-    assert.equal(premature.kind, "paused");
-    assert.match(premature.reason, /stage the conflict resolutions/);
-    const next = hostRequest(await processTurn(), "repair");
+    const next = hostRequest(premature, "repair");
+    assert.match(next.prompt, /Finish and stage the remaining resolutions/);
     assert.notEqual(next.repairGeneration, repair.repairGeneration);
     assert.equal(next.cwd, repair.cwd);
 
@@ -179,8 +178,9 @@ for (const mode of ["staged", "committed", "hook rejection"]) {
         }
         let result = await processTurn(complete(setupRepair));
         if (mode === "hook rejection") {
-            assert.equal(result.kind, "paused");
-            const hookRepair = hostRequest(await processTurn(), "repair");
+            const hookRepair = hostRequest(result, "repair");
+            assert.equal(hookRepair.cwd, setupRepair.cwd);
+            assert.notEqual(hookRepair.repairGeneration, setupRepair.repairGeneration);
             assert.match(hookRepair.prompt, /Git hook output:[\s\S]*seal hook details/);
             assert.doesNotMatch(hookRepair.prompt, /old-setup-output/);
             await rm(join(repair.cwd, ".wld/reject-seal"));
