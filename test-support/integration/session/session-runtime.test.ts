@@ -2,6 +2,7 @@ import { appendFile as fsAppendFile } from "node:fs/promises";
 import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
+import { cleanDeliveredPlan } from "@runwield/workflow/delivered-cleanup";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
@@ -1406,6 +1407,71 @@ test("CORE-TUI-11: Engineer uses the launch checkout after releasing an executio
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 await attempt.release();
+            }
+        },
+    );
+});
+
+test("a saved Planner Session reopens in the primary checkout after another Session delivers its Plan", async () => {
+    await withRuntimeCommandFixture(
+        "delivered-planning-checkout-",
+        async ({ projectRoot, alternateRoot, setModelMessages }) => {
+            const launch = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, launch);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const runtime = createSessionRuntime();
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: launch, agentName: "planner" });
+                setModelMessages([
+                    fauxAssistantMessage(fauxToolCall("write_plan", { name: "original", body: "Draft." })),
+                    fauxAssistantMessage(fauxText("Draft saved.")),
+                ]);
+                equal((await runtime.promptUserTurn(sessionId, { initialRequest: "Save a draft." })).ok, true);
+                const snapshot = runtime.getSessionSnapshot(sessionId);
+                assert(snapshot?.managed);
+                const plan = await plans.get("original");
+                const worktree = await projectGit.worktree(project, plan.id);
+                assert(worktree);
+                await runtime.closeSession(sessionId);
+
+                const writer = await plans.lock(plan.id, "Another Session");
+                try {
+                    const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+                    const baseCommit = await git(project.root, ["rev-parse", "main"]);
+                    await plans.start(writer, planRevision(approved), {
+                        mode: "worktree",
+                        baseBranch: "main",
+                        baseCommit,
+                        baselineTree: await git(project.root, ["rev-parse", "main^{tree}"]),
+                    });
+                    await fsWriteFile(join(worktree.path, "delivered.txt"), "Delivered.\n");
+                    await git(worktree.path, ["add", "delivered.txt"]);
+                    await git(worktree.path, ["commit", "-m", "Deliver change"]);
+                    const commit = await git(worktree.path, ["rev-parse", "HEAD"]);
+                    await plans.advance(writer, { type: "implement", commit });
+                    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                    await git(project.root, ["merge", "--ff-only", worktree.branch]);
+                    await plans.advance(writer, {
+                        type: "publication",
+                        outcome: { status: "published", commit, landingBranch: "main" },
+                    });
+                    await plans.advance(writer, { type: "verify", at: new Date().toISOString() });
+                    const cleanup = await cleanDeliveredPlan(project, writer);
+                    equal(cleanup.kind, "removed", JSON.stringify(cleanup));
+                    await rejects(fsStat(worktree.path), { code: "ENOENT" });
+                } finally {
+                    await plans.unlock(writer);
+                }
+                const resumed = await runtime.resumeSession({
+                    cwd: launch,
+                    sessionId: snapshot.managed.runwieldSessionId,
+                });
+                assert(resumed);
+                equal(resumed.cwd, project.root);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
             }
         },
     );

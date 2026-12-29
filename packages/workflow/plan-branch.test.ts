@@ -149,3 +149,22 @@ test("branch cleanup leaves both refs when the inspected branch tip has moved", 
         await fsRm(root, { recursive: true });
     }
 });
+
+test("branch cleanup leaves both refs when the verified landing tip changes", async () => {
+    const root = await repo.checkout();
+    try {
+        const base = await git(root, ["rev-parse", "main"]);
+        await git(root, ["commit", "--allow-empty", "-m", "Deliver change"]);
+        const tip = await git(root, ["rev-parse", "main"]);
+        const { branch } = await ensurePlanBranch({ projectRoot: root, planId: "cleanup", planName: "cleanup" });
+        const reservation = `refs/runwield/plan-branches/${branch}`;
+        const owner = await git(root, ["rev-parse", reservation]);
+        const ref = "refs/heads/main";
+        await git(root, ["update-ref", ref, base, tip]);
+        await assertRejects(() => deletePlanBranch(root, "cleanup", branch, tip, { ref, tip }), Error, ref);
+        assertEquals(await git(root, ["rev-parse", branch]), tip);
+        assertEquals(await git(root, ["rev-parse", reservation]), owner);
+    } finally {
+        await fsRm(root, { recursive: true });
+    }
+});

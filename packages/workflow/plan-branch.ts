@@ -165,8 +165,19 @@ export async function inspectPlanBranch(projectRoot: string, planId: string, bra
     };
 }
 
-/** Delete only the inspected tip and its reservation. Git compares both refs before changing either. */
-export async function deletePlanBranch(projectRoot: string, planId: string, branch: string, inspectedTip?: string) {
+interface LandingTip {
+    ref: string;
+    tip: string;
+}
+
+/** Compare the source, reservation and verified landing tip before deleting refs. */
+export async function deletePlanBranch(
+    projectRoot: string,
+    planId: string,
+    branch: string,
+    inspectedTip?: string,
+    landing?: LandingTip,
+) {
     const current = await inspectPlanBranch(projectRoot, planId, branch);
     if (current.protectedRef || current.checkout || current.tip !== inspectedTip)
         throw new Error(`Branch ${branch} changed or is in use.`);
@@ -176,7 +187,12 @@ export async function deletePlanBranch(projectRoot: string, planId: string, bran
     const ownerCommand = current.ownReservation
         ? `delete ${reservation} ${current.ownReservation}`
         : `verify ${reservation}`;
-    await gitWithInput(projectRoot, ["update-ref", "--no-deref", "--stdin"], `${branchCommand}\n${ownerCommand}\n`);
+    const landingCommand = landing ? `verify ${landing.ref} ${landing.tip}\n` : "";
+    await gitWithInput(
+        projectRoot,
+        ["update-ref", "--no-deref", "--stdin"],
+        `${landingCommand}${branchCommand}\n${ownerCommand}\n`,
+    );
 }
 
 export function isStandalonePlannedChange(attrs: Partial<TriageMeta>): boolean {

@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { approvalHash } from "@runwield/plan-store";
 import { openRegistry, projectGit } from "@runwield/projects";
@@ -79,4 +79,49 @@ test("CORE-PUB-19: doctor repairs delivered leftovers", async () => {
     expect(await plans.checkWriter(inUse.writer)).toMatchObject({ id: inUse.delivered.id });
     expect(await git(pending.path, ["branch", "--show-current"])).toBe(pending.branch);
     await plans.unlock(inUse.writer);
+});
+
+test("CORE-PUB-19: plain doctor does not run Git filters, hooks, or filesystem monitors", async () => {
+    const { root, project, plans, run } = await planCommandFixture();
+    await git(root, ["init", "-b", "main"]);
+    await configureFixtureIdentity(root);
+    await writeFile(join(root, ".gitattributes"), "*.txt filter=log\n");
+    await git(root, ["add", ".gitattributes"]);
+    await git(root, ["commit", "-m", "Project baseline"]);
+    const delivered = await deliveredWorktreeFixture(project, "no-side-effects");
+    await plans.unlock(delivered.writer);
+    const hooks = join(root, "fixture-hooks");
+    const log = join(root, "git-program-ran");
+    await mkdir(hooks);
+    const script = `#!/bin/sh\nprintf 'ran\\n' >> '${log}'\n`;
+    const filter = join(hooks, "filter");
+    await writeFile(filter, `${script}cat\n`, { mode: 0o755 });
+    await writeFile(join(hooks, "post-index-change"), script, { mode: 0o755 });
+    await git(root, ["config", "filter.log.clean", `"${filter}"`]);
+    await git(root, ["config", "core.hooksPath", hooks]);
+    const monitor = join(hooks, "monitor");
+    await writeFile(monitor, script, { mode: 0o755 });
+    await git(root, ["config", "core.fsmonitor", monitor]);
+    const report = await run("doctor");
+    expect(report).toContain(`Safe to clean up: ${delivered.path}`);
+    await expect(lstat(log)).rejects.toThrow("ENOENT");
+});
+
+test("CORE-PUB-19: plain doctor leaves a shared Git index untouched", async () => {
+    const { root, project, plans, run } = await planCommandFixture();
+    await git(root, ["init", "-b", "main"]);
+    await configureFixtureIdentity(root);
+    await git(root, ["commit", "--allow-empty", "-m", "Project baseline"]);
+    const delivered = await deliveredWorktreeFixture(project, "split-index");
+    await plans.unlock(delivered.writer);
+    await git(delivered.path, ["update-index", "--split-index"]);
+    const gitDir = await git(delivered.path, ["rev-parse", "--absolute-git-dir"]);
+    const shared = (await readdir(gitDir)).find((name) => name.startsWith("sharedindex."));
+    expect(shared).toBeDefined();
+    const file = join(gitDir, shared ?? "missing");
+    const earlier = new Date("2026-01-01T00:00:00Z");
+    await utimes(file, earlier, earlier);
+    const report = await run("doctor");
+    expect(report).toContain(`Keep ${delivered.path}`);
+    expect((await lstat(file)).mtimeMs).toBe(earlier.getTime());
 });

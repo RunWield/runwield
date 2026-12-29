@@ -20,7 +20,7 @@ export async function gitContains(cwd: string, ancestor: string, descendant: str
     const result = await captureForegroundProcess("git", {
         cwd,
         args: ["--no-replace-objects", "merge-base", "--is-ancestor", ancestor, descendant],
-        env: { GIT_NO_LAZY_FETCH: "1" },
+        env: { GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" },
     });
     if (result.code === 1) return false;
     if (!result.success) throw new Error(new TextDecoder().decode(result.stderr).trim());

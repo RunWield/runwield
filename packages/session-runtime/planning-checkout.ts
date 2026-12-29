@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { PlanStatuses } from "@runwield/plan-lifecycle";
@@ -19,7 +19,9 @@ import {
     type Project,
 } from "@runwield/projects";
 import { targetTip } from "@runwield/workflow/checkout-refresh";
+import { deliveredWorktreePublication } from "@runwield/workflow/delivered-cleanup";
 import { isGitCheckout } from "@runwield/workflow/execution-git";
+import { verifyPublication } from "@runwield/workflow/publication";
 import { configuredTargetBranch, resolvePlanTarget } from "@runwield/workflow/plan-target";
 import { withReviewWriter } from "./plan-review.ts";
 import { selectLaunchCheckout, SessionCheckoutUnavailable } from "./persistence/session-checkout.ts";
@@ -201,21 +203,34 @@ async function savedPlanningCheckouts(
     manager: SessionTranscriptReader | null,
     checkoutOwnerId = sessionId,
 ) {
-    const registry = await openRegistry(project).checkouts();
+    const registry = openRegistry(project);
+    const checkouts = await registry.checkouts();
     const marker = recordedCheckout(manager);
-    const recorded = registry.find(
+    const recorded = checkouts.find(
         ({ id, sessionId: owner, planId }) => id === marker?.checkoutId && (owner === checkoutOwnerId || planId),
     );
-    if (marker && !recorded && (!marker.planId || registry.some(({ id }) => id === marker.checkoutId)))
+    const missingRecord = marker && !checkouts.some(({ id }) => id === marker.checkoutId);
+    if (missingRecord) {
+        const release = await registry.releasedPlanningCheckout(marker.checkoutId);
+        if (release) {
+            const path = projectGit.planningCheckoutPath(project, marker.checkoutId);
+            const matches = marker.planId ? release.planId === marker.planId : release.sessionId === checkoutOwnerId;
+            if (matches && !(await lstat(path, { throwIfNoEntry: false }))) {
+                const plan = await reservedPlan(project, release.planId);
+                const publication = plan && deliveredWorktreePublication(plan);
+                if (publication && (await verifyPublication(project, publication)))
+                    return { released: true, candidates: [] };
+            }
+            throw new SessionCheckoutUnavailable(sessionId, path);
+        }
+    }
+    if (marker && !recorded && (!marker.planId || !missingRecord))
         throw new SessionCheckoutUnavailable(sessionId, projectGit.planningCheckoutPath(project, marker.checkoutId));
-    const recent = registry
+    const recent = checkouts
         .filter(({ id, sessionId: owner }) => id !== recorded?.id && owner === checkoutOwnerId)
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
     // Execution can create a Plan's worktree without a planning checkout record.
-    const planWorktree =
-        marker?.planId && !registry.some(({ id }) => id === marker.checkoutId)
-            ? { id: marker.checkoutId, planId: marker.planId }
-            : undefined;
+    const planWorktree = marker?.planId && missingRecord ? { id: marker.checkoutId, planId: marker.planId } : undefined;
     return { planWorktree, candidates: recorded ? [recorded, ...recent] : recent };
 }
 
@@ -236,7 +251,13 @@ async function verifySavedPlanningCheckout(
     manager: SessionTranscriptReader | null,
     checkoutOwnerId?: string,
 ) {
-    const { planWorktree, candidates } = await savedPlanningCheckouts(project, sessionId, manager, checkoutOwnerId);
+    const { planWorktree, candidates, released } = await savedPlanningCheckouts(
+        project,
+        sessionId,
+        manager,
+        checkoutOwnerId,
+    );
+    if (released) return { released: true } as const;
     if (planWorktree) {
         const plan = await reservedPlan(project, planWorktree.planId);
         if (plan && !plan.archived && !executionStarted(plan)) {
@@ -267,7 +288,8 @@ export async function savedPlanningDirectory(
     manager: SessionTranscriptReader,
     checkoutOwnerId?: string,
 ) {
-    return (await verifySavedPlanningCheckout(project, sessionId, manager, checkoutOwnerId))?.path;
+    const saved = await verifySavedPlanningCheckout(project, sessionId, manager, checkoutOwnerId);
+    return saved?.released ? project.root : saved?.path;
 }
 
 function requirePlanningProject(cwd: string, managed: ManagedSessionMetadata) {
@@ -297,7 +319,12 @@ export async function withSelectedPlanningCheckout<T>(
     const project = requirePlanningProject(hostedSession.cwd, managed);
     if (!(await isGitCheckout(project.root))) return activate();
     const { runwieldSessionId } = managed;
-    const saved = await verifySavedPlanningCheckout(project, runwieldSessionId, hostedSession.getRootSessionManager());
+    const verified = await verifySavedPlanningCheckout(
+        project,
+        runwieldSessionId,
+        hostedSession.getRootSessionManager(),
+    );
+    const saved = verified?.released ? undefined : verified;
     const selected = saved ?? (await createSessionPlanningCheckout(hostedSession, project, runwieldSessionId));
     const open = () => {
         recordPlanningCheckout(hostedSession, selected.checkoutId, saved?.plan?.id);

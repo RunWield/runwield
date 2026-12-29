@@ -4,8 +4,12 @@ export function executionGit(cwd: string, ...args: string[]) {
     return runGit(cwd, args, {});
 }
 
-export function inspectExecutionGit(cwd: string, args: string[], env?: Record<string, string>) {
-    return runGit(cwd, ["--no-replace-objects", ...args], { ...env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" });
+export function inspectExecutionGit(cwd: string, args: string[]) {
+    return runGit(cwd, ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
+        GIT_ALLOW_PROTOCOL: "",
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_OPTIONAL_LOCKS: "0",
+    });
 }
 
 async function runGit(cwd: string, args: string[], env: Record<string, string>) {
