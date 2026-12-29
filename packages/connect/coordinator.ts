@@ -2987,7 +2987,7 @@ export async function runValidationOperation(
                         outcome: null,
                         coverage: [],
                     });
-                    diffs = { full: request.fullDiff, repair: request.repairDiff };
+                    diffs = { full: request.fullDiff, repair: request.repairDiff, inherited: request.inherited };
                 } else {
                     diffs = { full: await readAttachedRepairDiff(current, request) };
                 }

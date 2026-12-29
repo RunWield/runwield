@@ -19,7 +19,20 @@ import {
 } from "./host-contract.ts";
 import { workflowMetrics } from "./metrics.ts";
 import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
-import { readValidationHostRequest, runValidationAttempt } from "./validation-supervisor.ts";
+import {
+    preflightValidationHostResponse,
+    readValidationHostRequest,
+    runValidationAttempt,
+} from "./validation-supervisor.ts";
+import { createReviewDiffReader } from "./review-diff.ts";
+import {
+    inheritedReviewComparison,
+    inheritedReviewFixture,
+    inheritedReviewPath,
+    inheritedReviewRename,
+    requiredReviewPaths,
+} from "../../test-support/fixtures/inherited-review.ts";
+import { git } from "../../test-support/git-test-fixture.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
 
 async function fixture(t: TestContext, command: string) {
@@ -725,6 +738,75 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
     assert.match(recorder.prompt, /Published commit/);
     assert.equal(git(root, "show", "main:source.txt"), "edited after review");
     assert.equal((await plans.get(plan.id)).state.status, "verified");
+});
+
+test("CORE-REV-11: host reviewer resume rejects merge coverage that misses the conflict resolution", async (t) => {
+    const root = await inheritedReviewFixture.checkout();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({ name: "merge-review", body: "# Plan\n\nMerge main and resolve conflicts." });
+    const writer = await plans.lock(plan.id, "test");
+    const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+    const workspace = await projectGit.prepareWorktree(project, plan.id, "feature-base");
+    const base = inheritedReviewComparison.baseRef;
+    await plans.start(writer, planRevision(approved), {
+        mode: "worktree",
+        baseBranch: "feature-base",
+        baseCommit: await git(root, ["rev-parse", base]),
+        baselineTree: await git(root, ["rev-parse", `${base}^{tree}`]),
+    });
+    await git(workspace.path, ["merge", "--ff-only", "feature"]);
+    await writeFile(join(workspace.path, "main-only.ts"), await readFile(join(root, "main-only.ts")));
+    const implemented = await plans.advance(writer, {
+        type: "implement",
+        commit: await git(workspace.path, ["rev-parse", "HEAD"]),
+    });
+    await workflowValidationCommand.save(root, "true");
+    const args = {
+        projectRoot: root,
+        planName: plan.name,
+        writer,
+        expectedExecutionId: implemented.state.executionId,
+        runtime: { kind: "host" as const },
+    };
+    const review = request(await runValidationAttempt(args), "reviewer");
+    assert.deepEqual(
+        review.inherited.map(({ path }) => path),
+        [inheritedReviewRename.path, inheritedReviewPath],
+    );
+    const read = createReviewDiffReader({ full: review.fullDiff, inherited: review.inherited });
+    const span = (path: string) => {
+        const { coverage } = read({ command: "show", path });
+        assert.ok(coverage, `Expected read coverage for ${path}`);
+        return coverage;
+    };
+    const preflight = (paths: string[]) =>
+        preflightValidationHostResponse({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: review.identity,
+                outcome: { approved: true },
+                coverage: paths.map(span),
+            },
+        });
+    await assert.rejects(preflight(["feature.ts", "main-only.ts"]), /shared\.ts \(full\), unread bytes.*review_diff/);
+    await preflight(requiredReviewPaths);
+    await preflight([...requiredReviewPaths, inheritedReviewPath]);
+
+    // The tracking ref takes precedence over local main. Moving it changes the required reads, not the patch or the round.
+    const tracking = inheritedReviewComparison.landedRef;
+    await git(root, ["update-ref", tracking, base]);
+    const moved = await readValidationHostRequest(args);
+    assert.equal(moved?.kind, "reviewer");
+    assert.deepEqual(moved.identity, review.identity);
+    assert.ok(moved.fullDiff === review.fullDiff, "The full patch changed with the tracking ref");
+    assert.deepEqual(moved.inherited, []);
+    await assert.rejects(preflight(requiredReviewPaths), /snapshots\/big\.snap \(full\), unread bytes/);
+
+    await git(root, ["update-ref", "-d", tracking]);
+    await preflight(requiredReviewPaths); // Local main supplies the proof when the tracking ref is absent.
 });
 
 test("validation checks and reviews the files again when a publication commit hook changes them", async (t) => {

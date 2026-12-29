@@ -78,6 +78,7 @@ import {
     PublicationRepairIncomplete,
 } from "./isolated-publication.ts";
 import { executionGit } from "./execution-git.ts";
+import { readRepositoryDefaultBranch } from "./plan-branch.ts";
 
 type Runtime =
     | {
@@ -95,9 +96,11 @@ export interface RunValidationAttemptArgs extends ValidationPlanReference {
     singleStep?: boolean;
 }
 
-type Location = Awaited<ReturnType<typeof executionLocation>>;
+type Location = Awaited<ReturnType<typeof executionLocation>> & { projectRoot: string };
 type ValidationSource = Awaited<ReturnType<typeof readValidationPlan>>;
-type Candidate = ReviewSnapshot | { diff: string; tree?: undefined; head?: undefined; ancestor?: undefined };
+type Candidate =
+    | ReviewSnapshot
+    | (Pick<ReviewSnapshot, "diff" | "inherited"> & { tree?: undefined; head?: undefined; ancestor?: undefined });
 
 const running = new Set<string>();
 
@@ -109,7 +112,7 @@ async function getLocation(source: ValidationSource, ref: ValidationPlanReferenc
         location.worktreeId !== ref.expectedWorktreeId
     )
         throw new Error("The saved worktree changed during validation.");
-    return location;
+    return { ...location, projectRoot: source.project.root };
 }
 
 async function restoreValidationTarget(
@@ -158,11 +161,31 @@ const publicationRepairLimit = 2;
 const exhaustedRepairs =
     "Two publication repairs left conflicts unresolved. The staging checkout is preserved for recovery.";
 
+async function landedDefaultRef(projectRoot: string) {
+    try {
+        const branch = await readRepositoryDefaultBranch(projectRoot);
+        const remote = `refs/remotes/origin/${branch}`;
+        const local = `refs/heads/${branch}`;
+        const refs = await captureForegroundProcess("git", {
+            cwd: projectRoot,
+            args: ["for-each-ref", "--format=%(refname)", "--", remote, local],
+        });
+        if (!refs.success || refs.stderr.byteLength) return undefined;
+        const names = new TextDecoder().decode(refs.stdout).split("\n");
+        return [remote, local].find((ref) => names.includes(ref));
+    } catch {
+        // A missing or unreadable default branch cannot prove an import.
+        return undefined;
+    }
+}
+
 async function gitCandidate(location: Exclude<Location, { executionMode: "non_git_in_place" }>) {
+    const landedRef = await landedDefaultRef(location.projectRoot);
     return await captureReviewCandidate(location.executionCwd, {
         baseRef: location.worktreeBaseRef,
         initialTargetCommit: location.initialTargetCommit,
         head: { kind: "worktree" },
+        ...(landedRef && { landedRef }),
     }).catch((cause: Error) => {
         throw new Error(
             `Cannot compare the saved worktree with target branch ${location.worktreeBaseBranch}: ${cause.message}`,
@@ -172,7 +195,7 @@ async function gitCandidate(location: Exclude<Location, { executionMode: "non_gi
 }
 
 async function candidate(location: Location): Promise<Candidate> {
-    return location.executionMode === "non_git_in_place" ? { diff: "" } : await gitCandidate(location);
+    return location.executionMode === "non_git_in_place" ? { diff: "", inherited: [] } : await gitCandidate(location);
 }
 
 type ReviewerRequest = Extract<ValidationHostRequest, { kind: "reviewer" }>;
@@ -193,12 +216,14 @@ async function reviewerInput(
         cwd: location.executionCwd,
         fullDiff: current.diff,
         repairDiff,
+        inherited: current.inherited,
         prompt: reviewerPrompt(
             plan.body,
             request.requiredScope === "repair" ? repairDiff : current.diff,
             checkpoint.ledger,
             request.requiredScope,
             checkpoint.scenarioEvidence,
+            current.inherited,
         ),
     };
 }
@@ -1118,6 +1143,7 @@ async function runSteps(
                     requiredScope,
                     fullDiff: "",
                     repairDiff: "",
+                    inherited: [],
                 };
                 const request = await awaitHost(
                     stored,

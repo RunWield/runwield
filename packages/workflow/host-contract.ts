@@ -2,7 +2,7 @@ export type HostDeliveryMode = "publication" | "in_place";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import type { WorkRecord } from "@runwield/plan-store";
-import type { projectGit, ReviewTrees } from "@runwield/projects";
+import type { InheritedReviewChange, projectGit, ReviewTrees } from "@runwield/projects";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
@@ -50,6 +50,7 @@ export type ValidationHostRequest =
           requiredScope: ReviewDiffScope;
           fullDiff: string;
           repairDiff: string;
+          inherited: InheritedReviewChange[];
       }
     | PendingHostRepair
     | PendingHostDecision
@@ -293,6 +294,7 @@ export type ReviewerRoundMode = "discovery" | "verify" | "integration" | "integr
 export type ValidationReviewData = {
     fullDiff: string;
     repairDiff: string;
+    inherited?: InheritedReviewChange[];
     /** A repair can make no changes and still supply a valid empty repair scope. */
     hasRepairScope?: boolean;
     requiredScope: ReviewDiffScope;

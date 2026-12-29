@@ -80,6 +80,7 @@ export async function runStandaloneReviewerRound(
                 requiredScope: "full",
                 fullDiff: options.diffText,
                 repairDiff: "",
+                inherited: [],
                 prompt: reviewerPrompt(options.planContent, options.diffText, ledger),
             },
             ledger,

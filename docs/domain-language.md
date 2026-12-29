@@ -510,11 +510,15 @@ Verified plan, archived plan, on-hold plan
 Revisions happen only when the Plan must change. _Avoid_: Feedback loop, approval cycle
 
 **Semantic Review**: The internal state-machine term for the automated Reviewer check during Workflow Validation. It
-compares the approved Plan with the proposed branch patch. A **full AI review** reads the required full patch from the
-recorded target/execution common ancestor to the current files. A **short AI review** reads the required repair diff and
+compares the approved Plan with the proposed branch patch. A **full AI review** reads the required parts of the full patch
+from the recorded target/execution common ancestor to the current files. A **short AI review** reads the required repair diff and
 accounts for open Review Issues. Scope, not round number, distinguishes the two. TUI and Workspace call this **AI review**. **Run AI Review** in
 Standalone Code Review is not Semantic Review. _Avoid_: Code Review, Forge
 review, automated tests
+
+**Inherited change**: A file change in the review patch that RunWield proved was imported unchanged from a merged
+parent already on the Project's default branch. The change stays in the full patch. Reading it is optional for full
+Semantic Review coverage. _Avoid_: skipped file, ignored change
 
 **Standalone Code Review**: Code Review of a PR, branch, or uncommitted changes without a Plan or Plan lifecycle.
 Started with `wld review`. Run AI Review runs the bundled `review` skill and adds its findings as annotations.
