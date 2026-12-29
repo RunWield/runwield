@@ -533,6 +533,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Delete permanently removes the selected Plan and its children. Choose whether to delete dependent Plans too. Use --yes to discard any unpublished work shown.",
             "Use plans archive --all --status verified for best-effort bulk cleanup of active Plans with an exact status match.",
             "Use plans prune --dry-run to preview archived families past Project retention. Use --yes to confirm deletion.",
+            "Use plans doctor to check Plans and delivery leftovers without changing files. Use --repair to remove safe leftovers and restore a missing Project marker.",
             "The Workspace binds to 127.0.0.1 and a random available port by default.",
             "Use --bind/--host only for explicit non-loopback exposure; RunWield prints a plaintext Plan-content warning.",
             "Workspace HTML and APIs require the per-server token in the launch URL or x-runwield-workspace-token header.",

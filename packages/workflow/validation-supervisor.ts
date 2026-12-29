@@ -85,6 +85,7 @@ import {
     PublicationRepairIncomplete,
 } from "./isolated-publication.ts";
 import { executionGit } from "./execution-git.ts";
+import { cleanDeliveredPlan } from "./delivered-cleanup.ts";
 import { readRepositoryDefaultBranch } from "./plan-branch.ts";
 
 type Runtime =
@@ -2160,10 +2161,12 @@ async function runSteps(
                 if (session) reportWarning = await presentReport(initialReport);
                 if (!noChanges) await attempt.clearCheckpoint();
                 session?.clearPosition(attempt.plan.name);
+                let handedOff = !session;
                 if (session) {
                     let recording;
                     try {
                         await session.handoffVerifiedPublication(project.root);
+                        handedOff = true;
                         recording = await session.runPostVerificationHandoffs({
                             planName: attempt.plan.name,
                             planId: attempt.plan.id,
@@ -2176,7 +2179,9 @@ async function runSteps(
                             error instanceof Error ? error : new Error(String(error)),
                             "delivery_handoff",
                         );
-                        reportWarning ??= "Could not finish the post-verification handoff.";
+                        reportWarning = [reportWarning, "Could not finish the post-verification handoff."]
+                            .filter(Boolean)
+                            .join(" ");
                         await presentReport();
                     }
                     if (recording) {
@@ -2193,6 +2198,40 @@ async function runSteps(
                     }
                 }
                 if (noChanges) await attempt.clearCheckpoint();
+                if (handedOff && publication.status === "published" && execution?.mode === "worktree") {
+                    let details: string[] = [];
+                    try {
+                        const cleanup = await cleanDeliveredPlan(project, writer);
+                        if (cleanup.kind === "kept") {
+                            details = cleanup.leftovers.map(
+                                ({ path, branch, reason }) => `${path} (${branch}): ${reason}`,
+                            );
+                        }
+                    } catch (error) {
+                        const reason = error instanceof Error ? error.message : String(error);
+                        details = [
+                            location?.executionMode === "worktree"
+                                ? `${location.executionCwd} (${location.worktreeBranch}): ${reason}`
+                                : reason,
+                        ];
+                    }
+                    if (details.length) {
+                        const warning = buildValidationUserMessage({
+                            kind: "publication_cleanup_incomplete",
+                            targetBranch: publication.landingBranch,
+                            details,
+                        });
+                        reportWarning = [reportWarning, warning].filter(Boolean).join(" ");
+                        try {
+                            session?.emitStatus(warning, "warning");
+                        } catch (error) {
+                            await logValidationFailure(
+                                error instanceof Error ? error : new Error(String(error)),
+                                "delivery_cleanup",
+                            );
+                        }
+                    }
+                }
                 return {
                     ...result,
                     kind: "verified",

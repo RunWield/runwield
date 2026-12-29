@@ -38,9 +38,11 @@ installing RunWield.
 
 - Network failures are retried automatically. If retries run out, reconnect and run `wld load-plan <name>` again. Your
   validated commits stay on the work branch.
-- If the change merged but cleanup didn't finish, RunWield shows the worktree path and branch. Check them with
-  `git status` and `git branch -vv`, save anything you need, then run `wld plans doctor` before deleting anything by
-  hand.
+- A cleanup warning does not change a Verified result. RunWield shows the worktree path, branch, and reason when
+  it keeps local work. Inspect the files and branches before deleting anything.
+- Run `wld plans doctor` to list registered delivery leftovers without changing files. Run `wld plans doctor --repair`
+  to remove safe leftovers. Repair skips Plans in use and respects `cleanupMergedWorktrees: false` for Plan
+  worktrees and branches.
 
 ## An Agent isn't behaving as expected
 

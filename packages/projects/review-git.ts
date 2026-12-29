@@ -82,7 +82,9 @@ export async function withWorktreeIndex<T>(
     const index = join(directory, "index");
     const env = { GIT_INDEX_FILE: index };
     try {
-        const realIndex = (await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"], undefined, signal)).replace(/\r?\n$/, "");
+        const realIndex = (
+            await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"], undefined, signal)
+        ).replace(/\r?\n$/, "");
         try {
             await copyFile(realIndex, index);
         } catch (error) {

@@ -125,10 +125,13 @@ unsupported status, or needs user planning/approval.
 
 ## Recovery
 
-Use `wld plans doctor` to fix safe Plan and worktree problems. It repairs by default and repeats until no more safe fix
-is available. `--repair` is a compatible alias. Use `--check` for a read-only report. Doctor does not delete an unmerged
-worktree or reset working changes. It asks before either action. Plan loading and validation use the same safe repair
-rules before they ask the user.
+After confirmed delivery, RunWield removes a clean Plan worktree and its merged local branches. It keeps the landing
+branch, including a Plan Branch for your merge or pull request. Local work stays in place, and a cleanup warning does
+not change a Verified result. Set `cleanupMergedWorktrees` to `false` to keep the Plan worktree and branches.
+
+Use `wld plans doctor` or `wld plans doctor --check` to list delivery leftovers without changing files. Run
+`wld plans doctor --repair` to remove safe leftovers from active and archived delivered Changes and restore a missing
+Project marker. Repair skips Plans in use. Both modes respect `cleanupMergedWorktrees` for Plan worktrees and branches.
 
 ## Work Records
 

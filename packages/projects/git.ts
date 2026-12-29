@@ -47,13 +47,16 @@ async function worktreeRegistration(project: Project, planId: string) {
     const registry = openRegistry(project);
     const registered = await registry.get(planId);
     if (!registered?.worktree) return;
-    return resolveWorktreeRegistration(
-        project,
-        planId,
-        registered.worktree,
-        registered.branch,
-        registered.branch ? [] : await registry.checkouts(),
-    );
+    return {
+        worktree: registered.worktree,
+        ...resolveWorktreeRegistration(
+            project,
+            planId,
+            registered.worktree,
+            registered.branch,
+            registered.branch ? [] : await registry.checkouts(),
+        ),
+    };
 }
 
 async function registeredWorktreeBranch(project: Project, planId: string) {
@@ -269,6 +272,7 @@ export const projectGit = {
     branchHead,
     startingBranch,
     worktree,
+    worktreeRegistration,
     registeredWorktreeBranch,
     recoverWorktreeBranch,
     cleanupUnchangedWorktree,

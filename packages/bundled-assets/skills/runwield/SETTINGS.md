@@ -153,7 +153,9 @@ that use callbacks or dynamic calls. Use `full` when all tests must run.
 - `compactOnResumeThresholdPercent`: when resume offers compaction.
 - `verification_command`: full command used by Mechanical Validation.
 - `codereview`: human code-review gate; `none`, `ask`, or `always`.
-- `cleanupMergedWorktrees`: whether verified merged worktrees are cleaned up.
+- `cleanupMergedWorktrees`: `true` (default) removes clean Plan worktrees and merged local branches after confirmed
+  delivery. `false` keeps them, including during `wld plans doctor --repair`. RunWield always keeps the landing branch.
+  This setting does not affect staging cleanup.
 - `generateManualQaChecklist`: off by default. When on, verified ordinary Epic children get a checklist attachment.
   Epic repair Plans get no checklist at either scope. Connect omits manual-check suggestions for repairs.
 - `workRecords.autoGenerateOnPlanCompletion`: on by default for eligible completed standalone Plans, Sequence children,

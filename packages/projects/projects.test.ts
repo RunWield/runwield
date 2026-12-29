@@ -288,3 +288,28 @@ test("explicit relink recovers a plain folder without a marker and protects othe
     expect(projects.inspect(moved)?.id).toBe(saved.id);
     expect(await readFile(join(saved.path, "saved.txt"), "utf8")).toBe("saved work");
 });
+
+test("releasing a delivered worktree compares the path and keeps Session links", async () => {
+    const project = await projects.open(await folder("delivery"));
+    const registry = openRegistry(project);
+    await registry.addCheckout({
+        id: "checkout",
+        sessionId: "planning",
+        targetBranch: "main",
+        baseCommit: "base",
+        createdAt: "2026-01-01",
+    });
+    await registry.bindCheckout("checkout", "change");
+    await registry.setWorktreeBranch("change", "worktrees/checkout", "plan/change");
+    await registry.linkSession("change", "execution");
+    await expect(registry.releaseWorktree("change", "worktrees/old-checkout")).rejects.toThrow("registration changed");
+    expect(await registry.get("change")).toEqual({
+        worktree: "worktrees/checkout",
+        branch: "plan/change",
+        sessions: ["execution"],
+    });
+    expect((await registry.checkouts())[0]?.planId).toBe("change");
+    await registry.releaseWorktree("change", "worktrees/checkout");
+    expect(await registry.get("change")).toEqual({ sessions: ["execution"] });
+    expect(await registry.checkouts()).toEqual([]);
+});

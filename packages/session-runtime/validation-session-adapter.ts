@@ -423,7 +423,10 @@ export function createValidationSessionPort(
         },
         getAgentDisplayName: (agentName, projectRoot) => agentRegistry.displayName(agentName, projectRoot),
         handoffVerifiedPublication: async (projectRoot) => {
-            if (!hostedSession.getRootAgentSession?.()) return;
+            if (!hostedSession.getRootAgentSession?.()) {
+                hostedSession.rebindProjectRoot(projectRoot);
+                return;
+            }
             await switchActiveAgent(hostedSession, {
                 agentName: agentRegistry.ids.primary.ENGINEER,
                 cwd: projectRoot,

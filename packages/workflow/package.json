@@ -17,6 +17,7 @@
         "./completion-outbox": "./completion-outbox.ts",
         "./decisions": "./decisions.ts",
         "./delivery-report": "./delivery-report.ts",
+        "./delivered-cleanup": "./delivered-cleanup.ts",
         "./epic-child-order": "./epic-child-order.ts",
         "./epic-child-policy": "./epic-child-policy.ts",
         "./epic-integration": "./epic-integration.ts",

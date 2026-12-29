@@ -4,6 +4,7 @@ import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import {
     defaultPlanBranchName,
+    deletePlanBranch,
     ensurePlanBranch,
     repositoryDefaultBranch,
     shouldAdoptPlanBranch,
@@ -128,5 +129,42 @@ test("only standalone Planned Changes without an authored Plan Branch adopt one"
         assertEquals(shouldAdoptPlanBranch(projectRoot, { classification: "PLANNED_CHANGE" }), false);
     } finally {
         await fsRm(projectRoot, { recursive: true });
+    }
+});
+
+test("branch cleanup leaves both refs when the inspected branch tip has moved", async () => {
+    const root = await repo.checkout();
+    try {
+        const base = await git(root, ["rev-parse", "main"]);
+        const { branch } = await ensurePlanBranch({ projectRoot: root, planId: "cleanup", planName: "cleanup" });
+        const reservation = `refs/runwield/plan-branches/${branch}`;
+        const owner = await git(root, ["rev-parse", reservation]);
+        await git(root, ["commit", "--allow-empty", "-m", "Advance branch"]);
+        const latest = await git(root, ["rev-parse", "HEAD"]);
+        await git(root, ["update-ref", `refs/heads/${branch}`, latest, base]);
+        await assertRejects(() => deletePlanBranch(root, "cleanup", branch, base), Error, "changed or is in use");
+        assertEquals(await git(root, ["rev-parse", branch]), latest);
+        assertEquals(await git(root, ["rev-parse", reservation]), owner);
+    } finally {
+        await fsRm(root, { recursive: true });
+    }
+});
+
+test("branch cleanup leaves both refs when the verified landing tip changes", async () => {
+    const root = await repo.checkout();
+    try {
+        const base = await git(root, ["rev-parse", "main"]);
+        await git(root, ["commit", "--allow-empty", "-m", "Deliver change"]);
+        const tip = await git(root, ["rev-parse", "main"]);
+        const { branch } = await ensurePlanBranch({ projectRoot: root, planId: "cleanup", planName: "cleanup" });
+        const reservation = `refs/runwield/plan-branches/${branch}`;
+        const owner = await git(root, ["rev-parse", reservation]);
+        const ref = "refs/heads/main";
+        await git(root, ["update-ref", ref, base, tip]);
+        await assertRejects(() => deletePlanBranch(root, "cleanup", branch, tip, { ref, tip }), Error, ref);
+        assertEquals(await git(root, ["rev-parse", branch]), tip);
+        assertEquals(await git(root, ["rev-parse", reservation]), owner);
+    } finally {
+        await fsRm(root, { recursive: true });
     }
 });
