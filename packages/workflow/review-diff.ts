@@ -11,6 +11,7 @@ export interface DiffHunkLines {
 export interface DiffFileEntry {
     path: string;
     sourcePath: string;
+    additionalSourcePaths?: string[];
     changeType: DiffChangeType;
     byteLength: number;
     lineCount: number;
@@ -97,7 +98,8 @@ export function requiredReviewDiffFiles(text: string): DiffFileEntry[] {
 export function parseDiffFiles(diffText: string): DiffFileEntry[] {
     if (!diffText || !diffText.trim()) return [];
 
-    const entries: DiffFileEntry[] = [];
+    const entries = new Map<string, DiffFileEntry>();
+    const encoder = new TextEncoder();
     for (const { path, sourcePath, move, start, end } of reviewPatchEntries(diffText)) {
         const chunk = diffText.slice(start, end);
 
@@ -122,29 +124,44 @@ export function parseDiffFiles(diffText: string): DiffFileEntry[] {
             else if (trimmed.startsWith("-") && !trimmed.startsWith("---")) removed++;
         }
 
-        entries.push({
+        const byteLength = encoder.encode(chunk).byteLength;
+        const existing = entries.get(path);
+        // Git can emit a separate deletion and addition for one path. Page both in patch order.
+        if (existing) {
+            existing.text += chunk;
+            existing.changeType = "modified";
+            existing.byteLength += byteLength;
+            existing.lineCount += lines.length - 1;
+            existing.hunkLines.added += added;
+            existing.hunkLines.removed += removed;
+            if (sourcePath !== existing.sourcePath) (existing.additionalSourcePaths ??= []).push(sourcePath);
+            continue;
+        }
+        entries.set(path, {
             path,
             sourcePath,
             changeType,
-            byteLength: new TextEncoder().encode(chunk).byteLength,
+            byteLength,
             lineCount: lines.length,
             hunkLines: { added, removed },
             text: chunk,
         });
     }
 
-    return entries;
+    return [...entries.values()];
 }
 
-/** Match both sides of a patch entry; a lone rename or copy endpoint is not enough. */
+/** Every source and the destination must be proven before the whole file diff is optional. */
 export function inheritedReviewParent(inherited: InheritedReviewChange[] = []) {
     const paths = new Map<string, string>();
     for (const { path, sourcePath, parent } of inherited) {
         paths.set(path, parent);
         if (!paths.has(sourcePath)) paths.set(sourcePath, parent);
     }
-    return ({ path, sourcePath }: Pick<DiffFileEntry, "path" | "sourcePath">) =>
-        paths.has(sourcePath) ? paths.get(path) : undefined;
+    return ({ path, sourcePath, additionalSourcePaths }: DiffFileEntry) =>
+        paths.has(sourcePath) && !additionalSourcePaths?.some((source) => !paths.has(source))
+            ? paths.get(path)
+            : undefined;
 }
 
 function inheritedLabel(parent: string) {

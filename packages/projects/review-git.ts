@@ -182,6 +182,7 @@ export interface ReviewSnapshot extends ReviewTrees {
 }
 
 async function rawChanges(cwd: string, base: string, tree: string) {
+    // Keep the patch's submodule visibility when checking which paths need headers.
     const raw = await treeDiff(cwd, base, tree, ["--raw", "-z", "--no-abbrev", "--no-renames"]);
     const changes = new Map<string, string>();
     if (!raw) return changes;
@@ -228,8 +229,15 @@ async function classifyInherited(
             }
         }
         if (!inheritedPaths.size) return [];
-        // Use the same rename detection as the patch. Both sides must match a proven import.
-        return reviewPatchEntries(diff).flatMap(({ path, sourcePath }) => {
+        const entries = reviewPatchEntries(diff);
+        // A missing header can leave an unproven change inside a preceding entry.
+        const unaccounted = new Set(candidateChanges.keys());
+        for (const { path, sourcePath, move } of entries) {
+            unaccounted.delete(path);
+            if (move === "rename") unaccounted.delete(sourcePath);
+        }
+        if (unaccounted.size) return [];
+        return entries.flatMap(({ path, sourcePath }) => {
             const parent = inheritedPaths.get(path);
             return parent && inheritedPaths.has(sourcePath) ? [{ path, sourcePath, parent }] : [];
         });

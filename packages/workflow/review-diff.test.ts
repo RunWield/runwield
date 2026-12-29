@@ -157,6 +157,78 @@ test("a repair verdict still requires reads of a path labeled inherited in the f
     assertEquals(validateReviewerResponse(request, { ...verdict, coverage: [span] }, ledger)?.approved, true);
 });
 
+test("R2-4 / R1-2 / CORE-REV-10 / CORE-REV-11: show pages both sides of a file replacement and host resume requires both when not inherited", () => {
+    // Git emits the deletion and addition separately, with the same path.
+    const removed =
+        "diff --git a/link b/link\ndeleted file mode 100644\nindex 1111111..0000000\n" +
+        "--- a/link\n+++ /dev/null\n@@ -1 +0,0 @@\n-A long line from the regular file that the symlink replaced.\n";
+    const added =
+        "diff --git a/link b/link\nnew file mode 120000\nindex 0000000..2222222\n" +
+        "--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+target\n\\ No newline at end of file\n";
+    const diff = removed + added;
+    const identity = {
+        attemptId: "attempt",
+        generation: "round-3",
+        semanticRound: 3,
+        reviewMode: "verify" as const,
+        correctionCount: 0,
+        diffHash: "candidate",
+    };
+    for (const { scope, inherited } of [
+        { scope: "full" as const, inherited: [] },
+        { scope: "repair" as const, inherited: [] },
+        { scope: "full" as const, inherited: [{ path: "link", sourcePath: "link", parent: "c9eb37f" }] },
+    ]) {
+        const request: Extract<ValidationHostRequest, { kind: "reviewer" }> = {
+            kind: "reviewer",
+            identity,
+            prompt: "",
+            cwd: "",
+            reviewMode: "verify",
+            requiredScope: scope,
+            fullDiff: diff,
+            repairDiff: diff,
+            inherited,
+        };
+        const diffs = { full: diff, repair: diff, inherited };
+        const ledger = createLedger();
+        const first = readReviewDiff(diffs, { command: "show", scope, path: "link", maxBytes: removed.length });
+        if (!first.coverage) throw new Error("Expected show coverage for the deletion");
+        assertStringIncludes(first.text, removed);
+        const verdict = {
+            kind: "reviewer" as const,
+            identity,
+            outcome: { approved: true },
+            coverage: [first.coverage],
+        };
+        if (inherited.length) {
+            assertEquals(validateReviewerResponse(request, { ...verdict, coverage: [] }, ledger)?.approved, true);
+            assertEquals(validateReviewerResponse(request, verdict, ledger)?.approved, true);
+        } else {
+            assertThrows(
+                () => validateReviewerResponse(request, verdict, ledger),
+                ValidationHostRejected,
+                `link (${scope}), unread bytes ${removed.length}–${diff.length - 1}`,
+            );
+        }
+        assertEquals(first.details.nextOffsetBytes, removed.length);
+        const second = readReviewDiff(diffs, {
+            command: "show",
+            scope,
+            path: "link",
+            offsetBytes: first.details.nextOffsetBytes,
+        });
+        if (!second.coverage) throw new Error("Expected show coverage for the symlink addition");
+        assertStringIncludes(second.text, added);
+        assertEquals(second.coverage, { scope, path: "link", start: removed.length, end: diff.length });
+        assertEquals(
+            validateReviewerResponse(request, { ...verdict, coverage: [...verdict.coverage, second.coverage] }, ledger)
+                ?.approved,
+            true,
+        );
+    }
+});
+
 test("required review files are empty only for an empty patch", () => {
     assertEquals(requiredReviewDiffFiles(""), []);
     assertEquals(requiredReviewDiffFiles("  \n"), []);
