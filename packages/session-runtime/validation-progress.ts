@@ -6,6 +6,7 @@
  * the UI never has to correlate two streams to know which cycle a line belongs to.
  */
 
+import type { ValidationStatusOptions } from "@runwield/workflow/host-contract";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 import { emitSystemStatus } from "./event-publication.ts";
 import type { RuntimeSystemStatusEvent, RuntimeValidationProgress } from "./events.ts";
@@ -61,18 +62,19 @@ export function emitRunWieldSystemStatus(
     text: string,
     level: RuntimeSystemStatusEvent["level"] | boolean = "info",
     validationProgress?: RuntimeValidationProgress,
-    messageId?: string,
+    options?: ValidationStatusOptions,
 ): void {
     const resolvedLevel = level === true ? "error" : level === false ? "info" : level;
     const currentProgress = validationProgress || getCurrentValidationProgress(hostedSession);
     const snapshot = currentProgress ? structuredClone(currentProgress) : undefined;
     // Send report snapshots only with explicit completion updates.
     if (snapshot && !validationProgress) delete snapshot.deliveryReport;
-    const reportMessageId = snapshot?.deliveryReport ? (messageId ?? crypto.randomUUID()) : undefined;
+    const reportMessageId = snapshot?.deliveryReport ? (options?.messageId ?? crypto.randomUUID()) : undefined;
     emitSystemStatus(hostedSession, text, {
         messageId: reportMessageId,
         level: resolvedLevel,
         header: "RunWield",
+        interactionPresentation: options?.interactionPresentation,
         ...(snapshot ? { validationProgress: snapshot } : {}),
     });
     if (reportMessageId && snapshot) {

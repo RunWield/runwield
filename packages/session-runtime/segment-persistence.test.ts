@@ -269,14 +269,14 @@ test("delivery report updates replay under the original card identity", async ()
                 if (event.type === "system_status" && event.validationProgress?.deliveryReport)
                     liveMessageIds.push(event.messageId);
             });
-            emitRunWieldSystemStatus(hosted, "Verified delivery.", "success", progress, messageId);
+            emitRunWieldSystemStatus(hosted, "Verified delivery.", "success", progress, { messageId });
             emitRunWieldSystemStatus(hosted, "Work Record saved.");
             emitRunWieldSystemStatus(
                 hosted,
                 "Verified delivery.",
                 "success",
                 { ...progress, deliveryReport: updatedReport },
-                messageId,
+                { messageId },
             );
             emitRunWieldSystemStatus(hosted, "Ready for input.");
             const projected = await projectAggregateTranscript({

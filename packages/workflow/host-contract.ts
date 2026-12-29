@@ -543,6 +543,12 @@ interface ExecutionPreparationDecision {
 /** Severity of status published by validation. */
 export type ValidationStatusLevel = "info" | "success" | "warning" | "error";
 
+export interface ValidationStatusOptions {
+    messageId?: string;
+    /** The corresponding interaction can show this message instead of the transcript. */
+    interactionPresentation?: "code_review";
+}
+
 /**
  * Host operations used while driving a validation run. The interactive adapter
  * binds these to a Session, and the process host advances through saved requests.
@@ -573,7 +579,7 @@ export type ValidationSessionPort<
         message: string,
         level: ValidationStatusLevel,
         progress?: ValidationProgressRecord,
-        messageId?: string,
+        options?: ValidationStatusOptions,
     ): void;
     emitAssistantMessage(
         agentName: string,

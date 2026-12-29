@@ -19,6 +19,7 @@ import {
     type ValidationLocalCIOptions,
     type ValidationHostResume,
     type ValidationSessionPort,
+    type ValidationStatusOptions,
     type ValidationRepairHandoff,
     type WorkflowValidationResult,
 } from "./host-contract.ts";
@@ -444,7 +445,7 @@ async function emitVerifiedReport(
                 workRecordFailed: Boolean(failedRecordPlan) || report?.workRecordFailed === true,
                 workRecordPlanName: failedRecordPlan ?? (report?.workRecordFailed ? report.planName : undefined),
             },
-            report ? reportMessageId : undefined,
+            report ? { messageId: reportMessageId } : undefined,
         );
     try {
         emit(warning ? `${message} ${warning}` : message, deliveryReport);
@@ -542,6 +543,7 @@ async function runSteps(
         stage: "ci" | "semantic_review" | "human_review" | "merge",
         check: "ci" | "semanticReview" | "humanReview" | "merge",
         status: "running" | "passed" | "failed",
+        options?: ValidationStatusOptions,
     ) => {
         if (!session) return;
         emitProgress(
@@ -553,6 +555,7 @@ async function runSteps(
                 stage,
                 checks: { [check]: status },
             },
+            options,
         );
     };
 
@@ -1486,7 +1489,9 @@ async function runSteps(
                           interaction,
                       });
                 if (request && (!digest || response?.kind !== "decision")) return requestResult(request);
-                report("Waiting for code review.", "human_review", "humanReview", "running");
+                report("Waiting for code review.", "human_review", "humanReview", "running", {
+                    interactionPresentation: "code_review",
+                });
                 const answer = session
                     ? await session.requestInteraction({
                           ...interaction,
@@ -1511,6 +1516,7 @@ async function runSteps(
                                           "human_review",
                                           "humanReview",
                                           "running",
+                                          { interactionPresentation: "code_review" },
                                       ),
                               }),
                           },
@@ -1591,7 +1597,9 @@ async function runSteps(
                         ...settled(),
                     });
                     await recordDecision();
-                    report("Code review approved.", "human_review", "humanReview", "passed");
+                    report("Code review approved.", "human_review", "humanReview", "passed", {
+                        interactionPresentation: "code_review",
+                    });
                     break;
                 }
                 const feedback = buildHumanReviewFeedbackText(decision.feedback, decision.annotations);
