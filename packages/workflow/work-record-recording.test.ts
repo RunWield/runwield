@@ -171,9 +171,9 @@ test("CORE-WR-1: an Epic child gets no automatic record or backfill", async (t) 
     let recorderTurns = 0;
     const recording = openWorkRecordRecording(root, {
         store,
-        async runRecorder() {
+        runRecorder() {
             recorderTurns++;
-            return { kind: "submitted", sections: { title: "Delivered work", summary: "The result." } };
+            return Promise.resolve({ kind: "submitted", sections: { title: "Delivered work", summary: "The result." } });
         },
     });
     for (const child of [ordinary, repair]) {
@@ -215,6 +215,13 @@ for (const archived of [false, true]) {
             body: "# Offline sign-in was deferred",
             settings: { order: 1 },
         });
+        const blank = await plans.write({
+            name: "blank-summary",
+            parentId: epic.id,
+            body: "# Restore the account picker",
+            settings: { order: 3, summary: "   " },
+        });
+        await userVerify(plans, blank.id);
         const repair = await plans.import({
             name: "integration-repair",
             parentId: epic.id,
@@ -247,16 +254,16 @@ for (const archived of [false, true]) {
         let prompt = "";
         const recording = openWorkRecordRecording(root, {
             store,
-            async runRecorder(task) {
+            runRecorder(task) {
                 prompt = task.prompt;
-                return {
+                return Promise.resolve({
                     kind: "submitted",
                     sections: {
                         title: "Saved account sign-in",
                         summary: "Sign-in restores the session before redirecting.",
                         futurePlanningNotes: "Restore the session before choosing a redirect.",
                     },
-                };
+                });
             },
         });
         const result = await recording.automatic(epic.id);
@@ -268,6 +275,8 @@ for (const archived of [false, true]) {
         assert.equal(prompt.includes("Status: user_verified (archived)"), archived);
         assert.match(prompt, /Saved summary: Sign-in uses a saved account\./);
         assert.doesNotMatch(prompt, /# Long ordinary Plan/);
+        assert.match(prompt, /Saved Plan body:\n\n# Restore the account picker/);
+        assert.doesNotMatch(prompt, /^Saved summary:[ \t]*$/m);
         assert.match(prompt, /### integration-repair\n\nStatus: user_verified/);
         assert.match(prompt, /Saved summary: Fixed the session handoff\./);
         assert.match(prompt, /Restore the session before redirecting\./);
@@ -275,7 +284,7 @@ for (const archived of [false, true]) {
         assert.match(prompt, /Confirmed deviations:\n- Keep the redirect target\./);
         assert.deepEqual(
             [...prompt.matchAll(/^### (.+)$/gm)].map(([, name]) => name),
-            ["beta", "alpha", "integration-repair"],
+            ["beta", "alpha", "blank-summary", "integration-repair"],
         );
 
         const [record, ...otherRecords] = await workRecords.list(true);
@@ -298,9 +307,8 @@ test("CORE-WR-3: retry records an Epic child that the user names", async (t) => 
     await userVerify(store.plans, child.id);
     const recording = openWorkRecordRecording(root, {
         store,
-        async runRecorder() {
-            return { kind: "submitted", sections: { title: "Delivered work", summary: "The result." } };
-        },
+        runRecorder: () =>
+            Promise.resolve({ kind: "submitted", sections: { title: "Delivered work", summary: "The result." } }),
     });
     const first = await recording.retry(child.name);
     assert.equal(first.status, "generated", first.message);

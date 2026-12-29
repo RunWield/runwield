@@ -99,7 +99,7 @@ async function epicChildOutcomes(plan: Plan, plans: PlanStore["plans"]) {
         Array.from(childIds, async (id) => {
             const child = await plans.readSavedById(id);
             const { order, summary } = planTriage(child);
-            return { child, order: order ?? Infinity, summary };
+            return { child, order: order ?? Infinity, summary: summary?.trim() };
         }),
     );
     return children.sort(

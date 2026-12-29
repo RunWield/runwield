@@ -75,7 +75,8 @@ allowed retry. Core alone decides when to record a failure and continue publicat
 
 Follow each returned action until Core returns `delivered`. Do not commit, push, merge, edit protected metadata, or
 announce Verified based on a worker's report. Core owns publication and its recovery. For `delivered`, report Core's
-proven delivery and Work Record outcome, then suggest relevant manual checks from the Plan in this conversation.
+proven delivery and Work Record outcome. Suggest manual checks from the Plan in this conversation only if the
+delivered action's `guidance` asks for them. Do not save those checks as a new document, memory, or Work Record.
 If `workflow.sequence.nextChild` is present, name that child and wait for separate authorization to review or start it.
-Do not save those checks as a new document, memory, or Work Record. If Core reports a deferred supersession proposal,
+If Core reports a deferred supersession proposal,
 explain that it remains deferred; this plugin does not provide that capability.

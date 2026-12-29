@@ -226,9 +226,9 @@ test("CORE-VAL-12: an Epic repair gets no Manual QA checklist when the setting i
     let operatorTurns = 0;
     const port = createValidationSessionPort(session, {
         semanticReviewPort: {
-            async runIsolatedAgentSession() {
+            runIsolatedAgentSession() {
                 operatorTurns++;
-                return [];
+                return Promise.resolve([]);
             },
         },
     });
