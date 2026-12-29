@@ -129,3 +129,16 @@ test("document validation ignores examples and resolves formatted and duplicate 
     });
     assertEquals(await findBrokenLinks(["docs/source.md"], repo.readTextFile, repo.pathExists), []);
 });
+
+test("an explicit anchor keeps relative links valid after a heading changes", async (t) => {
+    const repo = await documentRepo(t, {
+        "docs/a.md": "[old link](b.md#work-records)\n[example only](b.md#example)",
+        "docs/b.md":
+            '<a id="work-records"></a>\n\n# Work records (ID prefix: CORE-WR)\n\n```md\n<a id="example"></a>\n```',
+    });
+    const broken = await findBrokenLinks(["docs/a.md"], repo.readTextFile, repo.pathExists);
+    assertEquals(
+        broken.map(({ target }) => target),
+        ["b.md#example"],
+    );
+});

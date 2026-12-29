@@ -799,6 +799,8 @@ Core issues a saved `recorder` action with Recorder instructions and canonical P
 evidence. A fresh host worker returns sections; the coordinator submits them unchanged through
 `work_record_completed`. No RunWield model preset or Core Recorder Session is required. Core owns validation,
 persistence, deduplication, and derived indexing under [Work records](runwield-core-prd.md#work-records).
+Connect does not request a new Work Record for an Epic child. If automatic recording is on, the Delivery Report
+explains that the Epic record covers the child. Connect still honors a saved Recorder decision when delivery resumes.
 
 One invalid submission returns validation errors and allows one fresh Recorder retry. A second invalid submission
 records failure and does not block publication. The delivery notice separates delivery from recording failure.
@@ -808,7 +810,8 @@ use. The earlier record remains current until explicit confirmation.
 **Requirement: Suggest manual checks without a Core Manual QA turn.**
 
 Attached delivery starts no Core Operator or Manual QA model turn and saves no Epic-child Manual QA artifact. After
-`delivered`, the host suggests manual checks from the Plan in the conversation. RunWield does not save these checks as
+`delivered`, the host suggests manual checks from the Plan in the conversation, except for Epic repair Plans.
+RunWield does not save these checks as
 documents, Memories, or Work Records. The suggestions do not claim user verification. Core's
 [Manual QA checklist setting](runwield-core-prd.md#manual-qa-checklist) does not control these suggestions.
 
@@ -827,8 +830,9 @@ Attached planning uses the same guidance within each user project’s own PRD st
   rejected and delivery as complete. Retrying that submission returns the saved rejection, not success.
 - **Deferred supersession:** Given a Recorder supersession proposal, Attached delivery leaves the earlier record current
   and names `wld wr supersede` for a later user decision.
-- **Conversation-only manual checks:** Given delivered work, the host suggests checks from the Plan without a Core Manual
-  QA turn or any saved checklist artifact. The suggestion does not claim that the checks ran.
+- **Conversation-only manual checks:** After ordinary delivery, the host suggests checks from the Plan without a Core
+  Manual QA turn or saved checklist. The suggestion does not claim that the checks ran. After an Epic repair, Connect
+  omits the suggestion.
 - When an attached change completes, eligible Work Records are synthesized from its explicit request, artifacts, and
   structured outcomes without importing the host transcript.
 - Given ordinary host conversations outside RunWield, when project memory or record search runs, those conversations

@@ -12,6 +12,7 @@ import { isComplete, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecy
 import { projectGit, projects } from "@runwield/projects";
 import { gitContains, verifyPublication } from "./publication-receipt.ts";
 import { publicationUpstream } from "./publication-target.ts";
+import { epicRepairSourceKey } from "./epic-child-policy.ts";
 import {
     formatScenarioTable,
     scenarioSummary,
@@ -705,7 +706,7 @@ export async function runEpicIntegrationGate(
                     parentId: epic.id,
                     name: "integration-repair-" + round,
                     body: report,
-                    sourceKey: "epic-repair:" + epic.id + ":" + head + ":" + approvalHash(report),
+                    sourceKey: epicRepairSourceKey(epic.id, head, approvalHash(report)),
                     settings: { targetBranch: branch },
                 });
                 return {

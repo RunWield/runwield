@@ -6,7 +6,7 @@ import process from "node:process";
 
 /**
  * Ratchet: relative Markdown links must resolve to a real file, and every
- * `#fragment` must match a heading in the target. Plans can retain references
+ * `#fragment` must match a heading or an explicit anchor in the target. Plans can retain references
  * to removed proposal PRDs after their requirements move into lasting docs.
  *
  * Both defects this catches were found by hand: `docs/architecture.md` linked
@@ -20,6 +20,7 @@ const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const EXCLUDED_PREFIXES = ["node_modules/", ".history/", "dist/", "third_party/"];
 const LINK_PATTERN = /\[(?:[^\]\\]|\\.)*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 const HEADING_PATTERN = /^#{1,6}\s+(.+?)\s*$/;
+const ANCHOR_PATTERN = /^ {0,3}<a id="([^"\s]+)"><\/a>\s*$/;
 const CODE_FENCE_PATTERN = /^\s*(?:```|~~~)/;
 const FRONT_MATTER_DELIMITER_PATTERN = /^---\s*$/;
 
@@ -67,6 +68,7 @@ export function headingSlug(heading: string): string {
 
 export function headingSlugs(markdown: string): Set<string> {
     const slugs = new Set<string>();
+    const anchors = new Set<string>();
     let inFence = false;
     let inFrontMatter = markdown.startsWith("---\n");
     const lines = markdown.split("\n");
@@ -81,6 +83,8 @@ export function headingSlugs(markdown: string): Set<string> {
             continue;
         }
         if (inFence) continue;
+        const anchor = ANCHOR_PATTERN.exec(line);
+        if (anchor) anchors.add(anchor[1]);
         const match = HEADING_PATTERN.exec(line);
         if (!match) continue;
         const slug = headingSlug(match[1]);
@@ -91,7 +95,7 @@ export function headingSlugs(markdown: string): Set<string> {
         while (slugs.has(candidate)) candidate = `${slug}-${suffix++}`;
         slugs.add(candidate);
     }
-    return slugs;
+    return new Set([...slugs, ...anchors]);
 }
 
 function isCheckableRelativeLink(target: string): boolean {
@@ -170,7 +174,7 @@ export async function findBrokenLinks(
                 }
             }
             const slugs = slugCache.get(resolved);
-            if (slugs && !slugs.has(fragment.toLowerCase())) {
+            if (slugs && !slugs.has(fragment) && !slugs.has(fragment.toLowerCase())) {
                 broken.push({ sourceFile, line, target, reason: `no heading "#${fragment}" in ${resolved}` });
             }
         }

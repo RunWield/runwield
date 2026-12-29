@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision, type PlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { openWorkRecordRecording } from "./work-record-recording.ts";
@@ -144,4 +144,172 @@ test("Recorder uses published completion evidence and skips a Plan awaiting publ
     } finally {
         await rm(root, { recursive: true, force: true });
     }
+});
+
+async function userVerify(plans: PlanStore["plans"], id: string) {
+    const writer = await plans.lock(id, "test");
+    await plans.advance(writer, { type: "user_verify", note: "Confirmed.", at: "2026-12-15T00:00:00Z" });
+    await plans.unlock(writer);
+}
+
+test("CORE-WR-1: an Epic child gets no automatic record or backfill", async (t) => {
+    const root = await mkdtemp(join(getHomeDir(), "recording-epic-children-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const store = openPlanStore(await projects.open(root));
+    const { plans, workRecords } = store;
+    const epic = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
+    const ordinary = await plans.write({ name: "ordinary", parentId: epic.id, body: "# Ordinary" });
+    const repair = await plans.import({
+        name: "repair",
+        parentId: epic.id,
+        body: "# Integration findings",
+        sourceKey: `epic-repair:${epic.id}:head:report`,
+    });
+    const standalone = await plans.write({ name: "standalone", body: "# Standalone" });
+    for (const plan of [ordinary, repair, standalone]) await userVerify(plans, plan.id);
+
+    let recorderTurns = 0;
+    const recording = openWorkRecordRecording(root, {
+        store,
+        async runRecorder() {
+            recorderTurns++;
+            return { kind: "submitted", sections: { title: "Delivered work", summary: "The result." } };
+        },
+    });
+    for (const child of [ordinary, repair]) {
+        const outcome = await recording.automatic(child.id);
+        assert.equal(outcome.status, "skipped");
+        assert.match(outcome.message, /parent Epic.*record/i);
+        assert.equal((await recording.backfill(await plans.get(child.id))).status, "skipped");
+    }
+    assert.deepEqual(
+        (await recording.previewBackfill()).map(({ id }) => id),
+        [standalone.id],
+    );
+    await plans.archive(epic.id);
+    assert.equal((await recording.automatic(ordinary.id)).status, "skipped");
+    assert.deepEqual(
+        (await recording.previewBackfill()).map(({ id }) => id),
+        [standalone.id],
+    );
+    assert.equal(recorderTurns, 0);
+    assert.deepEqual(await workRecords.list(true), []);
+});
+
+for (const archived of [false, true]) {
+    test(`CORE-WR-2: an Epic record receives its ${archived ? "archived" : "active"} children and repair findings`, async (t) => {
+        const root = await mkdtemp(join(getHomeDir(), "recording-epic-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const store = openPlanStore(await projects.open(root));
+        const { plans, workRecords } = store;
+        const epic = await plans.write({ name: "epic", type: "epic", body: "# Combined result" });
+        const ordinary = await plans.write({
+            name: "alpha",
+            parentId: epic.id,
+            body: "# Long ordinary Plan",
+            settings: { order: 2, summary: "Sign-in uses a saved account." },
+        });
+        const closed = await plans.write({
+            name: "beta",
+            parentId: epic.id,
+            body: "# Offline sign-in was deferred",
+            settings: { order: 1 },
+        });
+        const repair = await plans.import({
+            name: "integration-repair",
+            parentId: epic.id,
+            body: "# Repair findings\n\nRestore the session before redirecting.",
+            settings: { summary: "Fixed the session handoff." },
+            sourceKey: `epic-repair:${epic.id}:head:report`,
+        });
+        for (const [child, reason] of [
+            [ordinary, "Use the account picker."],
+            [repair, "Keep the redirect target."],
+        ] as const) {
+            const writer = await plans.lock(child.id, "test");
+            const approved = await plans.approve(child.id, approvalHash(child.body), writer);
+            await plans.saveConfirmedDeviation(writer, planRevision(approved), child.body + "\n\n" + reason, reason);
+            await plans.unlock(writer);
+            await userVerify(plans, child.id);
+        }
+        const closer = await plans.lock(closed.id, "test");
+        await plans.approve(closed.id, approvalHash(closed.body), closer);
+        await plans.advance(closer, {
+            type: "set_status",
+            status: "closed_without_verification",
+            reason: "Offline is a separate release.",
+        });
+        await plans.unlock(closer);
+        await userVerify(plans, epic.id);
+        if (archived) await plans.archive(epic.id);
+        assert.equal((await plans.get(ordinary.id)).archived, archived);
+
+        let prompt = "";
+        const recording = openWorkRecordRecording(root, {
+            store,
+            async runRecorder(task) {
+                prompt = task.prompt;
+                return {
+                    kind: "submitted",
+                    sections: {
+                        title: "Saved account sign-in",
+                        summary: "Sign-in restores the session before redirecting.",
+                        futurePlanningNotes: "Restore the session before choosing a redirect.",
+                    },
+                };
+            },
+        });
+        const result = await recording.automatic(epic.id);
+        assert.equal(result.status, "generated", result.message);
+        assert.match(prompt, /### beta\n\nStatus: closed_without_verification/);
+        assert.match(prompt, /Close reason: Offline is a separate release\./);
+        assert.match(prompt, /# Offline sign-in was deferred/);
+        assert.match(prompt, /### alpha\n\nStatus: user_verified/);
+        assert.equal(prompt.includes("Status: user_verified (archived)"), archived);
+        assert.match(prompt, /Saved summary: Sign-in uses a saved account\./);
+        assert.doesNotMatch(prompt, /# Long ordinary Plan/);
+        assert.match(prompt, /### integration-repair\n\nStatus: user_verified/);
+        assert.match(prompt, /Saved summary: Fixed the session handoff\./);
+        assert.match(prompt, /Restore the session before redirecting\./);
+        assert.match(prompt, /Confirmed deviations:\n- Use the account picker\./);
+        assert.match(prompt, /Confirmed deviations:\n- Keep the redirect target\./);
+        assert.deepEqual(
+            [...prompt.matchAll(/^### (.+)$/gm)].map(([, name]) => name),
+            ["beta", "alpha", "integration-repair"],
+        );
+
+        const [record, ...otherRecords] = await workRecords.list(true);
+        assert.deepEqual(otherRecords, []);
+        assert.deepEqual(record.planIds, [epic.id]);
+        assert.deepEqual(record.body.split("## Approved Plan changes\n\n")[1]?.split("\n\n")[0]?.split("\n"), [
+            "- alpha: Use the account picker.",
+            "- integration-repair: Keep the redirect target.",
+        ]);
+        assert.match(record.body, /## Future planning notes\n\nRestore the session before choosing a redirect/);
+    });
+}
+
+test("CORE-WR-3: retry records an Epic child that the user names", async (t) => {
+    const root = await mkdtemp(join(getHomeDir(), "recording-epic-child-retry-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const store = openPlanStore(await projects.open(root));
+    const epic = await store.plans.write({ name: "epic", type: "epic", body: "# Epic" });
+    const child = await store.plans.write({ name: "child", parentId: epic.id, body: "# Child" });
+    await userVerify(store.plans, child.id);
+    const recording = openWorkRecordRecording(root, {
+        store,
+        async runRecorder() {
+            return { kind: "submitted", sections: { title: "Delivered work", summary: "The result." } };
+        },
+    });
+    const first = await recording.retry(child.name);
+    assert.equal(first.status, "generated", first.message);
+    if (first.status !== "generated") throw new Error(first.message);
+    const retry = await recording.retry(child.name);
+    const automatic = await recording.automatic(child.id);
+    assert.equal(retry.status, "linked");
+    assert.deepEqual(automatic, retry);
+    if (retry.status !== "linked") throw new Error(retry.message);
+    assert.equal(retry.recordId, first.recordId);
+    assert.deepEqual((await store.workRecords.get(first.recordId)).planIds, [child.id]);
 });

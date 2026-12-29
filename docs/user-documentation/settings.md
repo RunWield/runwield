@@ -528,8 +528,9 @@ For example, set **All projects** to **On**, then set **This project** to **Off 
 The Project with the override stays off. Other Projects without an override inherit On.
 
 When on, RunWield generates a checklist after a Quick Fix passes its checks or a Plan finishes verified delivery.
-For an Epic child, RunWield saves the checklist as an attachment. Turning generation off keeps saved checklists
-available. This setting does not change validation, Work Records, or conversational suggestions in Connect.
+RunWield saves the checklist for an ordinary Epic child as an attachment. An Epic repair Plan gets no checklist,
+even when the setting is on. Turning generation off keeps saved checklists available. This setting does not change
+validation, Work Records, or conversational suggestions in Connect. Connect omits its suggestions for Epic repairs.
 
 ## Work Records
 
@@ -543,7 +544,8 @@ protected records and confirmation commands.
 
 Type: boolean, inside the `workRecords` object. Default: `true`.
 
-RunWield writes a [Work Record](usage.md#work-records) whenever a Plan finishes. Set this to `false` to stop that:
+RunWield writes a [Work Record](usage.md#work-records) for eligible completed standalone Plans, Sequence children,
+and Epics. The Epic record covers its children, including repairs. Set this to `false` to stop automatic recording:
 
 ```jsonc
 {
@@ -553,7 +555,8 @@ RunWield writes a [Work Record](usage.md#work-records) whenever a Plan finishes.
 }
 ```
 
-Only `false` turns it off. The `wld wr` commands, including `wld wr backfill`, keep working either way.
+Only `false` turns automatic recording off. `wld wr backfill` works with either setting and skips Epic children.
+Use `wld wr retry <plan-name>` to record a named Epic child.
 
 ## Collaboration settings
 

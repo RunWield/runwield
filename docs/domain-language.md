@@ -403,7 +403,8 @@ Browsing by name only searches saved Plans.
 
 **Work Record**: A small canonical personal-Project Markdown retrospective planning-memory artifact that distills what completed planned
 work actually produced. It holds only facts that stay true after later changes: the delivered outcome, recorded Plan
-Deviations, out-of-scope facts, and durable lessons. _Avoid_: Review log, chat transcript, implementation diary, duplicate
+Deviations, out-of-scope facts, and durable lessons. An Epic's Work Record covers its children, including repairs.
+Sequence children have their own records. _Avoid_: Review log, chat transcript, implementation diary, duplicate
 Plan, known issues list, validation receipt
 
 **Draft Work Record**: An external, manual, or imported Work Record awaiting human review before default search and

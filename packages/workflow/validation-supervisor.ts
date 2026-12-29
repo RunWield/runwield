@@ -1,5 +1,6 @@
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { isInPlaceDelivery } from "./work-record-recording.ts";
+import { epicChildRecordingSkipReason, isEpicChild } from "./epic-child-policy.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
@@ -641,13 +642,17 @@ async function runSteps(
         try {
             await attempt.assertCurrent();
             const { plans, workRecords } = openPlanStore(project);
+            const epicChildSkipped =
+                recording?.status === "skipped" && recording.reason === epicChildRecordingSkipReason;
+            const records = !recording || epicChildSkipped ? await workRecords.list(true) : [];
+            const existing = epicChildSkipped && records.find(({ planIds }) => planIds.includes(attempt.plan.id));
             const deliveryReport = buildDeliveryReport(
                 deliveryReportInput(attempt.plan, checkpoint(), {
                     ...planTriage(attempt.plan),
                     codeReview: getCodeReviewMode(project.root),
                     guidedReview: getGuidedReviewMode(project.root),
-                    workRecords: recording ? [] : await workRecords.list(true),
-                    recording,
+                    workRecords: records,
+                    recording: existing ? { status: "linked", recordId: existing.id } : recording,
                 }),
             );
             attempt.plan = await plans.saveDeliveryReport(writer, JSON.stringify(deliveryReport));
@@ -1737,7 +1742,9 @@ async function runSteps(
                     });
                 if (saved.autoRecord === undefined)
                     await attempt.save({
-                        autoRecord: workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords,
+                        autoRecord:
+                            workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords &&
+                            !(await isEpicChild(attempt.plan, openPlanStore(project).plans)),
                     });
                 if (!session && isInPlaceDelivery(attempt.plan)) {
                     await attempt.save({ step: "record", pending: undefined });
@@ -1801,10 +1808,12 @@ async function runSteps(
                 const inPlace = !session && isInPlaceDelivery(attempt.plan);
                 if (!delivered(attempt.plan) && !inPlace)
                     return stop("Publication must finish before recording delivery.");
-                const autoRecord =
-                    saved.autoRecord ??
-                    (saved.pending?.kind === "recorder" ||
-                        workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords);
+                const savedRecording = saved.autoRecord ?? (saved.pending?.kind === "recorder" ? true : undefined);
+                const recordingEnabled =
+                    savedRecording !== true &&
+                    workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords;
+                const epicChild = recordingEnabled && (await isEpicChild(attempt.plan, openPlanStore(project).plans));
+                const autoRecord = savedRecording ?? (recordingEnabled && !epicChild);
                 if (!session && autoRecord && !saved.pending) {
                     // Persist the Recorder wait before verifying so a restart can deliver it.
                     await attempt.save({
@@ -1860,9 +1869,13 @@ async function runSteps(
                     attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, { signal });
                     attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                 }
-                const initialReport = await saveReport(
-                    hostRecording?.outcome ?? (!autoRecord ? { status: "disabled" } : undefined),
-                );
+                let recordingOutcome: DeliveryReportRecording | undefined = hostRecording?.outcome;
+                if (!autoRecord) {
+                    recordingOutcome = epicChild
+                        ? { status: "skipped", reason: epicChildRecordingSkipReason }
+                        : { status: "disabled" };
+                }
+                const initialReport = await saveReport(recordingOutcome);
                 const { publication, execution } = attempt.plan.state;
                 const message =
                     publication.status === "published" && execution?.mode === "worktree"

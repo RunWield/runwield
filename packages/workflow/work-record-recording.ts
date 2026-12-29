@@ -8,8 +8,10 @@ import {
 } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { ToolParameters } from "@runwield/tools";
+import { epicChildRecordingSkipReason, isEpicChild, isEpicRepair } from "./epic-child-policy.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { ValidationHostRejected, ValidationHostShutdown, ValidationHostWait } from "./host-contract.ts";
+import { planTriage } from "./state.ts";
 
 export interface GeneratedWorkRecordSections extends ToolParameters<"work_record_completed"> {
     deviationsFromPlan?: string;
@@ -87,26 +89,63 @@ function formatCompletion(plan: Plan): string {
     return plan.state.status === PlanStatuses.USER_VERIFIED ? "User verified." : "RunWield verified.";
 }
 
-function recorderPrompt(plan: Plan): string {
+async function epicChildOutcomes(plan: Plan, plans: PlanStore["plans"]) {
+    if (plan.type !== "epic") return [];
+    const [active, archived] = await Promise.all([plans.list(), plans.list(true)]);
+    const childIds = new Set(
+        [...active, ...archived].filter(({ parentId }) => parentId === plan.id).map(({ id }) => id),
+    );
+    const children = await Promise.all(
+        Array.from(childIds, async (id) => {
+            const child = await plans.readSavedById(id);
+            const { order, summary } = planTriage(child);
+            return { child, order: order ?? Infinity, summary };
+        }),
+    );
+    return children.sort(
+        (a, b) => a.order - b.order || a.child.name.localeCompare(b.child.name, undefined, { numeric: true }),
+    );
+}
+
+type EpicChildOutcome = Awaited<ReturnType<typeof epicChildOutcomes>>[number];
+
+function formatChildOutcome({ child, summary }: EpicChildOutcome): string {
+    const { status, closedWithoutVerificationReason, deviations } = child.state;
+    return [
+        `### ${child.name}`,
+        `Status: ${status}${child.archived ? " (archived)" : ""}`,
+        ...(summary ? [`Saved summary: ${summary}`] : []),
+        ...(closedWithoutVerificationReason ? [`Close reason: ${closedWithoutVerificationReason}`] : []),
+        ...(deviations.length
+            ? ["Confirmed deviations:\n" + deviations.map(({ reason }) => `- ${reason}`).join("\n")]
+            : []),
+        ...(!summary || isEpicRepair(child) ? ["Saved Plan body:\n\n" + child.body] : []),
+    ].join("\n\n");
+}
+
+function recorderPrompt(plan: Plan, children: EpicChildOutcome[]): string {
     return [
         `Prepare a Work Record for ${plan.name} (${plan.id}).`,
         formatCompletion(plan),
         "Summarize the delivered work using the saved Plan and available Project evidence. Include limitations and follow-up work where relevant. Use Work Record search and read before proposing supersession. Call work_record_completed to submit the record.",
         "## Saved Plan",
         plan.body,
+        ...(children.length ? ["## Child Plan outcomes", ...children.map(formatChildOutcome)] : []),
     ].join("\n\n");
 }
 
-function recordBody(plan: Plan, sections: GeneratedWorkRecordSections): string {
+function recordBody(plan: Plan, children: EpicChildOutcome[], sections: GeneratedWorkRecordSections): string {
+    const approvedChanges = [
+        ...plan.state.deviations.map(({ reason }) => `- ${reason}`),
+        ...children.flatMap(({ child }) => child.state.deviations.map(({ reason }) => `- ${child.name}: ${reason}`)),
+    ];
     return (
         [
             `# ${sections.title}`,
             `## Summary\n\n${sections.summary}`,
             `## Completion\n\n${formatCompletion(plan)}`,
             ...(sections.outOfScope ? [`## Out of scope\n\n${sections.outOfScope}`] : []),
-            ...(plan.state.deviations.length
-                ? ["## Approved Plan changes\n\n" + plan.state.deviations.map(({ reason }) => "- " + reason).join("\n")]
-                : []),
+            ...(approvedChanges.length ? ["## Approved Plan changes\n\n" + approvedChanges.join("\n")] : []),
             ...(sections.deviationsFromPlan ? [`## Recorder notes\n\n${sections.deviationsFromPlan}`] : []),
             ...(sections.deferredWork ? [`## Deferred work\n\n${sections.deferredWork}`] : []),
             ...(sections.futurePlanningNotes ? [`## Future planning notes\n\n${sections.futurePlanningNotes}`] : []),
@@ -162,8 +201,8 @@ export function openWorkRecordRecording(
 
     async function record(
         planRef: string,
+        action: "automatic" | "backfill" | "delivery" | "retry",
         reviewed?: Plan,
-        action: "automatic" | "delivery" | "retry" = "retry",
     ): Promise<WorkRecordResult> {
         let planName = reviewed?.name ?? planRef;
         try {
@@ -185,13 +224,17 @@ export function openWorkRecordRecording(
             planName = plan.name;
             if (plan.state.completion?.kind === "sequence")
                 return skip(planName, "the child Plans own their Work Records");
+            const epicChild = (action === "automatic" || action === "backfill") && (await isEpicChild(plan, plans));
+            if (epicChild && action === "backfill") return skip(planName, epicChildRecordingSkipReason);
             const mode = completionMode(plan);
-            if (!mode && !(action === "delivery" && isInPlaceDelivery(plan)))
+            if (!epicChild && !mode && !(action === "delivery" && isInPlaceDelivery(plan)))
                 return skip(planName, "the Plan has not been verified");
             if (reviewed && !matchesSource(reviewed, plan)) return skip(planName, "the Plan changed after the preview");
             const existing = (await workRecords.list(true)).find((entry) => entry.planIds.includes(plan.id));
             if (existing) return recorded(plan, existing, "linked");
+            if (epicChild) return skip(planName, epicChildRecordingSkipReason);
 
+            const children = await epicChildOutcomes(plan, plans);
             let saved: WorkRecord | undefined;
             const acceptSections: WorkRecordRecorderTask["acceptSections"] = async (sections) => {
                 if (saved) throw new Error("The Work Record is already saved.");
@@ -213,15 +256,18 @@ export function openWorkRecordRecording(
                     proposals.push({ recordId, reason });
                 }
                 const accepted = { ...sections, title, summary, supersessionProposals: proposals };
-                if (!matchesSource(plan, await plans.get(plan.id)))
-                    throw new RecordingSourceChanged("The Plan changed during recording.");
+                const current = await plans.get(plan.id);
+                if (!matchesSource(plan, current))
+                    throw new RecordingSourceChanged("the Plan changed during recording");
+                if (action === "backfill" && (await isEpicChild(current, plans)))
+                    throw new RecordingSourceChanged(epicChildRecordingSkipReason);
                 await beforeWrite?.();
                 signal?.throwIfAborted();
                 // A native tool can acknowledge submission before the Agent turn finishes.
                 // Save first so a disconnect after acknowledgement cannot lose the result.
                 saved = await workRecords.write({
                     name: plan.name,
-                    body: recordBody(plan, accepted),
+                    body: recordBody(plan, children, accepted),
                     planIds: [plan.id],
                     sourceKey: sourceKey(plan),
                     completionMode: mode,
@@ -230,7 +276,7 @@ export function openWorkRecordRecording(
                 return accepted;
             };
             const result = await runRecorder(
-                { cwd: checkout, prompt: recorderPrompt(plan), plan, acceptSections },
+                { cwd: checkout, prompt: recorderPrompt(plan, children), plan, acceptSections },
                 signal,
             );
             if (!saved) {
@@ -241,7 +287,7 @@ export function openWorkRecordRecording(
             if (!saved) throw new Error("The Recorder did not save a Work Record.");
             return recorded(plan, saved, "generated");
         } catch (caught) {
-            if (caught instanceof RecordingSourceChanged) return skip(planName, "the Plan changed during recording");
+            if (caught instanceof RecordingSourceChanged) return skip(planName, caught.message);
             if (
                 caught instanceof ValidationHostWait ||
                 caught instanceof ValidationHostRejected ||
@@ -262,9 +308,9 @@ export function openWorkRecordRecording(
     }
 
     return {
-        automatic: (planRef) => record(planRef, undefined, "automatic"),
-        delivery: (plan) => record(plan.id, plan, "delivery"),
-        retry: (planRef) => record(planRef),
+        automatic: (planRef) => record(planRef, "automatic"),
+        delivery: (plan) => record(plan.id, "delivery", plan),
+        retry: (planRef) => record(planRef, "retry"),
         async previewBackfill() {
             const opened = store();
             if (!opened) return [];
@@ -277,8 +323,17 @@ export function openWorkRecordRecording(
             const recordedSources = new Set(saved.flatMap((entry) => entry.planIds));
             const candidates = [...active, ...archived].filter(({ id }) => !recordedSources.has(id));
             const sources = await Promise.all(candidates.map(({ id }) => plans.get(id)));
-            return sources.filter(completionMode);
+            const parents = new Map<string, Promise<boolean>>();
+            const candidatesByPolicy = await Promise.all(
+                sources.filter(completionMode).map(async (plan) => {
+                    if (!plan.parentId) return plan;
+                    const epicChild = parents.get(plan.parentId) ?? isEpicChild(plan, plans);
+                    parents.set(plan.parentId, epicChild);
+                    return (await epicChild) ? undefined : plan;
+                }),
+            );
+            return candidatesByPolicy.filter((plan) => plan !== undefined);
         },
-        backfill: (reviewed) => record(reviewed.id, reviewed),
+        backfill: (reviewed) => record(reviewed.id, "backfill", reviewed),
     };
 }

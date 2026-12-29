@@ -923,7 +923,8 @@ the configured Code Review, recording, and publication steps. Confirmed Git deli
 approve work in a non-Git Project, the host records the work before verification completes in place. A restart
 preserves completed decisions and work through validation, Code Review, recording, publication, and cleanup.
 Connect uses the external host for repairs and Work Records and needs no RunWield model preset. An external host can
-suggest manual checks in its conversation after delivery, independently of Core's [Manual QA checklist](#manual-qa-checklist).
+suggest manual checks in its conversation after delivery, except for Epic repair Plans. Core's
+[Manual QA checklist](#manual-qa-checklist) setting does not control Connect suggestions.
 See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-verification-outcomes) and
 [Connect Preview acceptance](runwield-connect-prd.md#preview-acceptance) for availability.
 
@@ -1128,9 +1129,10 @@ unchecked checklist after a Quick Fix passes Mechanical Validation or a standalo
 The checklist uses the Plan's manual checks first when available. I can reopen a saved checklist from the Session
 with generation off.
 
-**Keep Epic checks together.** When generation is on, Core saves a checklist attachment for each delivered Epic child.
-A retry preserves the saved checklist, including any edits, and creates no duplicate. Saved checklists stay with the
-Epic through archive and restore. Turning generation off adds no new attachment and keeps saved attachments available.
+**Keep Epic checks together.** When generation is on, Core saves a checklist attachment for each delivered Epic child
+except repair Plans created by the Epic Integration Gate. Repair Plans still run Project checks, AI review, and Code
+Review under the usual settings. A retry preserves the saved checklist, including any edits, and creates no duplicate.
+Saved checklists stay with the Epic through archive and restore. Turning generation off keeps saved attachments available.
 
 **Keep advice and validation results clear.** The checklist suggests checks I can perform. Successful validation,
 verified delivery, Work Records and Epic continuation do not depend on generating or using a checklist. If generation
@@ -1139,10 +1141,12 @@ fails, Core shows a warning and keeps the successful result.
 **Acceptance scenarios**
 
 - With no preference, a Quick Fix passes its checks and returns to Engineer. A standalone Plan or Epic child finishes
-  verified delivery. There is no QA turn. The Plan still gets its Delivery Report and any configured Work Record.
+  verified delivery with a Delivery Report and no QA turn. Work Record eligibility does not change.
 - I turn generation on for all Projects and off for this Project. A delivered child here adds no checklist and the Epic
   continues. A Project without an override inherits On and gets a checklist after verified delivery.
 - I turn generation off after receiving a checklist. I can still open the saved Session entry or Epic child attachment.
+- **CORE-VAL-12** Given Manual QA generation is on, when a repair Plan from the Epic Integration Gate finishes
+  verified delivery, then Core starts no Manual QA turn and saves no checklist. The Epic can continue.
 
 #### Code Review gate
 
@@ -2064,7 +2068,9 @@ or Session. Failures, text-only output, malformed bytes, cancellation, and timeo
 - Given a canceled request, the generation stops and no file appears.
 - Given a destination created while generation runs, that file stays and the tool reports failure.
 
-### Work records
+<a id="work-records"></a>
+
+### Work records (ID prefix: CORE-WR)
 
 Users can list, search, read, and import a Project's Work Records from the CLI, including from a manual SSH
 shell with the personal Plan Store mounted or from a managed remote launch. No Plan needs to be open.
@@ -2086,29 +2092,41 @@ events, open tasks, and known defects. Completion labels distinguish RunWield ve
 its note, closure without verification with its reason, and done-enough Epics. The record says when a historical
 closure reason is missing.
 
-**Automatic recording.** Eligible completed top-level Plans and Epics get a Work Record by default. An Epic
-record summarizes its relevant children, including deferred and archived work. A record prepared before
-publication stays pending until publication is confirmed. The same record survives a restart, and approval
-preserves the text. When the last child completes an Epic, the completion notice reports the Epic's recording
-outcome. Listing, reading, search, and backfill remain available with automatic recording turned off.
+**Automatic recording.** Eligible completed standalone Plans, Sequence children, and Epics get a Work Record by
+default. The Sequence itself does not get a record. One Epic record covers its children, including deferred and archived
+work and lasting lessons from repairs. The record links only the Epic and lists confirmed child deviations by name.
+Automatic recording and backfill skip individual Epic children, including repairs. Existing child records stay available.
+A record prepared before publication stays pending until publication is confirmed. The same record survives a restart,
+and approval preserves the text. Listing, reading, search, and backfill remain available with automatic recording off.
 
 **Retry and backfill.** If recording fails, delivery stands and the completion notice gives the reason and
-offers **Retry Work Record**. `wld wr retry <plan-name>` retries only the requested Plan or its eligible parent
-Epic. Repeating a successful retry finds the same record. A retry for published work uses confirmed delivery
+offers **Retry Work Record**. `wld wr retry <plan-name>` retries only the requested Plan, including a named Epic
+child. Repeating a successful retry finds the same record. A retry for published work uses confirmed delivery
 evidence even after worktree cleanup. If that evidence is unavailable, RunWield reports what is missing.
 Retry can also use a saved user verification, reason for closing without verification, or done-enough Epic
 decision.
 
-`wld wr backfill` previews eligible completed Plans, which could reuse an existing record, and why other
-Plans were skipped. `--dry-run` shows the preview without writing. RunWield asks before writing and checks that each
+`wld wr backfill` previews eligible completed Plans without a Work Record. `--dry-run` shows the preview without
+writing. RunWield asks before writing and checks that each
 reviewed Plan still qualifies. `--yes` confirms the displayed candidates. A newly eligible Plan needs its
 own confirmation. RunWield reports a replaced or changed Plan and skips it.
 
-**Attached delivery.** An external host can submit a Work Record for the delivered work. If the submission
+**Attached delivery.** An external host can submit a Work Record for eligible delivered work. Connect does not ask
+for a record for an Epic child. If a submission
 fails validation, the host receives the errors and can try once more. If recording still fails, publication can
 continue and the completion notice reports both outcomes and the backfill option. A proposed replacement leaves
 the earlier record current until the user confirms with `wld wr supersede`. See
 [RunWield Connect](runwield-connect-prd.md).
+
+**Acceptance scenarios**
+
+- **CORE-WR-1** Given automatic recording is on, when an ordinary or repair child of an Epic finishes, then
+  RunWield creates no separate record and backfill does not offer the child.
+- **CORE-WR-2** When RunWield records a completed Epic, one record covers its active, archived, closed, and repair
+  children. The record lists each confirmed child deviation once with the child's name.
+- **CORE-WR-3** When I run `wld wr retry` for a completed Epic child, RunWield creates or finds the child's own record.
+- **CORE-WR-4** When Connect delivers an Epic child with automatic recording on, no Recorder action is requested.
+  The Delivery Report shows **Skipped** and explains that the Epic record covers the child.
 
 **Editing, archiving, and pruning.** Users can make minor corrections, confirm that a record replaces an earlier
 one, and archive or restore a record without changing how the work was completed. A reviewed Plan can declare a

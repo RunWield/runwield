@@ -20,9 +20,10 @@ planning.
 
 ### Work Records
 
-- Store canonical Work Records as Markdown under `docs/work-records/`.
-- Automatically generate or link Work Records after supported completed plan outcomes.
-- Generate parent Epic Work Records after supported child-feature completion outcomes.
+- Store canonical Work Records as Markdown in the personal Project store.
+- Automatically record eligible completed standalone Plans, Sequence children, and Epics.
+- Cover Epic children and repair lessons in the Epic record. Skip separate automatic records and backfill for Epic
+  children. Use `wld wr retry <plan-name>` to record a named child.
 - List current Work Records with `wld wr` or `wld wr list`.
 - Include maintenance records with `wld wr list --all`.
 - Search the Work Record index with `wld wr search <query>`.
@@ -108,7 +109,8 @@ work.
 - Use the interactive Slicer to discuss child feature boundaries.
 - Sequence child features and record sibling dependencies.
 - Materialize child `FEATURE` plan drafts under the Epic folder.
-- When enabled, save an advisory Manual QA checklist as an attachment after a child Plan finishes verified delivery.
+- When enabled, save an advisory Manual QA checklist after an ordinary Epic child finishes verified delivery. Epic
+  repairs still run validation and review but get no checklist. Connect omits manual-check suggestions for repairs.
 - Keep checklist generation and results separate from Plan lifecycle decisions.
 - Finalize decomposition only after explicit confirmation.
 - Load an Epic to resume decomposition or choose child feature work.
@@ -148,7 +150,7 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 - Preserve the original execution owner during validation repairs.
 - Optionally use a Code Review gate during validation when configured.
 - Offer [Generate Manual QA checklist](user-documentation/settings.md#manual-qa-checklist), off by default, for
-  successful Quick Fixes and verified Plan delivery. Saved checklists stay available when generation is off.
+  successful Quick Fixes and eligible verified Plan delivery. Saved checklists stay available when generation is off.
 - Record validation, review, and merge outcomes in plan lifecycle metadata.
 - Review the common-ancestor-to-current-files change, including committed and uncommitted execution work.
 - Use browser diff annotations and Guided Review to inspect the implementation and send actionable feedback.

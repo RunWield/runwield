@@ -2,6 +2,7 @@ import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store"
 import { projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { parseDeliveryReport } from "@runwield/workflow/delivery-report";
 import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { planTriage } from "@runwield/workflow/state";
@@ -281,6 +282,12 @@ for (const enabled of [false, true]) {
                 assertEquals(result.kind, "verified", JSON.stringify(result));
                 const saved = await plans.get(first.id);
                 assertEquals(saved.state.status, "verified");
+                const report = await plans.deliveryReport(first.id);
+                assert(report);
+                assertEquals(
+                    parseDeliveryReport(report).rows.find(({ label }) => label === "Work Record")?.outcome,
+                    "Disabled",
+                );
                 assertEquals(saved.manualQaAttachment, undefined);
                 assertEquals(modelCalls, enabled ? 1 : 0);
                 assertEquals(ui.messages.includes("Generating the manual QA test list..."), enabled);
