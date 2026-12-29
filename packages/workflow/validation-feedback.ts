@@ -87,7 +87,7 @@ function seedProgressForStatus(triageMeta: TriageMeta): ValidationProgressRecord
         // starting over at one.
         totalCycle: rounds + readCiAttempts(triageMeta) + 1,
         checks: {
-            ci: ciDone ? "passed" : "pending",
+            ci: triageMeta.validationCiSkipped ? "skipped" : ciDone ? "passed" : "pending",
             semanticReview: semanticDone ? "passed" : ciDone ? "running" : "pending",
             humanReview: semanticDone ? "running" : "pending",
             merge: "pending",
@@ -124,6 +124,7 @@ export function emitProgress(
 ): void {
     const current = args.session.getCurrentProgress() || seedProgressForStatus(args.triageMeta);
     const next = updateValidationProgress(current, patch);
+    if (args.triageMeta.validationCiSkipped && !patch.checks?.ci) next.checks.ci = "skipped";
     // The total counts passes through the loop, so it can never sit below the round
     // it is qualifying. Rounds advance within a run while the total was seeded once
     // from durable counters, which is how the panel came to read "round 2/3 (total 1)".

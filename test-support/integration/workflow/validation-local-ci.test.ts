@@ -74,7 +74,7 @@ test("runLocalCI reports the real exit code and captured output", async () => {
         assertEquals(result.exitCode, 0);
         assertStringIncludes(result.output, "ci-ok");
         assertEquals(result.output.includes("Output truncated"), false);
-        assertEquals(await fsReadFile(validationLogPath(result.output), "utf8"), "ci-ok");
+        assertEquals(await fsReadFile(validationLogPath(result.output), "utf8"), "$ printf ci-ok; exit 0\nci-ok");
     } finally {
         await fsRm(cwd, { recursive: true }).catch(() => {});
     }
@@ -264,6 +264,7 @@ test(
             const result = await resultPromise;
 
             assertEquals(result.kind, "canceled");
+            if (result.kind !== "canceled") throw new Error("The check must be canceled.");
             assertEquals((await fsStat(validationLogPath(result.output))).isFile(), true);
             assertEquals(
                 await waitForProcessDeath(descendantPid),
@@ -350,11 +351,11 @@ test("runLocalCI saves the first error and all output while delivering only a sh
         const full = await fsReadFile(path, "utf8");
         const expected =
             "FIRST-ERROR\n" + Array.from({ length: 2000 }, (_, i) => `line-${i + 1}\n`).join("") + "LAST-LINE\n";
-        assertEquals(full, expected);
+        assertEquals(full, `$ ${command}\n${expected}`);
         const bytes = result.output.match(/\((\d+) of (\d+) bytes\)/);
         if (!bytes) throw new Error("Missing truncation byte counts");
         assertEquals(Number(bytes[1]), new TextEncoder().encode(tail).byteLength);
-        assertEquals(Number(bytes[2]), (await fsStat(path)).size);
+        assertEquals(Number(bytes[2]), new TextEncoder().encode(expected).byteLength);
         assertEquals(toolOutput, result.output);
         assertStringIncludes(toolOutput, path);
         assertStringIncludes(toolOutput, "LAST-LINE");
@@ -372,7 +373,8 @@ test("runLocalCI captures every byte from both pipes in the full log and tail", 
         const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("CI should complete.");
         assertEquals(result.exitCode, 0);
-        const full = await fsReadFile(validationLogPath(result.output), "utf8");
+        const [header, full] = (await fsReadFile(validationLogPath(result.output), "utf8")).split("\n");
+        assertEquals(header, `$ ${command}`);
         assertEquals(full.length, 4);
         assertEquals(full.replace(/[0-9]/g, ""), "AB");
         assertEquals(full.replace(/[A-Z]/g, ""), "12");
@@ -384,13 +386,14 @@ test("runLocalCI captures every byte from both pipes in the full log and tail", 
 });
 
 test("runLocalCI bounds a 40 KB line without a newline", async () => {
-    const { cwd, hostedSession } = await makeCiProject("printf '%040000d' 0");
+    const command = "printf '%040000d' 0";
+    const { cwd, hostedSession } = await makeCiProject(command);
     try {
         const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("CI should complete.");
         assertBoundedTail(result.output);
         assertStringIncludes(result.output, "[RunWield] Output truncated;");
-        assertEquals((await fsStat(validationLogPath(result.output))).size, 40_000);
+        assertEquals((await fsStat(validationLogPath(result.output))).size, 40_000 + `$ ${command}\n`.length);
     } finally {
         await hostedSession.dispose();
         await fsRm(cwd, { recursive: true });

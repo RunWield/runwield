@@ -5,6 +5,7 @@ export const ENGINEER_MESSAGE_DESCRIPTION =
     "Concise Markdown bullet-point report of the work you completed. Use one bullet per major outcome, review " +
     "feedback item or related group, verification result, or frontend browser check; directly " +
     "state each feedback item's disposition when repairing validation/review feedback; do not submit a prose paragraph. " +
+    "Run focused checks and report what you ran, even if Project checks are off. " +
     "This report is for finished work: if something blocked you, do not call this tool at all.";
 
 export const IMPLEMENTATION_REPORT_MIN_LENGTH = 1;
@@ -26,8 +27,9 @@ export type BrowserPreflightOutcome = "succeeded" | "failed" | "externally_block
 const DESCRIPTION =
     "Declare that you have finished the execution task you were assigned. " +
     "For PLANNED_CHANGE and PROJECT workflows, this signals the orchestrator to begin saved-plan validation. " +
+    "RunWield selects checks from the Project setting, which can turn checks off. " +
     "For OPERATION work, the Operator must self-verify before calling this tool and no RunWield validation loop runs afterward. " +
-    "For QUICK_FIX work, the Engineer must verify before calling this tool; RunWield then runs no-plan Mechanical Validation " +
+    "For QUICK_FIX work, the Engineer must verify before calling this tool; RunWield then applies the Project check setting " +
     "unless `noRepoChanges: true` is passed because no tracked or non-ignored repository files changed. " +
     "For frontend UI/UX work, include the dev server URL, real-browser checks performed, and visible evidence. " +
     "Call when your assigned work is done, and include a concise " +

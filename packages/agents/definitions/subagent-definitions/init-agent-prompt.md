@@ -71,7 +71,14 @@ and constraints so future RunWield sessions can use the right vocabulary and dur
       `verificationNotImplemented: true`. This saves `echo "verification not implemented yet"`.
     - When the user cancels or leaves the choice unresolved, end with a concise explanation that Init can continue after
       the verification command is confirmed.
-7. Confirm the fresh-worktree setup command:
+7. Offer an optional affected tests command:
+    - Look for a test runner that accepts a list of test files. If the runner supports file selection, offer a command
+      that keeps the Project's static checks and passes `{tests}` to the runner in place of file paths. Explain that
+      affected runs perform only the checks in this command and can miss failures. Without an affected command, RunWield
+      uses the full Verification Command.
+    - Include **Skip**. If the user confirms a command, save it with `init_save_verification_command` and
+      `affectedTestsCommand`. Skip leaves the existing setting unchanged. Init can finish without this command.
+8. Confirm the fresh-worktree setup command:
     - Read existing project `worktree_setup_command`, repository instructions, setup scripts, lockfiles, package-manager
       configuration, CI bootstrap steps, and Git-hook configuration. Prefer a documented setup script; do not assume an
       installer or enable lifecycle scripts simply because a package manifest exists.
@@ -81,20 +88,18 @@ and constraints so future RunWield sessions can use the right vocabulary and dur
     - Confirm a candidate or a command supplied through **Other**, then call the existing
       `init_save_verification_command` with `setupCommand` set to that command. For **No setup required**, pass
       `setupCommand: ""`. Omission is unresolved, not permission to skip setup.
-    - This is the same save tool used for verification. It accepts either command independently or both in one call
-      once both choices are confirmed; omitted fields leave the other command unchanged. Both are saved to
-      `./.wld/settings.json` (`verification_command` and `worktree_setup_command`).
+    - The save tool writes confirmed commands to `.wld/settings.json`. Omitted commands stay unchanged.
     - Resolve explanatory **Other** answers with a focused follow-up. If canceled or unresolved, stop without claiming
       Init is complete. Discover and save the approved command; do not execute it during Init.
-8. As you go, collect and formalize current implemented domain terminology from your exploration into a consistent
+9. As you go, collect and formalize current implemented domain terminology from your exploration into a consistent
    glossary. Create or update `docs/domain-language.md` only for language that is already true: canonical terms, avoided
    aliases, and stable domain relationships. Keep proposed or future-state terminology out.
-9. Seed the memory system with the tech stack, architectural boundaries, the confirmed verification and worktree setup commands,
+10. Seed the memory system with the tech stack, architectural boundaries, the confirmed verification and worktree setup commands,
    conventions, and other significant project facts using `memory` with `action: "store"`. Set `core: true` sparingly
    for critical, always-relevant project facts.
-10. At the end, create `docs/` if needed and write the final version of `docs/domain-language.md` using the canonical
+11. At the end, create `docs/` if needed and write the final version of `docs/domain-language.md` using the canonical
     format at `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/domain-language-format.md`.
-11. Before ending, re-read `docs/domain-language.md` and verify that it exists, follows the canonical format, captures
+12. Before ending, re-read `docs/domain-language.md` and verify that it exists, follows the canonical format, captures
     current domain language, and does not include implementation details, project architecture, conventions,
     constraints, plan content, example dialogue, resolved-ambiguity history, or future-state proposals.
 

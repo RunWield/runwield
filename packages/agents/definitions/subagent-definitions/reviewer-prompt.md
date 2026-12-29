@@ -15,7 +15,7 @@ satisfy the Approved Plan:
 1. Do the changes adhere to the implementation requirements in the Plan's steps?
 2. Does the resulting implementation meet the Plan's objective?
 
-Do not audit whether the Engineer performed the Plan's verification procedures. Mechanical validation owns tests,
+Do not audit whether the Engineer performed the Plan's verification procedures. RunWield uses the Project setting to run full checks, affected tests, or no Mechanical Validation. The Engineer runs and reports focused tests. Mechanical Validation owns automated check results,
 linters, builds, and verification procedures.
 
 If the supplied Plan contains `## Approved Plan Deviations`, those entries are user-confirmed Plan definition. They
@@ -80,7 +80,7 @@ nothing to note, leave `integrationNotes` out.
    material requirement gets examined — approving without having looked is not the same as approving.
 5. Scan changed tests. For each test the change adds or modifies, ask: what plausible wrong implementation would still
    pass this test? Check the assertions, the boundaries, and fakes that bypass real behavior. This is a static judgment;
-   mechanical validation owns whether tests ran, so never require execution proof. Treat a test as blocking only when
+   Mechanical Validation reports which automated checks ran, so never require execution proof. Treat a test as blocking only when
    the Plan required test changes, or when a touched test is broken, misleading, or contradicts the implemented behavior
    — a test that green-lights a fake is misleading. Observations about strengthening an honest test beyond that gate are
    advisories.

@@ -6,7 +6,8 @@ import {
     readWorkspacePlan,
     type PlanReadAvailability,
 } from "./plan-adapter.ts";
-import type { WorkflowProgressFact } from "@runwield/workflow/state";
+import { planTriage, type WorkflowProgressFact } from "@runwield/workflow/state";
+import { latestMechanicalEvidence, parseDeliveryReport } from "@runwield/workflow/delivery-report";
 
 import { readSavedTranscriptSegments } from "@runwield/session-runtime/transcript";
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
@@ -281,7 +282,9 @@ export async function loadOwnerPlanProgress(
     options: OwnerPlanProgressOptions,
 ): Promise<OwnerPlanProgress> {
     const project = openRegisteredWorkspaceProject(options.projectId, store.projects);
-    const plan = await readWorkspacePlan(openPlanStore(project), options.planId);
+    const storeApi = openPlanStore(project);
+    const plan = await readWorkspacePlan(storeApi, options.planId);
+    const triage = planTriage(plan);
     const { state } = plan;
     const draftBlocker = state.status === PlanStatuses.DRAFT ? draftPlanActionBlocker(plan) : null;
     const published = state.completion?.kind === "runwield";
@@ -297,19 +300,29 @@ export async function loadOwnerPlanProgress(
             type: plan.type,
             executionAgent: typeof plan.settings.executionAgent === "string" ? plan.settings.executionAgent : undefined,
             updatedAt: state.completion?.at ?? state.closedAt ?? state.heldAt,
-            validationPhase:
+            validationPhase: triage.validationPhase ?? (
                 state.status === PlanStatuses.IMPLEMENTED
                     ? state.validation.status === "passed"
                         ? "semantic"
                         : "mechanical"
                     : state.status === PlanStatuses.REVIEWED
                       ? "delivery"
-                      : undefined,
+                      : undefined),
         },
     };
     const facts: WorkflowProgressFact[] = [];
     if (state.progress) facts.push({ kind: "registry", state: state.status, message: state.progress });
-    if (state.validation.status === "failed") {
+    const checkpoint = triage.validationCheckpoint;
+    if (checkpoint) {
+        facts.push({
+            kind: "validation_checkpoint",
+            phase: checkpoint.nextPhase,
+            state: checkpoint.state,
+            updatedAt: checkpoint.updatedAt,
+            failure: checkpoint.ciFailure ? true : undefined,
+            message: checkpoint.ciFailure?.reason,
+        });
+    } else if (state.validation.status === "failed") {
         facts.push({
             kind: "validation_checkpoint",
             phase: "mechanical",
@@ -319,6 +332,12 @@ export async function loadOwnerPlanProgress(
         });
     } else if (state.validation.status === "passed" && state.status === PlanStatuses.IMPLEMENTED) {
         facts.push({ kind: "validation_checkpoint", phase: "semantic", state: "ready" });
+    }
+    const report = !checkpoint && plan.deliveryReportAttachment
+        ? await storeApi.plans.deliveryReport(plan.id)
+        : undefined;
+    if (triage.validationCiSkipped || (report && latestMechanicalEvidence(parseDeliveryReport(report).validationEvidence)?.kind === "ci-skip")) {
+        facts.push({ kind: "mechanical_check", state: "skipped" });
     }
     if (state.publication.status !== "pending") {
         facts.push({

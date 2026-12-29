@@ -16,6 +16,7 @@ import type { ReviewLedger } from "./review-ledger.ts";
 import type { ScenarioEvidence } from "./scenario-evidence.ts";
 import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
 import type { ExtraValidationOperation } from "./validation-policy.ts";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { VALIDATION_CHECKPOINT_VERSION, type ValidationCheckpoint } from "./validation-checkpoint.ts";
 
 export interface ValidationPlanReference {
@@ -77,6 +78,8 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     humanReviewRounds?: number;
     reviewRepairTree?: string;
     afterHumanRepair?: boolean;
+    fullCheckTree?: string;
+    quickFixRequiresFull?: true;
     ciFailure?: { reason: string; runId: string; logPath?: string };
     extraOperations?: readonly ExtraValidationOperation[];
     ledger: ReviewLedger;
@@ -117,6 +120,16 @@ export function readValidationCheckpoint(plan: Plan): ValidationAttemptCheckpoin
     )
         return undefined;
     return saved;
+}
+
+/** A saved CI question no longer applies when the Project turns checks off. */
+export function pendingValidationRequest(projectRoot: string, checkpoint: ValidationAttemptCheckpoint) {
+    const request = checkpoint.pending;
+    if (request?.kind === "decision" &&
+        (request.identity.key === "validation-command" || request.identity.key === "ci_limit") &&
+        workflowExecutionPreferences.read(projectRoot).mechanicalValidation === "off"
+    ) return undefined;
+    return request;
 }
 
 function freshCheckpoint(plan: Plan, executionId: string, approval: string): ValidationAttemptCheckpoint {

@@ -479,22 +479,31 @@ export type PostVerificationHandoffParams = {
     projectRoot: string;
 };
 
+export type ValidationCheck =
+    | { coverage: "full"; fallbackReason?: string }
+    | { coverage: "affected"; tests: number };
+
 /** Local CI result shape the engine consumes. */
 export type ValidationLocalCIResult =
     | {
           kind: "completed";
           exitCode: number;
+          check: ValidationCheck;
           output: string;
           timedOut?: boolean;
           logPath?: string;
           runStartedAt?: number;
       }
+    | { kind: "skipped" }
     | { kind: "canceled"; output: string }
     | { kind: "operational_failure"; failure: ValidationOperationalFailure; output: string };
 
 /** The checkout where validation runs the project's CI command. */
 export interface ValidationLocalCIOptions {
     cwd: string;
+    affectedSince?: string;
+    scenarioTests?: string[];
+    onCommandStart?(command: string, check: ValidationCheck): void | Promise<void>;
     afterCommandSaved?(): Promise<void>;
 }
 

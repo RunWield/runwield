@@ -779,8 +779,9 @@ Each child’s review judges that child’s work in the context of the Epic. Rev
 on the Epic for the final review. Readers can see which child each note or confirmed deviation came from.
 
 **Requirement: An Epic finishes through its integration gate.** Once all included children are Verified
-or User Verified, RunWield checks the combined code against the approved Epic. It runs the Project’s checks, an integration
-review of the whole diff, and Code Review according to the user’s settings. A setup failure pauses the gate without
+or User Verified, RunWield checks the combined code against the approved Epic. It runs the full Verification Command unless Mechanical Validation is off. It then runs an integration
+review of the whole diff and Code Review according to the user’s settings. The reviewer request and report identify
+skipped Project checks. A setup failure pauses the gate without
 saving a report or creating a repair child. A pass marks the Epic reviewed for that commit.
 
 The gate builds a scenario table at the Epic branch head. Each row shows the result, matching tests or files, and every
@@ -802,7 +803,7 @@ findings remain open and whether the changes introduced regressions. A new commi
 needs another review. Earlier findings and the review count stay visible.
 
 Before the third review, findings lead to a draft repair child. From the third review onward, the
-user can plan another repair, take over the whole review in Code Review if Project checks passed, or
+user can plan another repair, take over the whole review in Code Review if Project checks passed or were off, or
 pause with the report saved. The report distinguishes human approval from AI approval and keeps
 unresolved findings visible. A change request in Code Review starts repair without asking twice.
 
@@ -848,7 +849,9 @@ After approving a Plan, I can run the work, follow validation, and see whether d
 resume interrupted validation from a saved Core Session or an external host.
 
 A Quick Fix can start without a Plan. Engineer makes the change and RunWield runs Mechanical Validation when repository
-files changed. Engineer may end a turn in plain text without calling `task_completed` to present a root-cause diagnosis
+files changed, unless checks are off. Auto runs affected tests when available, using the checkout before Engineer
+starts as the baseline. Earlier user edits do not add tests. If a full check fails, the next check after repair is full.
+Engineer may end a turn in plain text without calling `task_completed` to present a root-cause diagnosis
 and proposed fix before editing, share an exploratory artifact for feedback, ask the user to verify something only they
 can check, or ask a question; RunWield keeps the Session with Engineer without labeling that pause a blocker. When a Quick Fix touches no tracked or non-ignored repository files (for
 example, only gitignored artifacts or external config), Engineer may call `task_completed` with `noRepoChanges: true` to
@@ -861,19 +864,22 @@ If delivery stops, RunWield recovers automatically when possible and explains an
 graph TD
     A[Approved and ready] --> B[Isolated worktree]
     B --> C[Implementation]
-    C --> D[Verification Command]
-    D --> E[AI review]
+    C --> D[Mechanical Validation: full or skipped]
+    D -->|passes or skips| E[AI review]
     E --> F[Code Review]
     F -->|approve or skip| G[Publication]
     G --> H[Verified]
-    D -->|fails| R[Repair]
-    E -->|findings| R
-    F -->|patch changed| HR[Owner-requested repair]
-    HR --> HC[Verification Command]
-    HC --> F
-    HC -->|fails| HR
-    F -->|reply only| F
+    D -->|fails| R[CI repair]
     R --> D
+    E -->|findings| AR[AI review repair]
+    AR --> AC[Mechanical Validation: affected, full, or skipped]
+    AC -->|passes or skips| E
+    AC -->|fails| R
+    F -->|patch changed| HR[Owner-requested repair]
+    HR --> HC[Mechanical Validation: affected, full, or skipped]
+    HC -->|passes or skips| F
+    HC -->|fails| R
+    F -->|reply only| F
 ```
 
 #### Workflow completion and automatic recovery
@@ -1018,46 +1024,55 @@ children's deviations. Integration review sees the accepted change, and the Epic
 
 #### Validation (ID prefix: CORE-VAL)
 
-**Check the change against the approved Plan.** Workflow Validation runs the Project's configured checks, then
+**Check the change against the approved Plan.** Workflow Validation applies the Project’s Mechanical Validation policy, then
 reviews the change against the approved Plan. The Plan shows whether implementation finished and whether
 validation passed. Failed checks and review findings go to a repair Agent in the execution worktree.
 See [Semantic review and repair](#semantic-review-and-repair-id-prefix-core-rev).
 
 **Confirm the Verification Command once.** Validation reuses the command confirmed during Init or an earlier
-validation across worktrees, repairs, and resumed Sessions. If there is no command for the checkout or Project,
+validation across worktrees, repairs, and resumed Sessions. If checks are enabled and there is no command for the checkout or Project,
 RunWield asks and remembers the answer. A full-Project command chosen during planning stays with the Plan.
 A new user choice replaces a saved command. Discovery fills in missing settings and preserves confirmed
 commands, including their shell syntax and checkout-specific fixes.
 
-**Run full validation after implementation and repair.** During managed work, Agents run focused checks.
-RunWield runs the full Verification Command after each completed implementation or repair. I can also ask for
-a full run earlier. Standalone work uses the Agent's own validation. The report identifies completed focused
-checks and any pending full validation. Delivery waits for the full run to pass.
+**Choose which checks run.** Agents run focused checks and report the commands and results. RunWield uses
+`mechanicalValidation` from the primary checkout, with a Project setting taking precedence over a personal setting.
+I can ask for a full run earlier. Outside managed work, the Agent runs the Project’s checks.
+
+| Mode | Mechanical Validation |
+| --- | --- |
+| `auto` (default) | Run the full Verification Command for the first Plan check, after a failed Plan check, and at the Epic Integration Gate. For Quick Fixes and Plan review repairs, run affected tests when available. Review repairs compare against the last passing full check. An independent change to the candidate requires a new full Plan check. |
+| `full` | Always run the full Verification Command. An invalid setting also uses this mode. |
+| `off` | Skip Project checks without asking for a command. Review and delivery continue. |
+
+For affected tests, RunWield substitutes the selected files for `{tests}` in `affected_tests_command`. When selection
+or command preparation fails, including when this setting is absent, RunWield runs the full Verification Command and
+shows why. Cymbal may miss tests affected by callbacks or dynamic calls. An affected run can pass even when a test it
+did not select would fail. See [Mechanical Validation settings](../user-documentation/settings.md#mechanical-validation).
 
 **Keep complete validation output available.** Users can read the end of the latest output and open
 the full log. They can also inspect earlier runs. If the log cannot be saved, RunWield shows the available output
-and reports the problem while keeping the actual result of the Verification Command.
+and reports the problem while keeping the actual check result.
 
 **Show what the repair verified.** After the final edit, Validation Repair Engineer reruns the checks that
 failed and focused checks for the repair. Its report gives the commands and results, identifies unverified
-items, and shows that full validation remains pending. A timeout or interruption is reported as incomplete
+items, and identifies RunWield’s pending check. A timeout or interruption is reported as incomplete
 evidence. If I ask for more help after the automatic repairs end, Engineer sees my instructions and the
 latest failure and commit, when available.
 
-**Report current results.** Required checks must run and pass for validation to pass. A check that cannot start
-reports failure. Explicitly skipped tests remain skipped. If a run produces no test results, RunWield cannot
-report those tests as passing based on an earlier run. Interrupted validation shows as paused. After restart,
-completed checks remain available and validation continues at the next step if the files are unchanged. Code
-repairs rerun the checks. Progress and the final report reflect the current work.
+**Report current results.** The status and Delivery Report distinguish a full pass, an affected pass with its test
+file count, and a skipped check. A check that cannot start reports failure. Skipped tests remain skipped. RunWield
+only uses test results from the current run. Interrupted validation shows as paused. After restart, saved checks keep
+their results and validation resumes on unchanged work. Code repairs use the check selected by the Project setting.
 
-**Show evidence for claimed scenarios.** After the Verification Command passes, RunWield checks each claimed Scenario
-ID against the tests for the checked commit. AI review and the Delivery Report show matching test results when the run
-produces fresh JUnit results. Without fresh results, RunWield reports a tracked tag and the suite result separately.
+**Show evidence for claimed scenarios.** RunWield checks each claimed Scenario ID against tests at the checked
+commit. Affected runs also include test files tagged with claimed IDs. AI review and the Delivery Report show matching
+fresh JUnit results. Without individual results, only a passing full check can report `tagged; suite passed`.
 RunWield reports a missing tag, and delivery can continue. A test that carries the ID without exercising the scenario
 makes a false evidence claim that blocks AI review.
 
 **Ask before doing more automatic repair work.** Each executable Plan, including each Epic child, gets three
-CI repairs automatically. The full check after a repair always runs, even after repair three or a user-approved
+CI repairs automatically. When enabled, the full check after a CI repair runs, even after repair three or a user-approved
 extra repair. If the check still fails after the allowance runs out, RunWield saves the failure and asks before
 another repair. The [Recovery actions](#recovery-actions) apply in a live Session and when reopening the Plan or
 resuming without a Session. A changed candidate must pass a new check. Changing files does not restore allowances.
@@ -1065,7 +1080,7 @@ If RunWield cannot start a repair, it retries the handoff once. The handoff retr
 If both attempts fail, RunWield keeps the failed check and work, explains why the repair could not start, and offers
 **Resume repair**.
 
-**Keep validation counts with the implementation.** Plan metadata records completed Verification Command runs,
+**Keep validation counts with the implementation.** Plan metadata records completed full or affected checks,
 CI repairs started, full and short AI reviews accepted, and AI repairs started. Review rounds record the numeric
 findings for that round. Missing commands, operational interruptions, skips, rejected verdicts, Code Review
 revisions, and publication repairs do not add to these counts. A completed command with a nonzero exit or timeout
@@ -1074,7 +1089,7 @@ archive or restore. A successful destructive reset that returns the Plan to draf
 failed reset retains them. Counts do not depend on optional [Usage recording](#usage-measurement-and-export-id-prefix-core-usage).
 
 **Keep the Delivery Report with the Plan.** After RunWield confirms publication, the Session shows the Delivery Report.
-The report records the checked candidate, the delivered commit, the review decisions, the Verification Command runs
+The report records the checked candidate, the delivered commit, the review decisions, Mechanical Validation results
 and log paths, and the Work Record outcome. The report shows the same totals and per-round findings as Plan metadata,
 including after a Code Review takeover. Use `wld plans report <plan>` after the worktree is removed. Add `--json`
 to print the structured counts and saved evidence. A report failure preserves Plan counts and does not stop confirmed
@@ -1084,13 +1099,13 @@ delivery.
 
 - **CORE-VAL-1** Given a Plan that claims a scenario and a passing test named with its ID, and JUnit results at
   `test_results_path`, when validation passes, then the Delivery Report shows `test passed` with the test name.
-- **CORE-VAL-2** Given no configured results, when validation passes, then a tagged scenario shows as `tagged; suite passed`.
+- **CORE-VAL-2** Given no configured results, when the full Verification Command passes, then a tagged scenario shows as `tagged; suite passed`.
 - **CORE-VAL-3** Given a claimed scenario without a tagged test, when validation passes, then the report shows
   `no tagged test` and delivery continues.
-- With no configured Verification Command, validation asks once. Repairs and resumed validation reuse the choice,
+- With checks enabled and no configured Verification Command, validation asks once. Repairs and resumed validation reuse the choice,
   which remains in Project settings after worktree removal.
-- When Validation Repair Engineer reports a completed code repair, RunWield runs the full Verification Command. If the
-  command fails, the workflow stays in repair. For a publication conflict, RunWield checks the staged merge before
+- When Validation Repair Engineer reports a completed code repair, RunWield applies the Project’s check policy. If the
+  check fails, the workflow stays in repair. For a publication conflict, RunWield checks the staged merge before
   publishing. A repair report does not make a check pass or grant permission to publish.
 - If a long validation run fails, I can find the complete log from progress and Delivery Evidence. The repair
   Agent can read the same log, including early errors that are outside the preview.
@@ -1116,6 +1131,15 @@ delivery.
 - **CORE-VAL-11** When the repair handoff fails twice, RunWield pauses validation and explains the reason. The TUI
   does not show a send failure or restore the submitted draft. **Resume repair** starts the saved repair.
 
+- **CORE-VAL-12** Given `auto`, a valid `affected_tests_command`, and a Plan whose full check passed, when an AI review or Code Review repair completes, then RunWield runs only tests affected since the full check and tests that carry the Plan's claimed scenario IDs.
+- **CORE-VAL-13** Given `auto`, when a full or affected Plan check fails, then the check after the CI repair runs the full Verification Command, including after a restart.
+- **CORE-VAL-14** Given `auto` and a valid `affected_tests_command`, when Engineer completes a Quick Fix or its repair, then RunWield runs affected tests, including new untracked test files. Files the user changed before the Quick Fix started do not add tests.
+- **CORE-VAL-15** Given `auto`, when RunWield cannot select or run affected tests, then it runs the full Verification Command and shows the reason.
+- **CORE-VAL-16** Given `off` and no Verification Command, when a Plan is validated, then RunWield does not ask for or run a command. AI review and delivery continue, the Delivery Report says `Skipped`, and the count of completed checks stays the same.
+- **CORE-VAL-17** Given `full` and a valid `affected_tests_command`, when any check runs, then RunWield runs the full Verification Command.
+- **CORE-VAL-18** Given `auto`, when the Epic Integration Gate runs, then it runs the full Verification Command. Given `off`, the integration review continues and its request and report say that Project checks did not run.
+- **CORE-VAL-19** Given a Plan that waits after failed CI repairs, when I set `mechanicalValidation` to `off` and resume, then validation continues to AI review without another check or repair. An edit to the setting in the execution worktree alone has no effect.
+
 #### Manual QA checklist
 
 Core can suggest manual checks today. Automated Tester execution and QA Environment Profiles remain deferred.
@@ -1124,7 +1148,7 @@ Core can suggest manual checks today. Automated Tester execution and QA Environm
 **Give the owner concrete manual checks.** Automatic generation is off by default. In
 [/settings](../user-documentation/settings.md#manual-qa-checklist), I can turn on **Generate Manual QA checklist**
 for all Projects or for this Project. An explicit Project choice takes precedence. When on, Core shows a short
-unchecked checklist after a Quick Fix passes Mechanical Validation or a standalone Plan finishes verified delivery.
+unchecked checklist after a Quick Fix passes or skips Mechanical Validation, or a standalone Plan finishes verified delivery.
 The checklist uses the Plan's manual checks first when available. I can reopen a saved checklist from the Session
 with generation off.
 
@@ -3263,7 +3287,7 @@ Reports show ongoing work as of the last measurement. Interrupting an Agent leav
 Only an explicit user decision counts as abandonment. A Session without a delivery workflow does not
 count as a failed delivery. See [Execution, validation, and recovery](#execution-validation-and-recovery).
 
-**Requirement: Measure accepted validation work.** Reports show completed Verification Command runs,
+**Requirement: Measure accepted validation work.** Reports show completed full or affected Mechanical Validation checks,
 CI and AI repairs started, and accepted full and short AI reviews. For each accepted round, users can
 see new, still failing, and reopened blocking findings. Reports show totals by Plan and across the
 selected period. Retries and handoffs count once. These counts exclude rejected calls, Code Review

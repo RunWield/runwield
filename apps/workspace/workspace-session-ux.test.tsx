@@ -1733,7 +1733,7 @@ test("Workflow Resume submits the Plan revision and reports progress and errors 
             settle(Response.json({ operationId: liveOperation.operationId, status: "running" }, { status: 202 }));
         });
         assertStringIncludes(sidebar().textContent, "Running the tests in the execution worktree.");
-        assertEquals(sidebar().querySelector('li[aria-current="step"] span').textContent, "Verification Command");
+        assertEquals(sidebar().querySelector('li[aria-current="step"] span').textContent, "Mechanical Validation");
         assertEquals(resume().textContent, "Open Session");
         await act(() => resume().click());
         assertEquals(container.querySelector(".session-stream-panel").inert, false);

@@ -58,6 +58,11 @@ test("Init preparation keeps omitted settings distinct from an explicit empty se
         verificationCommand: "make test",
         setupCommand: "make setup",
     });
+    deepStrictEqual(init.prepare({ affectedTestsCommand: " pytest {tests}  " }), {
+        ok: true,
+        affectedTestsCommand: "pytest {tests}",
+    });
+    equal(init.prepare({ affectedTestsCommand: "pytest" }).ok, false);
     equal(init.placeholder, 'echo "verification not implemented yet"');
     deepStrictEqual(init.prepare({ verificationNotImplemented: true }), {
         ok: true,

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { claimedScenarios, collectScenarioEvidence } from "./scenario-evidence.ts";
 
@@ -11,7 +11,10 @@ async function checkout(t: TestContext, files: Record<string, string>) {
     t.after(() => rm(cwd, { recursive: true, force: true }));
     const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
     git("init", "-q");
-    for (const [path, content] of Object.entries(files)) await writeFile(join(cwd, path), content);
+    for (const [path, content] of Object.entries(files)) {
+        await mkdir(dirname(join(cwd, path)), { recursive: true });
+        await writeFile(join(cwd, path), content);
+    }
     git("add", ".");
     git("-c", "user.name=Validation test", "-c", "user.email=test@example.com", "commit", "-qm", "Checked candidate");
     return { cwd, commit: git("rev-parse", "HEAD"), suitePassed: true };
@@ -182,6 +185,20 @@ test("R1-10: punctuation after a leading bold ID does not hide the claim or decl
     });
     const evidence = await collectScenarioEvidence({ ...repo, claimed });
     assert.deepEqual(evidence.duplicateDeclarations, [{ id: "CORE-VAL-1", paths: ["first.md", "second.md"] }]);
+});
+
+test("preserves repository-relative scenario evidence below the checkout root", async (t) => {
+    const repo = await checkout(t, {
+        "nested/first.md": "- **PLAN-1** First declaration.\n",
+        "nested/second[example].md": "- **PLAN-1** Second declaration.\n",
+        "nested/spec.ts": "test('PLAN-1: example');\n",
+        "outside.md": "- **PLAN-1** Outside the selected directory.\n",
+    });
+    const evidence = await collectScenarioEvidence({ ...repo, cwd: join(repo.cwd, "nested"), claimed: claims("PLAN-1") });
+    assert.deepEqual(evidence.duplicateDeclarations, [{ id: "PLAN-1", paths: ["nested/first.md", "nested/second[example].md"] }]);
+    assert.deepEqual(evidence.rows, [
+        { id: "PLAN-1", sources: [source], result: "tagged; suite passed", matches: ["nested/spec.ts"] },
+    ]);
 });
 
 test("fenced examples in tracked Markdown do not declare a scenario", async (t) => {

@@ -80,6 +80,8 @@ const RUNWIELD_CUSTOM_SETTING_KEYS = [
     "imageGeneration",
     "compactOnResumeThresholdPercent",
     "verification_command",
+    "affected_tests_command",
+    "mechanicalValidation",
     "test_results_path",
     "worktree_setup_command",
     "codereview",

@@ -63,8 +63,8 @@ user choices are saved in the Validation Checkpoint. Each new decision wait has 
 apply to a new wait with the same prompt.
 
 Repair completion records a matching repair generation before validation resumes. A fresh process can consume a saved
-completion and run the full Verification Command. Replaying it starts no extra check and adds no counts. When that
-command fails after the third automatic repair, the checkpoint saves the failure, its available log and candidate, and
+completion and apply the Project’s validation mode. Replaying the completion starts no extra check and adds no counts.
+When the full command fails after the third automatic repair, the checkpoint saves the failure, its available log and candidate, and
 a pending decision. The next call presents that decision before CI or Agent activity. **Continue validation** authorizes
 one extra CI repair, one extra AI review, and its repair beyond the independent automatic allowances. **Send follow-up
 to Engineer** authorizes only the requested repair and its check. **Come back later**, cancel, and blank instructions
@@ -76,7 +76,8 @@ holder projects `validation_running` before any pending host action, with its op
 available checkpoint phase. Inspection never clears the holder, advances validation, or treats elapsed time as proof
 of interruption. A settled or dead holder permits the existing recovery path and original operation-ID replay.
 
-At the repair limit, RunWield saves the latest CI failure and keeps the checkout. A new repair receives the latest saved failure and any user instructions. Repair completion still runs the full configured command before review and publication.
+At the repair limit, RunWield saves the latest CI failure and keeps the checkout. A new repair receives the latest saved failure and any user instructions. After CI repair, a Plan runs the full Verification Command when checks are enabled. Turning checks off lets validation
+continue without another check or repair.
 
 Run `bun scripts/connect-codex-validation-acceptance.ts` to qualify the installed Codex plugin through native MCP in a
 disposable repository. Add `--core <compiled executable>` to qualify a frozen compiled candidate without replacing the
@@ -120,14 +121,16 @@ completion. RunWield resumes the repair and accepts only its matching completion
 does not start a new counted operation. After a completed repair, the checkpoint identifies a check that is due, even if
 Plan validation still records the earlier failure.
 
-The full Verification Command runs automatically when a check is due. An exhausted failed check already ran, so it
-waits for a decision. If the work changes before an answer is applied, RunWield checks the new candidate. A stale answer
+The Validation Checkpoint owns `fullCheckTree`, the candidate tree of the last passing full check. In `auto`, review
+repairs select tests against this tree, including changes from earlier repairs. A failed or skipped check, or an
+independent candidate change, clears the tree. `full` always uses the full Verification Command; `off` skips the check.
+An exhausted failed check waits for a decision unless checks are now off. If the work changes before an answer is applied, RunWield checks the new candidate. A stale answer
 cannot dispatch the old repair or restore automatic allowances.
 
 ## Counts and reports
 
-The Plan saves each completed Verification Command, started CI or AI repair, and accepted AI review with the
-checkpoint transition that records the operation. The required diff scope determines whether a review is full or short.
+The Plan saves each completed full or affected check, started CI or AI repair, and accepted AI review with the
+checkpoint transition that records the operation. Skipped checks add no count. The required diff scope determines whether a review is full or short.
 The temporary ledger classifies blockers from accepted evidence by issue ID: new, still failing, or reopened.
 Confirmed fixes and advisories do not add to either findings or recurrences.
 

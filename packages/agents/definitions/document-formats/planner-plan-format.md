@@ -88,8 +88,8 @@ confirms it. An existing declared value is already confirmed; preserve it unless
 
 ## Verification Plan
 
-- Automated: exact command (s) to run. Only add focused tests or validation steps here, not the project's full CI;
-  RunWield will run the full CI always after plan implementation.
+- Automated: list the exact focused tests and checks the Engineer runs and reports. RunWield uses the Project
+  setting to run full checks, affected tests, or no Mechanical Validation after completion.
 - Manual: precise user flows / checks
 - Expected results for key scenarios
 - For each claimed scenario: name the exact existing or planned test and the result it must prove. Follow the

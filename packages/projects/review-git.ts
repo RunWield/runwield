@@ -9,12 +9,12 @@ export class WorktreeReviewComparisonError extends Error {}
 export class WorktreeReviewTargetError extends WorktreeReviewComparisonError {}
 
 // Captured object IDs must retain the same content when replacement refs change.
-function reviewGitProcess(cwd: string, args: string[], env?: Record<string, string>) {
-    return captureForegroundProcess("git", { cwd, args: ["--no-replace-objects", ...args], env });
+function reviewGitProcess(cwd: string, args: string[], env?: Record<string, string>, signal?: AbortSignal) {
+    return captureForegroundProcess("git", { cwd, args: ["--no-replace-objects", ...args], env, signal });
 }
 
-async function git(cwd: string, args: string[], env?: Record<string, string>) {
-    const result = await reviewGitProcess(cwd, args, env);
+async function git(cwd: string, args: string[], env?: Record<string, string>, signal?: AbortSignal) {
+    const result = await reviewGitProcess(cwd, args, env, signal);
     const decoder = new TextDecoder();
     if (!result.success) throw new WorktreeReviewComparisonError(decoder.decode(result.stderr).trim());
     return decoder.decode(result.stdout);
@@ -71,25 +71,34 @@ async function reviewAncestor(cwd: string, current: string, head: string, initia
     );
 }
 
-export async function captureWorktreeTree(cwd: string) {
-    const root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
+/** Give a Git reader a snapshot of the checkout without touching its index. */
+export async function withWorktreeIndex<T>(
+    cwd: string,
+    read: (root: string, env: Record<string, string>) => Promise<T>,
+    signal?: AbortSignal,
+): Promise<T> {
+    const root = (await git(cwd, ["rev-parse", "--show-toplevel"], undefined, signal)).replace(/\r?\n$/, "");
     const directory = await mkdtemp(join(tmpdir(), "runwield-review-index-"));
     const index = join(directory, "index");
     const env = { GIT_INDEX_FILE: index };
     try {
-        const realIndex = (await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"])).trim();
+        const realIndex = (await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"], undefined, signal)).replace(/\r?\n$/, "");
         try {
             await copyFile(realIndex, index);
         } catch (error) {
             if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
         }
-        await git(root, ["add", "-A", "--", "."], env);
+        await git(root, ["add", "-A", "--", "."], env, signal);
         // Re-read tracked bytes even when a change leaves the cached size and timestamps intact.
-        await git(root, ["add", "--renormalize", "--", "."], env);
-        return (await git(root, ["write-tree"], env)).trim();
+        await git(root, ["add", "--renormalize", "--", "."], env, signal);
+        return await read(root, env);
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
+}
+
+export async function captureWorktreeTree(cwd: string) {
+    return await withWorktreeIndex(cwd, async (root, env) => (await git(root, ["write-tree"], env)).trim());
 }
 
 export interface CodeReviewStatus {

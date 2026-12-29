@@ -275,6 +275,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                                                 ci++;
                                                 return Promise.resolve({
                                                     kind: "completed" as const,
+                                                    check: { coverage: "full" as const },
                                                     exitCode: 0,
                                                     output: "passed",
                                                 });

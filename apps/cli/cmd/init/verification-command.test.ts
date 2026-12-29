@@ -18,6 +18,7 @@ import { createInitVerificationCommandOperation } from "./verification-command.t
 interface InitVerificationCommandParams {
     command?: string;
     setupCommand?: string;
+    affectedTestsCommand?: string;
     verificationNotImplemented?: boolean;
 }
 
@@ -25,6 +26,7 @@ interface InitVerificationCommandDetails {
     outcome: "saved" | "rejected";
     verificationCommand?: string;
     setupCommand?: string;
+    affectedTestsCommand?: string;
     reason?: string;
 }
 
@@ -48,6 +50,7 @@ async function readProjectSettings(projectRoot: string) {
     return parseJsonc(text) as {
         verification_command?: string;
         worktree_setup_command?: string;
+        affected_tests_command?: string;
         codereview?: string;
         nested?: { retained?: boolean };
     };
@@ -140,4 +143,20 @@ test("planning saves the first confirmed verification command and cannot replace
     assertEquals((await readProjectSettings(root)).verification_command, confirmed);
     assertEquals((await execute({ command: "bun run ci" })).details.outcome, "rejected");
     assertEquals(await readProjectSettings(root), { verification_command: confirmed });
+});
+
+test("Init saves an optional affected tests command and planning cannot set it", async () => {
+    const projectRoot = await fsMkdtemp(join(tmpdir(), "init-affected-command-"));
+    const operation = createInitVerificationCommandOperation({ projectRoot });
+    const affectedTestsCommand = "npm run lint && npx vitest run {tests}";
+    assertEquals((await executeTool(operation, { affectedTestsCommand: "vitest run" })).details.outcome, "rejected");
+    const planning = createSaveProjectCommandsTool(projectRoot, { planning: true });
+    const forbidden = await planning.execute("planning", { command: "npm run ci", affectedTestsCommand }, undefined, undefined, EXTENSION_CONTEXT);
+    assertEquals(forbidden.details.outcome, "rejected");
+    await assertRejects(() => fsStat(join(projectRoot, ".wld", "settings.json")), Error, "ENOENT");
+    assertEquals((await executeTool(operation, { affectedTestsCommand })).details, { outcome: "saved", affectedTestsCommand });
+    await executeTool(operation, { command: "npm run ci" });
+    assertEquals(await readProjectSettings(projectRoot), {
+        verification_command: "npm run ci", affected_tests_command: affectedTestsCommand,
+    });
 });

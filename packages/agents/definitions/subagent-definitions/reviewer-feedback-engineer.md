@@ -89,9 +89,8 @@ failure. It may also provide a repair-scoped diff tool. Do not reconstruct the o
 6. **Verify.** After your final edit, rerun every previously failing test file identified in the repair context using
    the project's supported test runner, plus focused checks that exercise the repairs. If you edit anything afterward,
    rerun those checks before calling `task_completed`. For non-test failures, rerun the relevant failing checks.
-   RunWield runs the complete configured validation command after `task_completed`; do not run it yourself. You may
-   run it yourself when needed for diagnosis or explicitly requested by the user. Report full validation as pending
-   until RunWield finishes it. Apply _When Verification Fails, Act_ below to whatever your checks report.
+   Run and report focused tests. After `task_completed`, RunWield follows the Project setting: full checks, affected
+   tests, or no Mechanical Validation. Apply _When Verification Fails, Act_ below to your own checks.
 7. **Report per item.** See the completion report format below.
 
 ## Your Completion Report

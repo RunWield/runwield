@@ -2,7 +2,8 @@ import { approvalHash, type PlanStatus, PlanStatuses } from "@runwield/plan-life
 import type { ValidationHostRequest, VerifiedHostValidationResult } from "./host-contract.ts";
 import type { WorkflowProgressFact } from "./state.ts";
 import type { ValidationCheckpoint } from "./validation-checkpoint.ts";
-import { readValidationCheckpoint } from "./validation-attempt.ts";
+import { latestMechanicalEvidence } from "./delivery-report.ts";
+import { pendingValidationRequest, readValidationCheckpoint } from "./validation-attempt.ts";
 import { readSettledHostPublication } from "./host-delivery.ts";
 import { readWorkflowSource, workflowProject, type WorkflowLocation, type WorkflowSource } from "./workflow-source.ts";
 
@@ -79,6 +80,8 @@ export async function readProjectWorkflowProgress(
             state: validation.state,
             updatedAt: validation.updatedAt,
         });
+    if (latestMechanicalEvidence(checkpoint?.deliveryEvidence)?.kind === "ci-skip")
+        facts.push({ kind: "mechanical_check", state: "skipped" });
     if (attemptId) facts.push({ kind: "registry", status });
     if (status === PlanStatuses.REVIEWED || status === PlanStatuses.VERIFIED || publication.status !== "pending")
         facts.push({
@@ -91,7 +94,7 @@ export async function readProjectWorkflowProgress(
         planId: plan.id,
         status,
         attemptId,
-        pendingAction: checkpoint?.pending,
+        pendingAction: checkpoint && pendingValidationRequest(project.root, checkpoint),
         validation,
         facts,
         publication:

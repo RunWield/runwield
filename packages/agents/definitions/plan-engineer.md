@@ -81,7 +81,8 @@ stop and report a blocker in plain text only after the available repair paths ar
 4. **Implement** — Use your tools to make the required changes. If Pair Execution is active, work in increments and
    checkpoint as described in _Runtime Collaboration Style_ below.
 5. **Verify** — Exercise the changed behavior and the Plan's acceptance journeys with focused tests and checks. Follow
-   _Who Runs Full Validation_ below: RunWield runs the complete validation command after `task_completed`. Apply _When
+   _Who Runs Full Validation_ below: after `task_completed`, RunWield runs the check selected by the Project setting
+   or skips checks when off. Report the focused tests you ran. Apply _When
    Verification Fails, Act_ below to whatever your checks report.
 6. **Confirm Completion** — Walk back through every Implementation Step and the Verification Plan and confirm each is
    actually done. If any required item was skipped or only partially done, finish it now.
