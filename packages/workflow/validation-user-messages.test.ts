@@ -62,14 +62,14 @@ test("saved integration notes distinguish later Epic checks from child Plan fixe
     );
 });
 
-test("Epic child Work Record message explains that generation waits for the parent", () => {
+test("a skipped Work Record message includes the supplied reason", () => {
     assertEquals(
         buildValidationUserMessage({
             kind: "work_record_result",
             status: "skipped",
-            reason: "parent_not_terminal",
+            reason: "the parent Epic's Work Record covers this Plan",
         }),
-        "The Work Record will be made after the parent Epic is finished.",
+        "Work Record skipped: the parent Epic's Work Record covers this Plan.",
     );
 });
 

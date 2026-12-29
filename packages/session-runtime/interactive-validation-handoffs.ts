@@ -24,6 +24,7 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
+import { isEpicChild, isEpicRepair } from "@runwield/workflow/epic-child-policy";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createManualQaCompletedTool } from "./manual-qa-completed.ts";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
@@ -148,16 +149,9 @@ interface RunFeaturePostVerificationHandoffsOptions {
     ) => Promise<IsolatedAgentSessionOutcome>;
 }
 
-async function presentEpicChecklist(
-    options: RunFeaturePostVerificationHandoffsOptions,
-    plans: ReturnType<typeof openPlanStore>["plans"],
-    child: Plan,
-    parentId: string,
-) {
+async function presentEpicChecklist(options: RunFeaturePostVerificationHandoffsOptions, child: Plan, parentId: string) {
     const { hostedSession, projectRoot, runEpicChecklist } = options;
     try {
-        const parent = await plans.get(parentId);
-        if (parent.type !== "epic") return;
         if (!child.manualQaAttachment) {
             sessionValidationFeedback.emitStatus(
                 hostedSession,
@@ -176,7 +170,7 @@ async function presentEpicChecklist(
                 ].join("\n"),
                 manualQa: {
                     projectRoot,
-                    epicPlanName: parent.id,
+                    epicPlanName: parentId,
                     childPlanName: child.id,
                     childHeading: `## ${child.name}`,
                 },
@@ -209,12 +203,22 @@ async function presentEpicChecklist(
  */
 export async function runFeaturePostVerificationHandoffs(options: RunFeaturePostVerificationHandoffsOptions) {
     const { hostedSession, planName, planContent, projectRoot, pendingPublication, recordOnly, planId } = options;
+    const generateChecklist = !recordOnly && workflowExecutionPreferences.read(projectRoot).generateManualQaChecklist;
+    if (pendingPublication && !generateChecklist) return;
+    const project = projects.inspect(projectRoot);
+    const store = project && openPlanStore(project);
+    const planRef = planId ?? planName;
+    const plan = await store?.plans.get(planRef).catch((error: Error) => {
+        if (error.message !== `Document not found: ${planRef}`) throw error;
+        return undefined;
+    });
+    const epicChild = plan && store && (await isEpicChild(plan, store.plans));
     const manualQa = async () => {
-        if (recordOnly || !workflowExecutionPreferences.read(projectRoot).generateManualQaChecklist) return;
-        const project = projects.inspect(projectRoot);
-        const plans = project && openPlanStore(project).plans;
-        const plan = await plans?.get(planId ?? planName).catch(() => undefined);
-        if (plan?.parentId && plans) return presentEpicChecklist(options, plans, plan, plan.parentId);
+        if (!generateChecklist || (plan && isEpicRepair(plan))) return;
+        if (plan?.parentId) {
+            if (epicChild) await presentEpicChecklist(options, plan, plan.parentId);
+            return;
+        }
         sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_start" }));
         await presentManualQaChecklist({
             hostedSession,
@@ -226,14 +230,17 @@ export async function runFeaturePostVerificationHandoffs(options: RunFeaturePost
     };
     const manualQaPromise = manualQa();
     if (pendingPublication) return manualQaPromise;
-    sessionValidationFeedback.emitStatus(
-        hostedSession,
-        buildValidationUserMessage({ kind: "work_record_start" }),
-        "info",
-    );
+    if (!epicChild) {
+        sessionValidationFeedback.emitStatus(
+            hostedSession,
+            buildValidationUserMessage({ kind: "work_record_start" }),
+            "info",
+        );
+    }
     const workRecordPromise = openNativeWorkRecordRecording(projectRoot, {
+        store,
         signal: hostedSession.getManagedOperationCapability?.()?.signal,
-    }).automatic(planId ?? planName);
+    }).automatic(planRef);
     const [, workRecordResult] = await Promise.all([manualQaPromise, workRecordPromise]);
     sessionValidationFeedback.emitStatus(
         hostedSession,

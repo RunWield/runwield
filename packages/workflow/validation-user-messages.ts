@@ -332,8 +332,8 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             if (request.status === "failed") {
                 return "Work Record failed. Code is safe. Choose Retry Work Record. wld wr backfill makes missing or failed records again.";
             }
-            if (request.reason === "parent_not_terminal") {
-                return "The Work Record will be made after the parent Epic is finished.";
+            if (request.status === "skipped" && request.reason) {
+                return `Work Record skipped: ${request.reason}.`;
             }
             return "No Work Record was made.";
         case "quick_fix_start":

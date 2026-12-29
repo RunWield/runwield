@@ -79,8 +79,8 @@ Core owns host and version compatibility.
 10. For `delivered`, report Core's completion mode and Work Record outcome. For `user_verified`, say the owner confirmed
     completion without repository changes and no Git publication ran. If `workflow.sequence.nextChild` is
     present, name that child and wait for separate authorization to review or start it. Supersession proposals are deferred; name
-    `wld wr supersede` for later use. Suggest manual checks from the Plan in this Claude conversation. Do not save the
-    checks as a document, memory or Work Record.
+    `wld wr supersede` for later use. Suggest manual checks from the Plan in this Claude conversation only if the
+    delivered action's `guidance` asks for them. Do not save the checks as a document, memory or Work Record.
 
 ## Review chat
 

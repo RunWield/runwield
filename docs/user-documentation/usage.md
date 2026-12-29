@@ -159,15 +159,17 @@ If your model can see images, paste them into the message. If it can't, set
 
 ## Work Records
 
-When a Plan finishes, RunWield writes a Work Record to the personal Project store: a Markdown summary of what was done, kept
-for future planning. Plans that are part of an Epic don't get their own record; the Epic gets one when it finishes.
+RunWield saves Work Records in the personal Project store as Markdown summaries for future planning. Eligible completed
+standalone Plans, Sequence children, and Epics get a record by default. One Epic record covers its children, including
+repairs. An Epic child gets no separate automatic record, and backfill skips it. Existing child records stay available.
 
 ```bash
 wld wr                         # list Work Records
 wld wr list --all              # include older and maintenance records
 wld wr search <query>          # search Work Records
 wld wr read <recordId>         # open one in a read-only browser view
-wld wr backfill                # create missing records for finished Plans
+wld wr backfill                # create missing records for eligible completed Plans
+wld wr retry <plan-name>       # record one named Plan, even an Epic child
 ```
 
 If writing a Work Record fails, the Plan stays finished. Run `wld wr backfill` to try again. To stop automatic Work

@@ -69,7 +69,7 @@ Reviewer, no Plannotator Code Review, no Plan status changes, and no merge-back.
 In every Plan execution style, including restored Sessions and validation repairs, explicit user feedback that replaces
 an effective Plan requirement must be confirmed through `record_plan_deviation`. The confirmed entry is saved in
 `planDeviations` on the authoritative execution Plan. Semantic Review uses it over conflicting original Plan text. Work
-Records list confirmed entries under `## Deviations from Plan`. Canceled, stale, unsupported, or inferred feedback does
+Records list confirmed entries under `## Approved Plan changes`. Canceled, stale, unsupported, or inferred feedback does
 not change the Plan. If the session is lost before the write, ask for confirmation again. If it is lost after the write,
 retrying the same tool call recovers the saved entry by tool-call identity and does not replay transcript approval.
 
@@ -82,6 +82,10 @@ requirements remain findings. Epic Work Records collect each child entry once. S
 
 `codereview` controls the Code Review gate after local validation and Semantic Review pass and before merge-back: `none`
 skips the gate, `ask` prompts the user, and `always` requires it.
+
+When **Generate Manual QA checklist** is on, ordinary Epic children get an attachment after verified delivery. Repair
+Plans from the Epic Integration Gate still run checks and review but get no checklist. Connect omits conversational
+manual-check suggestions for those repairs.
 
 ## Statuses users see
 
@@ -128,9 +132,10 @@ rules before they ask the user.
 
 ## Work Records
 
-Work Records are repo-local Markdown generated at supported Plan completion under `docs/work-records/`. Use `wld wr` to
-list, search, read, backfill missing records, or rebuild the derived index. They summarize completed work for future
-planning; failed generation does not undo a terminal Plan outcome.
+Work Records are Markdown summaries in the personal Project store. Eligible completed standalone Plans, Sequence
+children, and Epics get a record by default. One Epic record covers its children and lasting repair lessons. Automatic
+recording and `wld wr backfill` skip Epic children. `wld wr retry <plan-name>` records the named Plan, including an Epic
+child. A recording failure does not undo delivery.
 
 ## Shared Spaces
 

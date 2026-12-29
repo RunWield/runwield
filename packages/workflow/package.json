@@ -18,6 +18,7 @@
         "./decisions": "./decisions.ts",
         "./delivery-report": "./delivery-report.ts",
         "./epic-child-order": "./epic-child-order.ts",
+        "./epic-child-policy": "./epic-child-policy.ts",
         "./epic-integration": "./epic-integration.ts",
         "./epic-continuation": "./epic-continuation.ts",
         "./execution-preferences": "./execution-preferences.ts",

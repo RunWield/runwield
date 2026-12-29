@@ -5,12 +5,13 @@ import { test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { approvalHash, openPlanStore, PlanInUse } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, PlanInUse, type Plan } from "@runwield/plan-store";
 import { captureWorktreeTree, planWorkspace, projectGit, projects } from "@runwield/projects";
 import { RuntimeEventTypes, type RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
 import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
 import { parseDeliveryReport } from "@runwield/workflow/delivery-report";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createSlicerFinalizeTool } from "@runwield/session-runtime/slicer";
@@ -22,6 +23,7 @@ import {
     runEpicIntegrationGate,
     type EpicGateHost,
 } from "@runwield/workflow/epic-integration";
+import { isEpicRepair } from "@runwield/workflow/epic-child-policy";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
 import type { ValidationLocalCIOptions } from "@runwield/workflow/host-contract";
@@ -515,6 +517,8 @@ test("the Epic gate retains findings across repair and refuses a verdict that om
     );
     const repair = await plans.get(first.repairChild.childPlanName!);
     assert.equal(repair.parentId, epic.id);
+    assert.equal(isEpicRepair(repair), true);
+    assert.equal(isEpicRepair(child), false);
     assert.match(repair.body, /### R1-1[.:] First seam/);
     const firstReport = await plans.deliveryReport(epic.id);
     assert.ok(firstReport);
@@ -882,3 +886,131 @@ for (const mode of ["auto", "off"] as const) {
         else assert.equal(await readFile(runsPath, "utf8"), "full\n");
   });
 }
+
+test("a delivered Epic records its ordinary work and the lasting lesson from its integration repair", async (t) => {
+    await withRuntimeCommandFixture(
+        "epic-recording-journey-",
+        async ({ setModelResponseFactories, setModelResponseFactory }) => {
+            const { root, project, plans, epic, slicer } = await fixture(t);
+            const { workRecords } = openPlanStore(project);
+            await decompose(slicer, [{ name: "account", body: "# Account\n\nAdd saved account sign-in." }]);
+            setExactProjectCustomSetting("codereview", "none", root);
+            setExactProjectCustomSetting("generateManualQaChecklist", true, root);
+            await workflowExecutionPreferences.update(root, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: true,
+            });
+            await workflowValidationCommand.save(root, "test -s feature.txt");
+            const store = openFileSessionStore();
+            const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: root });
+                const implement = async (plan: Plan, text: string) => {
+                    await plans.approve(plan.id, approvalHash(plan.body));
+                    const workflow = await openCheckoutWorkflow({ cwd: root, planId: plan.id, planName: plan.name });
+                    const attempt = await workflow.startOrResume();
+                    try {
+                        const { executionCwd } = attempt.state;
+                        assert.ok(executionCwd);
+                        await writeFile(join(executionCwd, "feature.txt"), text);
+                        await attempt.acceptCompletion({});
+                    } finally {
+                        await attempt.release();
+                    }
+                };
+                const inspect = () =>
+                    fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" }));
+                const approve = () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true }));
+                const child = await plans.get("account");
+                await implement(child, "Redirect to the saved account.\n");
+                const finding = {
+                    title: "Redirect before session restore",
+                    requirement: "Restore the session before redirect.",
+                    evidence: "The redirect does not wait for the session.",
+                    status: "new",
+                };
+                setModelResponseFactories([
+                    inspect,
+                    approve,
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("qa_checklist_generated", {
+                                checklistMarkdown: "- [ ] Sign in with a saved account.",
+                            }),
+                        ),
+                    () =>
+                        fauxAssistantMessage(fauxToolCall("review_complete", { approved: false, findings: [finding] })),
+                ]);
+                assert.equal(
+                    (await runtime.runValidation(sessionId, { planName: child.name, suppressEpicContinuation: true }))
+                        ?.kind,
+                    "verified",
+                );
+                assert.match((await plans.manualQa(child.id)) ?? "", /Sign in with a saved account/);
+                const childReport = await plans.deliveryReport(child.id);
+                assert.ok(childReport);
+                const recordingRow = parseDeliveryReport(childReport).rows.find(({ label }) => label === "Work Record");
+                assert.equal(recordingRow?.outcome, "Skipped");
+                assert.match(recordingRow.detail, /the parent Epic's Work Record covers this Plan/);
+
+                const firstGate = await runtime.runEpicIntegrationGate(sessionId, { epicPlanName: epic.id });
+                assert.equal(firstGate.kind, "findings", JSON.stringify(firstGate));
+                if (firstGate.kind !== "findings") throw new Error("Expected an integration repair Plan.");
+                const repair = await plans.get(firstGate.repairChild.childPlanName!);
+                await implement(repair, "Restore the session, then redirect to the saved account.\n");
+                setModelResponseFactories([
+                    inspect,
+                    approve,
+                    () =>
+                        fauxAssistantMessage(
+                            fauxToolCall("review_complete", {
+                                approved: true,
+                                findings: [
+                                    {
+                                        ...finding,
+                                        id: "R1-1",
+                                        status: "fix_confirmed",
+                                        evidence: "Session restore now precedes the redirect.",
+                                    },
+                                ],
+                            }),
+                        ),
+                ]);
+                const repairSession = await runtime.createSession({ cwd: root });
+                const repairDelivery = await runtime.runValidation(repairSession.sessionId, { planName: repair.name });
+                assert.equal(repairDelivery?.kind, "verified", JSON.stringify(repairDelivery));
+                assert.equal(await plans.manualQa(repair.id), undefined);
+                assert.deepEqual(await workRecords.list(), []);
+                assert.equal((await plans.get(epic.id)).state.status, "reviewed");
+
+                const tree = await projectGit.worktree(project, epic.id);
+                assert.ok(tree);
+                await git(root, ["merge", "--ff-only", tree.branch]);
+                assert.equal(await confirmReviewedEpicDelivery(root, epic.id), true);
+                let recorderInput = "";
+                setModelResponseFactory((modelContext) => {
+                    recorderInput = JSON.stringify(modelContext);
+                    return fauxAssistantMessage(
+                        fauxToolCall("work_record_completed", {
+                            title: "Saved account sign-in",
+                            summary: "Sign-in restores the session before redirecting to the saved account.",
+                            futurePlanningNotes: "Restore the session before any account redirect.",
+                        }),
+                    );
+                });
+                const recorded = await openNativeWorkRecordRecording(root).automatic(epic.id);
+                assert.equal(recorded.status, "generated", recorded.message);
+                assert.match(recorderInput, /Deliver account/);
+                assert.match(recorderInput, /The redirect does not wait for the session/);
+                const [record, ...otherRecords] = await workRecords.list();
+                assert.deepEqual(otherRecords, []);
+                assert.deepEqual(record.planIds, [epic.id]);
+                assert.match(record.body, /Sign-in restores the session before redirecting/);
+                assert.match(record.body, /Restore the session before any account redirect/);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
+});
