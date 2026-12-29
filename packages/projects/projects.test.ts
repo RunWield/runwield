@@ -218,6 +218,25 @@ test("registry keeps concurrent updates and persists them independently from che
     expect(await reopened.get("another-plan")).toEqual({ sessions: ["third"] });
 });
 
+test("a leftover branch without a worktree does not block other Plans or lose Session links", async () => {
+    const project = await projects.open(await folder("project"));
+    await writeFile(
+        join(project.path, "registry.json"),
+        JSON.stringify({
+            retired: { branch: "plan/retired", sessions: ["original"] },
+            active: { worktree: "worktrees/active", branch: "plan/active", sessions: ["current"] },
+        }),
+    );
+    const registry = openRegistry(project);
+    const active = { worktree: "worktrees/active", branch: "plan/active", sessions: ["current"] };
+    expect(await registry.get("active")).toEqual(active);
+    expect(await registry.get("retired")).toEqual({ sessions: ["original"] });
+    await registry.linkSession("retired", "later");
+    const reopened = openRegistry(project);
+    expect(await reopened.get("retired")).toEqual({ sessions: ["original", "later"] });
+    expect(await reopened.get("active")).toEqual(active);
+});
+
 test("registry rejects invalid IDs and worktree paths outside the saved Project", async () => {
     const project = await projects.open(await folder("project"));
     const registry = openRegistry(project);

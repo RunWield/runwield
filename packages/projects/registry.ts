@@ -82,14 +82,14 @@ async function readRegistry(file: string) {
             !Array.isArray(entry.sessions) ||
             !entry.sessions.every((session) => typeof session === "string") ||
             (entry.worktree !== undefined && typeof entry.worktree !== "string") ||
-            (entry.branch !== undefined && (typeof entry.branch !== "string" || !entry.worktree))
+            (entry.branch !== undefined && typeof entry.branch !== "string")
         )
             throw new Error(`Invalid registration for Plan "${id}".`);
         for (const sessionId of entry.sessions) validateId(sessionId);
         const worktree = entry.worktree === undefined ? undefined : worktreePath(entry.worktree);
         registry.set(id, {
             ...(worktree && { worktree }),
-            ...(entry.branch && { branch: entry.branch }),
+            ...(worktree && entry.branch && { branch: entry.branch }),
             sessions: entry.sessions,
         });
     }
