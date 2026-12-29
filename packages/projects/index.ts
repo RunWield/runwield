@@ -544,7 +544,7 @@ export {
     readWorktreeReviewBaseFile,
     getReviewDiff,
     reviewCheckoutParent,
-    removeCleanReviewCheckout,
+    removeCleanWorktree,
     WorktreeReviewComparisonError,
     WorktreeReviewTargetError,
     captureReviewCandidate,

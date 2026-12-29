@@ -1,4 +1,4 @@
-export type HostDeliveryMode = "publication" | "in_place";
+export type HostDeliveryMode = "publication" | "in_place" | "user_verified";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import type { WorkRecord } from "@runwield/plan-store";
@@ -83,6 +83,7 @@ export type WorkflowValidationResult = {
     planName: string;
     projectRoot: string;
     classification?: string;
+    completionMode?: HostDeliveryMode;
     reason?: string;
     epicContinuation?: EpicContinuation;
     validationRepairHandoff?: ValidationRepairHandoff;

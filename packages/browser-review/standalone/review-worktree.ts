@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { removeCleanReviewCheckout, reviewCheckoutParent } from "@runwield/projects";
+import { removeCleanWorktree, reviewCheckoutParent } from "@runwield/projects";
 import type { ReviewTarget } from "./review-target.ts";
 import { git } from "./git.ts";
 export interface ReviewWorktree {
@@ -105,7 +105,7 @@ export async function settleReviewWorktree(worktree?: ReviewWorktree) {
         !dirty &&
         (upstream === head || (worktree.setupReady === false && head === worktree.initialHead))
     ) {
-        await removeCleanReviewCheckout(worktree.projectRoot, worktree.path, head);
+        await removeCleanWorktree(worktree.projectRoot, worktree.path, head);
         return { removed: true, message: "Review worktree removed." };
     }
     return {

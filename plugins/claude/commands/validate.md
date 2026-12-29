@@ -24,7 +24,7 @@ Core owns host and version compatibility.
    temporarily unavailable. Continue calling `status` with the workflow ID, current `waitForRevision`, and a bounded
    `timeoutMs` until the next action changes. Handle the retry automatically.
    For `implemented` and other `validation_recovery` actions, call `start_validation` with a new operation ID,
-   the current workflow ID and revision, and `payload: {}`. Core runs the configured checks. Do not run the complete
+   the current workflow ID and revision, and `payload: {}`. Core runs any required checks. Do not run the complete
    command yourself. Keep waiting while Core sends progress.
 2. For `validation`, read the action kind, ID, revision, cwd, and artifact references. Core owns all validation policy.
    Never change rounds, finding identities, budgets, or gate outcomes yourself. For a worker, check contract
@@ -51,9 +51,9 @@ Core owns host and version compatibility.
    `task_completed`, the current action ID and revision, and `payload.message`. A blocker is not completion: show it to
    the user and leave the workflow open.
 6. For `decision`, call `get_instructions` with the workflow and action IDs to fetch the exact Core prompt and options.
-   show the exact Core prompt and options to the user in plain text before submitting any answer. If the user's request or approved Plan already supplied
-   the answer, show where it came from and the exact answer you will submit.
-   Otherwise, ask the user and wait. Submit only the user's supplied answer through `validation_decision` with the current
+   Show the exact Core prompt and options. For a Plan with no repository changes, show the completion report and wait for
+   the user's answer to this question. For other decisions, if the request or approved Plan already supplied the answer,
+   show its source and the exact answer you will submit. Otherwise, ask the user and wait. Submit only the user's supplied answer through `validation_decision` with the current
    action ID and revision. For a `text` request, use `payload.answer: { outcome: "text", value: "the user's text" }`. For a
    `select` request, use `payload.answer: { outcome: "selected", value: "the chosen option value" }`. Do not guess or
    answer silently.
@@ -73,7 +73,8 @@ Core owns host and version compatibility.
    Wait for `validation_running` and follow the retry operation for `validation_recovery`. Never bypass a stale action or
    candidate rejection. Do not claim Verified until
    `delivered`. Do not commit, push or merge; Core owns publication.
-10. For `delivered`, report Core's proven delivery and Work Record outcome. If `workflow.sequence.nextChild` is
+10. For `delivered`, report Core's completion mode and Work Record outcome. For `user_verified`, say the owner confirmed
+    completion without repository changes and no Git publication ran. If `workflow.sequence.nextChild` is
     present, name that child and wait for separate authorization to review or start it. Supersession proposals are deferred; name
     `wld wr supersede` for later use. Suggest manual checks from the Plan in this Claude conversation. Do not save the
     checks as a document, memory or Work Record.

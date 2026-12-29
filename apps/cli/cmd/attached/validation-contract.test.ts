@@ -1,8 +1,18 @@
+import { Client } from "@modelcontextprotocol/sdk/client";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
+import type { AttachedReadResult } from "@runwield/connect";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../test-support/assertions.ts";
-import { parseValidationInput, type AttachedJsonObject } from "@runwield/workflow/attached-operations";
-import { EVIDENCE } from "./attached-test-fixture.ts";
+import {
+    parseValidationInput,
+    type AttachedJsonObject,
+    type AttachedOperationResult,
+} from "@runwield/workflow/attached-operations";
+import { CLI_PATH, EVIDENCE } from "./attached-test-fixture.ts";
+import { attachedValidationFixture } from "./validation-test-fixture.ts";
 
 function input(payload: AttachedJsonObject) {
     return { operationId: "op", workflowId: "workflow", expectedRevision: 1, evidence: EVIDENCE, payload };
@@ -84,3 +94,88 @@ test("validation decisions preserve the user's answer without host metadata or h
     );
     assert(!invalid.ok);
 });
+
+for (const host of ["claude-code", "codex"] as const) {
+    test(`${host} closes a no-change Plan only after the owner answers the saved decision`, async () => {
+        const report = "Updated the external handbook. Check the Shipping page.";
+        const fixture = await attachedValidationFixture({ planOnly: true, attrs: { executionReport: report } });
+        const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
+            cwd: fixture.root,
+            env: Object.fromEntries(
+                Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+            ),
+            stderr: "pipe",
+        });
+        const client = new Client(
+            host === "codex"
+                ? { name: "codex-mcp-client", version: "0.164.0-alpha.11.1" }
+                : { name: EVIDENCE.host, version: EVIDENCE.hostVersion },
+        );
+        try {
+            await workflowExecutionPreferences.update(fixture.root, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: host === "codex",
+            });
+            await client.connect(transport);
+            const workflowId = fixture.workflowId;
+            const call = async (name: string, expectedRevision: number, payload: AttachedJsonObject) => {
+                const response = await client.callTool({
+                    name,
+                    arguments: { workflowId, expectedRevision, payload, operationId: crypto.randomUUID() },
+                });
+                const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
+                return result;
+            };
+            const started = await call("start_validation", (await fixture.status()).revision, {});
+            assert(started.ok && started.workflow.nextAction.kind === "validation", JSON.stringify(started));
+            const { actionId } = started.workflow.nextAction;
+            const instructions = await client.callTool({
+                name: "get_instructions",
+                arguments: { workflowId, actionId },
+            });
+            const prompt: AttachedReadResult = JSON.parse(JSON.stringify(instructions.structuredContent));
+            assert(prompt.ok && "request" in prompt && prompt.request?.kind === "decision", JSON.stringify(prompt));
+            assert(prompt.request.interaction.prompt?.includes(report));
+            assertEquals(
+                prompt.request.interaction.options?.map(({ label }) => label),
+                ["Mark verified", "Send follow-up to Engineer", "Come back later"],
+            );
+
+            const text = await call("task_completed", started.workflow.revision, {
+                actionId,
+                message: `${report} The Plan is complete; mark it verified.`,
+            });
+            assert(!text.ok);
+            assertEquals((await fixture.plan()).state.status, "implemented");
+            let closed = await call("validation_decision", started.workflow.revision, {
+                actionId,
+                answer: { outcome: "selected", value: "verify" },
+            });
+            if (host === "codex") {
+                assert(closed.ok && closed.workflow.nextAction.kind === "recorder", JSON.stringify(closed));
+                assertEquals((await fixture.plan()).state.status, "user_verified");
+                const resumed = await fixture.status();
+                assert(resumed.nextAction.kind === "recorder");
+                closed = await call("work_record_completed", resumed.revision, {
+                    actionId: resumed.nextAction.actionId,
+                    title: "External handbook",
+                    summary: report,
+                });
+            }
+            assert(
+                closed.ok && closed.workflow.state === "closed" && closed.workflow.nextAction.kind === "delivered",
+                JSON.stringify(closed),
+            );
+            assertEquals(closed.workflow.nextAction.completionMode, "user_verified");
+            assert(closed.workflow.nextAction.guidance.includes("No Git publication was run"));
+            if (host === "codex") assertEquals(closed.workflow.nextAction.workRecord?.completionMode, "user_verified");
+            assertEquals((await fixture.plan()).state.publication.status, "pending");
+            assertEquals(await fixture.ciCount(), 0);
+        } finally {
+            await client.close();
+            await fixture.close();
+        }
+    });
+}

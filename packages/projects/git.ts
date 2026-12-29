@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { Project } from "./index.ts";
 import { applyPlanningSetup, capturePlanningSetup } from "./planning-setup.ts";
 import { openRegistry, planningCheckoutBranch, planningCheckoutWorktree, type PlanningCheckout } from "./registry.ts";
+import { removeCleanWorktree } from "./review-git.ts";
 
 async function git(folder: string, ...args: string[]) {
     const result = await promisify(execFile)("git", ["-C", folder, ...args], { windowsHide: true });
@@ -292,12 +293,46 @@ async function planningCheckoutFor(project: Project, planId: string) {
     );
 }
 
+/** Call with the Plan writer after confirmation. Remove only a clean checkout with no unique commits. */
+async function cleanupUnchangedWorktree(project: Project, planId: string, baseBranch: string, expectedHead: string) {
+    const saved = await worktreeRegistration(project, planId);
+    if (!saved) return;
+    const { branch, path } = saved;
+    if (branch === baseBranch) throw new Error(`The execution branch is the target branch ${baseBranch}.`);
+    const tree = await worktree(project, planId);
+    if (tree && tree.branch !== branch) throw new Error(`The worktree is on ${tree.branch}, not ${branch}.`);
+
+    const ref = `refs/heads/${branch}`;
+    const base = `refs/heads/${baseBranch}`;
+    const refs = (await git(project.root, "for-each-ref", "--format=%(refname)", "--", ref)).split("\n");
+    if (tree || refs.includes(ref)) {
+        if ((await branchHead(project.root, branch)) !== expectedHead)
+            throw new Error(`The execution branch ${branch} changed after confirmation.`);
+        await git(project.root, "--no-replace-objects", "merge-base", "--is-ancestor", expectedHead, base);
+        if (tree) await removeCleanWorktree(project.root, path, expectedHead);
+        // Let Git enforce checked-out branch and merge safety, using the Plan's actual target.
+        await git(
+            project.root,
+            "-c",
+            `branch.${branch}.remote=.`,
+            "-c",
+            `branch.${branch}.merge=${base}`,
+            "branch",
+            "-d",
+            "--",
+            branch,
+        );
+    }
+    await openRegistry(project).forgetWorktree(planId);
+}
+
 export const projectGit = {
     branchHead,
     startingBranch,
     worktree,
     registeredWorktreeBranch,
     recoverWorktreeBranch,
+    cleanupUnchangedWorktree,
     prepareWorktree,
     useWorktreeBranch,
     createPlanningCheckout,

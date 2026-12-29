@@ -1,5 +1,12 @@
 import { agentRegistry } from "@runwield/agents";
-import { canTransition, isClosed, isComplete, PlanStatuses, resetReturnsToDraft } from "@runwield/plan-lifecycle";
+import {
+    canTransition,
+    isClosed,
+    isComplete,
+    isUserVerifiedWithoutChanges,
+    PlanStatuses,
+    resetReturnsToDraft,
+} from "@runwield/plan-lifecycle";
 import {
     canResetPlanExecution,
     openPlanStore,
@@ -129,7 +136,10 @@ function nextStepOptions(plan: Plan, children: PlanSummary[], canFollowUp: boole
     const worktree = execution?.mode === "worktree";
     const openChild = children.length ? [{ value: "children", label: "Open a child Plan" }] : [];
     const validate = { value: "validate", label: "Continue validation and publication" };
-    if (plan.archived || isClosed(status)) return openChild;
+    if (plan.archived) return openChild;
+    if (isUserVerifiedWithoutChanges(plan.state) && plan.validationCheckpoint)
+        return [{ value: "validate", label: "Finish recording completion" }, ...openChild];
+    if (isClosed(status)) return openChild;
     if (status === PlanStatuses.DRAFT) return [{ value: "plan", label: "Resume planning" }, ...openChild];
     if (status === PlanStatuses.ON_HOLD)
         return executionResetPending ? openChild : [{ value: "resume", label: "Resume Plan" }, ...openChild];
@@ -463,7 +473,13 @@ export async function runSavedPlanMenu(
             state.progress,
             state.holdReason,
         ];
-        if (state.executionId || state.validation.status !== "pending" || state.publication.status !== "pending") {
+        if (isUserVerifiedWithoutChanges(state)) {
+            details.push("No repository files changed. Checks, reviews, and publication did not run.");
+        } else if (
+            state.executionId ||
+            state.validation.status !== "pending" ||
+            state.publication.status !== "pending"
+        ) {
             details.push(
                 `Validation ${state.validation.status} · publication ${state.publication.status.replaceAll("_", " ")}`,
             );

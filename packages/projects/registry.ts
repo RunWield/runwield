@@ -169,6 +169,24 @@ export function openRegistry(project: Project) {
         }
     }
 
+    function forget(planId: string, keepSessions: boolean) {
+        validateId(planId);
+        return locked(async () => {
+            const registry = await readRegistry(file);
+            const checkouts = await readCheckouts(checkoutFile);
+            const owned = [...checkouts.values()].filter((checkout) => checkout.planId === planId);
+            const sessions = registry.get(planId)?.sessions;
+            if (keepSessions && sessions?.length) {
+                registry.set(planId, { sessions });
+                await writeRegistry(registry);
+            } else if (registry.delete(planId)) await writeRegistry(registry);
+            if (owned.length) {
+                for (const { id } of owned) checkouts.delete(id);
+                await writeCheckouts(checkouts);
+            }
+        });
+    }
+
     return {
         async get(planId: string) {
             validateId(planId);
@@ -219,20 +237,9 @@ export function openRegistry(project: Project) {
                 return { ...previous, sessions: [...sessions, sessionId] };
             });
         },
-        /** Forget the Plan and any planning checkout record it owned. */
-        remove(planId: string) {
-            validateId(planId);
-            return locked(async () => {
-                const registry = await readRegistry(file);
-                const checkouts = await readCheckouts(checkoutFile);
-                const owned = [...checkouts.values()].filter((checkout) => checkout.planId === planId);
-                if (registry.delete(planId)) await writeRegistry(registry);
-                if (owned.length) {
-                    for (const { id } of owned) checkouts.delete(id);
-                    await writeCheckouts(checkouts);
-                }
-            });
-        },
+        /** Forget the removed worktree and its planning checkout, keeping the Plan's Sessions. */
+        forgetWorktree: (planId: string) => forget(planId, true),
+        remove: (planId: string) => forget(planId, false),
         async checkouts() {
             return [...(await readCheckouts(checkoutFile)).values()];
         },

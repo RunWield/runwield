@@ -299,8 +299,9 @@ _Avoid_: QUICK_FIX, feature, coding task
 **QUICK_FIX**: A Routing Intent for a bounded code implementation with no planning phase and no Plan file. _Avoid_:
 Operational, hotfix, patch, feature
 
-**PLANNED_CHANGE**: The Routing Intent and executable Plan Classification for material code work requiring a reviewed
-Plan, independent of Work Kind. _Avoid_: FEATURE when referring to workflow, planned feature
+**PLANNED_CHANGE**: The Routing Intent and executable Plan Classification for work requiring a reviewed Plan,
+independent of Work Kind. A Git Plan can finish without repository changes. The owner confirms the Engineer's report
+and the Plan becomes User Verified without publication. _Avoid_: FEATURE when referring to workflow, planned feature
 
 **Work Kind**: The Plan metadata field describing requested work as `BUG_FIX`, `FEATURE`, `REFACTOR`, `MAINTENANCE`,
 or `DOCUMENTATION`, independently from Plan Classification. `BUG_FIX` means restoring intended behavior; `FEATURE` means

@@ -8,6 +8,7 @@ import {
     extractProductAgreement,
     initialState,
     isRunningPlanStatus,
+    isUserVerifiedWithoutChanges,
     productAgreementHash,
     transition,
     validateProductHistory,
@@ -892,7 +893,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         const next = { ...plan, state };
         if (
             state.status === PlanStatuses.DRAFT ||
-            state.status === PlanStatuses.USER_VERIFIED ||
+            (state.status === PlanStatuses.USER_VERIFIED && !isUserVerifiedWithoutChanges(state)) ||
             state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
             event.type === "begin_execution_reset"
         )

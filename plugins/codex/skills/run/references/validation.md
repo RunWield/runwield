@@ -5,7 +5,7 @@ unavailable. Continue calling `status` with the workflow ID, current `waitForRev
 the next action changes. Handle the retry automatically.
 
 For `implemented` and other `validation_recovery` actions, call `start_validation` with a new operation ID, current
-workflow ID and revision, and `payload: {}`. Core runs the configured checks; do not start a second copy of the full
+workflow ID and revision, and `payload: {}`. Core runs any required checks; do not start a second copy of the full
 command. Wait while Core sends progress. The installed plugin gives each tool up to 3600 seconds; it does not change
 Codex's normal permissions. After an interrupted or timed-out call, read `status` before continuing the saved validation attempt.
 
@@ -56,8 +56,9 @@ and `payload.message`. For a blocked item, show its identity and needed recovery
 ## Decisions and code review
 
 For `decision`, fetch the exact prompt and options with `get_instructions`. Show them to the user before submitting an
-answer. If the request or approved Plan already supplied the answer, show that source and the exact answer. Otherwise
-ask and wait; do not guess a validation command or other consequential choice. Submit `validation_decision` with the
+answer. For a Plan with no repository changes, show the completion report and wait for the user's answer to this
+question. For other decisions, if the request or approved Plan already supplied the answer, show that source and the
+exact answer. Otherwise ask and wait; do not guess a validation command or other consequential choice. Submit `validation_decision` with the
 current action ID and revision. A text request uses `payload.answer: { outcome: "text", value: "the user's text" }`;
 a selection uses `payload.answer: { outcome: "selected", value: "the chosen option value" }`.
 
@@ -75,7 +76,8 @@ allowed retry. Core alone decides when to record a failure and continue publicat
 
 Follow each returned action until Core returns `delivered`. Do not commit, push, merge, edit protected metadata, or
 announce Verified based on a worker's report. Core owns publication and its recovery. For `delivered`, report Core's
-proven delivery and Work Record outcome, then suggest relevant manual checks from the Plan in this conversation.
+completion mode and Work Record outcome. For `user_verified`, say the owner confirmed completion without repository
+changes and no Git publication ran. Suggest relevant manual checks from the Plan in this conversation.
 If `workflow.sequence.nextChild` is present, name that child and wait for separate authorization to review or start it.
 Do not save those checks as a new document, memory, or Work Record. If Core reports a deferred supersession proposal,
 explain that it remains deferred; this plugin does not provide that capability.

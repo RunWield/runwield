@@ -3,7 +3,7 @@ import type { ValidationHostRequest, VerifiedHostValidationResult } from "./host
 import type { WorkflowProgressFact } from "./state.ts";
 import type { ValidationCheckpoint } from "./validation-checkpoint.ts";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
-import { readSettledHostPublication } from "./host-delivery.ts";
+import { readSettledHostCompletion } from "./host-delivery.ts";
 import { readWorkflowSource, workflowProject, type WorkflowLocation, type WorkflowSource } from "./workflow-source.ts";
 
 export interface WorkflowValidationProgress {
@@ -60,8 +60,7 @@ export async function readProjectWorkflowProgress(
     const { project, plan, attemptId } = source;
     const { status, publication } = plan.state;
     const completed = publication.status === "published" || publication.status === "in_place";
-    const confirmedDelivery =
-        completed && options?.confirmDelivery ? await readSettledHostPublication(project, plan) : undefined;
+    const confirmedDelivery = options?.confirmDelivery ? await readSettledHostCompletion(project, plan) : undefined;
     const checkpoint =
         attemptId && plan.state.approvedHash === approvalHash(plan.body) ? readValidationCheckpoint(plan) : undefined;
     const validation = checkpoint && {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -213,6 +213,56 @@ test("CORE-EPIC-1: saves scenario results at the Epic head with every claim sour
     assert.match(table, /EPIC-1 \| test passed \| EPIC-1: combined \(passed\) \| Epic, child-a/);
     assert.match(table, /A-1 \| test passed \| A-1: delivered \(passed\) \| child-a/);
     assert.match(table, /B-1 \| no tagged test \| — \| child-b/);
+});
+
+test("the Epic gate runs again at the same commit after a confirmed no-change repair child", async (t) => {
+    const { root, project, plans, epic, slicer } = await fixture(t);
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    const tree = await projectGit.worktree(project, epic.id);
+    assert.ok(tree);
+    const head = await git(tree.path, ["rev-parse", "HEAD"]);
+    const transcript = join(root, "gate-runs");
+    const external = join(project.path, "operations-note.md");
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    await workflowValidationCommand.save(root, `git rev-parse HEAD >> '${transcript}'; test -f '${external}'`);
+    const gate = () =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host: gateHost(() => {}),
+            localCI: gateChecks,
+        });
+    const first = await gate();
+    assert.equal(first.kind, "findings");
+    const child = await plans.get(first.repairChild.childPlanName!);
+    await plans.approve(child.id, approvalHash(child.body));
+    const attempt = await (
+        await openCheckoutWorkflow({ cwd: root, planId: child.id, planName: child.name })
+    ).startOrResume();
+    try {
+        await writeFile(external, "The external prerequisite is now ready.\n");
+        await attempt.acceptCompletion({ executionReport: `Check the note at ${external}.` });
+        const requested = await attempt.advanceHostValidation();
+        assert.equal(requested.kind, "host_request");
+        assert.equal(requested.request.kind, "decision");
+        assert.equal((await gate()).kind, "not_ready");
+        const confirmed = await attempt.answerInteraction({
+            kind: "decision",
+            identity: requested.request.identity,
+            answer: { outcome: "selected", value: "verify" },
+        });
+        assert.equal(confirmed.kind, "verified");
+        assert.equal(confirmed.completionMode, "user_verified");
+        assert.equal((await plans.get(child.id)).state.status, "user_verified");
+    } finally {
+        await attempt.release();
+    }
+    const next = await gate();
+    assert.equal(next.kind, "passed", JSON.stringify(next));
+    assert.equal(next.commit, head);
+    assert.equal(await readFile(transcript, "utf8"), `${head}\n${head}\n`);
 });
 
 test("a gate setup failure saves no report or repair draft", async (t) => {
