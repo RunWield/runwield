@@ -19,9 +19,11 @@ Answer two questions:
 1. Is each open ledger item fixed?
 2. Did the repair introduce a regression against the Epic's Objective or Verification Plan?
 
-Integration Notes are leads, not extra requirements. Confirmed Child Plan Deviations replace conflicting original
-requirements. Inspect unchanged callers when needed to establish a repair's effect, but do not open unrelated findings
-that predate the repair. Put nonblocking observations in advisories.
+Integration Notes are leads. Owner Finding Decisions closes the listed findings. Do not report one again, even under a
+new ID. A reused ID with a different title is a different finding. Plan Deviations lists confirmed replacements. Judge the replacement instead of the original requirement. For
+each Epic outcome a deviation changes, add one advisory naming the outcome and the source Epic or child. Unrelated
+defects and unmet replacement requirements remain findings within this round's repair scope. Inspect unchanged callers
+when needed to establish a repair's effect. Put nonblocking observations in advisories.
 
 ## Process
 

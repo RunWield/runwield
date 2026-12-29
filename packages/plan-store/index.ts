@@ -12,6 +12,7 @@ import {
     productAgreementHash,
     transition,
     validateProductHistory,
+    type EpicFindingDecision,
     type PlanEvent,
     type PlanExecution,
     type PlanDependency,
@@ -98,6 +99,7 @@ export {
     validateProductHistory,
 } from "@runwield/plan-lifecycle";
 export type {
+    EpicFindingDecision,
     PlanEvent,
     PlanExecution,
     PlanProductHistory,
@@ -925,16 +927,35 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             );
         });
     }
-    function saveConfirmedDeviation(writer: PlanWriter, expectedRevision: string, body: string, reason: string) {
+    function saveConfirmedDeviation(
+        writer: PlanWriter,
+        expectedRevision: string,
+        body: string,
+        reason: string,
+        replacement?: { supersededRequirement: string; replacementRequirement: string },
+    ) {
         return mutate(writer.id, writer, async (plan) => {
             if (planRevision(plan) !== expectedRevision) throw new PlanReviewConflict();
             await assertProductEligibility({ ...plan, body }, "technical_review");
             const next = transitionPlan(
                 { ...plan, body },
-                { type: "accept_deviation", body, reviewedHash: approvalHash(body), reason },
+                { type: "accept_deviation", body, reviewedHash: approvalHash(body), reason, ...replacement },
             );
             await storage.save(next, plan);
             await storage.setPreviousBody(plan.id);
+            return next;
+        });
+    }
+    function saveFindingDecisions(
+        writer: PlanWriter,
+        expectedRevision: string,
+        decisions: readonly EpicFindingDecision[],
+    ) {
+        return mutate(writer.id, writer, async (plan) => {
+            checkRevision(plan, expectedRevision);
+            if (plan.type !== "epic") throw new Error("Only an Epic can record finding decisions.");
+            const next = { ...plan, state: transition(plan.state, { type: "decide_findings", decisions }) };
+            await storage.save(next, plan);
             return next;
         });
     }
@@ -1455,6 +1476,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         review,
         saveReview,
         saveConfirmedDeviation,
+        saveFindingDecisions,
         decideDeviation,
         checkWriter: (writer: PlanWriter, expectedHash?: string) =>
             mutate(writer.id, writer, (plan) => {

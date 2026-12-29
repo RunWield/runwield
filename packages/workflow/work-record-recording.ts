@@ -8,6 +8,7 @@ import {
 } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { ToolParameters } from "@runwield/tools";
+import { renderFindingDecisions, renderPlanDeviations } from "./plan-deviation-context.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { ValidationHostRejected, ValidationHostShutdown, ValidationHostWait } from "./host-contract.ts";
 
@@ -97,16 +98,22 @@ function recorderPrompt(plan: Plan): string {
     ].join("\n\n");
 }
 
-function recordBody(plan: Plan, sections: GeneratedWorkRecordSections): string {
+function recordBody(plan: Plan, sections: GeneratedWorkRecordSections, children: readonly Plan[]): string {
+    const deviations =
+        plan.type === "epic"
+            ? renderPlanDeviations(
+                  [plan, ...children].map(({ name, state }) => ({ name, deviations: state.deviations })),
+              )
+            : plan.state.deviations.map(({ reason }) => "- " + reason).join("\n");
+    const decisions = renderFindingDecisions(plan.state.findingDecisions);
     return (
         [
             `# ${sections.title}`,
             `## Summary\n\n${sections.summary}`,
             `## Completion\n\n${formatCompletion(plan)}`,
             ...(sections.outOfScope ? [`## Out of scope\n\n${sections.outOfScope}`] : []),
-            ...(plan.state.deviations.length
-                ? ["## Approved Plan changes\n\n" + plan.state.deviations.map(({ reason }) => "- " + reason).join("\n")]
-                : []),
+            ...(deviations ? [`## Approved Plan changes\n\n${deviations}`] : []),
+            ...(decisions ? [`## Deferred findings\n\n${decisions}`] : []),
             ...(sections.deviationsFromPlan ? [`## Recorder notes\n\n${sections.deviationsFromPlan}`] : []),
             ...(sections.deferredWork ? [`## Deferred work\n\n${sections.deferredWork}`] : []),
             ...(sections.futurePlanningNotes ? [`## Future planning notes\n\n${sections.futurePlanningNotes}`] : []),
@@ -125,6 +132,8 @@ function matchesSource(reviewed: Plan, current: Plan) {
         reviewed.name === current.name &&
         reviewed.body === current.body &&
         reviewed.state.status === current.state.status &&
+        JSON.stringify(reviewed.state.deviations) === JSON.stringify(current.state.deviations) &&
+        JSON.stringify(reviewed.state.findingDecisions) === JSON.stringify(current.state.findingDecisions) &&
         JSON.stringify(reviewed.state.completion) === JSON.stringify(current.state.completion) &&
         JSON.stringify(reviewed.state.publication) === JSON.stringify(current.state.publication)
     );
@@ -216,12 +225,24 @@ export function openWorkRecordRecording(
                 if (!matchesSource(plan, await plans.get(plan.id)))
                     throw new RecordingSourceChanged("The Plan changed during recording.");
                 await beforeWrite?.();
+                const children =
+                    plan.type === "epic"
+                        ? await Promise.all(
+                              [
+                                  ...new Set(
+                                      [...(await plans.list()), ...(await plans.list(true))]
+                                          .filter((entry) => entry.parentId === plan.id)
+                                          .map(({ id }) => id),
+                                  ),
+                              ].map(plans.readSavedById),
+                          )
+                        : [];
                 signal?.throwIfAborted();
                 // A native tool can acknowledge submission before the Agent turn finishes.
                 // Save first so a disconnect after acknowledgement cannot lose the result.
                 saved = await workRecords.write({
                     name: plan.name,
-                    body: recordBody(plan, accepted),
+                    body: recordBody(plan, accepted, children),
                     planIds: [plan.id],
                     sourceKey: sourceKey(plan),
                     completionMode: mode,

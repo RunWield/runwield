@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 import { projects } from "@runwield/projects";
-import { openPlanStore, approvalHash } from "@runwield/plan-store";
+import { openPlanStore, approvalHash, planRevision } from "@runwield/plan-store";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 
@@ -94,6 +94,8 @@ for (const style of ["pair", "autonomous"] as const) {
         equal(latest.state.approvedHash, approvalHash(replacement));
         equal(latest.state.deviations.length, 1);
         equal(latest.state.deviations[0].previousHash, approvalHash(original));
+        equal(latest.state.deviations[0].supersededRequirement, original);
+        equal(latest.state.deviations[0].replacementRequirement, replacement);
         equal((await f.plans.get(f.parent.id)).body, f.parent.body);
         const repeated = await f.execute();
         ok(repeated.details.decision === "recorded" && repeated.details.alreadyCommitted);
@@ -110,7 +112,10 @@ for (const style of ["pair", "autonomous"] as const) {
             equal(latest.body, original);
             equal(latest.state.approvedHash, approvalHash(original));
             deepEqual(latest.state.deviations, []);
-            if (style === "autonomous") equal(f.session.getActiveExecutionWorkflow()?.pairPauseReason, undefined);
+            equal(
+                f.session.getActiveExecutionWorkflow()?.pairPauseReason,
+                style === "pair" && outcome === "unsupported" ? "canceled" : undefined,
+            );
         });
 }
 for (const change of ["stop", "attempt", "body"] as const)
@@ -188,3 +193,223 @@ test("ambiguous requirements and missing execution identities never request conf
     equal((await f.execute()).details.decision, "inactive");
     equal(f.requests.length, 0);
 });
+
+const epicChange = {
+    target: "epic" as const,
+    supersededRequirement: original,
+    replacementRequirement: replacement,
+    reason: "Continuity is more important for this release.",
+    findingDecisions: [
+        { findingId: "R1-1", decision: "deferred" as const, reason: "Move to the next release." },
+        { findingId: "R1-2", decision: "wont_fix" as const, reason: "Keep the existing behavior." },
+    ],
+};
+
+async function plannerFixture(response: RuntimeInteractionResponse, parentType: "epic" | "sequence" | "none" = "epic") {
+    const project = await projects.open(await mkdtemp(join(getHomeDir(), "epic-deviation-")));
+    const { plans } = openPlanStore(project);
+    const parent =
+        parentType === "none" ? undefined : await plans.write({ name: "release", type: parentType, body: original });
+    const plan = await plans.write({
+        name: "integration-repair-1",
+        parentId: parent?.id,
+        body: "Repair open findings.",
+    });
+    if (parent) {
+        const writer = await plans.lock(parent.id, "Epic integration");
+        const approved = await plans.approve(parent.id, approvalHash(parent.body), writer);
+        await plans.saveValidationCheckpoint(
+            writer,
+            JSON.stringify({
+                round: 1,
+                checkedCommit: "checked-commit",
+                ledger: {
+                    sequence: 2,
+                    items: ["Broken preview", "Missing reports"].map((title, index) => ({
+                        id: `R1-${index + 1}`,
+                        title,
+                        status: "new",
+                        openedInRound: 1,
+                        resolvedInRound: null,
+                    })),
+                },
+            }),
+            planRevision(approved),
+        );
+        await plans.unlock(writer);
+    }
+    const requests: RuntimeInteractionRequest[] = [];
+    const hooks = { during: async () => {} };
+    const session = new HostedSession({
+        id: "planner-deviation-" + crypto.randomUUID(),
+        cwd: project.root,
+        interactionAdapter: {
+            supportsInteraction: (type) => type === "plan_deviation_confirmation" || type === "approval",
+            async requestInteraction(request) {
+                requests.push(request);
+                if (request.type === "approval") return { outcome: "canceled" };
+                await hooks.during();
+                return response;
+            },
+        },
+    });
+    const tool = createPlanDeviationTool({ hostedSession: session, triageMeta: { planId: plan.id } });
+    return {
+        plans,
+        parent,
+        plan,
+        session,
+        requests,
+        hooks,
+        execute: (input: Parameters<PlanDeviationTool["execute"]>[1] = epicChange) =>
+            tool.execute("epic-change", input, undefined, undefined, {} as PlanDeviationToolContext),
+    };
+}
+
+test("CORE-EPIC-5: Planner records a deviation on the parent Epic", async (t) => {
+    const f = await plannerFixture({ outcome: "selected", value: "confirm" });
+    t.after(() => f.session.dispose());
+    ok(f.parent);
+    equal(f.session.getActiveExecutionWorkflow(), null);
+    const before = await f.plans.getById(f.parent.id);
+    const result = await f.execute();
+    equal(result.details.decision, "recorded");
+    const after = await f.plans.getById(f.parent.id);
+    equal(after.body, replacement);
+    equal(after.state.approvedHash, approvalHash(replacement));
+    equal(after.state.status, before.state.status);
+    equal(after.validationCheckpoint, before.validationCheckpoint);
+    deepEqual(
+        after.state.deviations.map(({ supersededRequirement, replacementRequirement, reason }) => ({
+            supersededRequirement,
+            replacementRequirement,
+            reason,
+        })),
+        [{ supersededRequirement: original, replacementRequirement: replacement, reason: epicChange.reason }],
+    );
+    deepEqual(
+        after.state.findingDecisions.map(({ decidedAt: _decidedAt, ...finding }) => finding),
+        [
+            { ...epicChange.findingDecisions[0], title: "Broken preview" },
+            { ...epicChange.findingDecisions[1], title: "Missing reports" },
+        ],
+    );
+    deepEqual(await f.plans.getById(f.plan.id), f.plan);
+    equal(f.requests.length, 1);
+    match(
+        f.requests[0].prompt,
+        /Epic release[\s\S]*Replace the old navigation[\s\S]*Keep the existing navigation[\s\S]*R1-1.*Defer.*next release[\s\S]*R1-2.*Won't fix.*existing behavior/,
+    );
+    const replay = await f.execute();
+    ok(replay.details.decision === "recorded" && replay.details.alreadyCommitted);
+    equal(f.requests.length, 1);
+    deepEqual(await f.plans.getById(f.parent.id), after);
+});
+
+test("an Epic deviation retry after the replacement saves only the missing decisions", async (t) => {
+    const f = await plannerFixture({ outcome: "accepted" });
+    t.after(() => f.session.dispose());
+    ok(f.parent);
+    const writer = await f.plans.lock(f.parent.id, "previous session");
+    const current = await f.plans.getById(f.parent.id);
+    const partial = await f.plans.saveConfirmedDeviation(
+        writer,
+        planRevision(current),
+        replacement,
+        epicChange.reason,
+        {
+            supersededRequirement: original,
+            replacementRequirement: replacement,
+        },
+    );
+    await f.plans.unlock(writer);
+    const result = await f.execute();
+    ok(result.details.decision === "recorded" && !result.details.alreadyCommitted);
+    equal(f.requests.length, 1);
+    match(f.requests[0].prompt, /Replacement already recorded/);
+    const saved = await f.plans.getById(f.parent.id);
+    deepEqual(saved.state.deviations, partial.state.deviations);
+    deepEqual(
+        saved.state.findingDecisions.map(({ findingId }) => findingId),
+        ["R1-1", "R1-2"],
+    );
+});
+
+test("an unknown Epic finding returns open IDs and titles before confirmation", async (t) => {
+    const f = await plannerFixture({ outcome: "accepted" });
+    t.after(() => f.session.dispose());
+    const result = await f.execute({
+        ...epicChange,
+        findingDecisions: [{ ...epicChange.findingDecisions[0], findingId: "R9-9" }],
+    });
+    deepEqual(result.details, {
+        decision: "stale",
+        reason: "finding_not_open",
+        openFindings: [
+            { findingId: "R1-1", title: "Broken preview" },
+            { findingId: "R1-2", title: "Missing reports" },
+        ],
+    });
+    equal(f.requests.length, 0);
+});
+
+for (const outcome of ["canceled", "unsupported", "refused takeover", "changed parent", "changed Epic"] as const) {
+    test(`Epic confirmation saves nothing after ${outcome}`, async (t) => {
+        const f = await plannerFixture({
+            outcome: ["refused takeover", "changed parent", "changed Epic"].includes(outcome)
+                ? "accepted"
+                : outcome === "unsupported"
+                  ? "unsupported"
+                  : "canceled",
+        });
+        t.after(() => f.session.dispose());
+        ok(f.parent);
+        const before = await f.plans.getById(f.parent.id);
+        if (outcome === "changed parent")
+            f.hooks.during = async () => {
+                await f.plans.write({ id: f.plan.id, parentId: null });
+            };
+        if (outcome === "changed Epic") {
+            const epicId = f.parent.id;
+            f.hooks.during = async () => {
+                const writer = await f.plans.lock(epicId, "Epic integration");
+                try {
+                    await f.plans.saveValidationCheckpoint(writer, undefined, planRevision(before));
+                } finally {
+                    await f.plans.unlock(writer);
+                }
+            };
+        }
+        if (outcome === "refused takeover" || outcome === "changed parent") {
+            const writer = await f.plans.lock(f.parent.id, "Epic integration");
+            t.after(() => f.plans.unlock(writer));
+        }
+        const result = await f.execute();
+        equal(
+            result.details.decision,
+            outcome === "refused takeover"
+                ? "canceled"
+                : outcome === "changed parent" || outcome === "changed Epic"
+                  ? "stale"
+                  : outcome,
+        );
+        equal(f.requests.length, outcome === "refused takeover" ? 2 : 1);
+        const saved = await f.plans.getById(f.parent.id);
+        if (outcome === "changed Epic") {
+            const { validationCheckpoint, ...unchanged } = before;
+            ok(validationCheckpoint);
+            deepEqual(saved, unchanged);
+        } else {
+            deepEqual(saved, before);
+        }
+    });
+}
+
+for (const parentType of ["none", "sequence"] as const) {
+    test(`the Epic target is inactive when the current Plan has parent: ${parentType}`, async (t) => {
+        const f = await plannerFixture({ outcome: "accepted" }, parentType);
+        t.after(() => f.session.dispose());
+        equal((await f.execute()).details.decision, "inactive");
+        equal(f.requests.length, 0);
+    });
+}

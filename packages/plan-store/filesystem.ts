@@ -38,8 +38,12 @@ type PlanMetadata = Omit<Plan, "body" | "settings"> & {
 };
 type Metadata = PlanMetadata | Omit<WorkRecord, "body">;
 
-function currentPlanMetadata({ initialSettings, settings, ...metadata }: PlanMetadata) {
-    return { ...metadata, settings: settings ?? initialSettings ?? {} };
+function currentPlanMetadata({ initialSettings, settings, state, ...metadata }: PlanMetadata) {
+    return {
+        ...metadata,
+        settings: settings ?? initialSettings ?? {},
+        state: { ...state, findingDecisions: state.findingDecisions ?? [] },
+    };
 }
 
 const BODY_FILE = "body.md";

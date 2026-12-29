@@ -10,6 +10,7 @@ Lifecycle, close Review Issues, move a target branch, or authorize cleanup.
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Plan definition and lifecycle status                                           | Saved Plan in the personal Project store                                                                                                                  | Read the saved Plan by ID. Resolve its checkout separately.                                                                            |
 | Human planning policy and history                                              | Plan document: identity, classification, execution policy, intended `targetBranch`, relationships, holds, Plan Deviations, archive and verification notes | Preserve the body and human fields. Derive summaries from Context.                                                                     |
+| Owner Finding Decisions                                                        | Saved parent Epic's Plan state                                                                                                                           | Apply to open Epic integration findings by ID and title.                                                                             |
 | Next operation, saved decisions, remaining permission, and completion receipts | Saved Plan `validationCheckpoint`                                                                                                                         | Reopen with the current writer and revision; check the execution, approval, candidate, and request identity before applying an answer. |
 | Cumulative validation counts and numeric review rounds                         | Saved Plan `validationCounts`                                                                                                                             | Update in the same revision-checked write as the transition that records the operation. Removing a checkpoint does not clear counts.   |
 | Review Issues and semantic repair generation                                   | Temporary ledger and repair fields in the Validation Checkpoint                                                                                           | Consume matching repair completion once. A new ledger does not match old issues by title.                                              |
@@ -40,14 +41,16 @@ The workflow distinguishes these inputs before choosing a lifecycle event:
 
 Error text is for people and diagnostics. It is not a lifecycle discriminator.
 
-Plan Engineer and Frontend Engineer have `record_plan_deviation` in every Plan execution style, including restored
-Sessions and validation repairs. A confirmed Plan Deviation is a Plan-definition write, not a validation checkpoint or
-Plan Amendment gate. It is valid only after the dedicated confirmation interaction writes `planDeviations` to the
-authoritative execution Plan with a fresh Plan revision. If execution stops before that write, there is no durable
-approval and the user must confirm again. If execution stops after that write, retrying the same tool call recovers the
-saved entry by tool-call identity and does not replay transcript approval. Semantic Review reloads that Plan and treats
-the replacement as higher priority than conflicting original text. Work Record generation renders the saved entries
-deterministically.
+Plan Engineer and Frontend Engineer use `record_plan_deviation` during active execution. In native RunWield, Planner
+and execution Agents can also target the current Plan's saved parent Epic. The owner confirms any requirement
+replacement and any Epic finding decisions in a dedicated prompt. RunWield checks the saved revision and uses the writer
+for the target Plan. Only saved entries grant authority. A retry recognizes a saved replacement and can confirm and
+save any missing finding decisions without duplicating the replacement.
+
+The Epic owns its Finding Decisions separately from the validation checkpoint. The gate applies them to open ledger
+items with the same ID and title. Later reviewers cannot reopen those items. Semantic Review uses confirmed replacements
+over conflicting original text. Epic integration review, the Integration Gate Report, and the Epic Work Record read
+Epic and child deviation entries from the source Plans. The Epic body contains no copy of child entries.
 
 ### Continuation without a Session
 

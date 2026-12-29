@@ -565,10 +565,6 @@ hash combines normalized Markdown text with stably ordered active `PrototypeRevi
 and `approvalHash`. Accepting a Product Agreement records a digest-addressed snapshot and keeps `status: "draft"` until
 technical planning and explicit submission finish. _Avoid_: Technical approval, execution authorization
 
-**Review Override**: A proposed one-delivery user decision to accept a specific Review Issue without changing the Plan
-requirement. It is not a Plan Deviation and does not become future Plan authority. _Avoid_: Plan Deviation, Review
-Advisory, permanent waiver
-
 **PRD**: An independent durable product-requirements artifact that may inform multiple Plans and Agent Sessions without
 participating in Plan Lifecycle. _Avoid_: Plan, Work Item, chat transcript
 
@@ -901,16 +897,17 @@ silently adopt Plan body or definition edits from the execution worktree. Plan S
 Evidence, validation counters, and other lifecycle fields remain RunWield-owned. _Avoid_: active validation gate, silent
 worktree Plan edit, lifecycle edit
 
-**Plan Deviation**: An explicit user-confirmed replacement for an effective Plan requirement during Plan execution, in
-autonomous or Pair style, including restored Sessions and validation repairs. The execution Agent proposes the
-superseded requirement, replacement requirement, and optional reason through `record_plan_deviation`; a typed user
-confirmation writes it to the authoritative execution Plan. Confirmed Plan Deviations supersede conflicting original
-Plan text for execution, Semantic Code Review, and Work Records. An Epic child's confirmed entries also appear in the
-Epic's managed `### Child Plan Deviations` subsection under its Objective. This is a projection; the child Plan stays
-the authority. The projection travels with child delivery. Integration review treats these replacements as approved
-and names affected Epic outcomes in advisories. Ordinary Pair feedback, transcript text, metrics,
-arbitrary Plan-file edits, and one-delivery Review Overrides are not Plan Deviations. _Avoid_: automatic Plan Amendment,
-checkpoint feedback, review waiver, silent Plan edit
+**Plan Deviation**: An explicit owner-confirmed replacement for an approved requirement, a set of Finding Decisions,
+or both. `record_plan_deviation` targets the active execution Plan by default. In native RunWield, Planner and execution
+Agents can target the current Plan's saved parent Epic. Only an Epic can record Finding Decisions. Confirmed replacements
+supersede the original text for execution and review. Epic integration review, the Integration Gate Report, and the Epic
+Work Record read confirmed deviations from each source Plan. They do not copy child entries into the Epic body. Ordinary
+Pair feedback, transcript text, metrics, and arbitrary Plan-file edits do not grant this authority. _Avoid_: automatic
+Plan Amendment, checkpoint feedback, silent Plan edit
+
+**Finding Decision**: An owner-confirmed choice to defer or not fix one integration review finding. RunWield saves the
+finding ID, title, decision, and reason on the Epic through `record_plan_deviation`. The decision applies to every later
+review round of that Epic. The gate matches both ID and title before closing a finding.
 
 **Pair Execution**: A user-steered Plan execution style where Plan Engineer or Frontend Engineer delivers coherent
 observable increments and pauses through ordinary Session conversation. It is a collaboration style, not validation
@@ -1132,7 +1129,7 @@ _Avoid_: Durable prompt, recoverable continuation, database interaction record
 - A **Review Issue** blocks Semantic Review approval until repaired, independently confirmed as already satisfied from
   unchanged target context, or resolved by a confirmed Plan Deviation.
 - A **Review Advisory** does not block approval.
-- A proposed **Review Override** applies to one delivery only and does not change Plan authority.
+- A **Finding Decision** closes a matching **Review Issue** in later Epic integration rounds.
 - A Plan review conversation turn can carry **Feedback**. It produces a **Revision** only when the Plan changes.
   A meaningful Revision returns an approved or ready Plan to `draft`; formatting-only changes preserve its status.
 - A **PRD** may inform multiple Plans without participating in Plan Lifecycle.

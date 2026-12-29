@@ -138,11 +138,34 @@ test("planning input preparation leaves authoritative Plan validation to the cal
             replacementRequirement: " replacement ",
             reason: " ",
         }),
-        { supersededRequirement: "original", replacementRequirement: "replacement" },
+        { target: "plan", supersededRequirement: "original", replacementRequirement: "replacement" },
     );
     throws(() => toolRegistry.get("slicer_finalize_decomposition").assertConfirmation(" \n "), {
         message: "Explicit user confirmation is required to finalize decomposition.",
     });
+});
+
+test("Plan Deviation preparation validates target-specific input and trims each decision", () => {
+    const { prepare } = toolRegistry.get("record_plan_deviation");
+    const pair = { supersededRequirement: "old", replacementRequirement: "new" };
+    const finding = { findingId: " R1-2 ", decision: "deferred" as const, reason: " Next release. " };
+    deepStrictEqual(prepare({ target: "epic", findingDecisions: [finding] }), {
+        target: "epic",
+        findingDecisions: [{ findingId: "R1-2", decision: "deferred", reason: "Next release." }],
+    });
+    throws(
+        () => prepare({ target: "epic", supersededRequirement: "old" }),
+        /both supersededRequirement and replacementRequirement/,
+    );
+    throws(() => prepare({ replacementRequirement: "new" }), /both supersededRequirement and replacementRequirement/);
+    throws(() => prepare({}), /"plan" target requires a requirement pair/);
+    throws(() => prepare({ ...pair, findingDecisions: [finding] }), /does not accept finding decisions/);
+    throws(() => prepare({ target: "epic", findingDecisions: [] }), /at least one finding decision/);
+    throws(() => prepare({ target: "epic", findingDecisions: [{ ...finding, reason: " " }] }), /Give a reason.*R1-2/);
+    throws(
+        () => prepare({ target: "epic", findingDecisions: [finding, { ...finding, findingId: "R1-2" }] }),
+        /R1-2 is repeated/,
+    );
 });
 
 test("artifact preparation validates the resolved kind path and infers a title", () => {

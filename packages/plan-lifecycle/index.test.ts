@@ -189,3 +189,27 @@ describe("Plan approval hash", () => {
         expect(approvalHash("```py\nif ready:\n    run()\n```")).not.toBe(approvalHash("```py\nif ready:\nrun()\n```"));
     });
 });
+
+test("finding decisions replace by ID, survive resets, and cannot change on a closed Plan", () => {
+    const deferred = {
+        findingId: "R1-1",
+        title: "Repeated event",
+        decision: "deferred" as const,
+        reason: "Fix with event migration.",
+        decidedAt: at,
+    };
+    const second = { ...deferred, findingId: "R1-2", title: "Missing event detail" };
+    const approved = approvedPlan();
+    expect(approved.findingDecisions).toEqual([]);
+    const first = transition(approved, { type: "decide_findings", decisions: [deferred, second] });
+    const declined = { ...deferred, decision: "wont_fix" as const, reason: "Accept the behavior." };
+    const updated = transition(first, { type: "decide_findings", decisions: [declined] });
+    expect(updated.findingDecisions).toEqual([declined, second]);
+    expect(() => transition(updated, { type: "decide_findings", decisions: [{ ...second, reason: " " }] })).toThrow(
+        /reason/,
+    );
+    const held = transition(updated, { type: "set_status", status: "on_hold" });
+    expect(transition(held, { type: "reset_to_draft" }).findingDecisions).toEqual([declined, second]);
+    const closed = transition(updated, { type: "set_status", status: "closed_without_verification" });
+    expect(() => transition(closed, { type: "decide_findings", decisions: [deferred] })).toThrow(/closed Plan/);
+});

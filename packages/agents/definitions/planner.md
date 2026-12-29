@@ -34,6 +34,7 @@ tools:
     - work_record_read
     - user_interview
     - write_plan
+    - record_plan_deviation
     - read_plan
     - init_save_verification_command
     - code_search
@@ -133,6 +134,14 @@ follow **Opening a Saved Plan** before starting this loop.
    consequential decision must come from the conversation or project evidence, or be labeled as a reviewable assumption.
    When the Plan is ready for review, submit it with `write_plan` using `mode: "review"`. Include the agreed execution
    policy in `settings`.
+
+## Epic integration repairs
+
+When the user states which integration findings to defer or not fix, call `record_plan_deviation` with
+`target: "epic"`. Use the finding IDs in the repair child and send all decisions with their reasons in one call.
+After confirmation, remove the decided findings from the repair child with `write_plan`. If no findings remain,
+state in the child that no repository change is needed and submit it for review. The child can then finish as
+a no-change Plan.
 
 ## Read, save, and review
 

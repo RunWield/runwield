@@ -798,9 +798,15 @@ test("filesystem reads legacy settings and moves a stable Plan ID to and from a 
     const top = join(project.path, "plans", draft.name);
     const child = join(project.path, "plans", epic.name, "children", draft.name);
     const metadata = `${draft.id}.json`;
-    const legacy = (await readFile(join(top, metadata), "utf8")).replace('"settings":', '"initialSettings":');
+    const legacy = (await readFile(join(top, metadata), "utf8"))
+        .replace('"settings":', '"initialSettings":')
+        .replace(/\s*"findingDecisions": \[\],/, "");
     await writeFile(join(top, metadata), legacy);
-    expect((await plans.getById(draft.id)).settings).toEqual({ order: 3 });
+    const loaded = await plans.getById(draft.id);
+    expect(loaded.settings).toEqual({ order: 3 });
+    expect(loaded.state.findingDecisions).toEqual([]);
+    const legacyRevision = planRevision(JSON.parse(JSON.stringify(draft).replace('"findingDecisions":[],', "")));
+    expect(planRevision(loaded)).toBe(legacyRevision);
     expect(await readFile(join(top, metadata), "utf8")).toBe(legacy);
     await plans.write({ id: draft.id, parentId: epic.id, settings: { summary: "Moved" } });
     const saved = await readFile(join(child, metadata), "utf8");
@@ -1118,4 +1124,44 @@ test("prototypes seal immutable revisions, deduplicate identical submissions, en
 
     await plans.delete(restored.id);
     await expect(plans.listPrototypes(restored.id)).rejects.toThrow();
+});
+
+test("the Epic writer saves finding decisions without changing the body, approval, or checkpoint", async () => {
+    const project = await fixture();
+    const { plans } = openPlanStore(project);
+    const epic = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
+    const child = await plans.write({ name: "child", body: "# Child", parentId: epic.id });
+    const childWriter = await plans.lock(child.id, "Planner");
+    const writer = await plans.lock(epic.id, "Owner");
+    const approved = await plans.approve(epic.id, approvalHash(epic.body), writer);
+    const checkpoint = await plans.saveValidationCheckpoint(writer, '{"round":1}', planRevision(approved));
+    const decisions = [
+        {
+            findingId: "R1-1",
+            title: "Missing report",
+            decision: "deferred" as const,
+            reason: "Move to the next release.",
+            decidedAt: "2026-12-20T00:00:00Z",
+        },
+    ];
+
+    await expect(plans.saveFindingDecisions(childWriter, planRevision(child), decisions)).rejects.toThrow(
+        /only an Epic/i,
+    );
+    await expect(
+        plans.saveFindingDecisions({ ...childWriter, id: epic.id }, planRevision(checkpoint), decisions),
+    ).rejects.toThrow(/lock lost/);
+    await expect(plans.saveFindingDecisions(writer, planRevision(approved), decisions)).rejects.toThrow(/Plan changed/);
+    await plans.saveFindingDecisions(writer, planRevision(checkpoint), decisions);
+    const reopened = await openPlanStore(project).plans.getById(epic.id);
+    expect(reopened).toEqual({ ...checkpoint, state: { ...checkpoint.state, findingDecisions: decisions } });
+    await expect(plans.saveFindingDecisions(writer, planRevision(checkpoint), decisions)).rejects.toThrow(
+        /Plan changed/,
+    );
+    const held = await plans.advance(writer, { type: "set_status", status: "on_hold" });
+    const reset = await plans.advance(writer, { type: "reset_to_draft" }, planRevision(held));
+    expect(reset.validationCheckpoint).toBeUndefined();
+    expect((await plans.getById(epic.id)).state.findingDecisions).toEqual(decisions);
+    await plans.unlock(writer);
+    await plans.unlock(childWriter);
 });

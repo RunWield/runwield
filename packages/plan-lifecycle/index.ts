@@ -42,6 +42,16 @@ export interface PlanDeviation {
     previousHash: string;
     acceptedHash: string;
     reason: string;
+    supersededRequirement?: string;
+    replacementRequirement?: string;
+}
+
+export interface EpicFindingDecision {
+    findingId: string;
+    title: string;
+    decision: "deferred" | "wont_fix";
+    reason: string;
+    decidedAt: string;
 }
 
 export interface PlanDependency {
@@ -72,6 +82,7 @@ export interface PlanState {
     approvedHash: string | null;
     approvedDelivery?: PlanDelivery;
     deviations: PlanDeviation[];
+    findingDecisions: EpicFindingDecision[];
     validation: PlanValidation;
     publication: PlanPublication;
     completion: PlanCompletion | null;
@@ -101,7 +112,15 @@ export type PlanEvent =
     | { type: "revise_plan" }
     | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
-    | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
+    | {
+          type: "accept_deviation";
+          body: string;
+          reviewedHash: string;
+          reason: string;
+          supersededRequirement?: string;
+          replacementRequirement?: string;
+      }
+    | { type: "decide_findings"; decisions: readonly EpicFindingDecision[] }
     | { type: "decline_deviation"; body: string; reviewedHash: string }
     | { type: "set_status"; status: PlanStatus; reason?: string; at?: string; heldWorktree?: HeldWorktree }
     | {
@@ -124,6 +143,7 @@ export function initialState(): PlanState {
         approvedHash: null,
         progress: null,
         deviations: [],
+        findingDecisions: [],
         validation: { status: "pending" },
         publication: { status: "pending" },
         completion: null,
@@ -193,7 +213,7 @@ function setStatus(state: PlanState, status: PlanStatus): PlanState {
         throw new Error(`Cannot change Plan status from ${state.status} to ${status}.`);
     }
     if (status === PlanStatuses.DRAFT) {
-        return { ...initialState(), deviations: state.deviations };
+        return { ...initialState(), deviations: state.deviations, findingDecisions: state.findingDecisions };
     }
     if (state.status === PlanStatuses.REVIEWED && status === PlanStatuses.IMPLEMENTED) {
         return { ...state, status, validation: { status: "pending" }, publication: { status: "pending" } };
@@ -316,12 +336,28 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 previousHash: state.approvedHash,
                 acceptedHash: event.reviewedHash,
                 reason: event.reason,
+                ...(event.supersededRequirement !== undefined && {
+                    supersededRequirement: event.supersededRequirement,
+                }),
+                ...(event.replacementRequirement !== undefined && {
+                    replacementRequirement: event.replacementRequirement,
+                }),
             };
             return {
                 ...state,
                 approvedHash: event.reviewedHash,
                 deviations: [...state.deviations, deviation],
             };
+        }
+        case "decide_findings": {
+            if (isClosed(state.status)) throw new Error("Cannot decide findings on a closed Plan.");
+            const decisions = new Map(state.findingDecisions.map((decision) => [decision.findingId, decision]));
+            for (const decision of event.decisions) {
+                if (!decision.reason.trim())
+                    throw new Error(`Give a reason for the decision on finding ${decision.findingId}.`);
+                decisions.set(decision.findingId, { ...decision });
+            }
+            return { ...state, findingDecisions: [...decisions.values()] };
         }
         case "manual_move": {
             if (
@@ -342,9 +378,9 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                     (!resetReturnsToDraft(state) || state.execution?.mode === "worktree"))
             )
                 throw new Error("This Plan cannot be reset to draft without resetting its worktree.");
-            return { ...initialState(), deviations: state.deviations };
+            return { ...initialState(), deviations: state.deviations, findingDecisions: state.findingDecisions };
         case "begin_execution_reset": {
-            const { execution, approvedHash, deviations } = state;
+            const { execution, approvedHash, deviations, findingDecisions } = state;
             if (
                 execution?.mode !== "worktree" ||
                 !canResetExecution(state) ||
@@ -364,21 +400,22 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 executionResetPending: true,
                 approvedHash,
                 deviations,
+                findingDecisions,
             };
         }
         case "finish_execution_reset": {
             if (state.status !== PlanStatuses.ON_HOLD || !state.executionResetPending)
                 throw new Error("This Plan has no pending worktree reset.");
             if (resetReturnsToDraft(state)) {
-                const { deviations, execution, executionId } = state;
-                return { ...initialState(), deviations, execution, executionId };
+                const { deviations, findingDecisions, execution, executionId } = state;
+                return { ...initialState(), deviations, findingDecisions, execution, executionId };
             }
             const { executionResetPending: _pending, holdReason: _reason, ...next } = state;
             return { ...next, status: PlanStatuses.IN_PROGRESS, heldFromStatus: null };
         }
         case "revise_plan":
             assertPlanningWrite(state);
-            return { ...initialState(), deviations: state.deviations };
+            return { ...initialState(), deviations: state.deviations, findingDecisions: state.findingDecisions };
         case "return_to_planning": {
             if (
                 state.status === PlanStatuses.IMPLEMENTED &&
@@ -386,13 +423,13 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 state.executionId &&
                 !publicationComplete(state.publication)
             ) {
-                const { deviations, execution, executionId, progress } = state;
-                return { ...initialState(), deviations, execution, executionId, progress };
+                const { deviations, findingDecisions, execution, executionId, progress } = state;
+                return { ...initialState(), deviations, findingDecisions, execution, executionId, progress };
             }
             if (state.status !== PlanStatuses.READY_FOR_WORK && state.status !== PlanStatuses.READY_FOR_DECOMPOSITION)
                 throw new Error("Choose a ready Plan or an implemented Plan with a worktree.");
-            const { deviations, execution, executionId } = state;
-            return { ...initialState(), deviations, execution, executionId };
+            const { deviations, findingDecisions, execution, executionId } = state;
+            return { ...initialState(), deviations, findingDecisions, execution, executionId };
         }
         case "set_status": {
             const next = setStatus(state, event.status);

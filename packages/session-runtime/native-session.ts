@@ -480,7 +480,7 @@ export async function buildAgentSession({
         !finalCustomTools.find((tool) => tool.name === "record_plan_deviation")
     ) {
         const { createPlanDeviationTool } = await import("./native-tools/plan-deviation.ts");
-        finalCustomTools.push(createPlanDeviationTool({ hostedSession: targetHostedSession }));
+        finalCustomTools.push(createPlanDeviationTool({ hostedSession: targetHostedSession, triageMeta }));
     }
 
     if (
@@ -952,7 +952,7 @@ export async function composeClaudeCliBridgedTools({
     }
     if (declared.has("record_plan_deviation") && hostedSession && !hasTool("record_plan_deviation")) {
         const { createPlanDeviationTool } = await import("./native-tools/plan-deviation.ts");
-        finalCustomTools.push(createPlanDeviationTool({ hostedSession }));
+        finalCustomTools.push(createPlanDeviationTool({ hostedSession, triageMeta }));
     }
     if (declared.has("artifact_written") && hostedSession && !hasTool("artifact_written")) {
         const { createArtifactWrittenTool } = await import("./native-tools/artifact-written.ts");

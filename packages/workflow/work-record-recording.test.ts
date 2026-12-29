@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { openWorkRecordRecording } from "./work-record-recording.ts";
@@ -141,6 +141,66 @@ test("Recorder uses published completion evidence and skips a Plan awaiting publ
         assert.ok(!record.body.includes(commit));
         assert.equal((await store.plans.get(sequence.id)).state.status, "verified");
         assert.equal((await recording.automatic(sequence.id)).status, "skipped");
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("CORE-EPIC-7: Epic record lists findings the owner deferred or declined", async () => {
+    const root = await mkdtemp(join(getHomeDir(), "recording-epic-"));
+    try {
+        const store = openPlanStore(await projects.open(root));
+        const { plans } = store;
+        const epic = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
+        const child = await plans.write({ name: "export", body: "Support JSON.", parentId: epic.id });
+        const childWriter = await plans.lock(child.id, "Plan Engineer");
+        const approved = await plans.approve(child.id, approvalHash(child.body), childWriter);
+        await plans.saveConfirmedDeviation(
+            childWriter,
+            planRevision(approved),
+            "Support CSV.",
+            "Use one export format.",
+            {
+                supersededRequirement: "Support JSON.",
+                replacementRequirement: "Support CSV.",
+            },
+        );
+        await plans.unlock(childWriter);
+        const writer = await plans.lock(epic.id, "Owner");
+        const decidedAt = "2026-12-15T01:02:03Z";
+        await plans.saveFindingDecisions(writer, planRevision(await plans.getById(epic.id)), [
+            {
+                findingId: "R1-1",
+                title: "Slow preview",
+                decision: "deferred",
+                reason: "Wait for preview redesign.",
+                decidedAt,
+            },
+            {
+                findingId: "R1-2",
+                title: "Missing export format",
+                decision: "wont_fix",
+                reason: "CSV is sufficient.",
+                decidedAt,
+            },
+        ]);
+        await plans.advance(writer, { type: "user_verify", note: "Checked the Epic.", at: decidedAt });
+        await plans.unlock(writer);
+        const recording = openWorkRecordRecording(root, {
+            store,
+            runRecorder() {
+                return Promise.resolve({ kind: "submitted", sections: { title: "Exports", summary: "Delivered CSV export." } });
+            },
+        });
+        const result = await recording.retry(epic.id);
+        assert.equal(result.status, "generated", result.message);
+        const record = await store.workRecords.get(result.recordId);
+        assert.match(
+            record.body,
+            /## Approved Plan changes[\s\S]*- export\n[\s\S]*Support JSON\.[\s\S]*Support CSV\.[\s\S]*## Deferred findings\n\n- R1-1.*Slow preview: Deferred.*Wait for preview redesign\.\n- R1-2.*Missing export format: Won't fix.*CSV is sufficient\./,
+        );
+        assert.equal(record.body.match(/Use one export format\./g)?.length, 1);
+        assert.deepEqual((await plans.getById(epic.id)).state.deviations, []);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
