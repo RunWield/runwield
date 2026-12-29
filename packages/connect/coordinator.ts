@@ -452,7 +452,6 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     if (
         record.state === "validating" &&
         request?.kind === "decision" &&
-        request.interaction.type === "code_review" &&
         !record.validation?.resume &&
         !record.validation?.holder
     ) {
@@ -462,7 +461,9 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
                 ...record,
                 validation: {
                     coverage: [],
-                    reason: "The Code Review changed in Core. Call start_validation to restore the current wait.",
+                    reason: request.interaction.type === "code_review"
+                        ? "The Code Review changed in Core. Call start_validation to restore the current wait."
+                        : "The validation decision changed in Core. Call start_validation to continue.",
                 },
             };
     }
@@ -2948,6 +2949,10 @@ export async function runValidationOperation(
             } catch {
                 fresh = false;
             }
+        }
+        if (checkpoint.request.kind === "decision") {
+            const pending = (await readAttachedAttemptProgress(current))?.pendingAction;
+            fresh = pending?.kind === "decision" && sameHostIdentity(pending.identity, checkpoint.request.identity);
         }
         if (fresh) {
             const decision = await accept(operation, envelope, current, { state: "validating", pendingAction: null });

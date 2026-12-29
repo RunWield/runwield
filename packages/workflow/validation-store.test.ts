@@ -18,7 +18,7 @@ import {
     type WorkflowValidationResult,
 } from "./host-contract.ts";
 import { workflowMetrics } from "./metrics.ts";
-import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
+import { readValidationCheckpoint, type ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 import {
     preflightValidationHostResponse,
     readValidationHostRequest,
@@ -1353,3 +1353,171 @@ for (const interrupted of [false, true]) {
         }
     });
 }
+
+const reviewTestFiles = ["alpha.test.ts", "beta.test.ts", "claimed.test.ts", "detached.test.ts"];
+
+async function affectedPlanFixture(t: TestContext) {
+    const repo = await gitValidationFixture(t, "# Plan\n\n## Verification Plan\n### Scenarios\n- **CLAIM-1** Verify the recorded outcome.\n");
+    const { root, project, workspace, git, args } = repo;
+    const log = join(project.path, "arguments.log");
+    const failFull = join(project.path, "fail-full");
+    const failAffected = join(project.path, "fail-affected");
+    const script = `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+for test in "$@"; do
+  if [ "$test" = detached.test.ts ] && [ -e '${failFull}' ]; then exit 1; fi
+  if [ "$test" = alpha.test.ts ] && [ -e '${failAffected}' ]; then exit 1; fi
+done
+`;
+    await Promise.all([
+        writeFile(join(workspace.path, "check.sh"), script),
+        writeFile(join(workspace.path, "alpha.ts"), "export function onlyAlphaAffected() { return 1; }\n"),
+        writeFile(join(workspace.path, "beta.ts"), "export function onlyBetaAffected() { return 1; }\n"),
+        writeFile(join(workspace.path, "alpha.test.ts"), 'import { onlyAlphaAffected } from "./alpha";\ntest("alpha", () => onlyAlphaAffected());\n'),
+        writeFile(join(workspace.path, "beta.test.ts"), 'import { onlyBetaAffected } from "./beta";\ntest("beta", () => onlyBetaAffected());\n'),
+        writeFile(join(workspace.path, "claimed.test.ts"), 'test("CLAIM-1: check the outcome", () => true);\n'),
+        writeFile(join(workspace.path, "detached.test.ts"), 'test("detached", () => true);\n'),
+    ]);
+    git(workspace.path, "add", ".");
+    git(workspace.path, "commit", "-qm", "Add tests and implementation");
+    await workflowValidationCommand.save(root, `sh check.sh ${reviewTestFiles.join(" ")}`);
+    setExactProjectCustomSetting("affected_tests_command", "sh check.sh {tests}", root);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    return {
+        ...repo, failFull, failAffected,
+        advance: (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume }),
+        readRuns: async () => (await readFile(log, "utf8")).trim().split("\n").map((line) => line.split(" ").sort()),
+        change: (name: "alpha" | "beta", value: number) => writeFile(join(workspace.path, `${name}.ts`),
+            `export function only${name === "alpha" ? "Alpha" : "Beta"}Affected() { return ${value}; }\n`),
+    };
+}
+
+function affectedReviewVerdict(review: Extract<ValidationHostRequest, { kind: "reviewer" }>,
+    outcome: NonNullable<Extract<ValidationHostResume, { kind: "reviewer" }>["outcome"]>): ValidationHostResume {
+    const read = createReviewDiffReader({ full: review.fullDiff, repair: review.repairDiff, inherited: review.inherited });
+    const diff = review.requiredScope === "full" ? review.fullDiff : review.repairDiff;
+    const paths = [...diff.matchAll(/^diff --git a\/\S+ b\/(\S+)$/gm)].map(([, path]) => path);
+    return {
+        kind: "reviewer", identity: review.identity, outcome,
+        coverage: paths.map((path) => {
+            const { coverage } = read({ command: "show", path, scope: review.requiredScope });
+            assert.ok(coverage, `No review coverage for ${path}`);
+            return coverage;
+        }),
+    };
+}
+
+test("CORE-VAL-12: a review repair runs affected tests", async (t) => {
+    const repo = await affectedPlanFixture(t);
+    setExactProjectCustomSetting("codereview", "always", repo.root);
+    const first = request(await repo.advance(), "reviewer");
+    assert.match(first.prompt, /tagged; suite passed/);
+    const repair1 = request(await repo.advance(affectedReviewVerdict(first, { approved: false, findings: [{ title: "Fix alpha" }] })), "repair");
+    await repo.change("alpha", 2);
+    const second = request(await repo.advance(finishRepair(repair1)), "reviewer");
+    assert.match(second.prompt, /tagged; no test result/);
+    assert.doesNotMatch(second.prompt, /tagged; suite passed/);
+    const repair2 = request(await repo.advance(affectedReviewVerdict(second, { approved: false, findings: [{ id: "R1-1", title: "Still fix alpha", status: "fix_rejected", rejectionReason: "Regression remains." }] })), "repair");
+    await repo.change("beta", 2);
+    const third = request(await repo.advance(finishRepair(repair2)), "reviewer");
+    const owner = request(await repo.advance(affectedReviewVerdict(third, { approved: true, findings: [{ id: "R1-1", title: "Fixed", status: "fix_confirmed" }] })), "decision");
+    const ownerRepair = request(await repo.advance({ kind: "decision", identity: owner.identity, answer: { outcome: "feedback", message: "Make the final adjustment." } }), "repair");
+    await repo.change("beta", 3);
+    const nextOwner = request(await repo.advance(finishRepair(ownerRepair)), "decision");
+    assert.equal((await repo.advance({ kind: "decision", identity: nextOwner.identity, answer: { outcome: "approved" } })).kind, "verified");
+    assert.deepEqual(await repo.readRuns(), [
+        reviewTestFiles,
+        ["alpha.test.ts", "claimed.test.ts"],
+        ["alpha.test.ts", "beta.test.ts", "claimed.test.ts"],
+        ["alpha.test.ts", "beta.test.ts", "claimed.test.ts"],
+    ]);
+    const report = parseDeliveryReport((await repo.plans.deliveryReport(repo.plan.id))!);
+    const row = report.rows.find(({ label }) => label === "Mechanical tests / CI");
+    assert.equal(row?.outcome, "Passed (affected tests)");
+    assert.match(row.detail, /3 affected test files.*An earlier full run passed/);
+    assert.equal(report.validationCounts?.ciRuns, 4);
+});
+
+for (const firstFailure of ["full", "affected"] as const) {
+    test(`CORE-VAL-13: a failed check requires a full run (${firstFailure} failure)`, async (t) => {
+        const repo = await affectedPlanFixture(t);
+        await writeFile(repo.failFull, "The suite-only test must fail.");
+        let firstRepair;
+        if (firstFailure === "affected") {
+            await rm(repo.failFull);
+            const reviewer = request(await repo.advance(), "reviewer");
+            const reviewRepair = request(await repo.advance(affectedReviewVerdict(reviewer, { approved: false, findings: [{ title: "Fix alpha" }] })), "repair");
+            await repo.change("alpha", 2);
+            await writeFile(repo.failAffected, "Only the affected run should see this.");
+            firstRepair = request(await repo.advance(finishRepair(reviewRepair)), "repair");
+            await rm(repo.failAffected);
+            await writeFile(repo.failFull, "The suite-only test must fail.");
+        } else {
+            firstRepair = request(await repo.advance(), "repair");
+        }
+        await repo.change("beta", 3);
+        const due = await runValidationAttempt({ ...repo.args, hostResume: finishRepair(firstRepair), singleStep: true });
+        assert.equal(due.continueValidation, true);
+        await repo.plans.unlock(repo.args.writer);
+        const writer = await openPlanStore(repo.project).plans.lock(repo.plan.id, "restart for full check");
+        const repair = request(await runValidationAttempt({ ...repo.args, writer }), "repair");
+        assert.notEqual(repair.identity.repairGeneration, firstRepair.identity.repairGeneration);
+        assert.deepEqual(await repo.readRuns(), firstFailure === "affected"
+            ? [reviewTestFiles, ["alpha.test.ts", "claimed.test.ts"], reviewTestFiles]
+            : [reviewTestFiles, reviewTestFiles]);
+    });
+}
+
+test("CORE-VAL-16: a Plan is delivered with checks off", async (t) => {
+    const { root, project, plans, plan, args } = await gitValidationFixture(t);
+    setExactProjectCustomSetting("mechanicalValidation", "off", root);
+    setExactProjectCustomSetting("workflowMetrics", true, root);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    const reviewer = request(await runValidationAttempt(args), "reviewer");
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRuns ?? 0, 0);
+    const delivered = await runValidationAttempt({ ...args, hostResume: verdict(reviewer, { approved: true }) });
+    assert.equal(delivered.kind, "verified", delivered.reason ?? "Expected delivery.");
+    const report = parseDeliveryReport((await plans.deliveryReport(plan.id))!);
+    const row = report.rows.find(({ label }) => label === "Mechanical tests / CI");
+    assert.equal(row?.outcome, "Skipped");
+    assert.equal(row.tone, "neutral");
+    assert.equal(report.validationCounts?.ciRuns ?? 0, 0);
+    assert.ok(!report.validationEvidence?.some(({ kind }) => kind === "ci"));
+    const journal = await readFile(workflowMetrics.projects.journalPath(project.root), "utf8");
+    assert.doesNotMatch(journal, /"event":"verification_command_completed"/);
+});
+
+test("CORE-VAL-19: turning checks off releases a failed check", async (t) => {
+    const { root, project, workspace, plans, plan, args } = await gitValidationFixture(t);
+    const { checks } = await countCheckRuns(project);
+    setExactProjectCustomSetting("mechanicalValidation", "off", workspace.path);
+    const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    let result = await advance();
+    for (let n = 0; n < 3; n++) result = await advance(finishRepair(request(result, "repair")));
+    assert.equal(request(result, "decision").identity.key, "ci_limit");
+    assert.equal(await checks(), 4);
+    const previous = (await plans.get(plan.id)).validationCounts;
+    setExactProjectCustomSetting("mechanicalValidation", "off", root);
+    await plans.unlock(args.writer);
+    const reopened = openPlanStore(project).plans;
+    const writer = await reopened.lock(plan.id, "resume with checks off");
+    request(await runValidationAttempt({ ...args, writer }), "reviewer");
+    assert.equal(await checks(), 4);
+    const saved = await reopened.get(plan.id);
+    assert.deepEqual(saved.validationCounts, previous);
+    const checkpoint = readValidationCheckpoint(saved);
+    assert.equal(checkpoint?.deliveryEvidence.at(-1)?.kind, "ci-skip");
+    assert.equal(checkpoint?.ciFailure, undefined);
+});
+
+test("an independent edit after a review repair forces a full Plan check", async (t) => {
+    const repo = await affectedPlanFixture(t);
+    const review = request(await repo.advance(), "reviewer");
+    const repair = request(await repo.advance(affectedReviewVerdict(review, { approved: false, findings: [{ title: "Fix alpha" }] })), "repair");
+    await repo.change("alpha", 2);
+    const due = await runValidationAttempt({ ...repo.args, hostResume: finishRepair(repair), singleStep: true });
+    assert.equal(due.continueValidation, true);
+    await repo.change("beta", 3);
+    request(await repo.advance(), "reviewer");
+    assert.deepEqual(await repo.readRuns(), [reviewTestFiles, reviewTestFiles]);
+});

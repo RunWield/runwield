@@ -132,13 +132,26 @@ history and pending export payloads, not Sessions, Plans, worktrees, settings, o
 Report readable with old measurements hidden. **Clear did not finish** offers **Retry clear**, with confirmation, beside
 the affected Project. Retry works with recording off and does not enable recording.
 
+## Mechanical Validation
+
+Use **Mechanical validation** in `/settings` for this Project or all Projects. `mechanicalValidation` is `auto` by
+default. Auto runs affected tests when available for Quick Fixes and Plan review repairs, and the full
+`verification_command` for the first Plan check, Plan CI repairs, and the Epic Integration Gate. `full` always runs
+the full command. `off` skips checks without asking for a command. The primary checkout’s Project setting overrides
+the personal setting. Invalid values use `full`.
+
+`affected_tests_command` is a Project command with a `{tests}` placeholder for quoted test file paths. Include any
+static checks that must run. Init can offer the command or leave it unset. When the setting is missing or selection
+cannot produce a safe command, RunWield runs the full Verification Command and shows why. Cymbal can miss tests
+that use callbacks or dynamic calls. Use `full` when all tests must run.
+
 ## Other user-facing keys
 
 - `defaultProvider`, `defaultModel`, and `defaultThinkingLevel`: base model defaults.
 - `theme`: active TUI theme.
 - `compaction.enabled`, `compaction.reserveTokens`, and `compaction.keepRecentTokens`: automatic compaction behavior.
 - `compactOnResumeThresholdPercent`: when resume offers compaction.
-- `verification_command`: local validation command used by Mechanical Validation.
+- `verification_command`: full command used by Mechanical Validation.
 - `codereview`: human code-review gate; `none`, `ask`, or `always`.
 - `cleanupMergedWorktrees`: whether verified merged worktrees are cleaned up.
 - `workRecords.autoGenerateOnPlanCompletion`: automatic Work Record creation after supported terminal outcomes.

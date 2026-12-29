@@ -44,11 +44,21 @@
         },
         "verification_command": {
             "type": "string",
-            "description": "Command used by workflow validation. Usually project-scoped."
+            "description": "Full command used by Mechanical Validation. Usually Project-scoped."
+        },
+        "mechanicalValidation": {
+            "type": "string",
+            "enum": ["auto", "full", "off"],
+            "default": "auto",
+            "description": "Auto can run affected tests for Quick Fixes and Plan review repairs. Full always runs the Verification Command. Off skips Mechanical Validation. A Project setting overrides the global setting."
+        },
+        "affected_tests_command": {
+            "type": "string",
+            "description": "Project command for selected test files. RunWield replaces each {tests} placeholder with quoted file paths. Include any static checks the command must run."
         },
         "test_results_path": {
             "type": "string",
-            "description": "JUnit file or directory written by the Verification Command, relative to the execution checkout root."
+            "description": "JUnit file or directory written by the full or affected validation command, relative to the execution checkout root."
         },
         "codereview": {
             "type": "string",

@@ -14,6 +14,7 @@ import {
     ValidationHostRejected,
     ValidationHostShutdown,
     type ValidationHostRequest,
+    type ValidationLocalCIOptions,
     type ValidationHostResume,
     type ValidationSessionPort,
     type ValidationRepairHandoff,
@@ -23,12 +24,13 @@ import { applyRoundFindings, claimReviewFixes, openItems, renderOpenItems } from
 import {
     buildDeliveryReport,
     deliveryReportInput,
+    latestMechanicalEvidence,
     type DeliveryEvidenceKind,
     type DeliveryReport,
     type DeliveryReportRecording,
 } from "./delivery-report.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
-import { claimedScenarios, collectScenarioEvidence } from "./scenario-evidence.ts";
+import { claimedScenarios, collectScenarioEvidence, findClaimedScenarioFiles } from "./scenario-evidence.ts";
 import { getCodeReviewMode, getGuidedReviewMode } from "./review-settings.ts";
 import {
     planTriage,
@@ -37,6 +39,7 @@ import {
     type ActiveExecutionWorkflow,
 } from "./state.ts";
 import {
+    pendingValidationRequest,
     readValidationCheckpoint,
     readValidationPlan,
     ValidationAttempt,
@@ -241,7 +244,7 @@ async function expandRequest(
     ref: ValidationPlanReference,
     checkpoint: ValidationAttemptCheckpoint,
 ) {
-    const request = checkpoint.pending;
+    const request = pendingValidationRequest(source.project.root, checkpoint);
     if (!request) return undefined;
     if (request.kind === "recorder")
         return delivered(source.plan) || isInPlaceDelivery(source.plan)
@@ -751,6 +754,7 @@ async function runSteps(
             await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
         await attempt.save({
             step: "ci",
+            fullCheckTree: undefined,
             scenarioEvidence: undefined,
             pending: undefined,
             repair: undefined,
@@ -843,7 +847,8 @@ async function runSteps(
                 : await candidate(await getExecution());
         const repairInFlight = saved.repair?.dispatched || saved.pending?.kind === "repair";
         const expected = saved.step === "repair" ? { ...saved, tree: saved.repair?.baselineTree } : saved;
-        if (current && saved.step !== "ci" && !repairInFlight && !sameCandidate(current, expected)) {
+        const compareCandidate = saved.step !== "ci" || saved.fullCheckTree !== undefined;
+        if (current && compareCandidate && !repairInFlight && !sameCandidate(current, expected)) {
             await recheckChangedCandidate();
             continue;
         }
@@ -852,13 +857,28 @@ async function runSteps(
             case "ci": {
                 if (attempt.plan.state.status === PlanStatuses.REVIEWED)
                     await attempt.advance({ type: "set_status", status: PlanStatuses.IMPLEMENTED });
-                const cwd = (await getExecution()).executionCwd;
+                const { executionCwd: cwd, executionMode } = await getExecution();
                 if (current?.tree && !current.diff.trim() && !isQuickFix())
                     return stop("The execution worktree has no implementation diff.", "failed");
-                report("Running the Project validation command.", "ci", "ci", "running");
+                const mode = workflowExecutionPreferences.read(project.root).mechanicalValidation;
+                const previousCheck = latestMechanicalEvidence(saved.deliveryEvidence);
+                const quickFixNeedsFull = saved.quickFixRequiresFull || (saved.ciFailure && !previousCheck?.coverage);
+                const eligibleBase = isQuickFix() ? (quickFixNeedsFull ? undefined : current?.ancestor) : saved.fullCheckTree;
+                const affectedSince = mode === "auto" && executionMode !== "non_git_in_place" ? eligibleBase : undefined;
+                const scenarioTests = affectedSince && current?.head
+                    ? await findClaimedScenarioFiles(cwd, current.head, claimedScenarios(attempt.plan.body, attempt.plan.name)).catch(() => [])
+                    : undefined;
                 await attempt.assertCurrent();
-                const waitingForCommand =
+                const waitingForCommand = mode !== "off" &&
                     !ports && saved.pending?.kind === "decision" && saved.pending.identity.key === "validation-command";
+                const checkOptions: ValidationLocalCIOptions = {
+                    cwd,
+                    affectedSince,
+                    scenarioTests,
+                    onCommandStart(_command, check) {
+                        report(buildValidationUserMessage({ kind: "ci_running", check }), "ci", "ci", "running");
+                    },
+                };
                 let checkedCandidate = current;
                 const started = performance.now();
                 const runId = randomUUID();
@@ -866,18 +886,18 @@ async function runSteps(
                     ? { kind: "command_missing" as const }
                     : ports
                       ? await ports.localCI.run({
-                            cwd,
+                            ...checkOptions,
                             async afterCommandSaved() {
                                 await attempt.assertCurrent();
                                 checkedCandidate = await candidate(await getExecution());
                             },
                         })
                       : await workflowValidationCommand.run({
-                            cwd,
+                            ...checkOptions,
                             settingsPolicy: "exact-project",
                             signal,
                         });
-                if (!waitingForCommand) {
+                if (!waitingForCommand && ci.kind !== "skipped") {
                     await observe({
                         event: "validation_attempt",
                         category: "validation",
@@ -917,7 +937,35 @@ async function runSteps(
                     continue;
                 }
                 await attempt.assertCurrent();
+                if (ci.kind === "skipped") {
+                    const message = buildValidationUserMessage({ kind: "checks_skipped" });
+                    const captured = await candidate(await getExecution());
+                    const claimed = claimedScenarios(attempt.plan.body, attempt.plan.name);
+                    await attempt.save({
+                        step: saved.afterHumanRepair ? "human" : "review",
+                        tree: captured.tree,
+                        head: captured.head,
+                        ancestor: captured.ancestor,
+                        fullCheckTree: undefined,
+                        quickFixRequiresFull: undefined,
+                        ciFailure: undefined,
+                        afterHumanRepair: undefined,
+                        pending: undefined,
+                        deliveryEvidence: [...saved.deliveryEvidence, evidence("ci-skip", "Skipped", message)],
+                        scenarioEvidence: claimed.length
+                            ? await collectScenarioEvidence({ cwd, commit: captured.head, claimed, suitePassed: false })
+                            : undefined,
+                        ...settled(),
+                    });
+                    if (session) emitProgress({ session, triageMeta: planTriage(attempt.plan) }, message, "info", {
+                        stage: "cycle", outcome: "running", checks: { ci: "skipped" },
+                    });
+                    break;
+                }
                 if (ci.kind === "canceled" || ci.kind === "operational_failure") {
+                    if (ci.kind === "operational_failure" && saved.fullCheckTree) {
+                        await attempt.save({ fullCheckTree: undefined });
+                    }
                     await observe({
                         event: "operational_recovery",
                         category: "recovery",
@@ -941,7 +989,7 @@ async function runSteps(
                                   cwd,
                                   commit: captured.head,
                                   claimed,
-                                  suitePassed: true,
+                                  suitePassed: ci.check.coverage === "full",
                                   resultsPath: workflowValidationCommand.resultsPath(cwd),
                                   runStartedAt: ci.runStartedAt,
                               })
@@ -955,6 +1003,10 @@ async function runSteps(
                         step: !unchanged ? "ci" : failed ? "ci_failed" : saved.afterHumanRepair ? "human" : "review",
                         scenarioEvidence: snapshot.kind === "captured" ? snapshot.scenarioEvidence : undefined,
                         ciFailure: unchanged && reason ? { reason, logPath: ci.logPath, runId } : undefined,
+                        fullCheckTree: failed || !unchanged
+                            ? undefined
+                            : ci.check.coverage === "full" ? checkedCandidate?.tree : saved.fullCheckTree,
+                        quickFixRequiresFull: isQuickFix() && failed && ci.check.coverage === "full" ? true : undefined,
                         extraOperations: unchanged ? saved.extraOperations : undefined,
                         afterHumanRepair: failed || !unchanged ? saved.afterHumanRepair : undefined,
                         tree: checkedCandidate?.tree,
@@ -963,7 +1015,10 @@ async function runSteps(
                         pending: undefined,
                         deliveryEvidence: [
                             ...saved.deliveryEvidence,
-                            evidence("ci", ci.timedOut ? "Timed out" : `Exit ${ci.exitCode}`, ci.logPath),
+                            {
+                                ...evidence("ci", ci.timedOut ? "Timed out" : `Exit ${ci.exitCode}`, ci.logPath),
+                                coverage: ci.check,
+                            },
                         ],
                     },
                     ["ciRuns"],
@@ -980,7 +1035,7 @@ async function runSteps(
                         "The execution worktree changed while the validation command ran. Run it again on the updated work.",
                     );
                 if (reason) report(reason, "ci", "ci", "failed");
-                else report("The Project validation command passed.", "ci", "ci", "passed");
+                else report(buildValidationUserMessage({ kind: "checks_passed", check: ci.check }), "ci", "ci", "passed");
                 break;
             }
             case "ci_failed":
@@ -988,6 +1043,10 @@ async function runSteps(
             case "validation_follow_up": {
                 const failure = saved.ciFailure;
                 if (saved.step === "ci_failed") {
+                    if (workflowExecutionPreferences.read(project.root).mechanicalValidation === "off") {
+                        await attempt.save({ step: "ci", pending: undefined, extraOperations: undefined });
+                        break;
+                    }
                     if (!failure) return pause("The saved CI failure is unavailable.");
                     await markRepairFailed(failure.reason);
                     if (ciRepairs() < CI_REPAIR_CYCLES || saved.extraOperations?.includes("ci_repair")) {
@@ -1424,6 +1483,9 @@ async function runSteps(
                             lastRepairReport: outcome.taskReport.report,
                             deliveryEvidence: [...saved.deliveryEvidence, evidence("human-revision", "Started")],
                             afterHumanRepair: true,
+                            tree: updated.tree,
+                            head: updated.head,
+                            ancestor: updated.ancestor,
                         });
                         await recordDecision();
                         break;
@@ -1536,8 +1598,10 @@ async function runSteps(
                     repairReport = response.report;
                 }
                 try {
+                    const repaired = saved.fullCheckTree ? await candidate(execution) : undefined;
                     await attempt.save({
                         step: "ci",
+                        ...(repaired && { tree: repaired.tree, head: repaired.head, ancestor: repaired.ancestor }),
                         pending: undefined,
                         repair: undefined,
                         repairGeneration: undefined,

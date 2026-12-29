@@ -150,6 +150,7 @@ async function runScenario() {
                                         ciStarted++;
                                         return Promise.resolve({
                                             kind: "completed" as const,
+                                            check: { coverage: "full" as const },
                                             exitCode: input.scenario === "ci-repair-progress" ? 1 : 0,
                                             output: "passed",
                                         });

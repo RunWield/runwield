@@ -9,6 +9,7 @@ interface InitVerificationCommandDetails {
     outcome: "saved" | "rejected";
     verificationCommand?: string;
     setupCommand?: string;
+    affectedTestsCommand?: string;
     reason?: string;
 }
 
@@ -34,11 +35,11 @@ export function createSaveProjectCommandsTool(projectRoot: string, options: Save
             const prepared = verificationTool.prepare(params);
             if (!prepared.ok) return reject(prepared.reason);
 
-            const { verificationCommand: command, setupCommand } = prepared;
+            const { verificationCommand: command, setupCommand, affectedTestsCommand } = prepared;
             if (options.planning) {
-                if (setupCommand !== undefined || command === undefined)
+                if (setupCommand !== undefined || affectedTestsCommand !== undefined || command === undefined)
                     return reject(
-                        "Planning can only save a missing verification command. Use Init to configure worktree setup.",
+                        "Planning can only save a missing verification command. Use Init to configure worktree setup or affected tests.",
                     );
                 if (!(await saveProjectVerificationCommandIfMissing(projectRoot, command)))
                     return reject("The Project already has a verification command. Use Init to change it.");
@@ -47,10 +48,13 @@ export function createSaveProjectCommandsTool(projectRoot: string, options: Save
             }
             if (setupCommand !== undefined)
                 await setCustomSetting("worktree_setup_command", setupCommand, "project", projectRoot);
+            if (affectedTestsCommand !== undefined)
+                await setCustomSetting("affected_tests_command", affectedTestsCommand, "project", projectRoot);
             const details: InitVerificationCommandDetails = {
                 outcome: "saved",
                 ...(command !== undefined && { verificationCommand: command }),
                 ...(setupCommand !== undefined && { setupCommand }),
+                ...(affectedTestsCommand !== undefined && { affectedTestsCommand }),
             };
             options.onSaved?.(details);
             return {
@@ -59,6 +63,7 @@ export function createSaveProjectCommandsTool(projectRoot: string, options: Save
                         type: "text",
                         text: [
                             ...(command !== undefined ? [`Saved project verification command: ${command}`] : []),
+                            ...(affectedTestsCommand !== undefined ? [`Saved Project affected tests command: ${affectedTestsCommand}`] : []),
                             ...(setupCommand !== undefined
                                 ? [`Saved project worktree setup command: ${setupCommand || "(no setup required)"}`]
                                 : []),

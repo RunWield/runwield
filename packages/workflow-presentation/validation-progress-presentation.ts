@@ -11,7 +11,7 @@ type ValidationProgressCheckName = keyof ValidationProgressRecord["checks"];
 
 const STAGE_LABELS: Record<ValidationProgressStage, string> = {
     cycle: "Validation",
-    ci: "Verification Command",
+    ci: "Mechanical Validation",
     engineer_repair: "Repair",
     semantic_review: "AI review",
     human_review: "Code review",
@@ -21,7 +21,7 @@ const STAGE_LABELS: Record<ValidationProgressStage, string> = {
 };
 
 const CHECK_LABELS: Record<ValidationProgressCheckName, string> = {
-    ci: "Verification Command",
+    ci: "Mechanical Validation",
     semanticReview: "AI review",
     humanReview: "Code review",
     merge: "Merge worktree",
@@ -48,10 +48,12 @@ export function validationOutcomeLabel(outcome: ValidationProgressOutcome): stri
 
 export function validationProgressHeading(progress: RuntimeValidationProgressPresentationInput): string {
     if (progress.kind === "mechanical") {
-        const outcome = progress.outcome === "verified" ? "done" : validationOutcomeLabel(progress.outcome);
+        const outcome = progress.outcome === "verified"
+            ? progress.checks.ci === "skipped" ? "skipped" : "done"
+            : validationOutcomeLabel(progress.outcome);
         return `${validationCheckLabel("ci")} ${outcome}`;
     }
-    if (progress.outcome === "verified") return "Validation passed";
+    if (progress.outcome === "verified") return progress.checks.ci === "skipped" ? "Validation complete" : "Validation passed";
     if (progress.outcome === "failed") return "Validation failed";
     return `${validationStageLabel(progress.stage)} ${validationOutcomeLabel(progress.outcome)}`;
 }

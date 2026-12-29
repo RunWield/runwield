@@ -550,6 +550,7 @@ export {
     captureReviewCandidate,
     captureWorktreeReview,
     captureWorktreeTree,
+    withWorktreeIndex,
     diffTrees,
     isReviewTreePath,
     readReviewBlob,

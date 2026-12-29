@@ -610,3 +610,23 @@ test("Mascot menu toggles global visibility and reports project overrides", asyn
         }
     });
 });
+
+test("Mechanical validation choices save in both scopes without overriding the Project choice", async () => {
+    await withRuntimeCommandFixture("mechanical-validation-settings-", async ({ projectRoot }) => {
+        const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
+        const harness = makeUiHarness([
+            "mechanicalValidation", "project", "off",
+            "mechanicalValidation", "global", "full",
+            "done",
+        ]);
+        try {
+            await runSettingsCommand([], { uiAPI: harness.uiAPI, sessionRuntime: runtime, sessionId });
+            assertEquals(getCustomSetting("mechanicalValidation", "project", projectRoot), "off");
+            assertEquals(getCustomSetting("mechanicalValidation", "global", projectRoot), "full");
+            assert(harness.messages.some((message) => message.includes("explicit override remains in effect")));
+            assertEquals(harness.selects.find(({ title }) => title === "Mechanical validation")?.options.map(({ value }) => value), ["auto", "full", "off"]);
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});

@@ -11,6 +11,7 @@ import { inspectSemantic } from "../delivery-test-fixture.ts";
 import { CLI_PATH, EVIDENCE, spawnAttachedCli } from "../attached-test-fixture.ts";
 import { type AttachedJsonObject, type AttachedOperationResult } from "@runwield/workflow/attached-operations";
 import process from "node:process";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 function createMcpClient(cwd: string) {
     const transport = new StdioClientTransport({
@@ -141,6 +142,43 @@ test("MCP read tools return invalid_input for malformed or extra arguments", asy
     } finally {
         await client.close().catch(() => {});
         await transport.close().catch(() => {});
+        await fixture.close();
+    }
+});
+
+test("CORE-VAL-16: Claude Code reaches AI review when checks are off and no command is configured", async () => {
+    const fixture = await attachedValidationFixture({ command: null });
+    const { transport, client } = createMcpClient(fixture.root);
+    try {
+        setExactProjectCustomSetting("mechanicalValidation", "off", fixture.root);
+        const position = await fixture.status();
+        await client.connect(transport);
+        const response = await client.callTool({ name: "start_validation", arguments: {
+            operationId: "claude-checks-off", workflowId: fixture.workflowId, expectedRevision: position.revision, payload: {},
+        } });
+        const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
+        assert(result.ok && result.workflow.nextAction.kind === "validation", JSON.stringify(result));
+        assertEquals(result.workflow.nextAction.request.kind, "reviewer");
+        assertEquals(await fixture.ciCount(), 0);
+    } finally {
+        await client.close().catch(() => undefined);
+        await transport.close().catch(() => undefined);
+        await fixture.close();
+    }
+});
+
+test("Connect resumes validation instead of replaying a stale command question when checks turn off", async () => {
+    const fixture = await attachedValidationFixture({ command: null });
+    try {
+        const first = await fixture.call("start_validation", await fixture.status());
+        assert(first.ok && first.workflow.nextAction.kind === "validation");
+        assertEquals(first.workflow.nextAction.request.kind, "decision");
+        setExactProjectCustomSetting("mechanicalValidation", "off", fixture.root);
+        const next = await fixture.call("start_validation", await fixture.status());
+        assert(next.ok && next.workflow.nextAction.kind === "validation", JSON.stringify(next));
+        assertEquals(next.workflow.nextAction.request.kind, "reviewer");
+        assertEquals(await fixture.ciCount(), 0);
+    } finally {
         await fixture.close();
     }
 });

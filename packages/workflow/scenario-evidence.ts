@@ -107,6 +107,7 @@ async function searchCommit(cwd: string, commit: string, patterns: readonly stri
             "--no-heading",
             "--no-color",
             "--fixed-strings",
+            "--full-name",
             "--text",
             ...patterns.flatMap((pattern) => ["-e", pattern]),
             commit,
@@ -209,6 +210,21 @@ async function readCurrentResults({ cwd, resultsPath, runStartedAt }: CollectSce
     return await readJUnitResults([path], runStartedAt);
 }
 
+function scenarioPattern(id: string) {
+    const literal = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}-])${literal}(?![\\p{L}\\p{N}]|-[A-Z\\p{N}])`, "u");
+}
+
+/** Find repository-relative paths carrying an exact claimed ID at the candidate commit. */
+export async function findClaimedScenarioFiles(cwd: string, commit: string, claimed: readonly ScenarioClaim[]): Promise<string[]> {
+    if (!claimed.length) return [];
+    const ids = [...new Set(claimed.map(({ id }) => id))];
+    const patterns = ids.map(scenarioPattern);
+    const files = await searchCommit(cwd, commit, ids);
+    return [...files].filter(([, lines]) => lines.some((line) => patterns.some((pattern) => pattern.test(line))))
+        .map(([path]) => path);
+}
+
 export async function collectScenarioEvidence(input: CollectScenarioEvidenceInput): Promise<ScenarioEvidence> {
     const { cwd, commit, claimed } = input;
     if (!claimed.length) return { rows: [], duplicateDeclarations: [], resultsSource: "none" };
@@ -238,8 +254,7 @@ export async function collectScenarioEvidence(input: CollectScenarioEvidenceInpu
     const duplicateDeclarations: DuplicateDeclaration[] = [];
     for (const [id, claimedBy] of sourcesById) {
         const sources = [...claimedBy];
-        const literal = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const matches = new RegExp(`(?<![\\p{L}\\p{N}-])${literal}(?![\\p{L}\\p{N}]|-[A-Z\\p{N}])`, "u");
+        const matches = scenarioPattern(id);
         const cases = testCases.filter((test) => matches.test(test.name) || matches.test(test.className));
         const paths = declarations.get(id);
         if (paths && paths.length > 1) duplicateDeclarations.push({ id, paths });

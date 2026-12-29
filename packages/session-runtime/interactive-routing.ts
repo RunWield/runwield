@@ -63,7 +63,7 @@ import { runPlanningAgent } from "./interactive-planning.ts";
 import { runMechanicalValidation, skipQuickFixMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
-import { projectGit } from "@runwield/projects";
+import { captureWorktreeTree, projectGit } from "@runwield/projects";
 
 import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/workflow/completion-outbox";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
@@ -335,9 +335,11 @@ export async function dispatchPostTriage({
             return;
         }
 
+        const checkBaseTree = gitAvailable ? await captureWorktreeTree(projectRoot) : undefined;
         await activateAgent(route.agentName);
         hostedSession.setActiveExecutionWorkflow(
             createQuickFixWorkflow({
+                checkBaseTree,
                 triage: normalizedTriage,
                 projectRoot,
                 manualQaName,
@@ -405,8 +407,8 @@ export async function dispatchPostTriage({
             agentName: route.agentName,
             details: {
                 taskCompletedObserved: true,
-                mechanicalValidationRan: true,
-                mechanicalValidationPassed: mechanicalResult?.passed,
+                mechanicalValidationRan: !mechanicalResult.skipped,
+                mechanicalValidationPassed: mechanicalResult.skipped ? undefined : mechanicalResult.passed,
                 attempts: mechanicalResult?.attempts,
             },
         });

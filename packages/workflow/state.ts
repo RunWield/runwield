@@ -9,6 +9,7 @@ export type {
     ValidationCheckpointState,
 } from "./validation-checkpoint.ts";
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
+import { latestMechanicalEvidence } from "./delivery-report.ts";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
 import { type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
@@ -42,6 +43,7 @@ export interface TriageMeta {
     validationCheckpoint?: ValidationCheckpoint;
     validationPhase?: ValidationCheckpointPhase;
     validationCiAttempts?: number;
+    validationCiSkipped?: boolean;
     validationSemanticRounds?: number;
     humanReviewMode?: string;
     humanReviewDecision?: string;
@@ -97,6 +99,7 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
     pairCapabilityLost?: boolean;
     pairPauseReason?: "stop" | "canceled";
     pairStopRequested?: boolean;
+    checkBaseTree?: string;
     manualQaName?: string;
     manualQaContext?: string;
 }
@@ -104,6 +107,7 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
 /** Facts recorded when native routing starts a Quick Fix. */
 export interface QuickFixWorkflowStart {
     triage: TriageOutcome;
+    checkBaseTree?: string;
     projectRoot: string;
     manualQaName: string;
     manualQaContext: string;
@@ -113,6 +117,7 @@ export interface QuickFixWorkflowStart {
 /** Build the initial execution state for a Quick Fix in the current checkout. */
 export function createQuickFixWorkflow({
     triage,
+    checkBaseTree,
     projectRoot,
     manualQaName,
     manualQaContext,
@@ -126,6 +131,7 @@ export function createQuickFixWorkflow({
         executionAttemptStartedAtMs: startedAtMs,
         projectRoot,
         executionCwd: projectRoot,
+        checkBaseTree,
         manualQaName,
         manualQaContext,
     };
@@ -197,7 +203,7 @@ export {
 
 /** Progress evidence from a stored attempt or a live Session. */
 export interface WorkflowProgressFact {
-    kind: "validation_checkpoint" | "publication" | "registry" | "session";
+    kind: "mechanical_check" | "validation_checkpoint" | "publication" | "registry" | "session";
     phase?: string | null;
     state?: string | null;
     status?: string | null;
@@ -332,6 +338,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         validationCheckpoint: checkpoint,
         validationPhase: checkpoint?.nextPhase,
         validationCiAttempts: plan.validationCounts?.ciRepairs,
+        validationCiSkipped: latestMechanicalEvidence(checkpoint?.deliveryEvidence)?.kind === "ci-skip",
         validationSemanticRounds: checkpoint?.rounds,
         order: typeof order === "number" ? order : undefined,
         tickets:

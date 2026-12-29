@@ -1,13 +1,14 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
 import type { Plan, ReviewIssueCounts, ValidationCounts, WorkRecord } from "@runwield/plan-store";
 import { isArtifactKind, type ArtifactKind } from "@runwield/resources/artifact-kind";
+import type { ValidationCheck } from "./host-contract.ts";
 import type { GuidedReviewMode } from "./guided-review.ts";
 import type { getCodeReviewMode } from "./review-settings.ts";
 import type { ScenarioEvidence, ScenarioEvidenceRow } from "./scenario-evidence.ts";
 import type { TriageMeta } from "./state.ts";
 import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 
-export type DeliveryEvidenceKind = "ci" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision";
+export type DeliveryEvidenceKind = "ci" | "ci-skip" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision";
 
 /** Receipts can include kinds written by other RunWield versions. */
 export interface DeliveryEvidenceEntry {
@@ -16,6 +17,11 @@ export interface DeliveryEvidenceEntry {
     outcome: string;
     recordedAt: string;
     detail: string;
+    coverage?: ValidationCheck;
+}
+
+export function latestMechanicalEvidence(entries: readonly DeliveryEvidenceEntry[] | undefined) {
+    return entries?.findLast(({ kind }) => kind === "ci" || kind === "ci-skip");
 }
 
 export interface DeliveryEvidenceSummary {
@@ -309,22 +315,30 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
     const codeReviewRounds = entries.filter(({ kind }) => kind === "human").length;
     const codeReviewRevisions = entries.filter(({ kind }) => kind === "human-revision").length;
     const ciRuns = entries.filter((entry) => entry.kind === "ci");
-    const ci = ciRuns.at(-1);
+    const ci = latestMechanicalEvidence(entries);
     const ciLogs = ciRuns.filter(({ detail }) => detail).map(({ outcome, detail }) => `${outcome}: ${detail}`);
     const ciPassed = ci?.outcome === "Exit 0";
+    const ciSkipped = ci?.kind === "ci-skip";
+    const affected = ciPassed && ci.coverage?.coverage === "affected" ? ci.coverage : undefined;
+    const earlierFullPass = affected && ciRuns.some(({ outcome, coverage }) => outcome === "Exit 0" && coverage?.coverage !== "affected");
     const semantic = entries.filter((entry) => entry.kind === "ai" || entry.kind === "ai-skip").at(-1);
     const rows: DeliveryReportRow[] = [
         {
             label: "Mechanical tests / CI",
-            outcome: ciPassed ? "Passed" : "Evidence unavailable",
+            outcome: ciSkipped ? "Skipped" : affected ? "Passed (affected tests)" : ciPassed ? "Passed" : "Evidence unavailable",
             tone: ciPassed ? "success" : "neutral",
-            detail: `${counts ? `${counts.ciRuns} / ${counts.ciRepairs} recorded runs / repair cycles started.` : "Run and repair totals unavailable."} ${
+            detail: [
+                ciSkipped && ci.detail,
+                affected && `${affected.tests} affected test ${affected.tests === 1 ? "file" : "files"}.`,
+                earlierFullPass && "An earlier full run passed.",
+                ci?.coverage?.coverage === "full" && ci.coverage.fallbackReason,
+                counts ? `${counts.ciRuns} / ${counts.ciRepairs} recorded runs / repair cycles started.` : "Run and repair totals unavailable.",
                 input.evidence?.artifacts.some((a) => a.title === "Test results")
                     ? "Test results attached."
                     : ciLogs.length
                       ? `Validation logs: ${ciLogs.join("; ")}`
-                      : "Detailed test results unavailable."
-            }`,
+                      : !ciSkipped && "Detailed test results unavailable.",
+            ].filter(Boolean).join(" "),
         },
         ...(input.scenarioEvidence?.rows.length ? [scenarioSummary(input.scenarioEvidence)] : []),
         {

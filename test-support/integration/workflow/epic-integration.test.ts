@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -792,4 +792,41 @@ for (const { family, automatic } of [
             },
         );
     });
+}
+
+for (const mode of ["auto", "off"] as const) {
+  test(`CORE-VAL-18: the Epic gate follows the validation mode (${mode})`, async (t) => {
+    const { root, project, plans, epic, slicer } = await fixture(t, withClaims("# Integration Plan", "GATE-1"));
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    const tree = await projectGit.worktree(project, epic.id);
+    assert.ok(tree);
+    await writeFile(join(tree.path, "gate.test.ts"), 'test("GATE-1: integration", () => true);\n');
+    await git(tree.path, ["add", "."]);
+    await git(tree.path, ["commit", "-m", "Add an integration test"]);
+    setExactProjectCustomSetting("codereview", "none", root);
+    setExactProjectCustomSetting("affected_tests_command", "exit 23; echo {tests}", root);
+    const runsPath = join(project.path, "gate-runs");
+    await workflowValidationCommand.save(root, `echo full >> '${runsPath}'`);
+        setExactProjectCustomSetting("mechanicalValidation", mode, root);
+        let prompt = "";
+        const result = await runEpicIntegrationGate({
+            projectRoot: root, epicPlanName: epic.id, localCI: gateChecks,
+            host: gateHost(({ userRequest }) => { prompt = userRequest; }),
+        });
+        assert.equal(result.kind, "passed", JSON.stringify(result));
+        const report = parseDeliveryReport((await plans.deliveryReport(epic.id))!);
+        const row = report.rows.find(({ label }) => label === "Project checks");
+        assert.equal(row?.outcome, mode === "auto" ? "Passed" : "Skipped");
+        assert.equal(report.scenarios?.[0]?.result, mode === "auto" ? "tagged; suite passed" : "tagged; no test result");
+        if (mode === "off") {
+            assert.match(prompt, /Project checks did not run/);
+            assert.match(row.detail, /Project checks did not run/);
+            assert.doesNotMatch(prompt, /Project checks passed/);
+        } else {
+            assert.match(prompt, /Project checks passed/);
+        }
+        if (mode === "off") await assert.rejects(readFile(runsPath, "utf8"), { code: "ENOENT" });
+        else assert.equal(await readFile(runsPath, "utf8"), "full\n");
+  });
 }

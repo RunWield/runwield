@@ -343,6 +343,7 @@ export interface RunMechanicalValidationOptions {
 /** The outcome of configured local CI and any completion-gated repair attempts. */
 export interface MechanicalValidationResult {
     passed: boolean;
+    skipped?: true;
     attempts: number;
     reason?: string;
 }
@@ -401,7 +402,7 @@ export async function runMechanicalValidation(
     const manualQaContext =
         qaContext ??
         workflow?.manualQaContext ??
-        "The QUICK_FIX implementation completed and passed automated verification.";
+        "The Quick Fix implementation is complete.";
     const metricProjectRoot = projectRoot;
     const validationCwd = cwd || workflow?.executionCwd || hostedSession.getActiveExecutionCwd() || projectRoot;
     const validationOperationId = crypto.randomUUID();
@@ -428,11 +429,12 @@ export async function runMechanicalValidation(
     };
     const maxRepairAttempts = QUICK_FIX_REPAIR_ATTEMPT_LIMIT;
     let repairAttempts = 0;
+    let affectedSince = workflow?.checkBaseTree;
     let progress = createValidationProgress({
         kind: "mechanical",
         outcome: "running",
-        stage: "ci",
-        checks: { ci: "running", semanticReview: "skipped", humanReview: "skipped", merge: "skipped" },
+        stage: "cycle",
+        checks: { ci: "pending", semanticReview: "skipped", humanReview: "skipped", merge: "skipped" },
     });
 
     await recordWorkflowMetricImpl({
@@ -451,10 +453,9 @@ export async function runMechanicalValidation(
     while (true) {
         progress = updateValidationProgress(progress, {
             outcome: "running",
-            stage: "ci",
+            stage: "cycle",
             repairAttempt: repairAttempts > 0 ? repairAttempts : null,
             maxRepairAttempts: repairAttempts > 0 ? maxRepairAttempts : null,
-            checks: { ci: "running" },
         });
         sessionValidationFeedback.emitStatus(
             hostedSession,
@@ -468,9 +469,18 @@ export async function runMechanicalValidation(
         );
         hostedSession.getManagedOperationCapability?.()?.assertLive();
         const ciOperationId = crypto.randomUUID();
-        const ciResult = await localCI.run({ hostedSession, cwd: validationCwd });
+        const ciResult = await localCI.run({
+            hostedSession, cwd: validationCwd, affectedSince, settingsPolicy: "exact-project",
+            onCommandStart(_command, check) {
+                progress = updateValidationProgress(progress, { stage: "ci", checks: { ci: "running" } });
+                sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "ci_running", check }), "info", progress);
+            },
+        });
+        if (ciResult.kind === "completed" && ciResult.check.coverage === "full" && (ciResult.exitCode !== 0 || ciResult.timedOut)) {
+            affectedSince = undefined;
+        }
 
-        await workflowMetrics.outcomes.capture(metricProjectRoot, {
+        if (ciResult.kind !== "skipped") await workflowMetrics.outcomes.capture(metricProjectRoot, {
             category: "validation",
             event: "validation_attempt",
             operationId: ciOperationId,
@@ -481,7 +491,7 @@ export async function runMechanicalValidation(
                     ? "incomplete"
                     : ciResult.kind === "canceled"
                       ? "interrupted"
-                      : ciResult.kind === "completed" && ciResult.exitCode === 0
+                      : ciResult.kind === "completed" && ciResult.exitCode === 0 && !ciResult.timedOut
                         ? "succeeded"
                         : "failed",
         });
@@ -519,15 +529,16 @@ export async function runMechanicalValidation(
             await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: "canceled" };
         }
-        if (decision.kind === "passed") {
-            progress = updateValidationProgress(progress, { checks: { ci: "passed" } });
-            sessionValidationFeedback.emitStatus(
-                hostedSession,
-                buildValidationUserMessage({ kind: "quick_fix_ci_passed" }),
-                "success",
-                progress,
-            );
-            await recordWorkflowMetricImpl({
+        if (decision.kind === "passed" || decision.kind === "skipped") {
+            const skipped = decision.kind === "skipped";
+            const message = ciResult.kind === "completed"
+                ? buildValidationUserMessage({ kind: "checks_passed", check: ciResult.check })
+                : buildValidationUserMessage({ kind: "checks_skipped" });
+            progress = updateValidationProgress(progress, {
+                stage: "cycle", checks: { ci: skipped ? "skipped" : "passed" },
+            });
+            sessionValidationFeedback.emitStatus(hostedSession, message, skipped ? "info" : "success", progress);
+            if (!skipped) await recordWorkflowMetricImpl({
                 category: "validation",
                 event: "mechanical_validation_finished",
                 planName: "quick-fix",
@@ -549,23 +560,15 @@ export async function runMechanicalValidation(
                     hostedSession,
                     name: manualQaName,
                     classification: "QUICK_FIX",
-                    context: manualQaContext,
+                    context: `${manualQaContext}\n\n${skipped ? "Automated checks did not run." : message}`,
                     cwd: validationCwd,
                 });
             }
-            progress = completeValidationProgress(
-                progress,
-                true,
-                buildValidationUserMessage({ kind: "quick_fix_passed" }),
-            );
-            sessionValidationFeedback.emitStatus(
-                hostedSession,
-                buildValidationUserMessage({ kind: "quick_fix_passed" }),
-                "success",
-                progress,
-            );
+            const finished = `Quick Fix complete. ${message}`;
+            progress = completeValidationProgress(progress, true, finished);
+            sessionValidationFeedback.emitStatus(hostedSession, finished, skipped ? "info" : "success", progress);
             await activateAgent(executionRoles.quickFixAgent);
-            return { passed: true, attempts: repairAttempts };
+            return { passed: !skipped, ...(skipped && { skipped: true }), attempts: repairAttempts };
         }
 
         if (decision.kind === "attempt_limit") {

@@ -26,10 +26,11 @@ When an idea from Ideator is ready to build, send the build request through the 
 ## Quick fixes
 
 Engineer makes clear, bounded changes directly. For diagnosed bugs, upstream fixes, or trade-offs, Engineer pauses after
-confirming the root cause to share the issue, impact, and proposed fix before editing. RunWield then runs your project's
-verification command (`verification_command` in
-[settings](settings.md)). If the checks fail, a fresh Engineer Session fixes them and the checks run again, up to three
-times. Quick fixes have no Plan, no AI review, and no separate worktree. With
+confirming the root cause to share the issue, impact, and proposed fix before editing. In `auto` mode, RunWield runs
+[affected tests](settings.md#mechanical-validation) for the changes made after Engineer starts. If RunWield cannot run
+the affected tests command, it runs the full Verification Command and shows why. Test selection can miss failures.
+Use `full` to run the whole command or `off` to skip checks. If a check fails, a fresh Engineer Session repairs it
+and RunWield checks again, up to three repairs. Once a full check fails, the remaining checks in that run are full. Quick fixes have no Plan, no AI review, and no separate worktree. With
 [Generate Manual QA checklist](settings.md#manual-qa-checklist) on, RunWield suggests manual checks in the Session
 before handing control back to Engineer. The setting is off by default.
 
@@ -46,8 +47,10 @@ before handing control back to Engineer. The setting is off by default.
    In Pair mode (terminal only), Engineer stops at checkpoints so you can approve each step, ask for changes, switch
    to autonomous, or stop.
 4. **RunWield validates it:**
-    - Your Verification Command runs. RunWield can start up to three CI repairs automatically per Plan. The full check
-      runs after each repair, including the third. If CI still fails, RunWield asks before another repair.
+    - The full Verification Command runs first unless checks are off. In `auto`, repairs from AI review or Code Review
+      can run affected tests. RunWield can start up to three CI repairs automatically per Plan. A full check runs after
+      each CI repair, including the third. If the check still fails, RunWield asks before another repair. With checks
+      off, RunWield continues to review and the report shows `Skipped`.
     - AI review checks the change against the Plan. Each Plan gets three automatic AI reviews and their repairs,
       separate from CI repairs. RunWield asks before doing more. See [Plan recovery](#plan-recovery).
     - If you turned on [`codereview`](settings.md#codereview), you review the code yourself before it's merged.
@@ -166,7 +169,7 @@ does not match `XEXPORT-1`, `EXPORT-10`, or `EXPORT-1-2`.
 For Gherkin, start the `Scenario:` title with the ID. A tag such as `@EXPORT-1` alone is not enough: Cucumber's
 JUnit output includes the title, but not the tag.
 
-To show individual test results, make the Verification Command write JUnit XML. Set `test_results_path` in the
+To show individual test results, make the full and affected commands write JUnit XML. Set `test_results_path` in the
 execution checkout's `.wld/settings.json` to the XML file or to a directory of XML files. Use a relative path inside
 the checkout. For example, configure the command for your runner and set `test_results_path` to `scenario-results.xml`:
 
@@ -179,9 +182,9 @@ the checkout. For example, configure the command for your runner and set `test_r
 
 The RunWield source repository uses its own test runner. The runner writes JUnit files to `.ci-cache/tests-report`.
 
-The Delivery Report shows one row per claim after the Verification Command passes. RunWield ignores reports from
+The Delivery Report shows one row per claim. Affected runs include files that carry claimed scenario IDs. RunWield ignores reports from
 earlier runs. When no fresh JUnit results are available, an ID in a tracked non-Markdown file at the checked commit
-shows as `tagged; suite passed`. If fresh JUnit results are available but neither the test name nor the class name
+shows as `tagged; suite passed` only after a full pass. If fresh JUnit results are available but neither the test name nor the class name
 contains the ID, the tracked tag shows as `tagged; not in results`. A `no tagged test` result does not stop delivery.
 A test that carries the ID without exercising the scenario can block AI review.
 
@@ -221,7 +224,7 @@ The records keep their links by Plan ID even after you rename or archive a Plan.
 When you give Planner the full project verification command, RunWield retains it through Plan approval and execution,
 including when you skipped Init. A command discovered during planning fills missing configuration; it does not replace
 an existing preference. Explicitly selecting a new full command replaces the saved choice. RunWield runs that command
-against the completed implementation even if it ran earlier during planning.
+against the completed implementation when the validation mode calls for a full check, even if it ran during planning.
 
 If code is delivered but Work Record generation fails, choose **Retry Work Record** in the completion menu, or run
 `wld wr retry <plan-name>`. This regenerates only that Plan's record (or its eligible parent Epic) and does not rerun

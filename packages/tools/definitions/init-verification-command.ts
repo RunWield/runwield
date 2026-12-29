@@ -9,6 +9,9 @@ const PARAMETERS = Type.Object(
                 description: "User-confirmed shell command for project verification.",
             }),
         ),
+        affectedTestsCommand: Type.Optional(
+            Type.String({ description: "User-confirmed command for affected tests. Must contain {tests}." }),
+        ),
         setupCommand: Type.Optional(
             Type.String({
                 description:
@@ -28,8 +31,8 @@ export const initVerificationCommandDefinition = {
     name: INIT_VERIFICATION_COMMAND_TOOL_NAME,
     label: "Save Init Project Commands",
     description:
-        "Save user-confirmed verification and/or worktree setup commands to .wld/settings.json during Init. Omitted commands remain unchanged.",
+        "Save user-confirmed verification, affected tests, and worktree setup commands to .wld/settings.json during Init. Omitted commands remain unchanged.",
     promptSnippet:
-        "init_save_verification_command(command | verificationNotImplemented, setupCommand): Save either confirmed project command or both; empty setupCommand means no setup required.",
+        "init_save_verification_command(command | verificationNotImplemented, affectedTestsCommand, setupCommand): Save confirmed Project commands. The affected command must contain {tests}. An empty setupCommand means no setup required.",
     parameters: PARAMETERS,
 } as const;

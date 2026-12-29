@@ -872,11 +872,11 @@ permission. It distinguishes a check due after repair from a check that already 
 the checkpoint. It is cleared when validation ends, review reopens, or the implementation attempt is replaced.
 _Avoid_: Second status, Session state
 
-**Validation Counts**: Plan metadata that records completed Verification Command runs, started CI and AI repairs,
+**Validation Counts**: Plan metadata that records completed full and affected Mechanical Validation checks, started CI and AI repairs,
 accepted full and short AI reviews, and numeric counts for each accepted round. Findings sum new, still failing, and
 reopened issues; recurrences sum still failing and reopened issues. Counts and spent automatic allowances stay with
 retained work after the Validation Checkpoint is cleared. Only deletion or a finished destructive reset to draft removes
-them. Optional Usage observations are independent. _Avoid_: Review Issue Ledger, Session counter, metrics journal
+them. Skipped checks do not count. Optional Usage observations are independent. _Avoid_: Review Issue Ledger, Session counter, metrics journal
 
 **Session-Independent Validation Engine**: Workflow Validation sequencing, convergence policy, and gate predicates run
 on the shared engine (`packages/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
@@ -885,9 +885,14 @@ without a Session and returns typed reviewer, repair, decision, and Recorder req
 resume from the Validation Checkpoint through the delivery gates. _Avoid_: Second validation implementation,
 session-coupled engine
 
-**Mechanical Validation**: RunWield's automated command validation loop. In no-plan QUICK_FIX work it runs local CI only
-without semantic review or Plan status transitions; inside Workflow Validation for executable Plans it runs the
-repository's configured CI before Semantic Review. _Avoid_: Workflow Validation, Reviewer review, agent self-check
+**Mechanical Validation**: RunWield’s automated check for Quick Fixes, executable Plans, and Epic Integration.
+The Project setting determines whether RunWield runs the full Verification Command, runs affected tests, or skips
+checks. The full check can follow a failure; affected tests can follow a review repair. _Avoid_: Workflow Validation,
+Reviewer review, Agent self-check
+
+**Verification Command**: The confirmed Project command that runs the full check.
+
+**Affected Tests Command**: The Project command that runs only the test files selected for a change.
 
 **Plan Amendment**: A retired name for a broad automatic gate that tried to adopt execution-worktree Plan edits during
 Workflow Validation. The active validation path does not show an automatic Plan Amendment approval gate and does not

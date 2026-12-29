@@ -3,6 +3,8 @@
  * Raw errors belong in logs, not in these messages.
  */
 
+import type { ValidationCheck } from "./host-contract.ts";
+
 export type ValidationUserMessageKey =
     | "running_tests"
     | "plan_fixed"
@@ -17,7 +19,7 @@ const MESSAGES: Record<ValidationUserMessageKey, string> = {
     running_tests: "Running tests and CI now.",
     plan_fixed: "The Plan copy is fixed. We will go on.",
     publication_note_failed:
-        "Tests and CI passed. RunWield could not save the test note. Your work is safe. Try again.",
+        "RunWield could not save the validation note. Your work is safe. Try again.",
     merge_failed: "The merge did not work. Your work is safe. RunWield will try to fix it.",
     retry_pause: "The check stopped. Your work is safe. Try again.",
     already_running: "The check is still on.",
@@ -26,8 +28,9 @@ const MESSAGES: Record<ValidationUserMessageKey, string> = {
 };
 
 export type ValidationMessageRequest =
-    | { kind: "ci_running"; cwd: string }
-    | { kind: "checks_passed" }
+    | { kind: "ci_running"; check: ValidationCheck }
+    | { kind: "checks_passed"; check: ValidationCheck }
+    | { kind: "checks_skipped" }
     | { kind: "repair_waiting"; agent: string }
     | { kind: "repair_blocked"; agent: string; blockerText?: string }
     | { kind: "engineer_follow_up"; agent: string }
@@ -103,9 +106,7 @@ export type ValidationMessageRequest =
     | { kind: "quick_fix_start" }
     | { kind: "quick_fix_running"; attempt: number; maxAttempts: number }
     | { kind: "quick_fix_canceled" }
-    | { kind: "quick_fix_ci_passed" }
     | { kind: "quick_fix_qa" }
-    | { kind: "quick_fix_passed" }
     | { kind: "quick_fix_failed"; maxAttempts: number }
     | { kind: "quick_fix_repair"; agent: string; attempt: number; maxAttempts: number }
     | { kind: "quick_fix_waiting"; agent: string }
@@ -154,9 +155,17 @@ export function buildValidationRecoveryNotice(notice: ValidationRecoveryNotice):
 export function buildValidationUserMessage(request: ValidationMessageRequest): string {
     switch (request.kind) {
         case "ci_running":
-            return `Running the tests in ${request.cwd}.`;
+            if (request.check.coverage === "affected") {
+                const tests = request.check.tests;
+                return `Running ${tests} affected test ${tests === 1 ? "file" : "files"}.`;
+            }
+            return ["Running the full Verification Command.", request.check.fallbackReason].filter(Boolean).join(" ");
         case "checks_passed":
-            return "Tests and CI passed.";
+            return request.check.coverage === "affected"
+                ? `${request.check.tests} affected test ${request.check.tests === 1 ? "file passed" : "files passed"}.`
+                : "The full Verification Command passed.";
+        case "checks_skipped":
+            return "Mechanical Validation skipped: Project checks are off.";
         case "repair_waiting":
             return `${request.agent} stopped. The repair is not done. The check will start when the work note comes.`;
         case "repair_blocked":
@@ -198,7 +207,7 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
         case "ci_limit":
             return `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
         case "semantic_limit":
-            return `The Verification Command passed. AI review checked ${request.planName} ${request.rounds} times. Open Review Issues: ${request.openCount}. Choose how to continue.`;
+            return `AI review checked ${request.planName} ${request.rounds} times. Open Review Issues: ${request.openCount}. Choose how to continue.`;
         case "human_review_offer":
             return "AI review passed. Do you want code review before merge?";
         case "human_review_wait":
@@ -302,7 +311,7 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
         case "work_record_notice":
             return request.message;
         case "manual_qa_failed":
-            return "The checks passed. RunWield could not make the test list. Try again later.";
+            return "RunWield could not make the test list. Try again later.";
         case "manual_qa_start":
             return "Generating the manual QA test list...";
         case "work_record_start":
@@ -317,17 +326,15 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             }
             return "No Work Record was made.";
         case "quick_fix_start":
-            return "The quick fix checks have begun.";
+            return "Applying the Project check setting to this Quick Fix.";
         case "quick_fix_running":
-            return `Running the quick fix tests. Fix try ${request.attempt} of ${request.maxAttempts}.`;
+            return request.attempt === 0
+                ? "Preparing Quick Fix validation."
+                : `Preparing Quick Fix validation after repair ${request.attempt} of ${request.maxAttempts}.`;
         case "quick_fix_canceled":
             return "The quick fix tests were stopped. You can keep work with the Engineer.";
-        case "quick_fix_ci_passed":
-            return "Quick fix tests and CI passed.";
         case "quick_fix_qa":
             return "Making the quick fix test list.";
-        case "quick_fix_passed":
-            return "The quick fix checks passed.";
         case "quick_fix_failed":
             return `The quick fix tests still fail after ${request.maxAttempts} tries.`;
         case "quick_fix_repair":

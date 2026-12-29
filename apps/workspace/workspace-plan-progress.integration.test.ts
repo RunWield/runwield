@@ -1,3 +1,6 @@
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { openRegistry, projects } from "@runwield/projects";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
@@ -190,5 +193,30 @@ test("Workspace leaves reviewed work unsettled until the Store records publicati
         assertEquals(report.plan.status, "reviewed");
         assertEquals(report.overall.settled, false);
         assertEquals(report.stages.find(({ id }) => id === "completion")?.state, "pending");
+    });
+});
+
+test("Workspace progress reads skipped checks from the saved attempt and Delivery Report", async () => {
+    await withExecution(async ({ project, plans, plan, writer, progress }) => {
+        setExactProjectCustomSetting("mechanicalValidation", "off", project.root);
+        setExactProjectCustomSetting("codereview", "none", project.root);
+        await workflowExecutionPreferences.update(project.root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+        const args = { planName: plan.name, projectRoot: project.root, writer, runtime: { kind: "host" as const } };
+        const initial = await runValidationAttempt(args);
+        const reviewer = initial.hostRequest;
+        if (reviewer?.kind !== "reviewer") throw new Error(initial.reason ?? "Expected AI review with checks off.");
+        const paused = await progress();
+        assertEquals(paused.plan.validationPhase, "semantic");
+        const check = paused.stages.find(({ id }) => id === "mechanical");
+        assertEquals(check?.state, "not_required");
+        assertEquals(check?.detail, "Project checks did not run.");
+        const delivered = await runValidationAttempt({ ...args, hostResume: {
+            kind: "reviewer", identity: reviewer.identity, outcome: { approved: true },
+            coverage: [{ scope: "full", path: "README.md", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+        } });
+        assertEquals(delivered.kind, "verified");
+        assertEquals((await plans.get(plan.id)).validationCheckpoint, undefined);
+        const reopened = await progress();
+        assertEquals(reopened.stages.find(({ id }) => id === "mechanical")?.state, "not_required");
     });
 });
