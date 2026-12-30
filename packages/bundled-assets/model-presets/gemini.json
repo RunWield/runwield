@@ -1,0 +1,57 @@
+{
+    "description": "Gemini API: Neon for planning and review, Helium for routing and execution.",
+    "agents": {
+        "product-planner": {
+            "model": "google/gemini-4-neon",
+            "thinkingLevel": "high"
+        },
+        "planner": {
+            "model": "google/gemini-4-neon",
+            "thinkingLevel": "high"
+        },
+        "architect": {
+            "model": "google/gemini-4-neon",
+            "thinkingLevel": "high"
+        },
+        "ideator": {
+            "model": "google/gemini-4-neon",
+            "thinkingLevel": "high"
+        },
+        "slicer": {
+            "model": "google/gemini-4-neon",
+            "thinkingLevel": "high"
+        },
+        "reviewer": {
+            "model": "google/gemini-4-neon",
+            "thinkingLevel": "medium"
+        },
+        "operator": {
+            "model": "google/gemini-helium",
+            "thinkingLevel": "high"
+        },
+        "engineer": {
+            "model": "google/gemini-helium",
+            "thinkingLevel": "medium"
+        },
+        "plan-engineer": {
+            "model": "google/gemini-helium",
+            "thinkingLevel": "medium"
+        },
+        "frontend-engineer": {
+            "model": "google/gemini-helium",
+            "thinkingLevel": "medium"
+        },
+        "guide": {
+            "model": "google/gemini-helium",
+            "thinkingLevel": "medium"
+        },
+        "init": {
+            "model": "google/gemini-helium",
+            "thinkingLevel": "medium"
+        },
+        "router": {
+            "model": "google/gemini-helium",
+            "thinkingLevel": "medium"
+        }
+    }
+}

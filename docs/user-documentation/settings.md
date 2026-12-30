@@ -171,6 +171,7 @@ Agent object values:
 - `model`: string in `provider/model_id` format. The provider and model id must exist in the model registry and have
   configured auth.
 - `thinkingLevel`: one of `off`, `minimal`, `low`, `medium`, `high`, or `xhigh`.
+- [`openaiSpeed`](#openaispeed): `standard`, `fast`, or `ultrafast` for OpenAI and Codex requests.
 - `temperature`: number from `0` to `2`. Lower values are better for mechanical classification and operational work;
   higher values are useful for exploratory agents such as Ideator, Planner, and Architect.
 
@@ -179,7 +180,8 @@ Agent object values:
 Type: string.
 
 Names a bundled or user-defined entry in `modelPresets`. If it is unset or names a preset that doesn't exist, RunWield
-uses the base `agents` overrides.
+uses the base `agents` overrides. RunWield opens `claude-codex` for a saved `codex-claude` selection and `claude` for
+`claude-mixed` without changing the settings file. A project or personal preset with the old name still wins.
 
 A model you pick with `/model` overrides the preset for the current Agent. It stays in effect for follow-up messages and
 when you resume that Agent's Session. Switching Agents, with `/agent` or through a workflow handoff, uses the new
@@ -191,18 +193,21 @@ Type: object.
 
 Defines named groups of agent overrides. RunWield includes these presets without requiring a `modelPresets` setting:
 
-| Preset         | Model assignments                                                                                                | Required access                |
-| -------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `codex`        | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GPT-6.3 Astra for planning/review                     | Codex account                  |
-| `opencode`     | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GLM 5.3 for Slicer/planning; GPT-6.3 Astra for review | OpenCode Zen API key           |
-| `claude-mixed` | Sonnet for Router/execution; Opus for planning/review                                                            | Claude Code sign-in            |
-| `claude-opus`  | Opus for every Agent, including Router                                                                           | Claude Code sign-in            |
-| `codex-claude` | Codex Luna/Sol for Router/execution; Claude Opus for planning/review                                             | Codex and Claude Code accounts |
+| Preset         | Planning         | Execution     | Review           | Required access                |
+| -------------- | ---------------- | ------------- | ---------------- | ------------------------------ |
+| `codex`        | GPT-6.3 Astra    | GPT-6.2 Sol   | GPT-6.3 Astra    | Codex account                  |
+| `claude-codex` | Claude Opus      | GPT-6.2 Sol   | Claude Opus      | Claude Code and Codex accounts |
+| `claude`       | Claude Opus      | Claude Sonnet | Claude Opus      | Claude Code sign-in            |
+| `claude-opus`  | Claude Opus      | Claude Opus   | Claude Opus      | Claude Code sign-in            |
+| `opencode`     | GLM 5.3          | GPT-6.2 Sol   | GPT-6.3 Astra    | OpenCode Zen API key           |
+| `gemini`       | Gemini 4 Neon    | Gemini Helium | Gemini 4 Neon    | Gemini API key                 |
+| `gemini-codex` | Gemini 4 Neon    | GPT-6.2 Sol   | GPT-6.3 Astra    | Gemini API key and Codex account |
 
-Planning means Ideator, Planner, and Architect; review means Reviewer. Execution includes Guide, Engineer, Frontend
-Engineer, and Init. Slicer uses Sol in the Codex presets and Sonnet in `claude-mixed`. Operator uses Sonnet in
-`claude-mixed` and Opus in `claude-opus`. Validation Repair Engineer inherits Engineer's model and thinking
-level unless separately configured.
+Preset names put the planning provider first and the execution provider second. A preset that uses one provider for both
+uses one name. `claude-opus` identifies the all-Opus choice. Planning includes Product Planner, Planner, Architect,
+and Ideator. Execution includes Engineer, Plan Engineer, Frontend Engineer, Guide, and Init. In `codex`, `claude-codex`,
+and `gemini-codex`, Router and Operator use GPT-6 Luna through Codex. Refer to the preset files for all Agent assignments.
+Validation Repair Engineer inherits Engineer's model and thinking level unless separately configured.
 
 Select a preset in `/settings` → **Model Presets**, or set `activeModelPreset` to its name. Nothing is activated
 automatically. Configure the listed provider access before using its models; selecting a preset does not sign you in.
@@ -234,9 +239,9 @@ You can also define your own preset:
 }
 ```
 
-Each preset has the same `agents.<agentName>.model`, `agents.<agentName>.thinkingLevel`, and
-`agents.<agentName>.temperature` shape as the base `agents` key. Presets are partial: if the active preset does not
-define a value for an agent, RunWield falls back to that agent's base `agents` entry.
+Each preset accepts the same Agent fields as the base `agents` key: `model`, `thinkingLevel`, `temperature`, and
+`openaiSpeed`. Presets are partial. If the active preset does not define a value for an Agent, RunWield checks the base
+`agents` entry.
 
 ### Resolution order
 
@@ -271,6 +276,29 @@ Temperature resolution:
 RunWield omits the resolved temperature for the ChatGPT Codex Responses endpoint, which does not support that parameter.
 If another provider or model reports that temperature is unsupported before returning assistant content, RunWield
 retries that request once without temperature.
+
+### `openaiSpeed`
+
+Choose **OpenAI speed** in `/settings` or set `openaiSpeed` in `~/.wld/settings.json`. The menu item is available when
+`openai` or `openai-codex` is signed in, including over SSH. Choose `standard`, `fast`, or `ultrafast`. A change applies
+to the next request without `/reload`.
+
+RunWield ignores invalid values and uses the first valid value in this order:
+
+1. `modelPresets.<activeModelPreset>.agents.<agent>.openaiSpeed`
+2. `agents.<agent>.openaiSpeed`
+3. `modelPresets.<activeModelPreset>.openaiSpeed`
+4. Personal `openaiSpeed` in `~/.wld/settings.json`
+5. `standard`
+
+The setting applies to OpenAI Responses (`openai`) and Codex (`openai-codex`). It does not apply to OpenAI models through
+OpenCode, OpenRouter, or GitHub Copilot. The `see_image` and `create_image` tools are unchanged. If the model or
+account does not offer the chosen speed, RunWield uses the next available speed and shows one notice for that model
+and pair of speeds.
+
+Faster speeds can cost more or use more of a ChatGPT plan. RunWield estimates cost using API prices for the speed used.
+For Codex, Fast is twice the Standard price. Ultrafast is six times the Standard price, except GPT-6.2 models are three
+times the Standard price through February 28, 2027, Pacific time. Actual ChatGPT plan usage can differ.
 
 ### `maxModelRequests`
 
@@ -622,6 +650,7 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `agents`                                   | object            | agent-name map                                  | global + project | Base per-agent `model`, `thinkingLevel`, and `temperature` overrides.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `activeModelPreset`                        | string            | unset                                           | global + project | Selects a named preset from `modelPresets`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `modelPresets`                             | object            | preset-name map                                 | global + project | Named per-agent override sets.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| [`openaiSpeed`](#openaispeed)              | string            | `standard`                                      | global           | Personal default speed for OpenAI and Codex requests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `visionFallback`                           | object            | unset                                           | global + project | Vision-capable fallback model used by `see_image` when the active model is text-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `imageGeneration`                          | object            | unset                                           | global + project | Image model used by the `create_image` tool. See [`imageGeneration`](#imagegeneration).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `compactOnResumeThresholdPercent`          | integer           | `1`-`100`, default `50`                         | global + project | `/resume` offers compaction when estimated context reaches this percentage of the selected model context window.                                                                                                                                                                                                                                                                                                                                                                                                                       |

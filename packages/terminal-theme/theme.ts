@@ -54,7 +54,12 @@ let _markdownTheme: MarkdownTheme | null = null;
 let _selectListTheme: SelectListTheme | null = null;
 
 export function getMarkdownTheme(): MarkdownTheme {
-    if (!_markdownTheme) _markdownTheme = upstreamGetMarkdownTheme();
+    if (!_markdownTheme) {
+        _markdownTheme = {
+            ...upstreamGetMarkdownTheme(),
+            resolveLink: (href) => (/^(https?|mailto|file|runwield-artifact):/i.test(href) ? href : undefined),
+        };
+    }
     return _markdownTheme;
 }
 

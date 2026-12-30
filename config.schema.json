@@ -13,7 +13,7 @@
         },
         "agents": {
             "$ref": "#/$defs/agentOverridesMap",
-            "description": "Base per-agent model, thinking level, and temperature overrides. Project values override matching global agent entries."
+            "description": "Base per-agent model, thinking level, temperature, and speed overrides. Project values override matching global agent entries."
         },
         "activeModelPreset": {
             "type": "string",
@@ -29,6 +29,10 @@
         "visionFallback": {
             "$ref": "#/$defs/providerModelReferenceObject",
             "description": "Vision-capable fallback model used to describe images when the active model is text-only."
+        },
+        "openaiSpeed": {
+            "$ref": "#/$defs/openaiSpeed",
+            "description": "Personal default for OpenAI and Codex. Agent and active preset values override it. Defaults to standard."
         },
         "maxModelRequests": {
             "$ref": "#/$defs/maxModelRequests",
@@ -431,6 +435,9 @@
                 "maxModelRequests": {
                     "$ref": "#/$defs/maxModelRequests"
                 },
+                "openaiSpeed": {
+                    "$ref": "#/$defs/openaiSpeed"
+                },
                 "codemode": {
                     "$ref": "#/$defs/codemodeSettings"
                 },
@@ -453,6 +460,9 @@
             "properties": {
                 "maxModelRequests": {
                     "$ref": "#/$defs/maxModelRequests"
+                },
+                "openaiSpeed": {
+                    "$ref": "#/$defs/openaiSpeed"
                 },
                 "codemode": {
                     "$ref": "#/$defs/codemodeSettings"
@@ -527,6 +537,10 @@
             "items": {
                 "type": "string"
             }
+        },
+        "openaiSpeed": {
+            "type": "string",
+            "enum": ["standard", "fast", "ultrafast"]
         },
         "maxModelRequests": {
             "type": "integer",

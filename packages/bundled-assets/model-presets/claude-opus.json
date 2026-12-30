@@ -44,6 +44,14 @@
         "reviewer": {
             "model": "claude-cli/opus",
             "thinkingLevel": "medium"
+        },
+        "plan-engineer": {
+            "model": "claude-cli/opus",
+            "thinkingLevel": "medium"
+        },
+        "product-planner": {
+            "model": "claude-cli/opus",
+            "thinkingLevel": "high"
         }
     }
 }

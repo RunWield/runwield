@@ -9,6 +9,7 @@ import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
+import { getModelRegistry } from "@runwield/pi-ai";
 import { getCodeReviewMode, getGuidedReviewMode } from "@runwield/workflow/review-settings";
 import { setCustomSetting, getCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -634,6 +635,63 @@ test("Mechanical validation choices save in both scopes without overriding the P
                     ?.options.map(({ value }) => value),
                 ["auto", "full", "off"],
             );
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("CORE-MODEL-1: settings saves OpenAI speed only when an OpenAI provider is signed in", async () => {
+    await withRuntimeCommandFixture("openai-speed-menu-", async ({ projectRoot, alternateRoot }) => {
+        const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
+        const open = async (selections: string[]) => {
+            const harness = makeUiHarness(selections);
+            await runSettingsCommand([], { uiAPI: harness.uiAPI, sessionRuntime: runtime, sessionId });
+            return harness.selects;
+        };
+        try {
+            const signedOut = await open(["done"]);
+            assert(!signedOut[0].options.some((option) => option.value === "openaiSpeed"));
+            const registry = getModelRegistry();
+            await registry.setProviderApiKey("openai", "fixture-key");
+            await setCustomSetting("modelPresets", { local: { openaiSpeed: "ultrafast" } }, "project", projectRoot);
+            await setCustomSetting("activeModelPreset", "local", "global", projectRoot);
+            const [start, choices, saved] = await open(["openaiSpeed", "fast", "done"]);
+            const option = start.options.find(({ value }) => value === "openaiSpeed");
+            assertEquals(option?.label, "OpenAI speed: Standard");
+            assertStringIncludes(option?.description ?? "", "active preset overrides this choice with Ultrafast");
+            assertEquals(
+                choices.options.map(({ value }) => value),
+                ["standard", "fast", "ultrafast"],
+            );
+            assertStringIncludes(choices.options[1].description ?? "", "Costs more or uses more");
+            assert(saved.options.some(({ label }) => label === "OpenAI speed: Fast"));
+            assertEquals(getCustomSetting("openaiSpeed", "global", alternateRoot), "fast");
+            assertEquals(getCustomSetting("openaiSpeed", "project", projectRoot), undefined);
+
+            await registry.logoutProvider("openai");
+            await registry.setProviderApiKey("openai-codex", "fixture-codex-key");
+            await setCustomSetting("agents", { router: { openaiSpeed: "standard" } }, "project", projectRoot);
+            const [codex] = await open(["done"]);
+            const codexOption = codex.options.find(({ value }) => value === "openaiSpeed");
+            assertEquals(codexOption?.label, "OpenAI speed: Fast");
+            assertStringIncludes(codexOption?.description ?? "", "active Agent overrides this choice with Standard");
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("CORE-MODEL-6: the preset menu marks a renamed bundled selection active", async () => {
+    await withRuntimeCommandFixture("renamed-preset-menu-", async ({ projectRoot, settingsPath }) => {
+        const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
+        try {
+            await setCustomSetting("activeModelPreset", "codex-claude", "global", projectRoot);
+            const before = await fsReadFile(settingsPath, "utf8");
+            const harness = makeUiHarness(["model-presets", "back", "done"]);
+            await runSettingsCommand([], { uiAPI: harness.uiAPI, sessionRuntime: runtime, sessionId });
+            assert(harness.selects[1].options.some(({ label }) => label === "claude-codex (active)"));
+            assertEquals(await fsReadFile(settingsPath, "utf8"), before);
         } finally {
             runtime.closeAllSessions();
         }

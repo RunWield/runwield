@@ -1,9 +1,10 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { lazyStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AgentDefinition } from "@runwield/agents";
+import { openAISpeedLabels, readOpenAISpeedFallback } from "@runwield/pi-ai/openai-speed";
 import { formatProviderError, formatProviderRetryExhaustion, normalizeToolResult } from "@runwield/pi-ai/turn";
-import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
+import { emitHostedSessionRuntimeEvent, emitSystemStatus } from "./event-publication.ts";
 import { describeRuntimeTool, RuntimeEventTypes, type RuntimeEventDraft } from "./events.ts";
 import { sessionExecutionRecording } from "./execution-recording.ts";
 import type { HostedSession } from "./hosted-session.ts";
@@ -484,5 +485,36 @@ function attach({
     };
 }
 
+const reportedSpeedFallbacks = new WeakMap<HostedSession, Set<string>>();
+
+function observeOpenAISpeed(session: AgentSession, hostedSession: HostedSession): void {
+    const reported = reportedSpeedFallbacks.get(hostedSession) ?? new Set<string>();
+    reportedSpeedFallbacks.set(hostedSession, reported);
+    const stream = session.agent.streamFunction;
+    // Compaction consumes the same stream, but does not emit an assistant message_end event.
+    session.agent.streamFunction = (model, context, options) =>
+        lazyStream(
+            model,
+            async () => await stream(model, context, options),
+            {
+                onEvent(event) {
+                    if (event.type !== "done" && event.type !== "error") return;
+                    const fallback = readOpenAISpeedFallback(event.type === "done" ? event.message : event.error);
+                    if (!fallback) return;
+                    const { chosen, used } = fallback;
+                    const key = JSON.stringify([model.provider, model.id, chosen, used]);
+                    if (reported.has(key)) return;
+                    const shown = emitSystemStatus(
+                        hostedSession,
+                        `${model.name} is not available at ${openAISpeedLabels[chosen]} on this account. Using ${openAISpeedLabels[used]}.`,
+                        { level: "info" },
+                    );
+                    if (shown) reported.add(key);
+                },
+            },
+            options?.signal,
+        );
+}
+
 /** Translate native Pi Session events for root and isolated Agent invocations. */
-export const nativePiSessionEvents = { attach };
+export const nativePiSessionEvents = { attach, observeOpenAISpeed };

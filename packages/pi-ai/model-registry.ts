@@ -26,6 +26,7 @@ import { parse as parseJsonc, type JsonRecord, type JsonValue } from "@runwield/
 import { getHomeDir } from "@runwield/resources/home";
 import { personalGlobalRoot, remotePersonalResourcesActive } from "@runwield/resources/personal";
 import { openNativeFileLock } from "@runwield/resources/fs";
+import { installOpenAISpeed } from "./openai-speed.ts";
 import { createRemoteModelRuntime, fetchRemoteModelCatalog, type RemoteModelConnection } from "./remote-models.ts";
 
 type ExternalCliExecutionBackend = Exclude<ExecutionBackend, "pi">;
@@ -985,11 +986,13 @@ export async function createRunWieldModelRuntime(): Promise<ModelRuntime> {
         console.warn(`Failed to migrate Pi ${failure.file} to RunWield config: ${failure.error}`);
     }
     const credentialStore = getRunWieldCredentialStore(agentDir);
-    return await ModelRuntime.create({
+    const runtime = await ModelRuntime.create({
         credentials: credentialStore,
         authPath: join(agentDir, "auth.json"),
         modelsPath: join(agentDir, "models.json"),
     });
+    installOpenAISpeed(runtime);
+    return runtime;
 }
 
 /**

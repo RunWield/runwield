@@ -230,6 +230,7 @@ export async function createBoundedRemoteModelSession(options: {
         ...(customTools.length ? {} : { noTools: "all" }),
     });
     codingAgent.configureProvider(session, {
+        openaiSpeed: () => modelPreferences.openaiSpeed(options.cwd, agentName),
         temperature: modelPreferences.forAgent(options.cwd, agentName).temperature ?? agentDef.temperature,
     });
     return { session, registry };

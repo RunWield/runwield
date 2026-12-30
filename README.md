@@ -89,8 +89,8 @@ LM Studio. See [Providers and Models](https://docs.runwield.dev/providers/) for 
 For setup details, including model provider authentication, runtime helpers, and running from source, see the
 [Quickstart Guide](https://docs.runwield.dev/quickstart/).
 
-Choose a bundled model preset in `/settings` → **Model Presets**: `codex`, `opencode`, `claude-mixed`,
-`claude-opus`, or `codex-claude`. See the [preset reference](https://docs.runwield.dev/settings/#modelpresets) for model
+Choose a bundled model preset in `/settings` → **Model Presets**: `codex`, `claude-codex`, `claude`, `claude-opus`,
+`opencode`, `gemini`, or `gemini-codex`. See the [preset reference](https://docs.runwield.dev/settings/#modelpresets) for model
 assignments and customization.
 
 > **I'm looking for five developers to try RunWield on one real, non-trivial change.** I'll personally help you get
