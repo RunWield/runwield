@@ -139,3 +139,13 @@ test("CORE-TUI-PLAN-BLOCK-4: replayed plan tool TOOL_END carries the result titl
         ],
     );
 });
+
+test("R1-4: decision-only Plan Deviation titles identify each finding and decision", () => {
+    const { title } = describeRuntimeTool("record_plan_deviation", {
+        findingDecisions: [
+            { findingId: "R1-1", decision: "deferred" },
+            { findingId: "R1-2", decision: "wont_fix" },
+        ],
+    });
+    assertEquals(title, "record_plan_deviation R1-1: Deferred, R1-2: Won't fix");
+});

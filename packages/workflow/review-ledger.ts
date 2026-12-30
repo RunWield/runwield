@@ -13,6 +13,7 @@
  * scratch, so anything held in a loop local is lost on every nudge.
  */
 
+import type { EpicFindingDecision } from "@runwield/plan-lifecycle";
 import type { ReviewIssueCounts } from "@runwield/plan-store";
 import type { ReviewFinding } from "@runwield/tools";
 
@@ -23,7 +24,8 @@ export interface LedgerItem {
     title: string;
     requirement: string;
     evidence: string;
-    status: "new" | "fix_claimed" | "fix_rejected" | "fix_confirmed";
+    status: "new" | "fix_claimed" | "fix_rejected" | "fix_confirmed" | EpicFindingDecision["decision"];
+    ownerReason?: string;
     rejectionReason: string;
 }
 export interface ReviewLedger {
@@ -51,10 +53,13 @@ export function normalizeLedger(value: ReviewLedger | null | undefined): ReviewL
                       evidence: typeof item.evidence === "string" ? item.evidence : "",
                       status:
                           typeof item.resolvedInRound === "number"
-                              ? "fix_confirmed"
+                              ? isOwnerClosed(item)
+                                  ? item.status
+                                  : "fix_confirmed"
                               : item.status === "fix_claimed" || item.status === "fix_rejected"
                                 ? item.status
                                 : "new",
+                      ...(typeof item.ownerReason === "string" && { ownerReason: item.ownerReason }),
                       rejectionReason: typeof item.rejectionReason === "string" ? item.rejectionReason : "",
                   },
               ];
@@ -63,6 +68,32 @@ export function normalizeLedger(value: ReviewLedger | null | undefined): ReviewL
     const sequence =
         typeof value.sequence === "number" && value.sequence >= items.length ? value.sequence : items.length;
     return { items, sequence };
+}
+
+export function isOwnerClosed(item: LedgerItem): boolean {
+    return item.status === "deferred" || item.status === "wont_fix";
+}
+
+export function applyOwnerDecisions(
+    ledger: ReviewLedger,
+    decisions: readonly EpicFindingDecision[],
+    round: number,
+): ReviewLedger {
+    const byId = new Map(decisions.map((decision) => [decision.findingId, decision]));
+    return {
+        ...ledger,
+        items: ledger.items.map((item) => {
+            const decision = byId.get(item.id);
+            if (item.resolvedInRound != null || !decision || decision.title !== item.title) return item;
+            return {
+                ...item,
+                status: decision.decision,
+                resolvedInRound: round,
+                ownerReason: decision.reason,
+                rejectionReason: "",
+            };
+        }),
+    };
 }
 
 export function openItems(ledger: ReviewLedger): LedgerItem[] {
@@ -139,6 +170,7 @@ export function applyRoundFindings(
     for (const finding of findings || []) {
         const existing = finding.id ? byId.get(finding.id) : undefined;
         if (existing) {
+            if (isOwnerClosed(existing)) continue;
             const prior = before.get(existing.id);
             if (prior && !finding.resolved && !counted.has(existing.id)) {
                 counted.add(existing.id);
@@ -201,7 +233,12 @@ export function renderResolvedItems(ledger: ReviewLedger): string {
     const items = resolvedItems(ledger);
     if (items.length === 0) return "(none)";
     return items
-        .map((item) => `- ${item.id} — ${item.title} (fix confirmed in round ${item.resolvedInRound})`)
+        .map((item) => {
+            const result = isOwnerClosed(item)
+                ? `owner ${item.status === "deferred" ? "deferred" : "won't fix"}: ${item.ownerReason}`
+                : `fix confirmed in round ${item.resolvedInRound}`;
+            return `- ${item.id} — ${item.title} (${result})`;
+        })
         .join("\n");
 }
 

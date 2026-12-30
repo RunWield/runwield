@@ -26,6 +26,7 @@ async function see(terminal: VirtualTerminal, label: string) {
     throw new Error(`Failed to see ${label}. Screen:\n${terminal.getScreenText()}`);
 }
 
+// The outer timeout covers all six validation runs and both terminal sessions.
 test("CORE-VAL-4: terminal keys dismiss and reload an exhausted child before authorizing repair", async () => {
     await withRuntimeCommandFixture("manual-validation-child-", async (fixture) => {
         const { projectRoot: root, alternateRoot } = fixture;
@@ -144,4 +145,4 @@ test("CORE-VAL-4: terminal keys dismiss and reload an exhausted child before aut
             await second.composition.dispose();
         }
     });
-}, 20000);
+}, 40_000);

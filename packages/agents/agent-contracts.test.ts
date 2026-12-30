@@ -208,8 +208,8 @@ test("declared context contracts and prompt boundaries", async () => {
     }
 });
 
-test("Plan execution agents declare the Plan Deviation tool", async () => {
-    for (const name of ["plan-engineer", "frontend-engineer"]) {
+test("Planner and Plan execution agents declare the Plan Deviation tool", async () => {
+    for (const name of ["planner", "plan-engineer", "frontend-engineer"]) {
         const definition = await agentRegistry.get(name);
         assertEquals(definition.tools.includes("record_plan_deviation"), true, `${name} needs Plan Deviation access`);
     }

@@ -70,15 +70,18 @@ In every Plan execution style, including restored Sessions and validation repair
 an effective Plan requirement must be confirmed through `record_plan_deviation`. The confirmed entry is saved in
 `planDeviations` on the authoritative execution Plan. Semantic Review uses it over conflicting original Plan text. Work
 Records list confirmed entries under `## Approved Plan changes`. Canceled, stale, unsupported, or inferred feedback does
-not change the Plan. If the session is lost before the write, ask for confirmation again. If it is lost after the write,
-retrying the same tool call recovers the saved entry by tool-call identity and does not replay transcript approval.
+not change the Plan. If the session is lost before the write, ask for confirmation again. If the request matches a saved
+change that still applies, RunWield returns the saved entry without asking again.
 
-For an Epic child, RunWield also projects confirmed entries into one managed child block under `### Child Plan Deviations`
-in the Epic's Objective. The child remains authoritative; the Epic's deviation front matter stays unchanged. The block
-and Integration Notes are written in the execution checkout and travel with child delivery, not through the primary
-checkout. Retries and publication checkpoints restore a missing projection. Integration review reports outcomes changed
-only by approved deviations as advisories naming the outcome and child, not findings. Other defects and unmet replacement
-requirements remain findings. Epic Work Records collect each child entry once. Sequence children keep ordinary recording.
+In native RunWield, Planner and execution Agents can use `target: "epic"` to record an approved requirement replacement
+or decisions to defer or not fix integration findings on the current Plan's saved parent Epic. Include the finding IDs
+and reasons together. Later review rounds keep decided findings closed. The Integration Gate Report and Epic Work Record
+list the decisions. RunWield does not create follow-up Plans for deferred findings.
+
+Epic integration review, the Integration Gate Report, and the Epic Work Record read deviations from the Epic and its
+children. The child stays the source of its entry, and RunWield does not copy entries into the Epic body. Reviewers report
+each changed Epic outcome as an advisory naming its source. Unrelated defects and unmet replacement requirements remain
+findings.
 
 `codereview` controls the Code Review gate after local validation and Semantic Review pass and before merge-back: `none`
 skips the gate, `ask` prompts the user, and `always` requires it.

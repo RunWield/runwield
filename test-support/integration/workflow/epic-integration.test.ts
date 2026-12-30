@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { approvalHash, openPlanStore, PlanInUse, type Plan } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, PlanInUse, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
 import { captureWorktreeTree, planWorkspace, projectGit, projects } from "@runwield/projects";
 import { RuntimeEventTypes, type RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
 import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
@@ -15,7 +15,7 @@ import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/wo
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createSlicerFinalizeTool } from "@runwield/session-runtime/slicer";
-import { toolRegistry, type ReviewFindingInput } from "@runwield/tools";
+import { toolRegistry, type ReviewFindingInput, type ToolParameters } from "@runwield/tools";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import {
     confirmReviewedEpicDelivery,
@@ -27,6 +27,7 @@ import { isEpicRepair } from "@runwield/workflow/epic-child-policy";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
 import type { ValidationLocalCIOptions } from "@runwield/workflow/host-contract";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { configureFixtureIdentity, defineGitFixture, git } from "../../git-test-fixture.ts";
 
@@ -111,15 +112,17 @@ async function verifyChildByUser(plans: Awaited<ReturnType<typeof fixture>>["pla
     }
 }
 
-function gateHost(inspect: (request: Parameters<EpicGateHost["runReviewer"]>[0]) => void): EpicGateHost {
+type EpicReviewerRequest = Parameters<EpicGateHost["runReviewer"]>[0];
+type EpicReviewerAnswer = ToolParameters<"review_complete">;
+
+function gateHost(review: (request: EpicReviewerRequest) => EpicReviewerAnswer | void): EpicGateHost {
     return {
         emitStatus() {},
         registerActiveInteraction() {},
         unregisterActiveInteraction() {},
         requestInteraction: () => Promise.resolve({ outcome: "canceled" }),
         runReviewer(request) {
-            inspect(request);
-            const { report } = toolRegistry.get("review_complete").prepare({ approved: true });
+            const { report } = toolRegistry.get("review_complete").prepare(review(request) ?? { approved: true });
             assert.ok(report.accepted);
             return Promise.resolve({
                 kind: "reviewer",
@@ -1021,3 +1024,411 @@ test("a delivered Epic records its ordinary work and the lasting lesson from its
         },
     );
 });
+
+for (const decideAll of [false, true]) {
+    test(
+        decideAll
+            ? "the gate passes after a no-change repair when the reviewer rejects only owner-closed findings"
+            : "CORE-EPIC-4: the gate asks only for undecided findings",
+        (t) =>
+            withRuntimeCommandFixture("epic-finding-decisions-", async ({ setModelResponseFactories }) => {
+                const { root, project, plans, epic, slicer } = await fixture(t);
+                await decompose(slicer, [{ name: "child", body: draft.content }]);
+                await verifyChildByUser(plans, "child");
+                const tree = await projectGit.worktree(project, epic.id);
+                assert.ok(tree);
+                const head = await git(tree.path, ["rev-parse", "HEAD"]);
+                setExactProjectCustomSetting("codereview", "none", root);
+                await workflowExecutionPreferences.update(root, "project", {
+                    key: "autoGenerateWorkRecords",
+                    enabled: false,
+                });
+                await workflowValidationCommand.save(root, "true");
+                const gate = (review: Parameters<typeof gateHost>[0]) =>
+                    runEpicIntegrationGate({
+                        projectRoot: root,
+                        epicPlanName: epic.id,
+                        host: gateHost(review),
+                        localCI: gateChecks,
+                    });
+                const preview = {
+                    title: "Missing preview",
+                    requirement: "Show a preview",
+                    evidence: "There is no preview.",
+                };
+                const report = {
+                    title: "Missing report",
+                    requirement: "Show a report",
+                    evidence: "There is no report.",
+                };
+                const first = await gate(() => ({ approved: false, findings: [preview, report] }));
+                assert.equal(first.kind, "findings", JSON.stringify(first));
+                const repair = await plans.get(first.repairChild.childPlanName!);
+                assert.match(repair.body, /R1-1.*Missing preview/);
+                assert.match(repair.body, /R1-2.*Missing report/);
+
+                const prompts: string[] = [];
+                const decisions = [
+                    { findingId: "R1-2", decision: "deferred" as const, reason: "Wait for reporting redesign." },
+                    ...(decideAll
+                        ? [
+                              {
+                                  findingId: "R1-1",
+                                  decision: "wont_fix" as const,
+                                  reason: "Keep the current preview behavior.",
+                              },
+                          ]
+                        : []),
+                ];
+                const sessionStore = openFileSessionStore();
+                const runtime = createInteractiveSessionRuntime({ sessionStore });
+                try {
+                    const { sessionId } = await runtime.createSession({ cwd: root });
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: (type) => type === "plan_deviation_confirmation" || type === "plan_review",
+                        requestInteraction(request) {
+                            if (request.type === "plan_review")
+                                return Promise.resolve({
+                                    outcome: "accepted",
+                                    _meta: { approved: true, approvalAction: "save" },
+                                });
+                            prompts.push(request.prompt);
+                            return Promise.resolve({ outcome: "selected", value: "confirm" });
+                        },
+                    });
+                    setModelResponseFactories([
+                        () =>
+                            fauxAssistantMessage(
+                                fauxToolCall("record_plan_deviation", { target: "epic", findingDecisions: decisions }),
+                            ),
+                        ({ messages }) => {
+                            const result = messages.at(-1);
+                            assert.equal(result?.role, "toolResult");
+                            assert.equal(result.toolName, "record_plan_deviation");
+                            assert.equal(result.isError, false);
+                            assert.match(JSON.stringify(result), /Plan Deviation recorded on Epic/);
+                            return decideAll
+                                ? fauxAssistantMessage(
+                                      fauxToolCall("write_plan", {
+                                          id: repair.id,
+                                          mode: "review",
+                                          expectedHash: planBodyHash(repair.body),
+                                          body: "# Integration repair\n\nNo repository change is needed. The owner decided both findings.",
+                                      }),
+                                  )
+                                : fauxAssistantMessage(fauxText("The finding decision is saved."));
+                        },
+                    ]);
+                    const planned = await runtime.runPlanningAgent(sessionId, {
+                        agentName: "planner",
+                        intent: "resume",
+                        planName: repair.name,
+                        triageMeta: { planId: repair.id, classification: "PLANNED_CHANGE" },
+                        initialRequest: decideAll
+                            ? "Defer R1-2 and do not fix R1-1. Submit the no-change repair Plan."
+                            : "Defer R1-2.",
+                    });
+                    assert.equal(planned.outcome, decideAll ? "saved" : "no_call");
+                    assert.equal(prompts.length, 1);
+                    assert.match(prompts[0], /R1-2.*Defer.*Wait for reporting redesign/);
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                    sessionStore.close();
+                }
+                const beforeRepair = await plans.getById(epic.id);
+                assert.equal(beforeRepair.body, epic.body);
+                assert.deepEqual(beforeRepair.state.deviations, []);
+                assert.equal(
+                    (await gate(() => assert.fail("The repair child still needs to finish."))).kind,
+                    "not_ready",
+                );
+
+                if (decideAll) {
+                    assert.match(prompts[0], /R1-1.*Won't fix.*Keep the current preview behavior/);
+                    const revised = await plans.getById(repair.id);
+                    assert.match(revised.body, /No repository change is needed/);
+                    assert.equal(revised.state.approvedHash, approvalHash(revised.body));
+                    const attempt = await (
+                        await openCheckoutWorkflow({ cwd: root, planId: revised.id, planName: revised.name })
+                    ).startOrResume();
+                    try {
+                        await attempt.acceptCompletion({
+                            executionReport: "Both findings have owner decisions on the Epic.",
+                        });
+                        const requested = await attempt.advanceHostValidation();
+                        assert.equal(requested.kind, "host_request");
+                        assert.equal(requested.request.kind, "decision");
+                        const finished = await attempt.answerInteraction({
+                            kind: "decision",
+                            identity: requested.request.identity,
+                            answer: { outcome: "selected", value: "verify" },
+                        });
+                        assert.equal(finished.kind, "verified");
+                        assert.deepEqual((await plans.getById(revised.id)).state.publication, { status: "pending" });
+                        const { completion } = (await plans.getById(revised.id)).state;
+                        assert.ok(completion?.kind === "user" && completion.withoutRepositoryChanges);
+                    } finally {
+                        await attempt.release();
+                    }
+                } else {
+                    await writeFile(join(tree.path, "feature.txt"), "Show a preview.\n");
+                    await git(tree.path, ["commit", "-am", "Fix the preview"]);
+                    await verifyChildByUser(plans, repair.id);
+                }
+
+                let reviewed = 0;
+                const next = await gate((request) => {
+                    reviewed++;
+                    assert.equal(request.reviewerMode, "integration_verify");
+                    assert.match(
+                        request.userRequest,
+                        /### Owner Finding Decisions[\s\S]*R1-2.*Missing report.*Deferred.*Wait for reporting redesign/,
+                    );
+                    assert.doesNotMatch(request.userRequest, /### Plan Deviations|### Child Plan Deviations/);
+                    assert.deepEqual(
+                        request.ledger?.items
+                            .filter(({ resolvedInRound }) => resolvedInRound === null)
+                            .map(({ id }) => id),
+                        decideAll ? [] : ["R1-1"],
+                    );
+                    if (decideAll) assert.equal(request.review?.repairDiff, "");
+                    return {
+                        approved: false,
+                        findings: [
+                            {
+                                ...report,
+                                id: "R1-2",
+                                status: "fix_rejected",
+                                rejectionReason: "There is still no report.",
+                            },
+                            ...(decideAll
+                                ? []
+                                : [
+                                      {
+                                          ...preview,
+                                          id: "R1-1",
+                                          status: "fix_confirmed" as const,
+                                          evidence: "The repair shows a preview.",
+                                      },
+                                  ]),
+                        ],
+                    };
+                });
+                assert.equal(next.kind, "passed", JSON.stringify(next));
+                assert.equal(reviewed, 1);
+                assert.equal((await plans.list()).filter(({ parentId }) => parentId === epic.id).length, 2);
+                const saved = await plans.getById(epic.id);
+                assert.equal(saved.state.status, "reviewed");
+                assert.ok(saved.validationCheckpoint);
+                const { ledger } = JSON.parse(saved.validationCheckpoint);
+                assert.deepEqual(
+                    ledger.items.map(({ id, status }: { id: string; status: string }) => [id, status]),
+                    [
+                        ["R1-1", decideAll ? "wont_fix" : "fix_confirmed"],
+                        ["R1-2", "deferred"],
+                    ],
+                );
+                const savedReport = await plans.deliveryReport(epic.id);
+                assert.ok(savedReport);
+                const ownerRow = parseDeliveryReport(savedReport).rows.find(
+                    ({ label }) => label === "Owner Finding Decisions",
+                );
+                assert.match(ownerRow?.detail ?? "", /R1-2.*Deferred.*Wait for reporting redesign/);
+                if (decideAll) {
+                    assert.equal(next.commit, head);
+                    assert.match(ownerRow?.detail ?? "", /R1-1.*Won't fix.*Keep the current preview behavior/);
+                    assert.equal(await confirmReviewedEpicDelivery(root, epic.id), true);
+                    const recording = openWorkRecordRecording(root, {
+                        runRecorder() {
+                            return Promise.resolve({
+                                kind: "submitted",
+                                sections: { title: "Epic complete", summary: "Shipped the Epic." },
+                            });
+                        },
+                    });
+                    const recorded = await recording.retry(epic.id);
+                    assert.equal(recorded.status, "generated", recorded.message);
+                    const record = await openPlanStore(project).workRecords.get(recorded.recordId);
+                    assert.match(
+                        record.body,
+                        /## Deferred findings[\s\S]*R1-2.*Deferred.*Wait for reporting redesign[\s\S]*R1-1.*Won't fix.*Keep the current preview behavior/,
+                    );
+                }
+            }),
+    );
+}
+
+test("CORE-EPIC-4 and CORE-EPIC-5: a changed Epic still needs a verdict on each undecided finding", async (t) => {
+    const { root, plans, epic, slicer } = await fixture(t, "Support CSV.");
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "true");
+    const gate = (review: Parameters<typeof gateHost>[0]) =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host: gateHost(review),
+            localCI: gateChecks,
+        });
+    const preview = { title: "Missing preview", requirement: "Show a preview", evidence: "No preview." };
+    const report = { title: "Missing report", requirement: "Show a report", evidence: "No report." };
+    const first = await gate(() => ({ approved: false, findings: [preview, report] }));
+    assert.equal(first.kind, "findings", JSON.stringify(first));
+    const writer = await plans.lock(epic.id, "Plan Deviation");
+    try {
+        const current = await plans.getById(epic.id);
+        const changed = await plans.saveConfirmedDeviation(
+            writer,
+            planRevision(current),
+            "Support JSON.",
+            "Switch export formats.",
+            { supersededRequirement: "Support CSV.", replacementRequirement: "Support JSON." },
+        );
+        await plans.saveFindingDecisions(writer, planRevision(changed), [
+            {
+                findingId: "R1-2",
+                title: report.title,
+                decision: "deferred",
+                reason: "Wait for reporting redesign.",
+                decidedAt: new Date().toISOString(),
+            },
+        ]);
+    } finally {
+        await plans.unlock(writer);
+    }
+    await verifyChildByUser(plans, first.repairChild.childPlanName!);
+
+    let reviews = 0;
+    const next = await gate(({ reviewerMode, userRequest, ledger }) => {
+        assert.equal(reviewerMode, "integration");
+        assert.match(userRequest, /Replacement requirement: Support JSON\./);
+        assert.deepEqual(
+            ledger?.items.filter(({ resolvedInRound }) => resolvedInRound === null).map(({ id }) => id),
+            ["R1-1"],
+        );
+        if (++reviews === 1) return { approved: true };
+        assert.match(userRequest, /Account for every open finding: R1-1\./);
+        return {
+            approved: true,
+            findings: [{ ...preview, id: "R1-1", status: "fix_confirmed", evidence: "The preview is present." }],
+        };
+    });
+    assert.equal(next.kind, "passed", JSON.stringify(next));
+    assert.equal(reviews, 2);
+});
+
+test("R1-2: a reviewed Epic must pass a new gate after its requirements change", async (t) => {
+    const { root, plans, epic, slicer } = await fixture(t, "Support CSV.");
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "true");
+    const gate = (review: Parameters<typeof gateHost>[0]) =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host: gateHost(review),
+            localCI: gateChecks,
+        });
+    const first = await gate(({ userRequest }) => assert.match(userRequest, /Support CSV/));
+    assert.equal(first.kind, "passed", JSON.stringify(first));
+
+    const writer = await plans.lock(epic.id, "Plan Deviation");
+    try {
+        const current = await plans.getById(epic.id);
+        await plans.saveConfirmedDeviation(writer, planRevision(current), "Support JSON.", "Switch export formats.", {
+            supersededRequirement: "Support CSV.",
+            replacementRequirement: "Support JSON.",
+        });
+    } finally {
+        await plans.unlock(writer);
+    }
+    assert.equal(await confirmReviewedEpicDelivery(root, epic.id), false);
+    const changed = await plans.getById(epic.id);
+    assert.equal(changed.state.approvedHash, approvalHash(changed.body));
+    assert.equal(changed.state.validation.status, "pending");
+
+    const next = await gate(({ userRequest, reviewerMode }) => {
+        assert.equal(reviewerMode, "integration");
+        assert.match(userRequest, /Replacement requirement: Support JSON\./);
+    });
+    assert.equal(next.kind, "passed", JSON.stringify(next));
+    assert.equal(next.commit, first.commit);
+    assert.equal(await confirmReviewedEpicDelivery(root, epic.id), true);
+});
+
+for (const source of ["epic", "child"] as const) {
+    test(
+        source === "epic"
+            ? "CORE-EPIC-5: the gate receives the Epic replacement"
+            : "CORE-EPIC-6: child deviations reach the review and report",
+        async (t) => {
+            const superseded = "Support both export formats.";
+            const replacement = "Support CSV export.";
+            const reason = "Users do not need JSON for this release.";
+            const { root, project, plans, epic, slicer } = await fixture(t, `# Epic\n\n${superseded}`);
+            await decompose(slicer, [{ name: "child", body: `# Child\n\n${superseded}` }]);
+            const child = await plans.get("child");
+            const tree = await projectGit.worktree(project, epic.id);
+            assert.ok(tree);
+            setExactProjectCustomSetting("codereview", "none", root);
+            await workflowValidationCommand.save(root, "true");
+            const plan = source === "epic" ? await plans.getById(epic.id) : child;
+            const changedBody = plan.body.replace(superseded, replacement);
+            const writer = await plans.lock(plan.id, "deviation confirmation");
+            try {
+                const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+                await plans.saveConfirmedDeviation(writer, planRevision(approved), changedBody, reason, {
+                    supersededRequirement: superseded,
+                    replacementRequirement: replacement,
+                });
+            } finally {
+                await plans.unlock(writer);
+            }
+            if (source === "child") {
+                const attempt = await (
+                    await openCheckoutWorkflow({ cwd: root, planId: child.id, planName: child.name })
+                ).startOrResume();
+                try {
+                    const { executionCwd, writer, executionId } = attempt.state;
+                    assert.ok(executionCwd && writer && executionId);
+                    await writeFile(join(executionCwd, "feature.txt"), "Support CSV export.\n");
+                    await attempt.acceptCompletion({});
+                    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                    await publishValidatedPlan(project, writer, executionId, approvalHash(changedBody), {
+                        expectedTree: await captureWorktreeTree(executionCwd),
+                    });
+                    await finishPlanPublication(project, writer, executionId, approvalHash(changedBody));
+                    assert.equal((await plans.getById(child.id)).state.publication.status, "published");
+                } finally {
+                    await attempt.release();
+                }
+            } else {
+                await verifyChildByUser(plans, child.id);
+            }
+            const display = new RegExp(
+                `- ${plan.name}\\s+Superseded requirement: ${superseded}\\s+Replacement requirement: ${replacement}\\s+Reason: ${reason}`,
+            );
+            const result = await runEpicIntegrationGate({
+                projectRoot: root,
+                epicPlanName: epic.id,
+                localCI: gateChecks,
+                host: gateHost((request) => {
+                    assert.match(request.userRequest, /### Plan Deviations/);
+                    assert.match(request.userRequest, display);
+                    assert.doesNotMatch(request.userRequest, /### Child Plan Deviations|### Owner Finding Decisions/);
+                }),
+            });
+            assert.equal(result.kind, "passed", JSON.stringify(result));
+            const saved = await plans.getById(epic.id);
+            assert.equal(saved.body, source === "epic" ? changedBody : epic.body);
+            assert.equal(saved.state.approvedHash, approvalHash(saved.body));
+            const gateReport = await plans.deliveryReport(epic.id);
+            assert.ok(gateReport);
+            const row = parseDeliveryReport(gateReport).rows.find(({ label }) => label === "Plan Deviations");
+            assert.match(row?.detail ?? "", display);
+        },
+    );
+}

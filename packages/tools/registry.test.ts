@@ -1,3 +1,4 @@
+import { Check } from "typebox/value";
 import { deepStrictEqual, equal, throws } from "node:assert/strict";
 import { test } from "node:test";
 import * as publicApi from "@runwield/tools";
@@ -184,4 +185,21 @@ test("web_search and web_fetch bound returned text using the tool character limi
         truncated: true,
     });
     equal(fetch.limitText("x".repeat(fetch.maxOutputChars + 1)).truncated, true);
+});
+
+test("Plan Deviation tool accepts a decision-only Epic call but not a caller-supplied Epic ID or verdict", () => {
+    const { definition } = toolRegistry.get("record_plan_deviation");
+    const decision = { findingId: "R1-2", decision: "wont_fix", reason: "Keep the current behavior." };
+    equal(Check(definition.parameters, { target: "epic", findingDecisions: [decision] }), true);
+    equal(
+        Check(definition.parameters, { target: "epic", epicId: "another-epic", findingDecisions: [decision] }),
+        false,
+    );
+    equal(
+        Check(definition.parameters, {
+            target: "epic",
+            findingDecisions: [{ ...decision, decision: "fix_confirmed" }],
+        }),
+        false,
+    );
 });

@@ -552,7 +552,7 @@ Approval ends that comparison. Users review external edits directly. The Plan St
 Plan with its approval and [delivery evidence](#delivery-and-publication). Users cannot restore earlier drafts.
 
 If approved work changes materially, RunWield pauses for confirmation. `/load-plan` and execution ask the same question.
-Accepting records a Plan Deviation and makes the revised requirement the basis for future work. Declining stops work and
+Accepting records a [Plan Deviation](#plan-deviations) and makes the revised requirement the basis for future work. Declining stops work and
 preserves the current text, prior decision and unfinished work for recovery. Restarting cannot
 silently accept the change.
 
@@ -753,8 +753,8 @@ Work Kind, progress, and delivery choices unless the user changes them.
 **Requirement: Integrate the Epic’s code.** RunWield assigns `epic/<epic-name>` to the Architect’s checkout at
 review, unless the user names a different integration branch. Slicer and the Integration Gate reuse that checkout.
 Each child starts planning from the Epic branch, gets its own Plan Branch at review, and delivers to the Epic branch
-by default. The user can direct an individual child to another target. The child’s deviations remain visible in the
-Epic alongside its QA guidance.
+by default. The user can direct an individual child to another target. Integration review and the Integration Gate
+Report show confirmed child deviations with their sources.
 Users can see which children reached their chosen targets and which they verified themselves.
 RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
 
@@ -795,8 +795,16 @@ commit and shows Project checks, the integration review round and result, Code R
 report replaces the previous one. After a pass, the Session shows a message with a link to the report. Users can also
 run `wld plans report <epic>`.
 
-Integration review treats confirmed child deviations as user-approved replacements. The report names the affected Epic
-outcome and source child. Reviewers flag defects and missing work against the revised requirements.
+Integration review and the Integration Gate Report list confirmed Epic and child deviations, including the source,
+changed requirement, replacement, and reason when available. The reviewer names each affected Epic outcome and the
+source in an advisory. Defects and missing work against the revised requirements remain findings.
+
+**Requirement: Let the owner defer or decline integration findings.** While planning a repair child, the owner can
+confirm several finding decisions at once, with a reason for each. RunWield saves them on the Epic. Later review
+rounds ask for verdicts only on open findings and keep owner-decided findings closed. The Integration Gate Report
+and Epic Work Record list the decisions. RunWield does not create a follow-up Plan for deferred findings. If no
+findings remain, Planner can submit the repair child for review as a Plan that needs no repository changes. The
+gate waits for the child to finish, including a [no-change completion](#workflow-completion-and-automatic-recovery).
 
 Users can follow each finding from the first review through repair. Later reviews explain which
 findings remain open and whether the changes introduced regressions. A new commit on the Epic branch
@@ -839,8 +847,14 @@ siblings active. Listings show held work separately from active and finished wor
   not block for that reason alone.
 - **CORE-EPIC-3** Given a gate pass, when the run ends, then the user sees the pass message and can open the Integration
   Gate Report.
-- A child’s accepted deviation changes an Epic outcome. The integration report explains the change and
-  names the child. The reviewer checks the revised requirement.
+- **CORE-EPIC-4** Given two open integration findings, when the owner confirms in Planner that one is deferred,
+  the next review needs a verdict only on the other. The deferred finding stays closed even if the reviewer names it.
+- **CORE-EPIC-5** Given a Planner Session for an Epic child, when the owner confirms an Epic requirement replacement,
+  the Epic stays approved and the next integration review receives the old and new text.
+- **CORE-EPIC-6** Given a delivered child with a confirmed deviation, the integration review and report name the
+  child and show the old and new requirement. The reviewer checks the revised requirement.
+- **CORE-EPIC-7** Given an Epic with deferred and won't-fix findings, its Work Record lists each decision and reason
+  under **Deferred findings**.
 - A user puts a child on hold, then pauses and resumes the parent. The child stays on hold.
 
 ### Execution, validation, and recovery
@@ -1037,9 +1051,13 @@ A uniquely quoted requirement can go to confirmation even if the saved Plan wrap
 cannot identify one passage, RunWield returns the saved Plan text so the Agent can correct the quote without searching
 the Plan Store.
 
-**Show child deviations in the Epic.** A confirmed deviation appears on the child Plan and in the parent Epic.
-Readers can see which requirement changed, what replaced it, and why. The Epic keeps my own text and other
-children's deviations. Integration review sees the accepted change, and the Epic Work Record lists it once.
+**Record a change on the parent Epic.** In native RunWield, Planner can use `record_plan_deviation` for the current
+Plan's parent Epic without an active execution. Execution Agents can also select that target. The owner can confirm a
+requirement replacement, one or more finding decisions, or both in one prompt. RunWield uses the saved parent and
+checks the Epic and parent relationship again before saving. The default target remains the active execution Plan.
+
+**Show child deviations with Epic evidence.** Each confirmed deviation stays on its source Plan. Integration review,
+the Integration Gate Report, and the Epic Work Record list the child deviations. RunWield leaves the Epic body unchanged.
 
 **Acceptance scenarios**
 
@@ -1048,8 +1066,8 @@ children's deviations. Integration review sees the accepted change, and the Epic
 - CORE-PLAN-DEV-2: A paraphrased or ambiguous quote does not prompt me. The Agent gets the saved text for a retry.
 - Given a restored execution or repair Session, I can confirm a deviation and see it after reopening the Plan.
 - If the Plan changes again while I decide, my answer only applies to the Plan I saw.
-- If confirming a child deviation is interrupted, retry keeps one entry on the child and one in the Epic. A
-  standalone Plan or a Sequence child keeps its own entry.
+- If confirming a child deviation is interrupted, retry keeps one saved entry on the child. The Epic reads that entry
+  for integration review and reporting. A standalone Plan or a Sequence child keeps its own entry.
 
 <a id="validation"></a>
 

@@ -155,6 +155,7 @@ export interface Plan extends Entry {
     dependencies: string[];
     settings: PlanSettings;
     state: PlanState;
+    epicReplacementLocations?: { bodyHash: string; offsets: Record<number, number> };
     validationCheckpoint?: string;
     validationCounts?: ValidationCounts;
     manualQaAttachment?: string;
@@ -232,9 +233,17 @@ export function planBodyHash(body: string): string {
     return createHash("sha256").update(body).digest("hex");
 }
 
-export function planRevision({ settings, ...plan }: Plan): string {
+export function planRevision({ settings, state: { findingDecisions, ...state }, ...plan }: Plan): string {
     // Preserve the revision recorded by existing reviews and execution handoffs.
-    return planBodyHash(canonicalJson(JSON.stringify({ ...plan, initialSettings: settings })));
+    return planBodyHash(
+        canonicalJson(
+            JSON.stringify({
+                ...plan,
+                state: findingDecisions?.length ? { ...state, findingDecisions } : state,
+                initialSettings: settings,
+            }),
+        ),
+    );
 }
 
 export interface WorkRecordProposal {

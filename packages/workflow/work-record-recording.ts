@@ -10,6 +10,7 @@ import { projects } from "@runwield/projects";
 import type { ToolParameters } from "@runwield/tools";
 import { publishedCommitLines } from "./publication.ts";
 import { epicChildRecordingSkipReason, isEpicChild, isEpicRepair } from "./epic-child-policy.ts";
+import { renderFindingDecisions, renderPlanDeviations } from "./plan-deviation-context.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { ValidationHostRejected, ValidationHostShutdown, ValidationHostWait } from "./host-contract.ts";
 import { planTriage } from "./state.ts";
@@ -141,17 +142,24 @@ function recorderPrompt(plan: Plan, children: EpicChildOutcome[]): string {
 }
 
 function recordBody(plan: Plan, children: EpicChildOutcome[], sections: GeneratedWorkRecordSections): string {
-    const approvedChanges = [
-        ...plan.state.deviations.map(({ reason }) => `- ${reason}`),
-        ...children.flatMap(({ child }) => child.state.deviations.map(({ reason }) => `- ${child.name}: ${reason}`)),
-    ];
+    const deviations =
+        plan.type === "epic"
+            ? renderPlanDeviations(
+                  [plan, ...children.map(({ child }) => child)].map(({ name, state }) => ({
+                      name,
+                      deviations: state.deviations,
+                  })),
+              )
+            : plan.state.deviations.map(({ reason }) => "- " + reason).join("\n");
+    const decisions = renderFindingDecisions(plan.state.findingDecisions);
     return (
         [
             `# ${sections.title}`,
             `## Summary\n\n${sections.summary}`,
             `## Completion\n\n${formatCompletion(plan)}`,
             ...(sections.outOfScope ? [`## Out of scope\n\n${sections.outOfScope}`] : []),
-            ...(approvedChanges.length ? ["## Approved Plan changes\n\n" + approvedChanges.join("\n")] : []),
+            ...(deviations ? [`## Approved Plan changes\n\n${deviations}`] : []),
+            ...(decisions ? [`## Deferred findings\n\n${decisions}`] : []),
             ...(sections.deviationsFromPlan ? [`## Recorder notes\n\n${sections.deviationsFromPlan}`] : []),
             ...(sections.deferredWork ? [`## Deferred work\n\n${sections.deferredWork}`] : []),
             ...(sections.futurePlanningNotes ? [`## Future planning notes\n\n${sections.futurePlanningNotes}`] : []),
@@ -170,6 +178,8 @@ function matchesSource(reviewed: Plan, current: Plan) {
         reviewed.name === current.name &&
         reviewed.body === current.body &&
         reviewed.state.status === current.state.status &&
+        JSON.stringify(reviewed.state.deviations) === JSON.stringify(current.state.deviations) &&
+        JSON.stringify(reviewed.state.findingDecisions) === JSON.stringify(current.state.findingDecisions) &&
         JSON.stringify(reviewed.state.completion) === JSON.stringify(current.state.completion) &&
         JSON.stringify(reviewed.state.publication) === JSON.stringify(current.state.publication)
     );
