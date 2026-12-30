@@ -368,6 +368,22 @@ test("MDREAD-4: preserves non-markdown hash paths, literal hash markdown filenam
     }, getHomeDir());
 });
 
+test("MDREAD-4: tries the old filename spelling when the literal spelling is a dangling symlink", async () => {
+    await withReadFixture(async (tool, dir) => {
+        const target = join(dir, "missing");
+        await fsMkdir(target);
+        await fsSymlink(target, join(dir, "@notes.md"), "junction");
+        await fsRm(target, { recursive: true });
+        const notes = "# Setup\nSelected.\n# After";
+        await fsWriteFile(join(dir, "notes.md"), notes);
+
+        const plain = await executeRead(tool, { path: "@notes.md" });
+        assertEquals(plain.content[0].text, notes);
+        const section = await executeRead(tool, { path: "@notes.md#setup" });
+        assertEquals(section.content[0].text?.split("\n\n[")[0], "# Setup\nSelected.");
+    });
+});
+
 test("MDREAD-2: reads raw and URL-encoded anchors longer than a filename", async () => {
     await withReadFixture(async (tool, dir) => {
         const heading = "漢".repeat(100);

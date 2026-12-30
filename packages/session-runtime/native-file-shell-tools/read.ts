@@ -1,6 +1,6 @@
 /** Adds Markdown section reads and keeps binary/control-byte text out of terminal output. */
 
-import { lstat, open as fsOpen, readFile as fsReadFile } from "node:fs/promises";
+import { open as fsOpen, readFile as fsReadFile, stat } from "node:fs/promises";
 import {
     createReadToolDefinition,
     DEFAULT_MAX_BYTES,
@@ -176,7 +176,7 @@ async function resolvePiReadPath(
     const lookup = createReadToolDefinition(cwd, {
         operations: {
             access: async (absolutePath) => {
-                await lstat(absolutePath);
+                await stat(absolutePath);
                 resolvedPath = absolutePath;
             },
             readFile: () => Promise.resolve(Buffer.alloc(0)),

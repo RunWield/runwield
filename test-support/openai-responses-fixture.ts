@@ -19,7 +19,10 @@ export async function readOpenAIRequest(request: Request): Promise<RequestBody> 
 const fixtureModelCost = { input: 5, output: 20, cacheRead: 1, cacheWrite: 0 };
 
 /** A Responses API reply with a Standard cost of 0.0061. */
-export function openAIResponse(tier: string, tail?: Record<string, string>): Response {
+export function openAIResponse(
+    tier: string,
+    tail?: { type: "error"; code: string; message: string } | { type: "response.incomplete"; reason: string },
+): Response {
     const item = {
         type: "message",
         id: "msg_fixture",
@@ -31,21 +34,24 @@ export function openAIResponse(tier: string, tail?: Record<string, string>): Res
         { type: "response.created", response: { id: "resp_fixture" } },
         { type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
         { type: "response.output_text.delta", output_index: 0, content_index: 0, delta: "hello" },
-        tail ?? {
-            type: "response.completed",
-            response: {
-                id: "resp_fixture",
-                status: "completed",
-                service_tier: tier,
-                output: [item],
-                usage: {
-                    input_tokens: 1100,
-                    input_tokens_details: { cached_tokens: 100 },
-                    output_tokens: 50,
-                    total_tokens: 1150,
-                },
-            },
-        },
+        tail?.type === "error"
+            ? tail
+            : {
+                  type: tail?.type ?? "response.completed",
+                  response: {
+                      id: "resp_fixture",
+                      status: tail ? "incomplete" : "completed",
+                      ...(tail ? { incomplete_details: { reason: tail.reason } } : {}),
+                      service_tier: tier,
+                      output: [item],
+                      usage: {
+                          input_tokens: 1100,
+                          input_tokens_details: { cached_tokens: 100 },
+                          output_tokens: 50,
+                          total_tokens: 1150,
+                      },
+                  },
+              },
     ];
     return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
         headers: { "content-type": "text/event-stream" },

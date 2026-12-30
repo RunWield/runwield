@@ -498,8 +498,8 @@ function observeOpenAISpeed(session: AgentSession, hostedSession: HostedSession)
             async () => await stream(model, context, options),
             {
                 onEvent(event) {
-                    if (event.type !== "done") return;
-                    const fallback = readOpenAISpeedFallback(event.message);
+                    if (event.type !== "done" && event.type !== "error") return;
+                    const fallback = readOpenAISpeedFallback(event.type === "done" ? event.message : event.error);
                     if (!fallback) return;
                     const { chosen, used } = fallback;
                     const key = JSON.stringify([model.provider, model.id, chosen, used]);

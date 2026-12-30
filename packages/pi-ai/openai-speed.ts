@@ -165,14 +165,34 @@ function responseTier<Value>(event: Value): string | undefined {
     return typeof response.service_tier === "string" ? response.service_tier : undefined;
 }
 
-function speedRejected(message: string | undefined, status: number | undefined): boolean {
-    if (status !== 200 && status !== 400 && status !== 403 && status !== 422) return false;
-    return (
-        /\b(?:service[_ -]tier|priority|ultrafast)\b/i.test(message ?? "") &&
-        /\b(?:unsupported|not supported|not available|not allowed|not authorized|not eligible|does not support|invalid|unrecognized)\b/i.test(
-            message ?? "",
+function speedRejected<Detail>(detail: Detail, speed: FasterSpeed): boolean {
+    if (!detail || typeof detail !== "object") return false;
+    if ("param" in detail && detail.param != null) return detail.param === "service_tier";
+    if (!("message" in detail) || typeof detail.message !== "string") return false;
+    // Some errors omit param. Require the message to identify the rejected field or tier directly.
+    if (
+        /^(?:unsupported|invalid|unrecognized)(?: (?:value|parameter) for\s+| parameter:\s*|\s+)['"`]?service_tier['"`]?(?=[:\s]|\.$|$)/i.test(
+            detail.message,
         )
-    );
+    ) {
+        return true;
+    }
+    const tier =
+        /^(?:the )?['"`]?(priority|ultrafast)['"`]? service tier is (?:unsupported|not supported|not available|not allowed|not enabled)\b/i.exec(
+            detail.message,
+        );
+    return tier?.[1].toLowerCase() === requestTiers[speed];
+}
+
+async function responseRejectsSpeed(response: Response, speed: FasterSpeed): Promise<boolean> {
+    if (response.status !== 400 && response.status !== 403 && response.status !== 422) return false;
+    try {
+        const body = parse(await response.clone().text());
+        return !!body && typeof body === "object" && !Array.isArray(body) && speedRejected(body.error, speed);
+    } catch {
+        // Without a readable provider diagnostic, let Pi report the original error.
+        return false;
+    }
 }
 
 function recordSpeed(reply: SpeedAdjustedReply, model: Model<Api>, chosen: OpenAISpeed, used: OpenAISpeed) {
@@ -211,9 +231,20 @@ async function* speedStream(
         }
         const canRetry = !codex && speed !== "standard";
         let served: string | undefined;
-        let status: number | undefined;
+        let providerRejectedSpeed = false;
+        const fetch = options.fetch ?? globalThis.fetch;
         const source = stream(model, context, {
             ...options,
+            ...(canRetry && {
+                fetch: Object.assign(
+                    async (...args: Parameters<typeof fetch>) => {
+                        const response = await fetch(...args);
+                        providerRejectedSpeed = await responseRejectsSpeed(response, speed);
+                        return response;
+                    },
+                    { preconnect: fetch.preconnect },
+                ),
+            }),
             async onPayload(payload, requestModel) {
                 const replacement = await options.onPayload?.(payload, requestModel);
                 const body = replacement === undefined ? payload : replacement;
@@ -225,12 +256,17 @@ async function* speedStream(
             ...(codex
                 ? {}
                 : {
-                      async onResponse(response, requestModel) {
-                          status = response.status;
-                          await options.onResponse?.(response, requestModel);
-                      },
                       async onProviderStreamEvent(event, requestModel) {
                           served = responseTier(event) ?? served;
+                          if (canRetry && event && typeof event === "object" && "type" in event) {
+                              if (event.type === "error") providerRejectedSpeed = speedRejected(event, speed);
+                              if (event.type === "response.failed" && "response" in event) {
+                                  const response = event.response;
+                                  if (response && typeof response === "object" && "error" in response) {
+                                      providerRejectedSpeed = speedRejected(response.error, speed);
+                                  }
+                              }
+                          }
                           await options.onProviderStreamEvent?.(event, requestModel);
                       },
                   }),
@@ -252,7 +288,8 @@ async function* speedStream(
                 event.type === "error" &&
                 event.reason === "error" &&
                 !event.error.content.length &&
-                speedRejected(event.error.errorMessage, status)
+                !event.error.usage.totalTokens &&
+                providerRejectedSpeed
             ) {
                 const rejected = rejectedSpeeds.get(model.id) ?? new Set();
                 rejected.add(speed);
@@ -264,12 +301,12 @@ async function* speedStream(
                 yield start;
                 start = undefined;
             }
-            if (event.type === "done") {
+            const reply = event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
+            if (reply && (event.type === "done" || reply.usage.totalTokens > 0)) {
                 const reported = served === "priority" ? "fast" : (parseOpenAISpeed(served) ?? "standard");
-                recordSpeed(event.message, model, chosen, codex ? speed : reported);
-            } else if (event.type !== "error") {
-                emittedContent = true;
+                recordSpeed(reply, model, chosen, codex ? speed : reported);
             }
+            if (!reply) emittedContent = true;
             yield event;
         }
         if (!retry) return;
