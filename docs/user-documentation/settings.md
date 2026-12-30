@@ -279,9 +279,17 @@ retries that request once without temperature.
 
 ### `openaiSpeed`
 
-Choose **OpenAI speed** in `/settings` or set `openaiSpeed` in `~/.wld/settings.json`. The menu item is available when
-`openai` or `openai-codex` is signed in, including over SSH. Choose `standard`, `fast`, or `ultrafast`. A change applies
-to the next request without `/reload`.
+In `/settings`, choose **OpenAI speed**. The menu item is available when `openai` or `openai-codex` is signed in,
+including over SSH. A change applies to the next request without `/reload`.
+
+| Menu option | `openaiSpeed` value | What it does |
+| ----------- | ------------------- | ------------ |
+| Standard    | `standard`          | Uses the normal speed. This is the default. |
+| Fast        | `fast`              | Generates tokens faster on supported models. Can cost more or use more of your plan allowance. |
+| Ultrafast   | `ultrafast`         | Requests the fastest speed. Requires model and account support and can use more of your plan allowance than Fast. |
+
+The speed setting does not change the model or its thinking level. To set Fast as your personal default, add
+`"openaiSpeed": "fast"` to the top level of `~/.wld/settings.json`.
 
 RunWield ignores invalid values and uses the first valid value in this order:
 
