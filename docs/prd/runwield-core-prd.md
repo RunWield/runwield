@@ -2273,118 +2273,53 @@ count each call once against the model that handled it.
 
 #### Skills and Prompt Templates
 
-**Requirement: One Skill catalog.** Core uses one catalog for listing, model advertising, and invocation, in this order:
+**Requirement: Find and run Skills.** Users can browse the [Skill catalog](../user-documentation/customization.md#skills)
+and run a Skill with `/skill:<name>`. Project Skills take precedence over personal Skills. At each
+level, RunWield Skills take precedence over external Skills. Users can disable external Skills.
+Only Project and personal RunWield Skills can replace bundled Skills.
 
-1. project `.wld/skills`
-2. project `.agents/skills`
-3. home `~/.wld/skills`
-4. home `~/.agents/skills`
-5. bundled skills
+Agents can discover the Skills available to them. Skills reserved for explicit user requests
+remain available in the user catalog and stay out of the Agent's list.
 
-Project and home `.wld` skills can replace bundled skills. An `.agents` skill with a bundled skill's name or alias is
-left out of the catalog. With external skills
-disabled, the catalog uses project `.wld`, home `.wld`, and bundled skills. The bundled `review` Skill reviews a
-user-selected PR or change against project standards, the requested behavior, and test strength; it complements the
-workflow Reviewer.
+**Requirement: Use Skills independently.** The bundled Review Skill reviews a change the user
+selects. [Write Tests](../../packages/bundled-assets/skills/write-tests/SKILL.md) helps Agents
+write meaningful tests for the Project. Users can also install Guide, Ideator, Review, or Write
+Tests individually from [RunWield/skills](https://github.com/RunWield/skills) and use them in
+other coding agents without installing RunWield.
 
-**Requirement: Test authoring earns its coverage.** The bundled
-[write-tests Skill](../../packages/bundled-assets/skills/write-tests/SKILL.md) guides Agents to establish expectations from requirements,
-journeys, bugs, or contracts independently of implementation, then test meaningful module interfaces, Golden journeys,
-and robustness with real internal machinery. The guidance applies to any target repository, using that repository's
-terminology, test stack, fixtures, and validation workflow without requiring RunWield-specific infrastructure.
-Agents may skip a new test that adds no meaningful protection, briefly
-explaining why and identifying existing coverage when relied upon. This does not waive required validation or an
-explicit user request. During requested pruning, important behavior retains protection through an appropriate
-interface before its sole existing test is removed. Debugging establishes a failing reproduction before the fix and
-verifies that the fix makes it pass; an existing test can supply that reproduction. These are authoring instructions,
-not an automated quality gate or a claim that the existing test portfolio has been audited.
+**Requirement: Keep Named Invocations available across interfaces.** The TUI, Workspace, and ACP
+offer the same Skills and Prompt Templates for the selected checkout. The planned desktop client
+will follow the same rules. Built-in commands take precedence over custom commands with the same
+name. Users see the command for a Skill and the resulting message for a Prompt Template. The full
+instructions remain available through follow-ups, compaction, and Session resume.
 
-**Acceptance scenarios: Test contribution.**
+Each execution uses its own checkout's commands. After verified publication removes that checkout,
+the Session can use the Project's primary checkout while publication remains verified. RunWield
+refuses commands from a different Project or a replacement checkout it cannot verify.
 
-- Given a trivial delegation change already covered by a meaningful contract test, the Agent adds no duplicate test
-  and explains the existing protection.
-- Given an uncovered recovery requirement, the Agent uses a deliberately broken fixture, runs real recovery machinery,
-  and checks preservation and the observable recovery outcome against that requirement.
-- Given a confirmed bug, the Agent reproduces it with a failing existing, extended, or new test before fixing it, then
-  verifies the same expectation passes. An infeasible automated reproduction is reported as a coverage gap.
-- Given a pruning request and a weak test that alone protects an important behavior, the Agent replaces that protection
-  through a meaningful interface before removing the weak test.
+**Requirement: Keep the user's workflow intact.** A Prompt Template can select an Agent, model, or
+thinking level. These choices persist through follow-ups and resume. Omitted settings inherit the
+Session's choices. A new Session without an Agent selection uses Operator. RunWield explains invalid
+settings before sending the message.
 
-**Requirement: Portable skills install independently.** Guide, Ideator, Review, and Write Tests are available from
-[RunWield/skills](https://github.com/RunWield/skills) without downloading Core. They work in other coding agents and
-projects without requiring RunWield-specific tools. Core maintenance detects changes to the portable skills, their
-supporting documents, and the source definitions they adapt, so maintainers review wording drift before accepting it.
-Write Tests retains the same instructions in its public and bundled packages, except for the relative license path.
-RunWield includes the bundled package without a separate public Skills installation.
+If a template would switch Agents during an unfinished workflow, users can choose
+**Open in new session** or **Cancel**. Clients that cannot offer the choice explain how to start
+a separate Session. The original workflow remains resumable. Changing only the model or thinking
+level keeps the current Agent.
+
+**Requirement: Provide maintenance prompts.** RunWield includes `/commit` and `/release`. Releases
+follow the repository's own policy. [Releasing wld](../releasing.md) defines RunWield's policy.
+`/code-optimizer` helps users make existing code easier to read and maintain. `/test-seams`
+reviews tests that replace product behavior and asks before recording its recommendations.
 
 **Acceptance scenarios:**
 
-- A user installs the portable skills from their dedicated repository without installing Core.
-- A user lists `RunWield/skills`, finds `write-tests`, and installs only that Skill into a project without Core or
-  another required Skill package. TDD guidance is optional.
-- The public Write Tests instructions diverge from the bundled copy outside the license-path adjustment; the catalog
-  parity check fails even if the sync hashes have been accepted.
-- A user runs `/skill:write-tests check the recovery contract` from an installed executable with a clean HOME and no
-  public checkout. Core selects the bundled Skill, expands its current instructions, and keeps the extra instruction.
-  Package qualification checks the extracted instruction and license bytes against the runtime sources.
-- A source definition or portable skill changes; the synchronization check fails and names the files requiring review.
-- A new supporting document or unintended published skill is detected; validation reports it rather than silently
-  accepting a stale inventory.
-
-**Requirement: Named Invocations keep their full expansion.** Skill and Prompt Template invocations inject full
-instructions when invoked and reach the active model with the current Agent's instructions and tools. The saved
-expansion stays available through follow-ups, compaction, and resume. Prompt Templates display rendered content; Skills
-display their compact invocation. Built-in command names take precedence on every surface.
-TUI, ACP, and Workspace use the same discovery and selection. The proposed desktop client will use the same contract.
-Core checks the execution's selected checkout against its Project and uses that checkout for listing and invocation.
-An existing execution keeps its own command context when another execution saves or rolls over. Explicit reopen reads
-saved context. Managed SSH also verifies the personal resource roots.
-After verified publication releases the execution checkout, named invocations use the admitted primary checkout
-while the original attempt's delivery remains verified on its target.
-
-**Requirement: Prompt Templates behave as typed messages with optional Session settings.** Core submits a rendered
-Prompt Template through the ordinary user-message path. Its optional Agent, model, and thinking settings persist for
-follow-ups and resume; omitted settings inherit from the Session. A new Session without selections uses Operator.
-Invalid settings fail before submission. A template that requests a different Agent during an unfinished workflow
-offers **Open in new session** or **Cancel**; the original workflow Session stays resumable. Clients that cannot show
-the choice explain how to run the template in a new Session. Model or thinking changes
-alone keep the workflow owner.
-
-**Requirement: Bundled maintenance prompts.** `/commit` groups, commits, and pushes pending changes. It checks staged
-changes for conflict markers before committing. If the configured upstream has new commits, it fetches and rebases
-from a clean working tree, verifies each conflict resolution, and retries the push without forcing it. `/release` runs the
-repository's release workflow and asks its release choices as structured questions, on clients that support them,
-before any release command. `/code-optimizer` improves
-maintainability. `/test-seams` runs with Engineer as an advisory audit of tests that replace product-owned behavior:
-it reports concrete locations, ownership evidence, uncertainty, and real fixture alternatives, and asks the user's
-disposition before it records findings. An empty result is a bounded observation, not a clean bill of health.
-
-**Acceptance scenarios:**
-
-- Given a project `.agents` Skill, the catalog selects it before home skills; a project `.wld` Skill can replace a
-  bundled one.
-- Given a Skill or Prompt Template invocation, its full expansion reaches the model and survives follow-up and resume.
-- Given different definitions of the same command in the primary and execution checkouts, each execution lists and runs
-  the definition from its selected checkout. Another execution's saves or rollover do not change that selection.
-- Given a selected checkout that now belongs to another Project, or a replacement worktree at the same path and branch,
-  Core refuses its commands. An older conversation view alone does not block submission.
-- Given a new segment without saved execution ownership, the previous segment's execution checkout does not supply its
-  commands.
-- Given verified publication removed the execution checkout, the same Session lists and runs commands from the
-  admitted primary checkout. This applies when the execution has its own transcript segment and when the planning
-  segment recorded the execution checkout. An older Session that only recorded the worktree attempt can still use
-  the primary checkout when its committed Plan association and current publication receipt identify that attempt.
-  If the target was rewound, the checkout belongs to another Project, or the saved association is ambiguous, Core
-  refuses its commands.
-- After installation, `/skill:review` reviews a user-selected change.
-- Given `/test-seams`, Engineer reports findings with evidence and alternatives and asks before recording them.
-- Given `wld /commit` without settings, it runs with Operator's configured model and thinking level.
-- Given `/commit` rebases onto upstream and hits a conflict, Operator lists the marker locations, resolves each hunk,
-  and checks the staged resolutions before continuing. It retries the push without forcing it.
-- Given `/release` while Planner is discussing a change, the user chooses a new Session or Cancel; the planning
-  conversation stays resumable.
-- Given `/release` from a Router Session, the release choices appear as a structured interview; canceling it leaves
-  the repository as it was.
+- A user runs `/skill:show-me` from the catalog even though the Agent's list omits it.
+- A user runs `/skill:write-tests` with instructions for a specific change. After resuming the
+  Session, the Agent still has the Skill's instructions and the user's request.
+- Two checkouts define the same command differently. Each Session lists and runs its own version.
+- A user cancels a template that would switch Agents while planning. The user can continue the
+  original conversation with the same Agent and settings.
 
 #### MCP tools
 
@@ -2670,6 +2605,10 @@ including after a move. Project settings, agents, skills, and prompts stay with 
 access to their saved Sessions, unpublished work, attachments, credentials, and backups. If RunWield cannot open
 the saved Project, it reports the affected path and preserves existing files.
 If one Plan is unreadable, RunWield identifies it and keeps the other Plans available.
+
+**Requirement: Respect commit and push authorization.** Agents commit or push changes only when
+explicitly requested by the user or as part of an authorized RunWield delivery workflow.
+Repository instructions alone cannot grant that permission.
 
 **Requirement: Preserve user work and require deliberate destructive actions.** Users keep control of their work
 through reviewed intent, isolated execution, recoverable baselines, validation, independent review, optional Code
