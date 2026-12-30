@@ -29,40 +29,42 @@ export async function superviseRuntime(command: string, args: string[]): Promise
         process.stdin.isTTY && process.platform !== "win32"
             ? spawnSync("stty", ["-g"], { stdio: ["inherit", "pipe", "ignore"], encoding: "utf8" })
             : null;
-    let diagnostics = "";
-    let launchError: Error | undefined;
-    let terminalActive = false;
-    const child = spawn(command, args, {
-        stdio:
-            process.stdin.isTTY || process.stdout.isTTY
-                ? ["inherit", "inherit", "pipe", "pipe"]
-                : ["inherit", "inherit", "pipe"],
-        env: { ...process.env, WLD_RUNTIME_SUPERVISOR_PID: String(process.pid) },
-    });
-    child.once("error", (error) => {
-        launchError = error;
-    });
-    // Bun leaves the pipe absent when spawn itself fails (for example EMFILE).
-    child.stderr?.on("data", (chunk: Buffer) => {
-        // A bounded tail handles diagnostic fragments split across pipe reads.
-        diagnostics = (diagnostics + chunk.toString("utf8")).slice(-16_384);
-    });
-    child.stderr?.pipe(process.stderr, { end: false });
-    const terminalState = child.stdio?.[3];
-    terminalState?.on("data", (chunk: Buffer) => {
-        terminalActive = chunk.toString().endsWith("1");
-    });
     const signals: NodeJS.Signals[] =
         process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP", "SIGWINCH"];
+    let runtime: ReturnType<typeof spawn> | undefined;
     const forward = (signal: NodeJS.Signals) => {
         try {
-            child.kill(signal);
+            runtime?.kill(signal);
         } catch {
             // The runtime may already have exited.
         }
     };
+    // A caller can signal the supervisor as soon as the child announces readiness.
     for (const signal of signals) process.on(signal, forward);
     try {
+        const child = (runtime = spawn(command, args, {
+            stdio:
+                process.stdin.isTTY || process.stdout.isTTY
+                    ? ["inherit", "inherit", "pipe", "pipe"]
+                    : ["inherit", "inherit", "pipe"],
+            env: { ...process.env, WLD_RUNTIME_SUPERVISOR_PID: String(process.pid) },
+        }));
+        let diagnostics = "";
+        let launchError: Error | undefined;
+        let terminalActive = false;
+        child.once("error", (error) => {
+            launchError = error;
+        });
+        // Bun leaves the pipe absent when spawn itself fails (for example EMFILE).
+        child.stderr?.on("data", (chunk: Buffer) => {
+            // A bounded tail handles diagnostic fragments split across pipe reads.
+            diagnostics = (diagnostics + chunk.toString("utf8")).slice(-16_384);
+        });
+        child.stderr?.pipe(process.stderr, { end: false });
+        const terminalState = child.stdio?.[3];
+        terminalState?.on("data", (chunk: Buffer) => {
+            terminalActive = chunk.toString().endsWith("1");
+        });
         const result = await new Promise<RuntimeExit>((resolve) => {
             let drainTimer: ReturnType<typeof setTimeout> | undefined;
             let resumeDrain: (() => void) | undefined;

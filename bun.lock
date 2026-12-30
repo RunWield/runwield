@@ -255,6 +255,7 @@
         "@runwield/plan-lifecycle": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
+        "diff": "9.0.0",
       },
     },
     "packages/projects": {

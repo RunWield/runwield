@@ -155,6 +155,7 @@ export interface Plan extends Entry {
     dependencies: string[];
     settings: PlanSettings;
     state: PlanState;
+    epicReplacementLocations?: { bodyHash: string; offsets: Record<number, number> };
     validationCheckpoint?: string;
     validationCounts?: ValidationCounts;
     manualQaAttachment?: string;

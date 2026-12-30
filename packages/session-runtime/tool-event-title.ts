@@ -48,7 +48,7 @@ export interface RuntimeToolTitleArgs {
     recordId?: string;
     summary?: string;
     supersededRequirement?: string;
-    findingDecisions?: Array<{ findingId: string }>;
+    findingDecisions?: Array<{ findingId: string; decision?: string }>;
     message?: string;
     name?: string;
     brief?: string;
@@ -231,14 +231,19 @@ function formatToolEventTitle(
         headerArgs = summary.length > 60 ? summary.slice(0, 57) + "..." : summary;
     } else if (toolName === "record_plan_deviation") {
         const requirement = String(args?.supersededRequirement || "").trim();
-        const findings = Array.isArray(args?.findingDecisions)
-            ? args.findingDecisions
-                  .map((finding) => (typeof finding?.findingId === "string" ? finding.findingId.trim() : ""))
-                  .filter(Boolean)
-                  .join(", ")
-            : "";
-        const preview = requirement || findings;
-        headerArgs = preview.length > 60 ? preview.slice(0, 57) + "..." : preview;
+        if (requirement) {
+            headerArgs = requirement.length > 60 ? requirement.slice(0, 57) + "..." : requirement;
+        } else if (Array.isArray(args?.findingDecisions)) {
+            headerArgs = args.findingDecisions
+                .flatMap((finding) => {
+                    const id = typeof finding?.findingId === "string" ? finding.findingId.trim() : "";
+                    if (!id) return [];
+                    if (finding.decision === "deferred") return [`${id}: Deferred`];
+                    if (finding.decision === "wont_fix") return [`${id}: Won't fix`];
+                    return [id];
+                })
+                .join(", ");
+        }
     } else if (toolName === "task_completed") {
         const message = args?.message || "";
         headerArgs = message.length > 60 ? message.slice(0, 57) + "..." : message;

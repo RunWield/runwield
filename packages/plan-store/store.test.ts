@@ -1126,7 +1126,53 @@ test("prototypes seal immutable revisions, deduplicate identical submissions, en
     await expect(plans.listPrototypes(restored.id)).rejects.toThrow();
 });
 
-test("the Epic writer saves finding decisions without changing the body, approval, or checkpoint", async () => {
+test("R2-7: saving a child deviation cannot record Epic finding decisions", async () => {
+    const { plans } = openPlanStore(await fixture());
+    const epic = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
+    const child = await plans.write({ name: "child", parentId: epic.id, body: "Support CSV." });
+    const writer = await plans.lock(child.id, "Engineer");
+    try {
+        const approved = await plans.approve(child.id, approvalHash(child.body), writer);
+        const replacement = {
+            type: "decide_findings" as const,
+            decisions: [
+                {
+                    findingId: "R1-1",
+                    title: "Missing report",
+                    decision: "deferred" as const,
+                    reason: "Wait for reporting redesign.",
+                    decidedAt: "2026-12-20T00:00:00Z",
+                },
+            ],
+            supersededRequirement: "Support CSV.",
+            replacementRequirement: "Support JSON.",
+        };
+        await plans.saveConfirmedDeviation(
+            writer,
+            planRevision(approved),
+            "Support JSON.",
+            "Switch formats.",
+            replacement,
+        );
+        const saved = await plans.getById(child.id);
+        expect(saved.body).toBe("Support JSON.");
+        expect(saved.state.findingDecisions).toEqual([]);
+        expect(saved.state.approvedHash).toBe(approvalHash(saved.body));
+        expect(saved.state.deviations).toEqual([
+            {
+                previousHash: approvalHash(child.body),
+                acceptedHash: approvalHash("Support JSON."),
+                reason: "Switch formats.",
+                supersededRequirement: "Support CSV.",
+                replacementRequirement: "Support JSON.",
+            },
+        ]);
+    } finally {
+        await plans.unlock(writer);
+    }
+});
+
+test("R1-1: only the revision-checked Epic writer can save finding decisions", async () => {
     const project = await fixture();
     const { plans } = openPlanStore(project);
     const epic = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
@@ -1145,6 +1191,13 @@ test("the Epic writer saves finding decisions without changing the body, approva
         },
     ];
 
+    const event = { type: "decide_findings", decisions };
+    await expect(Reflect.apply(plans.advance, undefined, [childWriter, event])).rejects.toThrow(/saveFindingDecisions/);
+    await expect(Reflect.apply(plans.advance, undefined, [writer, event])).rejects.toThrow(/saveFindingDecisions/);
+    await expect(Reflect.apply(plans.saveFindingDecisions, undefined, [writer, undefined, decisions])).rejects.toThrow(
+        /Plan changed/,
+    );
+    expect((await plans.getById(child.id)).state.findingDecisions).toEqual([]);
     await expect(plans.saveFindingDecisions(childWriter, planRevision(child), decisions)).rejects.toThrow(
         /only an Epic/i,
     );

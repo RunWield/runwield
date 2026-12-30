@@ -8,6 +8,7 @@
     "dependencies": {
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
-        "@runwield/plan-lifecycle": "workspace:*"
+        "@runwield/plan-lifecycle": "workspace:*",
+        "diff": "9.0.0"
     }
 }

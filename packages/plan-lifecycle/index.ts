@@ -119,6 +119,7 @@ export type PlanEvent =
           reason: string;
           supersededRequirement?: string;
           replacementRequirement?: string;
+          requiresIntegrationReview?: true;
       }
     | { type: "decide_findings"; decisions: readonly EpicFindingDecision[] }
     | { type: "decline_deviation"; body: string; reviewedHash: string }
@@ -343,10 +344,19 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                     replacementRequirement: event.replacementRequirement,
                 }),
             };
-            return {
+            const accepted = {
                 ...state,
                 approvedHash: event.reviewedHash,
                 deviations: [...state.deviations, deviation],
+            };
+            if (!event.requiresIntegrationReview) return accepted;
+            if (publicationComplete(state.publication))
+                throw new Error("Cannot change Epic approval after publication.");
+            if (state.status === PlanStatuses.REVIEWED) return setStatus(accepted, PlanStatuses.IMPLEMENTED);
+            return {
+                ...accepted,
+                validation: { status: "pending" },
+                ...(state.heldFromStatus === PlanStatuses.REVIEWED && { heldFromStatus: PlanStatuses.IMPLEMENTED }),
             };
         }
         case "decide_findings": {

@@ -1116,6 +1116,106 @@ for (const decideAll of [false, true]) {
     );
 }
 
+test("CORE-EPIC-4 and CORE-EPIC-5: a changed Epic still needs a verdict on each undecided finding", async (t) => {
+    const { root, plans, epic, slicer } = await fixture(t, "Support CSV.");
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "true");
+    const gate = (review: Parameters<typeof gateHost>[0]) =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host: gateHost(review),
+            localCI: gateChecks,
+        });
+    const preview = { title: "Missing preview", requirement: "Show a preview", evidence: "No preview." };
+    const report = { title: "Missing report", requirement: "Show a report", evidence: "No report." };
+    const first = await gate(() => ({ approved: false, findings: [preview, report] }));
+    assert.equal(first.kind, "findings", JSON.stringify(first));
+    const writer = await plans.lock(epic.id, "Plan Deviation");
+    try {
+        const current = await plans.getById(epic.id);
+        const changed = await plans.saveConfirmedDeviation(
+            writer,
+            planRevision(current),
+            "Support JSON.",
+            "Switch export formats.",
+            { supersededRequirement: "Support CSV.", replacementRequirement: "Support JSON." },
+        );
+        await plans.saveFindingDecisions(writer, planRevision(changed), [
+            {
+                findingId: "R1-2",
+                title: report.title,
+                decision: "deferred",
+                reason: "Wait for reporting redesign.",
+                decidedAt: new Date().toISOString(),
+            },
+        ]);
+    } finally {
+        await plans.unlock(writer);
+    }
+    await verifyChildByUser(plans, first.repairChild.childPlanName!);
+
+    let reviews = 0;
+    const next = await gate(({ reviewerMode, userRequest, ledger }) => {
+        assert.equal(reviewerMode, "integration");
+        assert.match(userRequest, /Replacement requirement: Support JSON\./);
+        assert.deepEqual(
+            ledger?.items.filter(({ resolvedInRound }) => resolvedInRound === null).map(({ id }) => id),
+            ["R1-1"],
+        );
+        if (++reviews === 1) return { approved: true };
+        assert.match(userRequest, /Account for every open finding: R1-1\./);
+        return {
+            approved: true,
+            findings: [{ ...preview, id: "R1-1", status: "fix_confirmed", evidence: "The preview is present." }],
+        };
+    });
+    assert.equal(next.kind, "passed", JSON.stringify(next));
+    assert.equal(reviews, 2);
+});
+
+test("R1-2: a reviewed Epic must pass a new gate after its requirements change", async (t) => {
+    const { root, plans, epic, slicer } = await fixture(t, "Support CSV.");
+    await decompose(slicer, [{ name: "child", body: draft.content }]);
+    await verifyChildByUser(plans, "child");
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "true");
+    const gate = (review: Parameters<typeof gateHost>[0]) =>
+        runEpicIntegrationGate({
+            projectRoot: root,
+            epicPlanName: epic.id,
+            host: gateHost(review),
+            localCI: gateChecks,
+        });
+    const first = await gate(({ userRequest }) => assert.match(userRequest, /Support CSV/));
+    assert.equal(first.kind, "passed", JSON.stringify(first));
+
+    const writer = await plans.lock(epic.id, "Plan Deviation");
+    try {
+        const current = await plans.getById(epic.id);
+        await plans.saveConfirmedDeviation(writer, planRevision(current), "Support JSON.", "Switch export formats.", {
+            supersededRequirement: "Support CSV.",
+            replacementRequirement: "Support JSON.",
+        });
+    } finally {
+        await plans.unlock(writer);
+    }
+    assert.equal(await confirmReviewedEpicDelivery(root, epic.id), false);
+    const changed = await plans.getById(epic.id);
+    assert.equal(changed.state.approvedHash, approvalHash(changed.body));
+    assert.equal(changed.state.validation.status, "pending");
+
+    const next = await gate(({ userRequest, reviewerMode }) => {
+        assert.equal(reviewerMode, "integration");
+        assert.match(userRequest, /Replacement requirement: Support JSON\./);
+    });
+    assert.equal(next.kind, "passed", JSON.stringify(next));
+    assert.equal(next.commit, first.commit);
+    assert.equal(await confirmReviewedEpicDelivery(root, epic.id), true);
+});
+
 for (const source of ["epic", "child"] as const) {
     test(
         source === "epic"

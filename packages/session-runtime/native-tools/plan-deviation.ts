@@ -1,6 +1,8 @@
 import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
     approvalHash,
+    effectiveEpicReplacementOffsets,
+    findRequirement,
     openPlanStore,
     planRevision,
     PlanInUse,
@@ -51,24 +53,6 @@ interface PlanDeviationToolOptions {
 
 function deviationResult(text: string, details: PlanDeviationDetails, terminate = false): PlanDeviationResult {
     return { content: [{ type: "text", text }], details, terminate };
-}
-
-function findRequirement(body: string, quote: string) {
-    if (!quote) return;
-    const position = body.indexOf(quote);
-    if (position !== -1) {
-        if (body.indexOf(quote, position + 1) === -1) return { position, text: quote };
-        return;
-    }
-
-    // Accept wrapped prose, but preserve the saved span and do not match across blank lines.
-    const space = /(?:[\t ]*\r?\n[\t ]*|[\t ]+)/;
-    const words = quote.split(space);
-    if (words.includes("")) return;
-    const pattern = words.map(RegExp.escape).join(space.source);
-    const matches = body.matchAll(new RegExp(`(?=(${pattern}))`, "g"));
-    const first = matches.next();
-    if (!first.done && matches.next().done) return { position: first.value.index, text: first.value[1] };
 }
 
 function active(workflow: ActiveExecutionWorkflow | null): workflow is ActiveExecutionWorkflow {
@@ -217,8 +201,9 @@ export function createPlanDeviationTool({ hostedSession, triageMeta }: PlanDevia
                     const changeReason =
                         reason || `Replace "${supersededRequirement}" with "${replacementRequirement}".`;
                     const match = findRequirement(body, supersededRequirement);
-                    if (body.includes(replacementRequirement)) {
-                        existing = [...state.deviations].reverse().find((entry) => {
+                    if (epicTarget || body.includes(replacementRequirement)) {
+                        const offsets = epicTarget ? effectiveEpicReplacementOffsets(current.plan) : undefined;
+                        existing = state.deviations.findLast((entry, index) => {
                             if (entry.reason !== changeReason) return false;
                             if (
                                 entry.supersededRequirement &&
@@ -227,7 +212,9 @@ export function createPlanDeviationTool({ hostedSession, triageMeta }: PlanDevia
                                 const sameQuote =
                                     findRequirement(entry.supersededRequirement, supersededRequirement)?.text ===
                                     entry.supersededRequirement;
-                                return sameQuote && (entry.acceptedHash === current.hash || (epicTarget && !match));
+                                return (
+                                    sameQuote && (entry.acceptedHash === current.hash || offsets?.[index] !== undefined)
+                                );
                             }
                             return (
                                 !epicTarget &&

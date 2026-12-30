@@ -366,7 +366,7 @@ async function runIntegrationReview(
         }
         if (session.reviewOutcome) {
             const omitted = unaccountedOpenItems(ledger, session.reviewOutcome.findings);
-            if (mode === "integration_verify" && omitted.length) {
+            if (omitted.length) {
                 prompt = `${request}\n\nAccount for every open finding: ${omitted.join(", ")}. Report each existing ID as fix_confirmed or fix_rejected with evidence. Do not restart discovery.`;
                 continue;
             }
@@ -561,6 +561,7 @@ interface EpicReview {
     round: number;
     ledger: ReviewLedger;
     checkedCommit: string;
+    approvedHash?: string;
 }
 
 function readEpicReview(epic: Plan) {
@@ -614,6 +615,7 @@ export async function runEpicIntegrationGate(
         if (current.state.status === PlanStatuses.IN_PROGRESS)
             current = await plans.advance(writer, { type: "implement", commit: head }, planRevision(current));
         const { saved, round, ledger } = readEpicReview(current);
+        const repairReview = saved?.approvedHash === current.state.approvedHash ? saved : undefined;
         const ownerDecisions = renderFindingDecisions(current.state.findingDecisions);
         const deviations = renderPlanDeviations([
             { name: epic.name, deviations: current.state.deviations },
@@ -702,8 +704,10 @@ export async function runEpicIntegrationGate(
                 diffText,
                 [prompt, renderOpenItems(ledger), renderResolvedItems(ledger)].join("\n"),
                 ledger,
-                saved ? "integration_verify" : "integration",
-                saved ? await runGit(project.root, ["diff", "--no-ext-diff", saved.checkedCommit, head]) : undefined,
+                repairReview ? "integration_verify" : "integration",
+                repairReview
+                    ? await runGit(project.root, ["diff", "--no-ext-diff", repairReview.checkedCommit, head])
+                    : undefined,
             );
             if (review.kind === "paused") {
                 await saveReport({ outcome: "Paused", detail: review.reason, tone: "neutral" });
@@ -742,7 +746,12 @@ export async function runEpicIntegrationGate(
                     kind: "paused",
                     reason: "The Epic branch or children changed during review. Run the gate again.",
                 };
-            const checkpoint = JSON.stringify({ round, ledger: updated, checkedCommit: head });
+            const checkpoint = JSON.stringify({
+                round,
+                ledger: updated,
+                checkedCommit: head,
+                approvedHash: current.state.approvedHash,
+            });
             current = await plans.saveValidationCheckpoint(writer, checkpoint, planRevision(current));
             if (findings.length) {
                 const report = renderReport(epic.name, state, base, findings);
