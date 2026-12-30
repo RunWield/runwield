@@ -138,6 +138,63 @@ export async function ensurePlanBranch({ projectRoot, planId, planName, sourceBr
     }
 }
 
+/** Read the branch and reservation together, including Git's checked-out branch protection. */
+export async function inspectPlanBranch(projectRoot: string, planId: string, branch: string) {
+    const head = `refs/heads/${branch}`;
+    const reservation = PLAN_BRANCH_OWNERS + branch;
+    await executionGit(projectRoot, "check-ref-format", head);
+    const ref = (name: string) =>
+        executionGit(
+            projectRoot,
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)",
+            "--",
+            name,
+        ).then((value) => {
+            const [refname, tip, symbolic, checkout] = value.split("\0");
+            return refname === name ? { tip, symbolic, checkout } : undefined;
+        });
+    const [local, reserved] = await Promise.all([ref(head), ref(reservation)]);
+    const owner = reserved && (await gitWithInput(projectRoot, ["hash-object", "--stdin"], planId));
+    return {
+        tip: local?.tip,
+        checkout: local?.checkout,
+        ownReservation: reserved?.tip === owner && !reserved?.symbolic ? reserved?.tip : undefined,
+        protectedRef: Boolean(local?.symbolic || (reserved && (reserved.symbolic || reserved.tip !== owner))),
+    };
+}
+
+interface LandingTip {
+    ref: string;
+    tip: string;
+}
+
+/** Compare the source, reservation and verified landing tip before deleting refs. */
+export async function deletePlanBranch(
+    projectRoot: string,
+    planId: string,
+    branch: string,
+    inspectedTip?: string,
+    landing?: LandingTip,
+) {
+    const current = await inspectPlanBranch(projectRoot, planId, branch);
+    if (current.protectedRef || current.checkout || current.tip !== inspectedTip)
+        throw new Error(`Branch ${branch} changed or is in use.`);
+    const head = `refs/heads/${branch}`;
+    const reservation = PLAN_BRANCH_OWNERS + branch;
+    const branchCommand = inspectedTip ? `delete ${head} ${inspectedTip}` : `verify ${head}`;
+    const ownerCommand = current.ownReservation
+        ? `delete ${reservation} ${current.ownReservation}`
+        : `verify ${reservation}`;
+    const landingCommand = landing ? `verify ${landing.ref} ${landing.tip}\n` : "";
+    await gitWithInput(
+        projectRoot,
+        ["update-ref", "--no-deref", "--stdin"],
+        `${landingCommand}${branchCommand}\n${ownerCommand}\n`,
+    );
+}
+
 export function isStandalonePlannedChange(attrs: Partial<TriageMeta>): boolean {
     return attrs.classification === "PLANNED_CHANGE" && !attrs.parentPlan?.trim();
 }

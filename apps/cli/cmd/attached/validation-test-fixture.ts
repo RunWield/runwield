@@ -6,6 +6,7 @@ import { approvalHash, openPlanStore, planRevision, type PlanStatus } from "@run
 import { projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { epicRepairSourceKey } from "@runwield/workflow/epic-child-policy";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 import { workflowMetrics } from "@runwield/workflow/metrics";
@@ -32,6 +33,7 @@ interface HostFixtureOptions {
     implementationPending?: boolean;
     deliveryBranch?: string;
     planMarkdown?: string;
+    epicRepair?: boolean;
     attrs?: {
         status?: PlanStatus;
         executionReport?: string;
@@ -74,7 +76,7 @@ async function hostFixture(options: HostFixtureOptions) {
                 body: "# Epic\n\nIntegrate the value.",
                 type: "epic",
             }));
-        const plan = await plans.write({
+        const draft = {
             name: "p",
             body: options.planMarkdown ?? "# Approved Plan\n\nImplement the value.",
             settings: {
@@ -83,7 +85,14 @@ async function hostFixture(options: HostFixtureOptions) {
                 ...(options.deliveryBranch && { deliveryBranch: options.deliveryBranch }),
             },
             parentId: parentPlan ? parentPlan.id : undefined,
-        });
+        };
+        const plan =
+            options.epicRepair && parentPlan
+                ? await plans.import({
+                      ...draft,
+                      sourceKey: epicRepairSourceKey(parentPlan.id, "integration-head", "report-hash"),
+                  })
+                : await plans.write(draft);
         await plans.approve(plan.id, approvalHash(plan.body));
         const workflow = await openCheckoutWorkflow({ cwd: root, planName: plan.name, planId: plan.id });
         const attempt = await workflow.startOrResume();

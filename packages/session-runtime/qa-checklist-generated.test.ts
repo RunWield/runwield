@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planBodyHash, planRevision } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { parseDeliveryReport } from "@runwield/workflow/delivery-report";
+import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -181,5 +182,85 @@ test("the validation handoff generates an Epic child checklist and reuses the sa
     assert.equal(
         (await readProjectArtifact(root, `qa/${child.id}`, "epic-artifact")).markdown,
         `## login\n\n${checklistMarkdown}`,
+    );
+});
+
+test("CORE-VAL-25: an Epic repair gets no Manual QA checklist when the setting is on", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-epic-repair-qa-"));
+    const session = new HostedSession({ id: crypto.randomUUID(), cwd: root });
+    t.after(async () => {
+        await session.dispose();
+        await rm(root, { recursive: true, force: true });
+    });
+    const { plans, workRecords } = openPlanStore(await projects.open(root));
+    const epic = await plans.write({ name: "account", type: "epic", body: "# Account" });
+    const findings = await plans.import({
+        name: "integration-repair",
+        parentId: epic.id,
+        body: "# Findings\n\nRestore the account before redirecting.",
+        sourceKey: `epic-repair:${epic.id}:head:report`,
+    });
+    const repair = await plans.write({
+        id: findings.id,
+        expectedHash: planBodyHash(findings.body),
+        body: findings.body + "\n\n# Plan\n\nMove session restore before redirect.",
+    });
+    const dependent = await plans.write({
+        name: "account-history",
+        parentId: epic.id,
+        body: "# Account history",
+        dependencies: [repair.id],
+    });
+    const writer = await plans.lock(repair.id, "Hosted Session");
+    const approved = await plans.approve(repair.id, approvalHash(repair.body), writer);
+    const started = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+    await plans.advance(writer, { type: "implement" }, planRevision(started));
+    setExactProjectCustomSetting("codereview", "none", root);
+    setExactProjectCustomSetting("generateManualQaChecklist", true, root);
+    await workflowValidationCommand.save(root, "true", "exact-project");
+
+    const statuses: string[] = [];
+    session.setEventSink((event) => {
+        if (event.type === "system_status") statuses.push(event.message);
+    });
+    let operatorTurns = 0;
+    const port = createValidationSessionPort(session, {
+        semanticReviewPort: {
+            runIsolatedAgentSession() {
+                operatorTurns++;
+                return Promise.resolve([]);
+            },
+        },
+    });
+    const result = await runValidationAttempt({
+        projectRoot: root,
+        planName: repair.name,
+        writer,
+        runtime: {
+            kind: "core",
+            session: port,
+            bindPorts: () => ({
+                session: port,
+                git: projectGit,
+                localCI: {
+                    run: (options) => sessionMechanicalValidation.run({ ...options, hostedSession: session }),
+                },
+            }),
+        },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(operatorTurns, 0);
+    assert.ok(!statuses.some((message) => /manual QA|test list|Generating the Work Record/i.test(message)));
+    assert.equal((await plans.get(repair.id)).manualQaAttachment, undefined);
+    assert.deepEqual(await workRecords.list(), []);
+    const report = await plans.deliveryReport(repair.id);
+    assert.ok(report);
+    const rows = parseDeliveryReport(report).rows;
+    assert.equal(rows.find(({ label }) => label === "Mechanical tests / CI")?.outcome, "Passed");
+    assert.equal(rows.find(({ label }) => label === "Work Record")?.outcome, "Skipped");
+    assert.equal(
+        (await resolveEpicContinuation({ cwd: root, completedPlanId: repair.id, completedPlanName: repair.name }))
+            .childPlanName,
+        dependent.name,
     );
 });

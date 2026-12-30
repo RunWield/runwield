@@ -322,6 +322,7 @@ test("CORE-PUB-26: Connect reports the saved staging files in the delivery warni
         });
         const delivery = await toDelivery(fixture);
         assert(delivery.ok && delivery.workflow.nextAction.kind === "code_review");
+        assertEquals(await fixture.ciCount(), 1);
         const hooks = join(fixture.root, ".git", "hooks");
         await git(fixture.root, ["config", "core.hooksPath", hooks]);
         await fsWriteFile(join(hooks, "post-checkout"), "#!/bin/sh\nprintf 'checkout file\\n' > hook-stray\n", {
@@ -339,7 +340,7 @@ test("CORE-PUB-26: Connect reports the saved staging files in the delivery warni
         assertEquals(await readFile(join(path, "hook-stray"), "utf8"), "checkout file\n");
         assertEquals(await git(fixture.root, ["ls-tree", "main", "hook-stray"]), "");
         assertStringIncludes(await git(fixture.root, ["show", "main:implementation.ts"]), "value = 1");
-        assertEquals(await fixture.ciCount(), 1);
+        assertEquals((await fixture.plan()).validationCounts?.ciRuns, 1);
     } finally {
         await fixture.close();
     }

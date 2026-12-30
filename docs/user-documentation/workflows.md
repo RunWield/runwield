@@ -89,9 +89,10 @@ Large work becomes an **Epic**: a container Plan that holds the design and a lis
 
 After one is verified, RunWield starts the next in a fresh Session automatically. It stops at the first Plan that's on
 hold, needs recovery, or depends on a Plan that isn't done. If
-[Generate Manual QA checklist](settings.md#manual-qa-checklist) is on, RunWield saves the child's checklist as a Plan
-attachment after verified delivery. Turning the setting off keeps earlier checklists available. The checklist does not
-affect verification or continuation.
+[Generate Manual QA checklist](settings.md#manual-qa-checklist) is on, RunWield saves a checklist attachment after
+verified delivery of an ordinary Epic child. Repair Plans from the Epic Integration Gate get no checklist. They still
+run the usual Project checks, AI review, and any required Code Review. Turning the setting off keeps earlier checklists
+available. The checklist does not affect verification or continuation.
 
 An Epic with its own branch receives an integration check after its children are delivered. A passing Epic stays
 **reviewed** until you merge its checked work into the final target; loading the Epic reconciles that delivery.
@@ -137,8 +138,14 @@ wld plans archive <name-or-id>     # move a Plan and its children to the archive
 wld plans archive                  # list archived Plans
 wld plans restore <name-or-id>     # return an archived Plan to the active list
 wld plans delete <name-or-id>      # permanently delete a Plan
-wld plans doctor                   # check Plans, dependencies, and worktrees
+wld plans doctor                  # check Plans and list delivery leftovers without changes
+wld plans doctor --repair         # remove safe delivery leftovers and repair a missing Project marker
 ```
+
+After confirmed delivery, RunWield removes a clean Plan worktree and its merged local branches. If the Plan lands
+on its own Plan Branch, RunWield keeps the branch for your merge or pull request. Set `cleanupMergedWorktrees` to
+`false` to keep the Plan worktree and branches. A cleanup warning does not change a Verified result. Follow-up
+messages in the Session can still use the primary checkout.
 
 After confirmed publication, the TUI and Workspace show the Delivery Report. Use `wld plans report <plan> --json`
 to print the saved JSON. The report stays with the Plan after RunWield removes the execution worktree and when you
@@ -217,7 +224,10 @@ Without Git, RunWield asks before working directly in your Project folder.
 ## Work Records
 
 RunWield can save a Markdown summary of completed work. Search reads the current Project's saved Work Records.
-The records keep their links by Plan ID even after you rename or archive a Plan. See [Work Records](usage.md#work-records).
+The records keep their links by Plan ID even after you rename or archive a Plan. One Epic record covers its children,
+including repairs. Sequence children get their own records. With automatic recording on, an Epic child's Delivery
+Report explains why RunWield skipped a separate record, unless it linked an existing record. See
+[Work Records](usage.md#work-records).
 
 ### Retaining verification and retrying records
 
@@ -227,9 +237,9 @@ an existing preference. Explicitly selecting a new full command replaces the sav
 against the completed implementation when the validation mode calls for a full check, even if it ran during planning.
 
 If code is delivered but Work Record generation fails, choose **Retry Work Record** in the completion menu, or run
-`wld wr retry <plan-name>`. This regenerates only that Plan's record (or its eligible parent Epic) and does not rerun
-the implementation or merge. `wld wr backfill` regenerates missing or failed records across completed Plans; use
-`wld wr backfill --dry-run` to preview its scope.
+`wld wr retry <plan-name>`. This records only the named Plan, including an Epic child, and does not rerun
+implementation or merge. `wld wr backfill` writes missing records for eligible completed Plans and skips Epic children.
+Use `wld wr backfill --dry-run` to see which Plans qualify.
 
 ## Import one Markdown file
 

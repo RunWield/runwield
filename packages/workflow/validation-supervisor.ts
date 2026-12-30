@@ -1,5 +1,6 @@
 import { isUserVerifiedWithoutChanges, PlanStatuses } from "@runwield/plan-lifecycle";
 import { isInPlaceDelivery } from "./work-record-recording.ts";
+import { epicChildRecordingSkipReason, isEpicChild } from "./epic-child-policy.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { workflowMetrics, type WorkflowOutcomeCapture } from "./metrics.ts";
@@ -18,6 +19,7 @@ import {
     type ValidationLocalCIOptions,
     type ValidationHostResume,
     type ValidationSessionPort,
+    type ValidationStatusOptions,
     type ValidationRepairHandoff,
     type WorkflowValidationResult,
 } from "./host-contract.ts";
@@ -93,6 +95,7 @@ import { hookFoldMatchesHead, HookRejected, type HookAdjustment } from "./hook-c
 import { workflowExecutionSetup } from "./execution-setup.ts";
 import { executionGit } from "./execution-git.ts";
 import { finalizePlanImplementation } from "./implementation-checkpoint.ts";
+import { cleanDeliveredPlan } from "./delivered-cleanup.ts";
 import { readRepositoryDefaultBranch } from "./plan-branch.ts";
 
 type Runtime =
@@ -480,7 +483,7 @@ async function emitVerifiedReport(
                 workRecordFailed: Boolean(failedRecordPlan) || report?.workRecordFailed === true,
                 workRecordPlanName: failedRecordPlan ?? (report?.workRecordFailed ? report.planName : undefined),
             },
-            report ? reportMessageId : undefined,
+            report ? { messageId: reportMessageId } : undefined,
         );
     try {
         emit(warning ? `${message} ${warning}` : message, deliveryReport);
@@ -578,6 +581,7 @@ async function runSteps(
         stage: "ci" | "semantic_review" | "human_review" | "merge",
         check: "ci" | "semanticReview" | "humanReview" | "merge",
         status: "running" | "passed" | "failed",
+        options?: ValidationStatusOptions,
     ) => {
         if (!session) return;
         emitProgress(
@@ -589,6 +593,7 @@ async function runSteps(
                 stage,
                 checks: { [check]: status },
             },
+            options,
         );
     };
 
@@ -748,13 +753,17 @@ async function runSteps(
         try {
             await attempt.assertCurrent();
             const { plans, workRecords } = openPlanStore(project);
+            const epicChildSkipped =
+                recording?.status === "skipped" && recording.reason === epicChildRecordingSkipReason;
+            const records = !recording || epicChildSkipped ? await workRecords.list(true) : [];
+            const existing = epicChildSkipped && records.find(({ planIds }) => planIds.includes(attempt.plan.id));
             const deliveryReport = buildDeliveryReport(
                 deliveryReportInput(attempt.plan, checkpoint(), {
                     ...planTriage(attempt.plan),
                     codeReview: getCodeReviewMode(project.root),
                     guidedReview: getGuidedReviewMode(project.root),
-                    workRecords: recording ? [] : await workRecords.list(true),
-                    recording,
+                    workRecords: records,
+                    recording: existing ? { status: "linked", recordId: existing.id } : recording,
                 }),
             );
             attempt.plan = await plans.saveDeliveryReport(writer, JSON.stringify(deliveryReport));
@@ -1690,7 +1699,9 @@ async function runSteps(
                           interaction,
                       });
                 if (request && (!digest || response?.kind !== "decision")) return requestResult(request);
-                report("Waiting for code review.", "human_review", "humanReview", "running");
+                report("Waiting for code review.", "human_review", "humanReview", "running", {
+                    interactionPresentation: "code_review",
+                });
                 const answer = session
                     ? await session.requestInteraction({
                           ...interaction,
@@ -1715,6 +1726,7 @@ async function runSteps(
                                           "human_review",
                                           "humanReview",
                                           "running",
+                                          { interactionPresentation: "code_review" },
                                       ),
                               }),
                           },
@@ -1797,7 +1809,9 @@ async function runSteps(
                         ...settled(),
                     });
                     await recordDecision();
-                    report("Code review approved.", "human_review", "humanReview", "passed");
+                    report("Code review approved.", "human_review", "humanReview", "passed", {
+                        interactionPresentation: "code_review",
+                    });
                     break;
                 }
                 const feedback = buildHumanReviewFeedbackText(decision.feedback, decision.annotations);
@@ -2389,7 +2403,9 @@ async function runSteps(
                     });
                 if (saved.autoRecord === undefined)
                     await attempt.save({
-                        autoRecord: workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords,
+                        autoRecord:
+                            workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords &&
+                            !(await isEpicChild(attempt.plan, openPlanStore(project).plans)),
                     });
                 if (!session && isInPlaceDelivery(attempt.plan)) {
                     await attempt.save({ step: "record", pending: undefined });
@@ -2521,10 +2537,12 @@ async function runSteps(
                 const noChanges = isUserVerifiedWithoutChanges(attempt.plan.state);
                 if (!delivered(attempt.plan) && !inPlace && !noChanges)
                     return stop("Publication must finish before recording delivery.");
-                const autoRecord =
-                    saved.autoRecord ??
-                    (saved.pending?.kind === "recorder" ||
-                        workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords);
+                const savedRecording = saved.autoRecord ?? (saved.pending?.kind === "recorder" ? true : undefined);
+                const recordingEnabled =
+                    savedRecording !== true &&
+                    workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords;
+                const epicChild = recordingEnabled && (await isEpicChild(attempt.plan, openPlanStore(project).plans));
+                const autoRecord = savedRecording ?? (recordingEnabled && !epicChild);
                 if (!session && autoRecord && !saved.pending) {
                     // Persist the Recorder wait before verifying so a restart can deliver it.
                     await attempt.save({
@@ -2598,9 +2616,13 @@ async function runSteps(
                     attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, { signal });
                     attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                 }
-                const initialReport = await saveReport(
-                    hostRecording?.outcome ?? (!autoRecord ? { status: "disabled" } : undefined),
-                );
+                let recordingOutcome: DeliveryReportRecording | undefined = hostRecording?.outcome;
+                if (!autoRecord) {
+                    recordingOutcome = epicChild
+                        ? { status: "skipped", reason: epicChildRecordingSkipReason }
+                        : { status: "disabled" };
+                }
+                const initialReport = await saveReport(recordingOutcome);
                 const { publication, execution } = attempt.plan.state;
                 const completionMode = noChanges
                     ? "user_verified"
@@ -2637,10 +2659,12 @@ async function runSteps(
                 if (session) reportWarning = await presentReport(initialReport);
                 if (!noChanges) await attempt.clearCheckpoint();
                 session?.clearPosition(attempt.plan.name);
+                let handedOff = !session;
                 if (session) {
                     let recording;
                     try {
                         await session.handoffVerifiedPublication(project.root);
+                        handedOff = true;
                         recording = await session.runPostVerificationHandoffs({
                             planName: attempt.plan.name,
                             planId: attempt.plan.id,
@@ -2653,7 +2677,9 @@ async function runSteps(
                             error instanceof Error ? error : new Error(String(error)),
                             "delivery_handoff",
                         );
-                        reportWarning ??= "Could not finish the post-verification handoff.";
+                        reportWarning = [reportWarning, "Could not finish the post-verification handoff."]
+                            .filter(Boolean)
+                            .join(" ");
                         await presentReport();
                     }
                     if (recording) {
@@ -2670,6 +2696,40 @@ async function runSteps(
                     }
                 }
                 if (noChanges) await attempt.clearCheckpoint();
+                if (handedOff && publication.status === "published" && execution?.mode === "worktree") {
+                    let details: string[] = [];
+                    try {
+                        const cleanup = await cleanDeliveredPlan(project, writer);
+                        if (cleanup.kind === "kept") {
+                            details = cleanup.leftovers.map(
+                                ({ path, branch, reason }) => `${path} (${branch}): ${reason}`,
+                            );
+                        }
+                    } catch (error) {
+                        const reason = error instanceof Error ? error.message : String(error);
+                        details = [
+                            location?.executionMode === "worktree"
+                                ? `${location.executionCwd} (${location.worktreeBranch}): ${reason}`
+                                : reason,
+                        ];
+                    }
+                    if (details.length) {
+                        const warning = buildValidationUserMessage({
+                            kind: "publication_cleanup_incomplete",
+                            targetBranch: publication.landingBranch,
+                            details,
+                        });
+                        reportWarning = [reportWarning, warning].filter(Boolean).join(" ");
+                        try {
+                            session?.emitStatus(warning, "warning");
+                        } catch (error) {
+                            await logValidationFailure(
+                                error instanceof Error ? error : new Error(String(error)),
+                                "delivery_cleanup",
+                            );
+                        }
+                    }
+                }
                 return {
                     ...result,
                     kind: "verified",

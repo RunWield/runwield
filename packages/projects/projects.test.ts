@@ -218,6 +218,25 @@ test("registry keeps concurrent updates and persists them independently from che
     expect(await reopened.get("another-plan")).toEqual({ sessions: ["third"] });
 });
 
+test("a leftover branch without a worktree does not block other Plans or lose Session links", async () => {
+    const project = await projects.open(await folder("project"));
+    await writeFile(
+        join(project.path, "registry.json"),
+        JSON.stringify({
+            retired: { branch: "plan/retired", sessions: ["original"] },
+            active: { worktree: "worktrees/active", branch: "plan/active", sessions: ["current"] },
+        }),
+    );
+    const registry = openRegistry(project);
+    const active = { worktree: "worktrees/active", branch: "plan/active", sessions: ["current"] };
+    expect(await registry.get("active")).toEqual(active);
+    expect(await registry.get("retired")).toEqual({ sessions: ["original"] });
+    await registry.linkSession("retired", "later");
+    const reopened = openRegistry(project);
+    expect(await reopened.get("retired")).toEqual({ sessions: ["original", "later"] });
+    expect(await reopened.get("active")).toEqual(active);
+});
+
 test("registry rejects invalid IDs and worktree paths outside the saved Project", async () => {
     const project = await projects.open(await folder("project"));
     const registry = openRegistry(project);
@@ -287,4 +306,29 @@ test("explicit relink recovers a plain folder without a marker and protects othe
     expect(projects.relinkSync(saved.id, moved)).toEqual({ ...saved, root: moved });
     expect(projects.inspect(moved)?.id).toBe(saved.id);
     expect(await readFile(join(saved.path, "saved.txt"), "utf8")).toBe("saved work");
+});
+
+test("releasing a delivered worktree compares the path and keeps Session links", async () => {
+    const project = await projects.open(await folder("delivery"));
+    const registry = openRegistry(project);
+    await registry.addCheckout({
+        id: "checkout",
+        sessionId: "planning",
+        targetBranch: "main",
+        baseCommit: "base",
+        createdAt: "2026-01-01",
+    });
+    await registry.bindCheckout("checkout", "change");
+    await registry.setWorktreeBranch("change", "worktrees/checkout", "plan/change");
+    await registry.linkSession("change", "execution");
+    await expect(registry.releaseWorktree("change", "worktrees/old-checkout")).rejects.toThrow("registration changed");
+    expect(await registry.get("change")).toEqual({
+        worktree: "worktrees/checkout",
+        branch: "plan/change",
+        sessions: ["execution"],
+    });
+    expect((await registry.checkouts())[0]?.planId).toBe("change");
+    await registry.releaseWorktree("change", "worktrees/checkout");
+    expect(await registry.get("change")).toEqual({ sessions: ["execution"] });
+    expect(await registry.checkouts()).toEqual([]);
 });

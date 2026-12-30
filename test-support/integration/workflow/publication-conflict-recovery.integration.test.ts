@@ -243,7 +243,7 @@ test("a live Session publishes a merge committed by its independent publication 
             await assert.rejects(lstat(stage), { code: "ENOENT" });
             assert.equal(await git(project.root, ["show", "-s", "--format=%P", "main"]), `${target} ${source}`);
             assert.equal(await readFile(join(project.root, "feature.txt"), "utf8"), "resolved feature\n");
-            assert.equal(await readFile(join(executionCwd, "feature.txt"), "utf8"), "delivered feature\n");
+            assert.equal(await git(project.root, ["show", "main^2:feature.txt"]), "delivered feature");
         } finally {
             await hosted.dispose();
             await git(project.root, ["worktree", "remove", "--force", stage]).catch(() => {});

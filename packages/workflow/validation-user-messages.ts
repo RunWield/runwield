@@ -87,8 +87,6 @@ export type ValidationMessageRequest =
     | {
           kind: "publication_cleanup_incomplete";
           targetBranch: string;
-          worktreePath?: string;
-          worktreeBranch?: string;
           details: string[];
       }
     | { kind: "verified"; planName: string; targetBranch?: string }
@@ -293,21 +291,7 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             return `Leftover files were saved at ${request.path}.`;
         case "publication_cleanup_incomplete": {
             const facts = request.details.map((detail) => `- ${detail}`).join("\n");
-            const checks = [
-                request.worktreePath
-                    ? `Inspect remaining files with \`git -C "${request.worktreePath.replaceAll(
-                          '"',
-                          '\\"',
-                      )}" status --short\`.`
-                    : "",
-                request.worktreeBranch
-                    ? `After saving anything you need, verify and delete the source branch with \`git branch -d ${request.worktreeBranch}\`.`
-                    : "",
-                "Run `wld plans doctor` to confirm no recovery record remains.",
-            ]
-                .filter(Boolean)
-                .join(" ");
-            return `The commits are on ${request.targetBranch}, but Git cleanup is incomplete.\n${facts}\n\n${checks}`;
+            return `Delivery to ${request.targetBranch} is Verified. Git cleanup kept work:\n${facts}\n\nInspect the paths and branches above before removing anything. Run \`wld plans doctor\` to check for remaining registered worktrees.`;
         }
         case "verified":
             return request.targetBranch
@@ -336,8 +320,8 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             if (request.status === "failed") {
                 return "Work Record failed. Code is safe. Choose Retry Work Record. wld wr backfill makes missing or failed records again.";
             }
-            if (request.reason === "parent_not_terminal") {
-                return "The Work Record will be made after the parent Epic is finished.";
+            if (request.status === "skipped" && request.reason) {
+                return `Work Record skipped: ${request.reason}.`;
             }
             return "No Work Record was made.";
         case "quick_fix_start":

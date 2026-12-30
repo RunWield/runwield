@@ -10,6 +10,7 @@ import { isArtifactKind } from "@runwield/resources/artifact-kind";
 
 import type { SequenceReviewPresentation } from "./interactions.ts";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
+import type { ValidationStatusOptions } from "@runwield/workflow/host-contract";
 import type {
     ValidationCheckResults,
     ValidationProgressRecord as RuntimeValidationProgress,
@@ -261,6 +262,7 @@ export type RuntimeSystemStatusEvent = RuntimeEventBase & {
     level: "info" | "success" | "warning" | "error";
     header?: string;
     artifactLink?: RuntimeStatusArtifactLink;
+    interactionPresentation?: ValidationStatusOptions["interactionPresentation"];
     validationProgress?: RuntimeValidationProgress;
 };
 
@@ -860,6 +862,13 @@ function assertSessionRuntimeEvent(event: SessionRuntimeEvent): SessionRuntimeEv
                 event.type,
                 "level is invalid",
             );
+            if (value.interactionPresentation !== undefined) {
+                requireRuntimeEvent(
+                    value.interactionPresentation === "code_review",
+                    event.type,
+                    "interactionPresentation is invalid",
+                );
+            }
             if (value.artifactLink !== undefined) {
                 requireString("artifactLink.artifactId", value.artifactLink?.artifactId);
                 requireString("artifactLink.title", value.artifactLink?.title);

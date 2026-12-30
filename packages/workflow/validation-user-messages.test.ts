@@ -62,30 +62,27 @@ test("saved integration notes distinguish later Epic checks from child Plan fixe
     );
 });
 
-test("Epic child Work Record message explains that generation waits for the parent", () => {
+test("a skipped Work Record message includes the supplied reason", () => {
     assertEquals(
         buildValidationUserMessage({
             kind: "work_record_result",
             status: "skipped",
-            reason: "parent_not_terminal",
+            reason: "the parent Epic's Work Record covers this Plan",
         }),
-        "The Work Record will be made after the parent Epic is finished.",
+        "Work Record skipped: the parent Epic's Work Record covers this Plan.",
     );
 });
 
-test("incomplete publication cleanup names the Git objects and recovery commands", () => {
+test("incomplete publication cleanup names the Git work kept after a Verified delivery", () => {
     const message = buildValidationUserMessage({
         kind: "publication_cleanup_incomplete",
         targetBranch: "release/next",
-        worktreePath: "/tmp/demo-worktree",
-        worktreeBranch: "runwield/demo",
-        details: ["Git kept the worktree because it has an untracked file."],
+        details: ["/tmp/demo-worktree (wld/demo): Git kept the worktree because it has an untracked file."],
     });
 
-    assert(message.includes("commits are on release/next"));
+    assert(message.includes("Delivery to release/next is Verified"));
     assert(message.includes("/tmp/demo-worktree"));
-    assert(message.includes("runwield/demo"));
-    assert(message.includes("git -C"));
-    assert(message.includes("git branch -d"));
-    assert(message.includes("wld plans doctor"));
+    assert(message.includes("wld/demo"));
+    assert(message.includes("untracked file"));
+    assert(message.includes("before removing anything"));
 });

@@ -24,6 +24,7 @@ import {
     type PlanCleanupReceipt,
 } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
+import { isEpicRepair } from "@runwield/workflow/epic-child-policy";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
 import { resolveExecutionDelivery } from "@runwield/workflow/plan-target";
@@ -400,6 +401,16 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
         return { kind: "role_handoff", role: record.closure.role };
     }
     if (record.closure?.reason === "delivered" && record.plan) {
+        let manualChecks = "";
+        try {
+            const plan = await readAttachedPlan(currentAttachedProjectRoot(record), record.plan);
+            if (plan && !isEpicRepair(plan)) {
+                manualChecks =
+                    " Suggest manual checks from the Plan in the host conversation; do not save those checks.";
+            }
+        } catch {
+            manualChecks = " Could not read the saved Plan for manual checks.";
+        }
         return {
             kind: "delivered",
             planName: record.plan.planName,
@@ -411,7 +422,7 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
                     : record.closure.completionMode === "in_place"
                       ? "Consented in-place completion is proven; no Git publication is claimed."
                       : "Publication is proven."
-            }${record.closure.warning ? ` ${record.closure.warning}` : ""} Work Record supersession proposals are deferred; use wld wr supersede. Suggest manual checks from the Plan in the host conversation; do not save those checks.`,
+            }${record.closure.warning ? ` ${record.closure.warning}` : ""} Work Record supersession proposals are deferred; use wld wr supersede.${manualChecks}`,
         };
     }
     return record.closure?.reason === "plan_advanced_in_core" || record.closure?.reason === "sequence_review_finished"

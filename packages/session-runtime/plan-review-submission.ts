@@ -211,9 +211,19 @@ export async function submitPlanForReview({
                 });
             }
             if (plan.state.status === PlanStatuses.DRAFT) {
-                const claimed = await claimPlanningCheckout(project, cwd, plan.id);
-                if (claimed && intent === "submit" && agentName !== "product-planner")
-                    await assignReviewBranch(project, plan, cwd);
+                try {
+                    const claimed = await claimPlanningCheckout(project, cwd, plan.id);
+                    if (claimed && intent === "submit" && agentName !== "product-planner")
+                        await assignReviewBranch(project, plan, cwd);
+                } catch (error) {
+                    if (edits.id || intent !== "submit") throw error;
+                    const retry = JSON.stringify({ id: plan.id, mode: "review" });
+                    const reason = error instanceof Error ? error.message : String(error);
+                    throw new Error(
+                        `Draft "${plan.name}" was saved, but review did not open. ${reason}\nAfter resolving the error, retry with write_plan(${retry}).`,
+                        { cause: error },
+                    );
+                }
             }
             const children = await sequenceChildren(plans, plan);
             if (plan.type === "sequence" && !children.length)

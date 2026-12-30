@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { createReadStream, linkSync, lstatSync, readFileSync, renameSync, unlinkSync, type BigIntStats } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
@@ -20,7 +20,7 @@ import {
     type HookAdjustment,
     type HookCommitFold,
 } from "./hook-commit.ts";
-import { executionGit } from "./execution-git.ts";
+import { executionGit, inspectExecutionGit } from "./execution-git.ts";
 import {
     SetupMovedHistory,
     SetupRejected,
@@ -293,16 +293,23 @@ async function updateLandingCheckout(
             if ((await executionGit(cwd, "rev-parse", "--symbolic-full-name", "HEAD")) !== targetRef)
                 throw new Error(changed);
             signal?.throwIfAborted();
-            await withPreparedFastForward(cwd, targetHead, commit, async () => {
-                if ((await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef) throw new Error(changed);
-                for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD"]) {
-                    const path = await executionGit(cwd, "rev-parse", "--path-format=absolute", "--git-path", ref);
-                    if (lstatSync(path, { throwIfNoEntry: false })) throw new Error(changed);
-                }
-                signal?.throwIfAborted();
-                await scratchGit("read-tree", "-m", "-u", targetHead, commit);
-                renameSync(scratch, index);
-            });
+            // An update through HEAD locks both HEAD and its resolved branch. Check the branch after prepare.
+            await withPreparedRefTransaction(
+                cwd,
+                ["update-ref", "-m", "RunWield publication: Fast-forward", "--stdin"],
+                `update HEAD ${commit} ${targetHead}\noption no-deref\nupdate ORIG_HEAD ${targetHead}\n`,
+                async () => {
+                    if ((await executionGit(cwd, "symbolic-ref", "HEAD")) !== targetRef) throw new Error(changed);
+                    for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD"]) {
+                        const path = await executionGit(cwd, "rev-parse", "--path-format=absolute", "--git-path", ref);
+                        if (lstatSync(path, { throwIfNoEntry: false })) throw new Error(changed);
+                    }
+                    signal?.throwIfAborted();
+                    await scratchGit("read-tree", "-m", "-u", targetHead, commit);
+                    renameSync(scratch, index);
+                    return "commit";
+                },
+            );
         } finally {
             clearLandingIndexLock(index);
         }
@@ -311,18 +318,16 @@ async function updateLandingCheckout(
     }
 }
 
-async function withPreparedFastForward(
+async function withPreparedRefTransaction(
     cwd: string,
-    targetHead: string,
-    commit: string,
-    updateCheckout: () => Promise<void>,
+    args: string[],
+    commands: string,
+    action: () => Promise<"commit" | "abort">,
 ) {
-    // Preparing an update through HEAD locks both HEAD and its resolved branch. Check the saved
-    // branch only after prepare succeeds, then commit the same transaction without resolving HEAD again.
     const child = spawnForegroundProcess({
         command: "git",
         cwd,
-        args: ["update-ref", "-m", "RunWield publication: Fast-forward", "--stdin"],
+        args,
         stdin: "piped",
         env: { LC_ALL: "C" },
     });
@@ -335,19 +340,15 @@ async function withPreparedFastForward(
     const prepared = "start: ok\nprepare: ok\n";
     let reply = "";
     try {
-        await input.write(
-            encode.encode(
-                `start\nupdate HEAD ${commit} ${targetHead}\noption no-deref\nupdate ORIG_HEAD ${targetHead}\nprepare\n`,
-            ),
-        );
+        await input.write(encode.encode(`start\n${commands}prepare\n`));
         while (reply.length < prepared.length) {
             const result = await output.read();
             if (result.done) break;
             reply += decode.decode(result.value);
         }
         if (reply === prepared) {
-            await updateCheckout();
-            await input.write(encode.encode("commit\n"));
+            const finish = await action();
+            await input.write(encode.encode(`${finish}\n`));
         }
     } finally {
         // EOF aborts any transaction that has not received commit.
@@ -355,14 +356,14 @@ async function withPreparedFastForward(
             await input.close();
         } finally {
             while (!(await output.read()).done) {
-                // Drain the commit reply before checking Git's exit status.
+                // Drain the reply before checking Git's exit status.
             }
             await child.done;
             await stderr;
         }
     }
     if (reply !== prepared || (await child.done).exitCode !== 0)
-        throw new Error((await stderr).trim() || "Git could not update the landing ref.");
+        throw new Error((await stderr).trim() || "Git could not complete the ref transaction.");
 }
 
 async function publishLocal(input: StagedPublicationInput, targetRef: string, targetHead: string, commit: string) {
@@ -1487,94 +1488,285 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
     });
 }
 
-type StageCleanup = "clean" | "initialized_submodules" | "keep";
+interface CheckoutHead {
+    gitDir: string;
+    ref: string;
+    commit: string;
+}
 
-async function inspectStageCleanup(cwd: string, gitDir: string): Promise<StageCleanup> {
+interface CheckoutScan {
+    files: Map<string, BigIntStats | undefined>;
+    submodules: Map<string, CheckoutHead>;
+}
+
+type RemovableCheckout = { kind: "clean" | "initialized_submodules"; head: CheckoutHead; scan: CheckoutScan };
+export type CheckoutCleanup = RemovableCheckout | { kind: "keep"; reason: string };
+
+async function checkoutHead(cwd: string): Promise<CheckoutHead> {
+    return {
+        gitDir: await inspectExecutionGit(cwd, ["rev-parse", "--absolute-git-dir"]),
+        ref: await inspectExecutionGit(cwd, ["rev-parse", "--symbolic-full-name", "HEAD"]),
+        commit: await inspectExecutionGit(cwd, ["rev-parse", "--verify", "HEAD^{commit}"]),
+    };
+}
+
+function scanFile(scan: CheckoutScan, path: string) {
+    if (!scan.files.has(path)) scan.files.set(path, lstatSync(path, { bigint: true, throwIfNoEntry: false }));
+    return scan.files.get(path);
+}
+
+async function scanCheckout(cwd: string, head: CheckoutHead): Promise<CheckoutCleanup> {
+    const scan: CheckoutScan = { files: new Map(), submodules: new Map() };
+    const result = await inspectCheckout(cwd, head, scan);
+    if (result) return result;
+    return { kind: scan.submodules.size ? "initialized_submodules" : "clean", head, scan };
+}
+
+export async function inspectCheckoutCleanup(cwd: string): Promise<CheckoutCleanup> {
+    return await scanCheckout(cwd, await checkoutHead(cwd));
+}
+
+// Check the bytes Git will delete, without index stat shortcuts or external filters.
+async function matchesTrackedBlob(file: string, stat: BigIntStats, mode: string, oid: string, normalizeCrlf: boolean) {
+    const algorithm = oid.length === 64 ? "sha256" : "sha1";
+    const hash = createHash(algorithm);
+    if (mode === "120000" && stat.isSymbolicLink()) {
+        const target = await readlink(file, { encoding: "buffer" });
+        return hash.update(`blob ${target.length}\0`).update(target).digest("hex") === oid;
+    }
+    if (!stat.isFile() || (mode !== "100644" && mode !== "100755")) return false;
+    if (process.platform !== "win32" && Boolean(stat.mode & 0o100n) !== (mode === "100755")) return false;
+    hash.update(`blob ${stat.size}\0`);
+    for await (const bytes of createReadStream(file)) hash.update(bytes);
+    if (hash.digest("hex") === oid) return true;
+    if (!normalizeCrlf) return false;
+    // Git's EOL report identifies text paths with LF in the index and CRLF on disk.
+    const normalized = Buffer.from((await readFile(file)).toString("latin1").replaceAll("\r\n", "\n"), "latin1");
+    return createHash(algorithm).update(`blob ${normalized.length}\0`).update(normalized).digest("hex") === oid;
+}
+
+// A deinitialized or removed submodule can leave a repository in this worktree's Git directory.
+async function uninspectedModuleStore(directory: string, inspected: Set<string>): Promise<string | undefined> {
+    const stat = lstatSync(directory, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (!stat.isDirectory()) return directory;
+    for (const entry of await readdir(directory)) {
+        const path = join(directory, entry);
+        if (inspected.has(path)) continue;
+        if (![...inspected].some((gitDir) => gitDir.startsWith(`${path}${sep}`))) return path;
+        const unknownStore = await uninspectedModuleStore(path, inspected);
+        if (unknownStore) return unknownStore;
+    }
+}
+
+// The submodule can have a detached commit or a commit reachable only from a reflog.
+async function hasUnpublishedSubmoduleWork(cwd: string, commit: string) {
+    return Boolean(
+        await inspectExecutionGit(cwd, ["rev-list", "-1", commit, "--all", "--reflog", "--not", "--remotes"]),
+    );
+}
+
+async function inspectCheckout(
+    cwd: string,
+    head: CheckoutHead,
+    scan: CheckoutScan,
+): Promise<Extract<CheckoutCleanup, { kind: "keep" }> | undefined> {
+    for (const path of [
+        cwd,
+        join(cwd, ".git"),
+        head.gitDir,
+        join(head.gitDir, "index"),
+        join(head.gitDir, "HEAD"),
+        join(head.gitDir, "logs", "HEAD"),
+    ])
+        scanFile(scan, path);
+    const modules = join(head.gitDir, "modules");
     for (const marker of [
         "MERGE_HEAD",
         "rebase-merge",
         "rebase-apply",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
+        "BISECT_START",
+        "index.lock",
         "sequencer",
     ]) {
-        if (lstatSync(join(gitDir, marker), { throwIfNoEntry: false })) return "keep";
+        if (scanFile(scan, join(head.gitDir, marker)))
+            return { kind: "keep", reason: `A Git operation is in progress at ${cwd} (${marker}).` };
     }
-    if (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all"))
-        return "keep";
-    const headTree = await executionGit(cwd, "rev-parse", "HEAD^{tree}");
-    if ((await executionGit(cwd, "write-tree")) !== headTree) return "keep";
+    // Git touches shared-index timestamps even when optional locks are disabled.
+    if ((await readdir(head.gitDir)).some((name) => name.startsWith("sharedindex.")))
+        return { kind: "keep", reason: `Could not inspect the split Git index at ${cwd} without changing it.` };
+    if (
+        (await inspectExecutionGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"])) ||
+        (await inspectExecutionGit(cwd, [
+            "diff",
+            "--cached",
+            "--raw",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--ita-visible-in-index",
+            head.commit,
+            "--",
+        ]))
+    )
+        return { kind: "keep", reason: `Git reports changed or untracked files at ${cwd}.` };
 
     const submodules = new Set<string>();
-    for (const entry of (await executionGit(cwd, "ls-files", "--stage", "-z")).split("\0")) {
-        if (!entry.startsWith("160000 ")) continue;
-        const path = entry.slice(entry.indexOf("\t") + 1);
-        const submodule = join(cwd, path);
-        await assertContainedPath(cwd, submodule);
-        if (!lstatSync(join(submodule, ".git"), { throwIfNoEntry: false })) continue;
-        submodules.add(path);
-        const submoduleGitDir = await executionGit(submodule, "rev-parse", "--absolute-git-dir");
-        await assertContainedPath(join(gitDir, "modules"), submoduleGitDir);
-        if (lstatSync(join(submoduleGitDir, "worktrees"), { throwIfNoEntry: false })) return "keep";
-        // A detached commit or a commit reachable only from a reflog can still be local work.
-        if (
-            (await executionGit(
-                submodule,
-                "--no-replace-objects",
-                "rev-list",
-                "-1",
-                "HEAD",
-                "--all",
-                "--reflog",
-                "--not",
-                "--remotes",
-            )) ||
-            (await executionGit(submodule, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")) ||
-            (await inspectStageCleanup(submodule, submoduleGitDir)) === "keep"
-        )
-            return "keep";
-    }
-
-    const worktree = await captureWorktreeTree(cwd);
-    if (worktree !== headTree) {
-        // A merge can update the index's submodule pins without checking out the new submodule commits.
-        const changes = (
-            await executionGit(
-                cwd,
-                "diff",
-                "--raw",
-                "-z",
-                "--no-renames",
-                "--ignore-submodules=none",
-                headTree,
-                worktree,
-            )
-        ).split("\0");
-        if (changes.pop() !== "" || changes.length === 0 || changes.length % 2 !== 0) return "keep";
-        for (let index = 0; index < changes.length; index += 2) {
-            if (!changes[index].startsWith(":160000 160000 ") || !submodules.has(changes[index + 1])) return "keep";
+    const autocrlf = await inspectExecutionGit(cwd, [
+        "config",
+        "--bool-or-str",
+        "--default=false",
+        "--get",
+        "core.autocrlf",
+    ]);
+    const index = await inspectExecutionGit(cwd, ["ls-files", "--stage", "--eol", "-z"]);
+    const entries = index.split("\0");
+    if (entries.pop() !== "") throw new Error(`Could not read Git's index at ${cwd}.`);
+    for (const entry of entries) {
+        const match = /^(\d{6}) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t(i\/\S* +w\/\S* +attr\/[^\t]*?) *\t([\s\S]+)$/.exec(
+            entry,
+        );
+        if (!match || entry.includes("\uFFFD")) throw new Error(`Could not read Git's index at ${cwd}.`);
+        const [, mode, oid, eol, path] = match;
+        const file = join(cwd, path);
+        await assertContainedPath(cwd, dirname(file));
+        for (let parent = dirname(file); !scan.files.has(parent); parent = dirname(parent)) scanFile(scan, parent);
+        const stat = scanFile(scan, file);
+        if (mode !== "160000") {
+            const attr = /^i\/lf +w\/crlf +attr\/(.*)$/.exec(eol)?.[1];
+            const normalize =
+                attr === "" ? autocrlf === "true" || autocrlf === "input" : /^text(?:=auto)?(?: |$)/.test(attr ?? "");
+            if (!stat || !(await matchesTrackedBlob(file, stat, mode, oid, normalize)))
+                return { kind: "keep", reason: `Tracked file ${path} at ${cwd} differs from the checkout's commit.` };
+            continue;
         }
+
+        const submodule = file;
+        await assertContainedPath(cwd, submodule);
+        if (!lstatSync(join(submodule, ".git"), { throwIfNoEntry: false })) {
+            if (lstatSync(submodule, { throwIfNoEntry: false }) && (await readdir(submodule)).length)
+                return { kind: "keep", reason: `The uninitialized submodule at ${submodule} has files.` };
+            continue;
+        }
+        const submoduleHead = await checkoutHead(submodule);
+        await assertContainedPath(modules, submoduleHead.gitDir);
+        if (submoduleHead.gitDir === modules)
+            return { kind: "keep", reason: `The submodule at ${submodule} has an unexpected Git directory.` };
+        submodules.add(submoduleHead.gitDir);
+        if (
+            scanFile(scan, join(submoduleHead.gitDir, "worktrees")) ||
+            scanFile(scan, join(submoduleHead.gitDir, "commondir"))
+        )
+            return { kind: "keep", reason: `The submodule at ${submodule} has linked worktrees.` };
+        if (await hasUnpublishedSubmoduleWork(submodule, submoduleHead.commit))
+            return {
+                kind: "keep",
+                reason: `The submodule at ${submodule} has commits not found in its remote-tracking refs.`,
+            };
+        scan.submodules.set(submodule, submoduleHead);
+        const nested = await inspectCheckout(submodule, submoduleHead, scan);
+        if (nested) return nested;
+        if (await inspectExecutionGit(submodule, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]))
+            return { kind: "keep", reason: `The submodule at ${submodule} has ignored files.` };
     }
-    return submodules.size ? "initialized_submodules" : "clean";
+    scanFile(scan, modules);
+    const uninspected = await uninspectedModuleStore(modules, submodules);
+    if (uninspected) return { kind: "keep", reason: `Could not verify the submodule repository at ${uninspected}.` };
+}
+
+export async function inspectPublicationStageCleanup(project: Project, planId: string, commit: string) {
+    if (!(await stagingExists(project, planId))) return;
+    const path = stagingPath(project, planId);
+    const head = await checkoutHead(path);
+    const cleanup: CheckoutCleanup =
+        head.commit === commit && head.ref === "HEAD"
+            ? await scanCheckout(path, head)
+            : { kind: "keep", reason: "Staging does not have a detached HEAD at the published commit." };
+    return { path, cleanup };
 }
 
 export async function removeCleanPublicationStage(project: Project, planId: string, commit: string) {
-    if (!(await stagingExists(project, planId))) return;
-    const stage = stagingPath(project, planId);
+    const stage = await inspectPublicationStageCleanup(project, planId, commit);
+    if (!stage || stage.cleanup.kind === "keep") return;
+    await removeInspectedCheckout(project, stage.path, stage.cleanup);
+    return true;
+}
+
+interface CleanupRefTip {
+    ref: string;
+    tip: string;
+}
+
+async function scanTree(files: CheckoutScan["files"], path: string) {
+    if (files.has(path)) return;
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    files.set(path, stat);
+    if (!stat?.isDirectory()) return;
+    for (const name of await readdir(path)) await scanTree(files, join(path, name));
+}
+
+function assertScannedFileUnchanged(file: string, scanned: BigIntStats | undefined) {
+    const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
     if (
-        (await executionGit(stage, "rev-parse", "HEAD")) !== commit ||
-        (await executionGit(stage, "rev-parse", "--abbrev-ref", "HEAD")) !== "HEAD"
+        current?.dev !== scanned?.dev ||
+        current?.ino !== scanned?.ino ||
+        current?.ctimeNs !== scanned?.ctimeNs ||
+        current?.mtimeNs !== scanned?.mtimeNs
     )
-        return;
-    const cleanup = await inspectStageCleanup(stage, await executionGit(stage, "rev-parse", "--absolute-git-dir"));
-    if (cleanup === "keep") return;
-    // Git requires force for any initialized submodule, even after the content and history checks pass.
-    await executionGit(
+        throw new Error(`${file} changed during cleanup.`);
+}
+
+export async function removeInspectedCheckout(
+    project: Project,
+    path: string,
+    cleanup: RemovableCheckout,
+    landing?: CleanupRefTip,
+) {
+    const { head, scan } = cleanup;
+    const submoduleFiles: CheckoutScan["files"] = new Map();
+    for (const [submodule, { gitDir, commit }] of scan.submodules) {
+        // Watch empty directories and ref storage for changes after Git checks this submodule.
+        await scanTree(submoduleFiles, submodule);
+        for (const entry of ["refs", "logs", "packed-refs", "reftable"])
+            await scanTree(submoduleFiles, join(gitDir, entry));
+        if (await hasUnpublishedSubmoduleWork(submodule, commit))
+            throw new Error(`The submodule at ${submodule} has commits not found in its remote-tracking refs.`);
+    }
+    // Preparing the transaction can create HEAD.lock in this directory.
+    assertScannedFileUnchanged(head.gitDir, scan.files.get(head.gitDir));
+    if (landing?.ref === head.ref && landing.tip !== head.commit)
+        throw new Error("The landing branch and worktree HEAD changed during cleanup.");
+    const verify = landing && landing.ref !== head.ref ? `verify ${landing.ref} ${landing.tip}\n` : "";
+    // Hold the worktree HEAD, its branch and the verified local landing tip through removal.
+    await withPreparedRefTransaction(
         project.root,
-        "worktree",
-        "remove",
-        ...(cleanup === "initialized_submodules" ? ["--force"] : []),
-        "--",
-        stage,
+        [`--git-dir=${head.gitDir}`, "update-ref", "--stdin"],
+        `verify HEAD ${head.commit}\n${verify}`,
+        async () => {
+            const current = await checkoutHead(path);
+            if (current.gitDir !== head.gitDir || current.ref !== head.ref || current.commit !== head.commit)
+                throw new Error("The worktree or its HEAD changed during cleanup.");
+            const force = cleanup.kind === "initialized_submodules";
+            if (force) {
+                // Git skips its cleanliness check with --force. Look for new files after the history checks.
+                for (const submodule of scan.submodules.keys()) {
+                    if (await inspectExecutionGit(submodule, ["ls-files", "--others", "-z"]))
+                        throw new Error(`Local files appeared at ${submodule} during cleanup.`);
+                }
+                if (await inspectExecutionGit(path, ["ls-files", "--others", "--exclude-standard", "-z"]))
+                    throw new Error(`Untracked files appeared at ${path} during cleanup.`);
+                for (const [file, scanned] of scan.files) {
+                    if (file !== head.gitDir) assertScannedFileUnchanged(file, scanned);
+                }
+                for (const [file, scanned] of submoduleFiles) assertScannedFileUnchanged(file, scanned);
+            }
+            await executionGit(project.root, "worktree", "remove", ...(force ? ["--force"] : []), "--", path);
+            // Release the locks without committing to the worktree's removed ref store.
+            return "abort";
+        },
     );
 }

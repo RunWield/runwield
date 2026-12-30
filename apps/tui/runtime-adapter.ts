@@ -260,7 +260,7 @@ export function attachTuiRuntimeAdapter({
                         uiAPI.updateValidationProgress?.(event.validationProgress);
                     }
                 }
-                display.consume(event);
+                if (event.interactionPresentation !== "code_review") display.consume(event);
                 break;
             case RuntimeEventTypes.TERMINAL_ERROR:
                 completionPending = false;
