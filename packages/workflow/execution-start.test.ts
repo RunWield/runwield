@@ -268,6 +268,68 @@ describe("execution with the Plan Store", () => {
         }
     });
 
+    test("CORE-EXEC-23: R6-12 recreates a sparse worktree at the confirmed commit", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        await mkdir(join(cwd, "excluded"));
+        await writeFile(join(cwd, "excluded", "tracked.txt"), "Outside the sparse checkout.\n");
+        git(cwd, "add", "excluded");
+        git(cwd, "commit", "-qm", "Add a path to exclude");
+        git(cwd, "sparse-checkout", "set", "--no-cone", "/source.txt");
+        const plan = await approve("sparse-recreation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        const path = first.executionCwd!;
+        await plans.unlock(first.writer!);
+        git(cwd, "worktree", "remove", "--", path);
+
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+        await plans.unlock(next.writer!);
+        expect(next).toMatchObject({ executionStarted: true, executionCwd: path, worktreeRecreated: true });
+        expect(next.executionId).not.toBe(first.executionId);
+        expect(git(path, "rev-parse", "HEAD")).toBe(first.worktreeBaseCommit!);
+        expect(await readFile(join(path, "source.txt"), "utf8")).toBe("before\n");
+        await expect(lstat(join(path, "excluded", "tracked.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    test.skipIf(process.platform === "win32")(
+        "CORE-EXEC-23: R6-13 indexes a reconnected worktree without repeating setup",
+        async () => {
+            const { cwd, project, plans, approve } = await fixture(true);
+            await writeFile(join(cwd, ".git", "info", "exclude"), "installed.txt\nindexed.txt\n");
+            setExactProjectCustomSetting("worktree_setup_command", "echo setup >> installed.txt", cwd);
+            const plan = await approve("reconnect-prepared");
+            const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+            const path = first.executionCwd!;
+            await plans.unlock(first.writer!);
+            await openRegistry(project).setWorktree(plan.id, undefined);
+
+            const bin = join(cwd, "bin");
+            await mkdir(bin);
+            await writeFile(
+                join(bin, "cymbal"),
+                '#!/bin/sh\n[ "$1 $2" = "index ." ] && echo indexed >> indexed.txt\n',
+                {
+                    mode: 0o755,
+                },
+            );
+            const host = executionHost(cwd, () => Promise.resolve(proceed));
+            const next = await withProcessGlobalTestLock(async () => {
+                const previous = process.env.PATH;
+                process.env.PATH = `${bin}:${previous ?? ""}`;
+                try {
+                    return await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+                } finally {
+                    if (previous === undefined) delete process.env.PATH;
+                    else process.env.PATH = previous;
+                }
+            });
+            await plans.unlock(next.writer!);
+            expect(next).toMatchObject({ executionStarted: true, executionCwd: path, worktreeRecreated: true });
+            expect(await readFile(join(path, "installed.txt"), "utf8")).toBe("setup\n");
+            expect(await readFile(join(path, "indexed.txt"), "utf8")).toBe("indexed\n");
+        },
+    );
+
     for (const choice of ["select No", "close the question"]) {
         test(`CORE-EXEC-24: declining recreation changes nothing (${choice})`, async () => {
             const { cwd, project, plans, approve } = await fixture(true);

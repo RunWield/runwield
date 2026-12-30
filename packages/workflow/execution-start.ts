@@ -216,23 +216,23 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                 );
             const setup = await workflowExecutionSetup.readStatus(location.executionCwd);
             // Only recreation can leave a started attempt waiting for its first setup receipt.
-            if (setup !== "prepared" && (setup !== null || plan.state.worktreeRecreationPending)) {
-                if (setup !== "ready") {
-                    await workflowExecutionSetup.prepare(location.executionCwd, {
-                        projectRoot: project.root,
-                        interaction: host?.setupInteraction,
-                        targetCommit: recorded.targetCommit,
-                    });
-                }
-                await indexWorktree(location.executionCwd, host);
-                await workflowExecutionSetup.complete(location.executionCwd);
+            const recreating = plan.state.worktreeRecreationPending;
+            const needsSetup = setup !== "prepared" && (setup !== null || recreating !== undefined);
+            if (needsSetup && setup !== "ready") {
+                await workflowExecutionSetup.prepare(location.executionCwd, {
+                    projectRoot: project.root,
+                    interaction: host?.setupInteraction,
+                    targetCommit: recorded.targetCommit,
+                });
             }
-            if (plan.state.worktreeRecreationPending)
+            if (needsSetup || recreating) await indexWorktree(location.executionCwd, host);
+            if (needsSetup) await workflowExecutionSetup.complete(location.executionCwd);
+            if (recreating)
                 await projectGit.verifyRecreatedWorktreeHead(
                     project,
                     location.executionCwd,
                     location.worktreeBranch,
-                    plan.state.worktreeRecreationPending.startCommit,
+                    recreating.startCommit,
                 );
         } else {
             const delivery = await resolveExecutionDelivery(project, plan);

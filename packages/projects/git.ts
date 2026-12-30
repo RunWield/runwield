@@ -227,6 +227,8 @@ async function recreateWorktree(
             if (listedPath) await git(project.root, "worktree", "remove", "--", listedPath);
             const args = branchExists ? ["--", path, branch] : ["-b", branch, "--", path, startCommit];
             await git(project.root, "--no-replace-objects", "worktree", "add", ...args);
+            // A successful Git checkout can intentionally omit files in a sparse worktree.
+            await registry.setRecreationSetup(planId, { startCommit, files, checkoutComplete: true });
         }
         await finishRecreationSetup(project, planId, path, branch, startCommit);
     });
