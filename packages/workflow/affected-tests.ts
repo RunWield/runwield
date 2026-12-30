@@ -102,6 +102,15 @@ export async function selectAffectedTests({
                 const paths = json.tests.map((entry) => record(entry)?.path);
                 if (!paths.every((path): path is string => typeof path === "string" && path.length > 0))
                     return fallback(SELECTION_FAILED);
+                // The temporary index includes new Project files, but not files owned by submodules.
+                const index = await captureForegroundProcess("git", {
+                    cwd: root,
+                    args: ["ls-files", "-z"],
+                    env,
+                    signal,
+                });
+                if (!index.success) return fallback(SELECTION_FAILED);
+                const projectFiles = new Set(new TextDecoder().decode(index.stdout).split("\0"));
                 const checkout = await realpath(cwd);
                 const args = new Set<string>();
                 for (const path of new Set([...paths, ...scenarioTests])) {
@@ -118,7 +127,7 @@ export async function selectAffectedTests({
                         if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
                         throw error;
                     }
-                    args.add(quoted);
+                    if (projectFiles.has(relative(root, file).split(sep).join("/"))) args.add(quoted);
                 }
                 if (!args.size) return fallback("No affected tests were found.");
                 const fileArguments = [...args].join(" ");

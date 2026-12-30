@@ -64,6 +64,7 @@ export async function runEngineerWithPlan(
                 prototypeAnnotations,
                 collaborationStyle,
                 routerMessage,
+                worktreeRecreated: workflow?.worktreeRecreated,
             })}\n\nExecution owner: ${runtimeAgent}.`,
             images: reviewImages,
             sessionManager,
@@ -145,6 +146,7 @@ export async function runEngineerWithSegmentHandoff({
         reviewFeedback: continuation.approval?.feedback,
         prototypeAnnotations: continuation.approval?.prototypeAnnotations,
         collaborationStyle,
+        worktreeRecreated: continuation.activeWorkflow.worktreeRecreated,
     })}\n\nExecution owner: ${runtimeAgent}.`;
     let messages;
     try {

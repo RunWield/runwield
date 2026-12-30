@@ -5,10 +5,17 @@ import type { Project } from "./index.ts";
 import { isPlanningSetup, type PlanningSetupFile } from "./planning-setup.ts";
 import { removeUnchangedWorktree } from "./worktree-git.ts";
 
+interface RecreationSetup {
+    startCommit: string;
+    files: PlanningSetupFile[];
+    checkoutComplete?: boolean;
+}
+
 export interface Registration {
     worktree?: string;
     /** If absent, use `wld/<checkoutId>` for bound planning checkouts or `wld/<planId>` for legacy worktrees. */
     branch?: string;
+    pendingRecreationSetup?: RecreationSetup;
     sessions: string[];
 }
 
@@ -77,12 +84,18 @@ async function readRegistry(file: string) {
     const registry = new Map<string, Registration>();
     for (const [id, entry] of Object.entries((await readJson(file)) ?? {}) as [string, Registration][]) {
         validateId(id);
+        const setup = entry?.pendingRecreationSetup;
         if (
             !entry ||
             !Array.isArray(entry.sessions) ||
             !entry.sessions.every((session) => typeof session === "string") ||
             (entry.worktree !== undefined && typeof entry.worktree !== "string") ||
-            (entry.branch !== undefined && typeof entry.branch !== "string")
+            (entry.branch !== undefined && typeof entry.branch !== "string") ||
+            (setup !== undefined &&
+                (!setup ||
+                    typeof setup.startCommit !== "string" ||
+                    !isPlanningSetup(setup.files) ||
+                    (setup.checkoutComplete !== undefined && typeof setup.checkoutComplete !== "boolean")))
         )
             throw new Error(`Invalid registration for Plan "${id}".`);
         for (const sessionId of entry.sessions) validateId(sessionId);
@@ -90,6 +103,7 @@ async function readRegistry(file: string) {
         registry.set(id, {
             ...(worktree && { worktree }),
             ...(worktree && entry.branch && { branch: entry.branch }),
+            ...(setup && { pendingRecreationSetup: setup }),
             sessions: entry.sessions,
         });
     }
@@ -288,7 +302,18 @@ export function openRegistry(project: Project) {
                 if (worktree === previous?.worktree) return previous;
                 const sessions = previous?.sessions ?? [];
                 if (!worktree && !sessions.length) return undefined;
-                return { ...(worktree && { worktree }), sessions };
+                const setup = worktree && previous?.pendingRecreationSetup;
+                return { ...(worktree && { worktree }), ...(setup && { pendingRecreationSetup: setup }), sessions };
+            });
+        },
+        setRecreationSetup(planId: string, setup: RecreationSetup) {
+            return update(planId, (previous) => ({ sessions: [], ...previous, pendingRecreationSetup: setup }));
+        },
+        finishRecreationSetup(planId: string) {
+            return update(planId, (previous) => {
+                if (!previous?.pendingRecreationSetup) return previous;
+                const { pendingRecreationSetup: _setup, ...ready } = previous;
+                return ready;
             });
         },
         setWorktreeBranch(planId: string, worktree: string, branch: string) {
@@ -421,6 +446,7 @@ export function openRegistry(project: Project) {
                 await validateWorktree(worktree);
                 if (previous?.worktree !== worktree || !previous.branch) {
                     registry.set(planId, {
+                        ...previous,
                         worktree,
                         branch: planningCheckoutBranch(id),
                         sessions: previous?.sessions ?? [],

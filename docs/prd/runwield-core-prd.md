@@ -996,6 +996,8 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 
 #### Execution worktrees and preparation
 
+**Scenario ID prefix:** `CORE-EXEC`.
+
 **Execute approved work in isolation.** Approved Git work starts from **Ready for Work** in an isolated worktree.
 Existing changes in the user's checkout stay in place. First execution reuses the Plan's planning checkout, refreshes
 the saved target, and keeps local-only or local-ahead target commits. Only commits made since the planning base replay
@@ -1008,8 +1010,10 @@ command the user confirms, before the first commit that runs the Project's Git h
 is no command, RunWield asks for a command or confirmation that setup is unnecessary. RunWield remembers that
 choice and any correction for future worktrees. After a setup repair, RunWield can use a command edited in that
 checkout if the Project already has a nonempty approved command. A command from the repository cannot replace a
-missing approval or an explicit skip. Resuming a prepared worktree reuses its setup. RunWield records only the
-edits made by setup and includes them in the next commit. Earlier user edits remain available for implementation.
+missing approval or an explicit skip. If preparation fails or is canceled before first execution, the Plan stays
+ready. The worktree and setup output remain available for retry. After recreation, resuming retries unfinished
+setup without asking to recreate the worktree again. Resuming a prepared worktree reuses its setup. RunWield records
+only the edits made by setup and includes them in the next commit. Earlier user edits remain available for implementation.
 
 **Carry the Project's setup into new worktrees.** New planning, execution, and Tutorial worktrees carry the
 primary checkout's uncommitted Project settings, domain glossary, and RunWield-managed Git ignore rules.
@@ -1017,12 +1021,17 @@ RunWield merges compatible changes from the target branch and reports conflicts 
 A reused worktree keeps its own setup. Validated Init output and RunWield's settings changes land with
 the work. Unrelated user edits and staging stay intact, including if local publication stops midway.
 
-**Pick up the same worktree after an interruption.** RunWield continues in the original worktree, including
-when a repair was resolving a merge conflict. If it can safely recover a missing worktree at its original
-location, it does so and continues. If the location is now used for unrelated work or the branch cannot be
-confirmed, RunWield preserves the changes and reports the problem. Missing code does not prevent opening or
-editing the saved Plan. After an interrupted SSH worktree replacement, opening the Plan can recover the
-replacement once RunWield confirms it is safe. Later Plan edits stay intact.
+**Pick up the same worktree after an interruption.** If the worktree is still available, RunWield keeps the same
+attempt, baseline, and files. Before first execution, RunWield can restore a missing planning checkout without
+asking. After an interrupted SSH worktree replacement, opening the Plan can recover the replacement once RunWield
+confirms it is safe. Missing code does not prevent opening or editing the saved Plan.
+
+**Ask before recreating a started execution's worktree.** When the user resumes execution in `wld` and the worktree
+is missing, RunWield shows the path, warns that it cannot recover uncommitted changes, and says whether it found
+commits it can keep. **Yes** is the default. RunWield recreates the worktree, keeps verified commits or starts from
+the saved baseline, and continues in a new attempt. The approval and review baseline stay. Earlier completion and
+validation results no longer apply. **No** or closing the question leaves the Plan and repository unchanged. If
+RunWield cannot verify that recreation is safe, it reports the problem without changing the files.
 
 **Acceptance scenarios**
 
@@ -1032,7 +1041,10 @@ replacement once RunWield confirms it is safe. Later Plan edits stay intact.
   dependency setup or Git hooks. Execution preparation and implementation commits run the Project's hooks.
 - If a Git hook needs dependencies, the approved setup finishes before that hook runs and before Engineer starts.
 - If a checkout has local edits before execution, I can start the approved work in isolation and keep those edits.
-- If a worktree is interrupted or missing while I am retrying, I keep the same saved Plan and recoverable work.
+- **CORE-EXEC-23** Given a started Plan whose worktree is missing, when I execute it and accept the default answer,
+  then RunWield recreates the worktree, keeps the commits it can verify, and continues execution as a new attempt.
+- **CORE-EXEC-24** Given a started Plan whose worktree is missing, when I decline to recreate it, then the Plan and
+  repository stay unchanged and I can choose again later.
 - If I have approved planned work in a non-Git Project and setup is interrupted, I can resume in the same files.
   [Connect isolated implementation](runwield-connect-prd.md#isolated-implementation)
 

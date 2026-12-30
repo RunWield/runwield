@@ -922,7 +922,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             state.status === PlanStatuses.DRAFT ||
             (state.status === PlanStatuses.USER_VERIFIED && !isUserVerifiedWithoutChanges(state)) ||
             state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
-            event.type === "begin_execution_reset"
+            event.type === "begin_execution_reset" ||
+            event.type === "restart_execution"
         )
             delete next.validationCheckpoint;
         if (event.type === "finish_execution_reset" && state.status === PlanStatuses.DRAFT)
@@ -1153,6 +1154,14 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return mutate(writer.id, writer, async (plan) =>
             apply(plan, await startEvent(plan, expectedRevision, execution)),
         );
+    }
+    function restartExecution(writer: PlanWriter, expectedRevision: string, startCommit: string) {
+        return mutate(writer.id, writer, (plan) => {
+            checkRevision(plan, expectedRevision);
+            if (approvalHash(plan.body) !== plan.state.approvedHash)
+                throw new Error("Confirm the changed Plan before restarting execution.");
+            return apply(plan, { type: "restart_execution", executionId: randomUUID(), startCommit });
+        });
     }
     function resetExecution(
         writer: PlanWriter,
@@ -1547,6 +1556,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         dependencyStates,
         checkStart,
         start,
+        restartExecution,
         resetExecution,
         advance,
         ...management(project, storage, find, readPlan, assertWriter, availableName),
@@ -1567,6 +1577,6 @@ export interface ImportPlan extends NewPlan {
 export type ProgressEvent = Exclude<
     PlanEvent,
     | { type: "start" | "approve" | "accept_deviation" | "decline_deviation" | "decide_findings" }
-    | { type: "begin_execution_reset" | "finish_execution_reset" }
+    | { type: "restart_execution" | "begin_execution_reset" | "finish_execution_reset" }
 >;
 export type PlanStore = ReturnType<typeof openPlanStore>;

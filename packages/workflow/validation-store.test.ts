@@ -422,6 +422,7 @@ test("CORE-PUB-18: an Epic child with local work stays Verified and continues th
         record: true,
     });
     assert.equal((await complete({ singleStep: true })).continueValidation, true);
+    // Epic children skip Recorder. Pause after publication to leave local work before cleanup.
     assert.equal((await runValidationAttempt({ ...args, singleStep: true })).continueValidation, true);
     assert.equal((await plans.get(plan.id)).state.publication.status, "published");
     assert.equal(await readFile(join(path, "delivered.txt"), "utf8"), "delivered change\n");
@@ -429,6 +430,7 @@ test("CORE-PUB-18: an Epic child with local work stays Verified and continues th
     await writeFile(leftover, "local work\n");
     const result = await advance();
     assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal((await plans.get(plan.id)).state.status, "verified");
     assert.equal(result.epicContinuation?.completedPlanId, plan.id);
     assert.ok(result.reason?.includes(path), result.reason ?? "Expected Verified delivery and its cleanup result.");
     assert.equal(await readFile(leftover, "utf8"), "local work\n");

@@ -83,6 +83,7 @@ const TEST_FILE_TIMEOUT_MS = Number(process.env.WLD_TEST_FILE_TIMEOUT_MS || 10 *
 if (!Number.isSafeInteger(TEST_FILE_TIMEOUT_MS) || TEST_FILE_TIMEOUT_MS < 1)
     throw new Error("WLD_TEST_FILE_TIMEOUT_MS must be a positive integer.");
 const REPO_ROOT = dirname(dirname(fromFileUrl(import.meta.url)));
+const PLANNOTATOR_ROOT = join(REPO_ROOT, "third_party", "plannotator");
 const TEST_FILE_PATTERN = /(^|\/)(test|.+[._]test)\.(js|mjs|jsx|ts|tsx|mts)$/;
 const SKIP_DIRS = new Set([
     "node_modules",
@@ -394,13 +395,15 @@ async function runIsolatedSuite(
             // invocations can never satisfy this execution's evidence check.
             const freshReportPath = join(env.WLD_TEST_SANDBOX_HOME, "junit.xml");
             const reportArgs = ["--reporter=junit", `--reporter-outfile=${freshReportPath}`];
+            // Plannotator's Bun config preloads its own sandbox, which sets HOME for its tests.
+            const plannotator = isPathAtOrBelow(PLANNOTATOR_ROOT, file);
+            const preloads = plannotator ? [] : ["--preload", join(REPO_ROOT, "scripts", "bun-test-sandbox.ts")];
             const testArgs = [
                 "test",
                 "--no-env-file",
                 "--no-install",
                 "--no-orphans",
-                "--preload",
-                join(REPO_ROOT, "scripts", "bun-test-sandbox.ts"),
+                ...preloads,
                 "--timeout",
                 String(TEST_FILE_TIMEOUT_MS),
                 ...reportArgs,
@@ -410,7 +413,7 @@ async function runIsolatedSuite(
             const result = await runBoundedTest(testArgs, {
                 command: process.execPath,
                 clearEnv: true,
-                cwd: REPO_ROOT,
+                cwd: plannotator ? PLANNOTATOR_ROOT : REPO_ROOT,
                 env,
                 failureLabel: `tests (${name})`,
                 timeoutMs: TEST_FILE_TIMEOUT_MS,

@@ -11,6 +11,7 @@ import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store"
 import { projects } from "@runwield/projects";
 import type { WorkflowAttempt } from "@runwield/workflow";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { ExecutionStartCanceled } from "@runwield/workflow/execution-start";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { acknowledgeTaskCompletion, releaseTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
@@ -300,11 +301,17 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
             reviewFeedback,
             reviewImages,
             active.executionAgent,
-            options.resumePreviousRequest,
+            options.resumePreviousRequest &&
+                !active.worktreeRecreated &&
+                selected.state.executionId === active.executionId,
             options.reviewPrototypeAnnotations,
         );
         return await settle(session, attempt, turn);
     } catch (error) {
+        if (error instanceof ExecutionStartCanceled) {
+            emitSystemStatus(session, error.message, { header: "RunWield" });
+            return { executionComplete: false, repairRequired: false, canceled: true };
+        }
         const message = error instanceof Error ? error.message : String(error);
         emitSystemStatus(session, message, { level: "error", header: "RunWield" });
         return stopped(message);

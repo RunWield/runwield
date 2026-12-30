@@ -119,6 +119,7 @@ export interface RuntimeValidationResult {
     projectRoot?: string;
     reason?: string;
     executionComplete?: boolean;
+    canceled?: boolean;
     executionContext?: import("@runwield/workflow/state").ActiveExecutionWorkflow;
     executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
     epicContinuation?: EpicContinuation;

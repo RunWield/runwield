@@ -112,6 +112,7 @@ export interface PlanState {
     closedAt?: string;
     executionId?: string;
     execution?: PlanExecution;
+    worktreeRecreationPending?: { startCommit: string };
     executionResetPending?: true;
 }
 
@@ -124,6 +125,7 @@ export interface HeldWorktree {
 export type PlanEvent =
     | { type: "manual_move"; status: PlanStatus }
     | { type: "reset_to_draft" }
+    | { type: "restart_execution"; executionId: string; startCommit: string }
     | { type: "begin_execution_reset"; executionId: string }
     | { type: "finish_execution_reset" }
     | { type: "return_to_planning" }
@@ -246,7 +248,7 @@ function confirmReviewedBody(body: string, reviewedHash: string): void {
     }
 }
 
-function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }>): PlanState {
+function assertStartableStatus(state: PlanState) {
     if (state.executionResetPending)
         throw new Error("Confirm the unfinished worktree reset before resuming execution.");
     const status = state.status === PlanStatuses.ON_HOLD ? state.heldFromStatus : state.status;
@@ -258,6 +260,10 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     ) {
         throw new Error(`Cannot start execution while the Plan is ${state.status}.`);
     }
+}
+
+function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }>): PlanState {
+    assertStartableStatus(state);
     if (state.approvedHash === null) {
         throw new Error("Approve the Plan before starting execution.");
     }
@@ -266,15 +272,21 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     }
     const dependencyBlocker = incompleteDependenciesMessage(event.dependencies);
     if (dependencyBlocker) throw new Error(dependencyBlocker);
+    const { worktreeRecreationPending, ...started } = state;
+    const execution =
+        worktreeRecreationPending && state.execution?.mode === "worktree" && event.execution?.mode === "worktree"
+            ? { ...state.execution, setupHookAdjustment: event.execution.setupHookAdjustment }
+            : (state.execution ?? event.execution);
     return {
-        ...state,
+        // Resuming from hold alone does not finish execution preparation.
+        ...(event.execution ? started : state),
         status: PlanStatuses.IN_PROGRESS,
         heldFromStatus: null,
         holdReason: undefined,
         heldAt: undefined,
         heldWorktree: undefined,
         executionId: state.executionId ?? event.executionId,
-        execution: state.execution ?? event.execution,
+        execution,
     };
 }
 
@@ -407,6 +419,34 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             )
                 throw new Error("This Plan cannot be reset to draft without resetting its worktree.");
             return { ...initialState(), deviations: state.deviations, findingDecisions: state.findingDecisions };
+        case "restart_execution": {
+            assertStartableStatus(state);
+            const { execution } = state;
+            if (
+                state.status === PlanStatuses.ON_HOLD ||
+                execution?.mode !== "worktree" ||
+                !state.executionId ||
+                publicationComplete(state.publication) ||
+                !event.executionId ||
+                event.executionId === state.executionId
+            )
+                throw new Error("This Plan cannot restart its worktree execution.");
+            const {
+                setupHookAdjustment: _setupHookAdjustment,
+                implementationCommit: _implementationCommit,
+                implementationHookAdjustment: _implementationHookAdjustment,
+                ...baseline
+            } = execution;
+            return {
+                ...state,
+                execution: baseline,
+                executionId: event.executionId,
+                worktreeRecreationPending: { startCommit: event.startCommit },
+                progress: null,
+                validation: { status: "pending" },
+                publication: { status: "pending" },
+            };
+        }
         case "begin_execution_reset": {
             const { execution, approvedHash, deviations, findingDecisions } = state;
             if (

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { captureWorktreeTree } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
+import { configureFixtureIdentity, defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
 
@@ -75,6 +75,25 @@ for (const scope of ["root", "nested"] as const) {
         assert.deepEqual(await repo.received(), [[scope === "root" ? join("nested", selectedFile) : selectedFile]]);
     });
 }
+
+test("affected validation leaves tests in a submodule to that repository's test runner", async (t) => {
+    const repo = await fixture(t);
+    const dependency = join(repo.nested, "dependency");
+    await mkdir(dependency);
+    await git(dependency, ["init", "--quiet"]);
+    await configureFixtureIdentity(dependency);
+    await writeFile(join(dependency, "dependency.test.ts"), selectedSource.replace("./lib", "../lib"));
+    await git(dependency, ["add", "."]);
+    await git(dependency, ["commit", "-m", "Add dependency test"]);
+    await git(repo.root, ["add", "nested/dependency"]);
+    const baseline = await captureWorktreeTree(repo.root);
+
+    await repo.change();
+    assertAffected(await repo.run(baseline), 1);
+    await rm(join(repo.nested, selectedFile));
+    assertFallback(await repo.run(baseline), "No affected tests were found.");
+    assert.deepEqual(await repo.received(), [[join("nested", selectedFile)], ["full"]]);
+});
 
 test("runs an untracked test with shell characters as a literal path without changing the Git index", async (t) => {
     const repo = await fixture(t, "nested");

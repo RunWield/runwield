@@ -122,6 +122,11 @@ load the Plan and continue validation to see the question again. If files change
 validation runs. The Delivery Report records the confirmation and skipped steps. RunWield keeps the worktree if cleanup
 cannot safely remove it and reports why.
 
+When a started Plan's worktree is missing, **Resume execution** can recreate it after the user confirms. Recreation
+keeps the approved Plan, its review baseline, and any commits RunWield can verify. It starts a new attempt and clears
+previous progress, validation, and publication evidence. The same command continues execution after setup finishes.
+Declining leaves the Plan and repository unchanged. If publication staging exists, continue publication recovery first.
+
 Resetting an execution worktree discards work. An in-progress or implemented Plan becomes a draft and needs fresh
 approval. Check the selected checkout before confirming. If Git stops
 partway through, the Plan stays on hold and the previous validation evidence no longer applies. Inspect the

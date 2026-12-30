@@ -93,6 +93,7 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
     packageAttemptId?: string;
     inPlaceAttemptId?: string;
     executionAttemptStartedAtMs?: number;
+    worktreeRecreated?: true;
     collaborationStyle?: "autonomous" | "pair";
     collaborationRecommendation?: "autonomous" | "pair";
     pairCheckpointCount?: number;

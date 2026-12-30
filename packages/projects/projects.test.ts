@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { getHomeDir } from "@runwield/resources/home";
-import { openRegistry, ProjectChoiceRequiredError, projects } from "./index.ts";
+import { openRegistry, ProjectChoiceRequiredError, projectGit, projects } from "./index.ts";
 
 let fixture: string;
 let savedProjects: string;
@@ -51,6 +51,117 @@ test("concurrent first opens share a Project and create one saved folder", async
     const nested = join(root, "nested");
     await mkdir(nested);
     expect(await projects.open(nested)).toEqual(first);
+});
+
+test("recreation verifies a recorded implementation commit and claims the expected worktree only after confirmation", async () => {
+    const root = await folder("recreation");
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "user.name", "Test User");
+    git(root, "config", "user.email", "test@example.com");
+    await writeFile(join(root, "source.txt"), "base\n");
+    git(root, "add", "source.txt");
+    git(root, "commit", "-qm", "Base");
+    function rev(cwd: string, ref: string) {
+        return execFileSync("git", ["-C", cwd, "rev-parse", ref], { encoding: "utf8" }).trim();
+    }
+    const baseCommit = rev(root, "HEAD");
+    const baselineTree = rev(root, "HEAD^{tree}");
+    const project = await projects.open(root);
+    const planId = "missing";
+    const registry = openRegistry(project);
+    const path = join(project.path, "worktrees", planId);
+    const branch = `wld/${planId}`;
+    git(root, "worktree", "add", "--detach", path, baseCommit);
+    await writeFile(join(path, "source.txt"), "implementation\n");
+    git(path, "commit", "-qam", "Implementation");
+    const implementationCommit = rev(path, "HEAD");
+    git(root, "worktree", "remove", path);
+
+    const execution = { baseCommit, baselineTree, implementationCommit };
+    const missing = await projectGit.inspectMissingWorktree(project, planId, execution);
+    expect(missing).toMatchObject({ path, branch, startCommit: implementationCommit, keepsCommits: true });
+    expect(await registry.get(planId)).toBeUndefined();
+    git(root, "branch", branch, baseCommit);
+    await expect(projectGit.recreateWorktree(project, planId, execution, missing!)).rejects.toThrow(
+        "changed after confirmation",
+    );
+    expect(await registry.get(planId)).toBeUndefined();
+    git(root, "branch", "-d", branch);
+    git(root, "replace", implementationCommit, baseCommit);
+    await projectGit.recreateWorktree(project, planId, execution, missing!);
+    expect(rev(path, "HEAD")).toBe(implementationCommit);
+    expect(await readFile(join(path, "source.txt"), "utf8")).toBe("implementation\n");
+    git(root, "--no-replace-objects", "worktree", "remove", path);
+    const existingBranch = await projectGit.inspectMissingWorktree(project, planId, execution);
+    await projectGit.recreateWorktree(project, planId, execution, existingBranch!);
+    expect(await readFile(join(path, "source.txt"), "utf8")).toBe("implementation\n");
+    git(root, "replace", "-d", implementationCommit);
+    expect(await registry.get(planId)).toMatchObject({ worktree: `worktrees/${planId}` });
+
+    await registry.setWorktree(planId, undefined);
+    await writeFile(join(path, "user.txt"), "Pending work in the surviving folder.\n");
+    const unregistered = await projectGit.inspectMissingWorktree(project, planId, execution);
+    expect(unregistered).toMatchObject({ path, branch, startCommit: implementationCommit });
+    expect(await registry.get(planId)).toBeUndefined();
+    await projectGit.recreateWorktree(project, planId, execution, unregistered!);
+    expect((await projectGit.worktree(project, planId))?.path).toBe(path);
+    expect(await readFile(join(path, "user.txt"), "utf8")).toBe("Pending work in the surviving folder.\n");
+});
+
+async function interruptRecreation(root: string) {
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "user.name", "Test User");
+    git(root, "config", "user.email", "test@example.com");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "Base");
+    const rev = (ref: string) => execFileSync("git", ["-C", root, "rev-parse", ref], { encoding: "utf8" }).trim();
+    const execution = { baseCommit: rev("HEAD"), baselineTree: rev("HEAD^{tree}") };
+    const project = await projects.open(root);
+    const planId = "interrupted";
+    const registry = openRegistry(project);
+    const missing = (await projectGit.inspectMissingWorktree(project, planId, execution))!;
+    const { path, branch, startCommit } = missing;
+    await writeFile(join(root, ".git", "hooks", "post-checkout"), "#!/bin/sh\nexit 7\n", { mode: 0o755 });
+    await expect(projectGit.recreateWorktree(project, planId, execution, missing)).rejects.toThrow("worktree add");
+    expect(await registry.get(planId)).toMatchObject({ pendingRecreationSetup: { checkoutComplete: false } });
+    return {
+        path,
+        registry,
+        planId,
+        finish: () => projectGit.finishRecreationSetup(project, planId, path, branch, startCommit),
+    };
+}
+
+test("R4-10: resumes a complete checkout with more than 1 MiB of committed paths", async () => {
+    const root = await folder("large-tree");
+    // The paths and record separators exceed the previous 1 MiB limit.
+    for (let start = 0; start < 4300; start += 100) {
+        await Promise.all(
+            Array.from({ length: 100 }, (_, index) =>
+                writeFile(join(root, `file-${start + index}`.padEnd(240, "x")), "content\n"),
+            ),
+        );
+    }
+    const { finish, registry, planId } = await interruptRecreation(root);
+    await finish();
+    expect((await registry.get(planId))?.pendingRecreationSetup).toBeUndefined();
+});
+
+test.skipIf(process.platform !== "linux")("R4-11: a UTF-8 lookalike cannot hide a missing committed file", async () => {
+    const root = await folder("byte-paths");
+    const rawName = Buffer.from([0xff]);
+    await writeFile(Buffer.concat([Buffer.from(`${root}/`), rawName]), "raw name\n");
+    await writeFile(join(root, "\uFFFD"), "UTF-8 name\n");
+    const { path, finish, registry, planId } = await interruptRecreation(root);
+    const rawFile = Buffer.concat([Buffer.from(`${path}/`), rawName]);
+    await unlink(rawFile);
+
+    await expect(finish()).rejects.toThrow("Restore the missing committed files");
+    expect(await registry.get(planId)).toMatchObject({ pendingRecreationSetup: { checkoutComplete: false } });
+    expect(await readFile(join(path, "\uFFFD"), "utf8")).toBe("UTF-8 name\n");
+    await writeFile(rawFile, "raw name\n");
+    await finish();
+    expect((await registry.get(planId))?.pendingRecreationSetup).toBeUndefined();
 });
 
 test("a Git URI recovers the saved ID at a different checkout and leaves credentials out of both files", async () => {

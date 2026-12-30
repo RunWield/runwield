@@ -332,6 +332,7 @@ async function complete(cwd: string) {
     const file = await receiptPath(cwd);
     const receipt = await readReceipt(file);
     if (receipt?.state === "ready") await atomicWriteTextFile(file, JSON.stringify({ ...receipt, state: "prepared" }));
+    return receipt?.state === "ready" || receipt?.state === "prepared" ? receipt.adjustment : undefined;
 }
 
 export const workflowExecutionSetup = {
