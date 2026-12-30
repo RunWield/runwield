@@ -2223,66 +2223,55 @@ control package installation scripts.
 Package update trust policy and reconciliation of historical code-extension consent remain deferred. Existing
 unrestricted or filtered code-extension registrations are preserved, not relabeled as historical consent.
 
-**Requirement: Customize tools while keeping workflow capabilities.** A definition names tools individually with
-`tools`, by group with `toolSets` (`read`, `write`, `docs`, `shell`, `web`), or both; the highest layer that sets
-either key defines the list. The `read` set includes `git_status` and `git_diff` alongside the other read-only
-inspection tools. An Agent with neither key in any layer is conversation-only. Required workflow tools stay
-available. An unknown set name fails with source-specific guidance. `delegate_agent_read` and `delegate_agent_write`
-grant one delegation mode each. Guide saves ordinary Markdown or single-page HTML documents on explicit request.
-Guide generates [images](#image-generation) when configured. Plans, ADRs, and Work Records stay with their own workflows.
+#### Agent tools and Codemode
 
-**Requirement: Compose authorized tools with Codemode.** Pi-backed Agents can include `codemode` across TUI,
-Workspace, and ACP. When Codemode is active, authorized `code_*`, `web_*`, and `git_*` tools are callable only from
-scripts. The prompt's available tools list names them and points to their TypeScript declarations in `<codemode>`.
-The default inline budget is 3,000 estimated tokens. A budget of `0` uses namespace discovery with `api()`.
-Successful calls to these tools return typed results to scripts and readable text to direct callers. Failed calls
-reject in scripts with the tool's error message.
+**Requirement: Choose what an Agent can do.** Users can grant individual tools, [tool sets](../user-documentation/customization.md#tool-sets)
+(`read`, `write`, `docs`, `shell`, and `web`), or both. A Project tool list replaces the personal
+list, and a personal list replaces the bundled one. RunWield identifies unknown groups and explains
+how to correct them. Agents without tools can still converse. Required workflow tools stay available.
+Users can grant read-only and write-capable delegation separately.
 
-`codemode.mode` defaults to `"on"`. `"only"` moves other script-callable tools out of direct model requests as well.
-`"off"`, an Agent tool list without `codemode`, or an external CLI backend keeps the authorized inspection tools
-available directly. Resolve `mode` and `inlineBudget` independently: active preset's Agent override, base Agent
-override, active preset, project, global, then defaults.
+On request, Guide can save Markdown or single-page HTML documents and [generate images](#image-generation)
+when configured. Plans, ADRs, and Work Records follow their own workflows.
 
-Scripts discover only callable tools and retain normal validation and guards. `read_plan` is callable from scripts on
-Pi; `write_plan` and other workflow decisions stay direct. Delegates retain parent tool restrictions and do not inherit
-root MCP connections. Connect retains host-owned model and tool execution.
+**Requirement: Limit shell commands.** Users can [restrict the commands an Agent can run](../user-documentation/customization.md#limiting-shell-commands)
+through RunWield, including background commands. A delegate needs its parent's permission to use the
+shell and cannot exceed the parent's restrictions. When RunWield blocks a command, it explains why,
+lists the allowed commands, and tells the Agent how to report the blocker. An allowed command can still
+have side effects. External CLI backends control their own shells.
 
-Successful script stores follow Session branches and resume. Failed scripts discard pending stores, retain partial
-output, and do not roll back completed effects. Cancellation and worker admission preserve capacity until actual exit.
-Non-chat model calls use configured credentials and retain model-attributed usage without double counting. Source and
-standalone packaged execution must both run the actual upstream worker and WASM.
-[Native Pi hooks](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
+**Requirement: Combine authorized tools in scripts.** Pi Agents can use [Codemode](../user-documentation/customization.md#codemode)
+in the TUI, Workspace, and ACP. In the default `on` mode, Agents use authorized code, web, and Git
+tools through scripts. In `only` mode, Agents must also use scripts for every other tool that
+supports them. In `off` mode, Agents call tools directly. Users can override the mode for a
+Project, preset, or Agent.
+
+Scripts can discover and use only authorized tools. A script can read a Plan with permission.
+Submitting a Plan and making workflow decisions still require direct calls. Delegates keep the
+parent's restrictions. [Connect](runwield-connect-prd.md) leaves tool execution to the host.
+
+Users can resume a Session with values saved by successful scripts. Earlier branches keep their own
+values. If a script fails, its partial output remains available, completed actions stand, and
+unsaved values are lost. Canceling a queued script prevents it from running. Additional model
+calls use the configured account. [Usage reports](#usage-measurement-and-export-id-prefix-core-usage)
+count each call once against the model that handled it.
 
 **Acceptance scenarios:**
 
-- **CORE-CODEMODE-1:** A default Pi Agent with Codemode lists its authorized code, web, and Git tools only for
-  scripts, provides all 17 inline declarations when authorized, and keeps them available to eligible delegates.
-  A budget of `0` lists these namespaces without inline declarations.
-- **CORE-CODEMODE-2:** An Agent without Codemode or using the Claude CLI backend sees its authorized inspection
-  tools as direct tools, without a Codemode-only pointer.
-- **CORE-CODEMODE-3:** A Session with an effective preset mode of `"off"` starts without Codemode and exposes its
-  authorized inspection tools directly. Agent overrides and inline budgets resolve independently.
-- **CORE-CODEMODE-4:** Scripts receive typed results from authorized code, web, and Git tools without parsing text.
-  Errors reject with the tool's message. Direct calls retain readable text.
-- **CORE-CODEMODE-5:** Tools excluded from an Agent's list are absent from its system prompt's tool lists and script
-  discovery and cannot run from a script.
-- Given authorized reads, one script combines parallel results and returns a filtered answer with nested activity.
-- Given a restricted Agent, scripts cannot discover or execute excluded writes, shell calls, or workflow decisions.
-- Given trusted MCP tools, root replacement and live discovery retain one connection and current authorization.
-- Given a successful store, resume reads it and a branch before the store does not; failed scripts add no store values.
-- Given cancellation or a queued deadline, no queued tool runs and later scripts can use released capacity.
-- Given an auxiliary model call, configured credentials are used and its actual model receives one usage record.
-- Given a relocated executable without checkout access, a script can invoke a local tool and return its result.
+- A user limits Operator to read tools. Operator keeps the tools required for its workflow.
+- A read-only delegate can inspect pull requests and issues with authorized forge commands. It cannot
+  run a command its parent cannot run.
+- **CORE-CODEMODE-1:** A Pi Agent using the default mode combines authorized code, web, and Git
+  searches in one script and returns a filtered answer.
+- **CORE-CODEMODE-2:** An Agent without Codemode or using Claude CLI can call its inspection tools directly.
+- **CORE-CODEMODE-3:** A user turns Codemode off in a preset. Agents using that preset call tools
+  directly unless an Agent override changes the mode.
+- **CORE-CODEMODE-4:** A script can filter structured results. Direct callers get readable output.
+  Both receive an explanation when a tool fails.
+- **CORE-CODEMODE-5:** A user removes a tool from an Agent. The Agent's scripts can neither discover
+  nor run it.
 
-**Requirement: Limit shell commands per Agent.** `bashAllowedCommands` limits the shell commands an Agent starts through
-RunWield; shell access itself comes from the Agent's tools. Lists add up across layers, `[]` allows no commands, and
-`null` resets a definition to unrestricted. A delegate's limit always includes its parent's restriction, and a
-delegate has shell access only when its parent has it. Guide and read delegates have inspection defaults; read
-delegates also inspect PRs, MRs, issues, and repositories through `gh` and `glab`. The same check applies to foreground
-and background shell starts. A denial states the reason, the allowed commands, and how to report a blocker. This is a
-best-effort workflow guard for RunWield's own shell tools. See
-[customization](../user-documentation/customization.md#agents) and the
-[native tool interface](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-file-shell-tools.md#bash-options-and-shared-policy).
+#### Skills and Prompt Templates
 
 **Requirement: One Skill catalog.** Core uses one catalog for listing, model advertising, and invocation, in this order:
 
@@ -2370,75 +2359,8 @@ maintainability. `/test-seams` runs with Engineer as an advisory audit of tests 
 it reports concrete locations, ownership evidence, uncertainty, and real fixture alternatives, and asks the user's
 disposition before it records findings. An empty result is a bounded observation, not a clean bill of health.
 
-**Requirement: Trusted MCP tools.** Users configure optional stdio MCP servers once and call their tools from any root
-Agent, including after handoffs and Session continuation. ACP-supplied servers are Session-scoped, and each Session's
-servers are independent of other Sessions. Delegated and validation Agents keep their own tool ceilings. Results keep
-text, images, structured output, and server errors, and progress reaches the active surface. Tool-list changes reach the
-next model request, and root Agents can list and read server resources. A call canceled while queued never runs. MCP
-adds prompt context only for tools in use. MCP failures leave the Session usable with redacted diagnostics. `/mcp` shows
-server status and `/mcp reconnect <server>` reconnects. CLI tools remain the preferred integration path; see
-[customization](../user-documentation/customization.md).
-
-**Requirement: Bound external CLI bridge input.** The authenticated loopback MCP bridge accepts at most 1 MiB
-(1,048,576 bytes) per HTTP request and 256 KiB (262,144 UTF-8 bytes of serialized JSON) per tool call's arguments.
-Argument validation accepts at most 4,096 array elements and object members across the tree, counting container-valued
-members too. The root object is excluded from that count. Nested containers can be at most 16 levels below the root.
-These limits apply before tool validation, execution, queuing, or payload recording. Oversized HTTP bodies return
-413; over-budget arguments return an invalid-parameters error without recording their payload. Rejection leaves the
-bridge usable. Authentication, Origin checks, request cancellation, call serialization, lifecycle gates, and bodyless
-GET/SSE and DELETE requests retain their normal behavior.
-
-**Acceptance scenarios: External CLI bridge input.**
-
-- Given an authenticated request body larger than 1 MiB, with Content-Length or streamed without it, the bridge returns
-  413 before parsing or recording the payload; a later valid request succeeds.
-- Given arguments above the byte, element, or nesting limit, the bridge rejects them without tool execution, Session
-  messages, mirrored payloads, or runtime tool events, including when a lifecycle gate is closed or steering is pending.
-- Given a wide array of empty containers or an object with container-valued members, each element or member counts
-  toward the 4,096 limit. Arguments exactly at each limit still execute.
-- Given multibyte text, the argument byte limit measures UTF-8 bytes. A valid GET/SSE or DELETE request still reaches
-  MCP dispatch without receiving an artificial body.
-
-**Requirement: Run MCP servers on their owning machine.** Personal definitions come from the laptop, not the remote
-user’s home. Personal servers run on the laptop with home cwd, minimal inherited environment, and configured environment
-values. Project servers run remotely with the Session execution cwd after normal safety, whole-entry replacement, and
-disable checks. Unsafe project files and files whose Git index or ignore rules cannot be verified do not suppress
-valid personal entries. Personal executable definitions,
-arguments, and configured secrets are not sent as remote configuration. One remote Session-owned Pi integration handles
-both origins, including discovery, naming, resources, live updates, progress, results, cancellation, and reconnect.
-`/mcp` shows each server’s real status and `laptop` or `remote`; `/mcp reconnect <server>` restarts its owning transport
-without a model request. Server output can contain secrets; forwarding does not filter arbitrary output.
-
-Personal home cwd is not a sandbox or a selected checkout. Relative commands and file arguments resolve there. Remote
-MCP roots and tool paths pass unchanged, not translated or copied to laptop files. Shared Memory does not map files,
-branches, or worktrees or change cwd. Use project configuration for servers that need remote project files, or
-server-supported absolute arguments for deliberate laptop-checkout access.
-
-**Remote MCP acceptance scenarios:**
-
-- Given personal and project MCP tools, a root turn calls their actual laptop and remote processes and receives native
-  results. Root Agent handoffs retain access; Delegated and isolated Agents inherit none. Shared local Memory does not
-  change personal home cwd.
-- Given project replacement or disable of a personal name, the personal process never starts. A replacement uses only
-  the project executable, arguments, and configured environment. Failed startup or empty inventory leaves the root
-  eligible for later discovery or reconnect without a model request.
-- Given revocation during personal MCP discovery, the laptop withholds a catalog whose admission ended during its
-  configuration read. The remote Session rejects any catalog that arrives after its connection was disposed, even
-  when a new connection has already attached.
-- Given an ignored project file whose index cannot be checked, the Session skips the project file and retains the
-  personal definition. A fresh resolution after the Git check recovers applies the safe project replacement.
-- Given an admitted cooperative personal call, cancellation reaches the laptop through native notifications. A queued
-  cancellation dispatches no call; a non-cooperative server can finish an already accepted external effect.
-- Given loss or Session disposal, owned laptop processes, pending starts, and transport streams close, pending calls
-  fail, and final shutdown awaits cleanup. Reconnect uses a new transport without replaying failed sends or uncertain
-  calls; another Session’s servers remain usable.
-
 **Acceptance scenarios:**
 
-- Given a project definition with `toolSets: [read]` over Operator, the Agent has read tools plus Operator's workflow
-  tools; `toolSets: [reed]` fails and names the valid sets.
-- Given a restricted parent, a delegate's shell commands stay within the parent's limit.
-- Given a read delegate with authenticated forge CLIs, it lists and views PRs, MRs, diffs, and issues.
 - Given a project `.agents` Skill, the catalog selects it before home skills; a project `.wld` Skill can replace a
   bundled one.
 - Given a Skill or Prompt Template invocation, its full expansion reaches the model and survives follow-up and resume.
@@ -2463,60 +2385,71 @@ server-supported absolute arguments for deliberate laptop-checkout access.
   conversation stays resumable.
 - Given `/release` from a Router Session, the release choices appear as a structured interview; canceling it leaves
   the repository as it was.
-- Given configured MCP servers, root Agent handoffs keep the tools; a failing server leaves the Session usable with a
-  redacted warning.
-- Given a server announces new tools, the next root request includes them.
 
-#### Built-in Git inspection tools (ID prefix: CORE-GIT)
+#### MCP tools
 
-**Scope and maturity:** Current. When Codemode is active, `git_status` and `git_diff` are script-only and return
-typed objects. Other Sessions expose them directly. Direct status and summary calls retain compact JSON text;
-direct patch calls retain unified diff text and notices.
+**Requirement: Use trusted servers throughout a Session.** Users can [configure MCP servers](../user-documentation/mcp.md)
+and use their tools and resources across Agent handoffs and Session resume. New tools become available
+on the next request. Servers supplied by an ACP client belong to that Session alone. Delegates and
+isolated Agents do not inherit the main Agent's connections.
 
-**Requirement: Read-only structured Git status and diff inspection.** Core provides `git_status` and `git_diff` as
-built-in, read-only Custom Tools that run Git directly without a shell against the Session execution `cwd` (including
-linked Worktrees), with `--no-pager`, `--no-optional-locks`, `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, and
-`GIT_NO_LAZY_FETCH=1`. Both tools are customizable through the `read` Toolset and layered Agent Definition overrides,
-not protected workflow tools. `review_diff` stays the sole diff authority for Semantic Review and Integration Review.
-`router`, `manual-qa`, and both review subagents exclude `git_status` and `git_diff`.
+Users see progress, results, and server errors. RunWield preserves text, images, and structured results.
+A server failure leaves the Session usable and shows a redacted diagnostic. Server output itself can
+contain secrets. Users can check status with `/mcp` and reconnect with `/mcp reconnect <server>`.
 
-- `git_status` returns compact JSON with branch, OID, detached/unborn state, upstream ahead/behind counts, active Git
-  operation (`merge`, `rebase`, `cherry-pick`, `revert`, `bisect`, or `null`), conflicted paths, staged and unstaged
-  entries, and untracked paths capped at `maxUntracked` (default `200`, max `1000`) with `untrackedTotal` and
-  `untrackedTruncated`.
-- `git_diff` uses deterministic diff flags (`--no-color`, `--no-ext-diff`, `--no-textconv`, `--no-relative`,
-  `--src-prefix=a/`, `--dst-prefix=b/`) across `unstaged`, `staged`, `all` (falling back to Git's empty tree hash on an
-  unborn `HEAD`), and `range` (accepting a commit, ref, `a..b`, or `a...b`).
-- `git_diff` in `summary` mode (default) returns compact JSON file statuses, line counts (`null` for binary files),
-  rename/copy `oldPath`, and totals without skipping default generated files.
-- `git_diff` in `patch` mode skips default lockfile and generated-artifact patterns unless `includeGenerated: true` or
-  the path matches an explicit `paths` entry; explicit `exclude` patterns always apply. Output is bounded by a 2 MiB
-  internal capture cap and paged by UTF-8 `offsetBytes` and `maxBytes` (default `32768`, range `256..65536`), with
-  concise notices for skipped files, excluded files, byte window, next `offsetBytes`, and omitted files after a cut.
-- Both tools reject NUL bytes, leading `-` options on `target` endpoints and pathspecs, `target` outside
-  `scope: "range"`, missing `target` on `scope: "range"`, non-Git directories, and unresolvable revisions with
-  explicit error results.
+**Requirement: Reject excessive input safely.** When Claude CLI sends an oversized request or excessively
+complex arguments, RunWield explains the rejection without running the tool or recording the submitted
+content. The Session can still accept valid calls.
+
+**Requirement: Keep remote tools on the right machine.** In a [remote Session](#remote-connection),
+personal MCP servers run on the laptop and Project servers run on the remote host. Users can see
+each server's location and status. A trusted Project definition can replace or disable a personal
+server with the same name. An unsafe Project configuration leaves the personal definition in effect.
+RunWield keeps personal server configuration and credentials on the laptop. Personal tools can
+access the laptop account's files. Sharing Memory does not give them a copy of the remote checkout.
+
+Canceling a queued call prevents it from running. A server may finish an action it already accepted.
+Reconnecting does not repeat calls whose outcome is unknown or disrupt other Sessions.
 
 **Acceptance scenarios:**
 
-- **CORE-GIT-1:** Given a repository with a tracking upstream, an active merge conflict, staged and unstaged changes,
-  and untracked files above `maxUntracked`, `git_status` returns valid JSON reporting the branch, upstream counts,
-  `operation: "merge"`, grouped entries, path filter support, `untrackedTotal`, and `untrackedTruncated: true`.
-- **CORE-GIT-2:** Given unstaged, staged, committed range, binary, renamed, and unborn-`HEAD` changes, `git_diff` in
-  `summary` mode returns valid JSON with accurate statuses, numeric counts, `null` binary counts, `oldPath`, and
-  totals.
-- **CORE-GIT-3:** Given custom repo diff config (`diff.noprefix`, `color.diff`, `diff.external`), edits to `bun.lock`
-  and source files, and a small `maxBytes`, `git_diff` in `patch` mode produces deterministic unified diff headers,
-  skips `bun.lock` with a notice unless overridden by `includeGenerated: true` or explicit `paths`, and pages cleanly
-  by UTF-8 byte offsets with truncation notices.
-- **CORE-GIT-4:** Given a non-Git directory, an unknown revision, or option-like inputs such as `--output=/tmp/x`,
-  `git_status` and `git_diff` return `isError: true` with an error message rather than an empty success payload.
-- **CORE-GIT-5:** `toolSets: [read]` expands to include `git_status` and `git_diff`; `ai-reviewer` and delegated
-  read/write subagents receive them; `router`, `manual-qa`, and Semantic/Integration Review subagents exclude them;
-  Codemode scripts receive typed objects directly and respect Agent tool restrictions; direct calls keep their JSON
-  status and summary text, and the Claude CLI MCP bridge keeps both exact names without `runwield_` aliasing.
-- **CORE-GIT-6:** A layered Agent Definition override can remove `git_status` and `git_diff`, and both tools inspect
-  the Session's linked Worktree `cwd` rather than the host process `cwd`.
+- A user switches Agents after a server adds a tool. The new Agent can use it without restarting
+  the Session. A delegate still has only its own permissions.
+- Claude CLI submits a request that exceeds the limit. The tool does not run, and the user can
+  continue with a smaller request in the same Session.
+- A remote Project replaces a personal server. The user sees the replacement marked as remote
+  in `/mcp`. Reconnecting it leaves servers in other Sessions available.
+
+#### Built-in Git inspection tools (ID prefix: CORE-GIT)
+
+**Requirement: Inspect the current checkout without changing it.** The `read` tool set includes
+`git_status` and `git_diff`. Users can remove either tool from an Agent. The same permissions
+apply in [Codemode](#agent-tools-and-codemode). Semantic Review and Integration Review use
+`review_diff` as their sole source of changes.
+
+**Requirement: See the state of the working tree.** Agents can see the current branch or detached
+commit, differences from the upstream branch, operations in progress, conflicts, staged and unstaged
+changes, and untracked files. Agents can filter by path and see when the list is incomplete.
+
+**Requirement: Compare changes.** Agents can inspect staged, unstaged, or combined changes and compare
+revisions. Summaries show affected files, renames, and line counts where available. Patches omit
+lockfiles and generated files by default. Agents can request them explicitly or exclude paths.
+RunWield explains omissions and shows how to continue reading a long patch.
+
+**Acceptance scenarios:**
+
+- **CORE-GIT-1:** During a merge, an Agent sees which files conflict, which changes are staged,
+  and whether the list of untracked files is incomplete.
+- **CORE-GIT-2:** An Agent compares revisions and sees a renamed file's old and new names.
+  The summary includes binary files without inventing line counts.
+- **CORE-GIT-3:** A change includes source code and a lockfile. The summary includes both.
+  The patch explains the omitted lockfile, and the Agent can request it.
+- **CORE-GIT-4:** An Agent asks for an unknown revision or inspects a folder outside Git.
+  The error explains why the comparison failed. An empty comparison means no changes.
+- **CORE-GIT-5:** An Agent with read access can inspect changes through its authorized tools.
+  Removing Git access also removes it from scripts.
+- **CORE-GIT-6:** An Agent working in a linked worktree sees that worktree's changes even when
+  the primary checkout has different edits.
 
 ### Models and providers
 
