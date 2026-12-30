@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { completeSimple, type Api, type Model } from "@earendil-works/pi-ai/compat";
 import { generateImage, type GeneratedImage, type GenerateImageOptions } from "./image-generation.ts";
+import type { OpenAISpeed } from "./openai-speed.ts";
 import { assertRemoteProviderExtensionsSupported } from "./provider-hooks.ts";
 import { normalizeProviderStream } from "./provider-stream.ts";
 import { projectProviderSystemPrompt, projectSystemPromptExtension } from "./provider-system-prompt.ts";
@@ -27,6 +28,7 @@ type ResourceLoaderOptions = ConstructorParameters<typeof DefaultResourceLoader>
 /** Provider adaptations applied after the host selects execution settings. */
 interface ProviderOptions {
     temperature?: number;
+    openaiSpeed?: () => OpenAISpeed;
     /** Replace the provider's leading instructions with the active coding Agent's prompt. */
     projectSystemPrompt?: boolean;
 }
@@ -68,7 +70,7 @@ export interface CodingAgent {
     validateProviderTransport(session: AgentSession): void;
     /** Extension factory that refreshes leading system instructions before requests. */
     systemPromptExtension: ExtensionFactory;
-    /** Apply the chosen prompt and temperature behavior to the session stream. */
+    /** Apply the chosen prompt, OpenAI speed, and temperature behavior to the session stream. */
     configureProvider(session: AgentSession, options: ProviderOptions): void;
     /** Submit a text and image prompt through Pi's agent loop. */
     prompt(session: Pick<AgentSession, "prompt">, input: TurnInput, options?: PromptOptions): Promise<void>;
@@ -102,7 +104,14 @@ export const codingAgent: CodingAgent = {
     create: createAgentSession,
     validateProviderTransport: assertRemoteProviderExtensionsSupported,
     systemPromptExtension: projectSystemPromptExtension,
-    configureProvider(session, { temperature, projectSystemPrompt }) {
+    configureProvider(session, { temperature, openaiSpeed, projectSystemPrompt }) {
+        if (openaiSpeed) {
+            const stream = session.agent.streamFunction;
+            session.agent.streamFunction = (model, context, options) => {
+                const request = { ...options, serviceTier: openaiSpeed() };
+                return stream(model, context, request);
+            };
+        }
         if (projectSystemPrompt) {
             const agent = session.agent;
             const convertToLlm = agent.convertToLlm.bind(agent);

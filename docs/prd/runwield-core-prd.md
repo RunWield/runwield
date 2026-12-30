@@ -2646,6 +2646,8 @@ not protected workflow tools. `review_diff` stays the sole diff authority for Se
 
 ### Models and providers
 
+**Scenario ID prefix:** CORE-MODEL.
+
 **Scope and maturity:** Current baseline with explicitly labeled future tuning questions. Remote requests use laptop
 model execution; the tested provider/platform matrix and unsupported CLI backends are listed in
 [Remote connection](#remote-connection).
@@ -2653,11 +2655,21 @@ model execution; the tested provider/platform matrix and unsupported CLI backend
 **Requirement: Change models without losing Session or workflow context.** Users choose models and providers while the
 Session and workflow stay the same. The selected model and its requirements are visible across clients.
 
-**Requirement: Curated model presets.** Core bundles `codex`, `opencode`, `claude-mixed`, `claude-opus`, and
-`codex-claude` presets with visible model assignments and access requirements. Users pick them in the preset selector
-or with `activeModelPreset`. Project presets take precedence over personal presets, and personal over bundled, by
-name; each replaces the whole lower definition. Users can copy a bundled definition into settings to customize it.
-Updates keep personal and project settings, and bundled presets stay selectable when their cache cannot be written.
+**Requirement: Curated model presets.** Core bundles `codex`, `claude-codex`, `claude`, `claude-opus`, `opencode`,
+`gemini`, and `gemini-codex` with visible model assignments and access requirements. Preset names put the planning
+provider first and the execution provider second. A preset that uses the same provider for both uses one name;
+`claude-opus` distinguishes the all-Opus preset from the `claude` mix. Users select a preset in `/settings` or set
+`activeModelPreset`. A project preset replaces a personal preset with the same name, and a personal preset replaces a
+bundled one. Users can copy a bundled definition into settings to customize it. If no project or personal preset uses
+the old name, a saved `codex-claude` selection opens `claude-codex` and `claude-mixed` opens `claude`. Updates leave
+personal and project settings intact, and bundled presets remain selectable if their readable copies cannot be written.
+
+**Requirement: OpenAI speed.** When signed in to OpenAI or Codex, users can choose Standard, Fast, or Ultrafast in
+`/settings` for all Projects, including in an SSH Session. The next request uses the new choice without a reload. An
+Agent or active preset can override the personal choice. Other providers are unaffected. Faster speeds can cost more or
+use more of a ChatGPT plan. RunWield uses the fastest available speed up to the choice, estimates the cost at the speed
+used, and shows one notice per model and speed change when it uses a slower speed. The request keeps the chosen model,
+provider, and billing method.
 
 **Preset selection acceptance scenario:** Given unreadable or malformed personal settings, selecting or clearing a
 personal preset reports the failed save and leaves the original settings file intact.
@@ -2738,8 +2750,20 @@ omitting required tools, or moving project operations to laptop files.
 
 **Acceptance scenarios:**
 
+- **CORE-MODEL-1:** With an OpenAI or Codex sign-in, the user selects Fast in `/settings`. RunWield saves the choice for
+  all Projects, and the next request uses it without a reload. Without either sign-in, the item is absent.
+- **CORE-MODEL-2:** Given speeds set for the user, a preset, and an Agent, an Agent request uses the most specific valid
+  choice: the Agent in the preset, the base Agent, the preset, then the personal setting. If none is valid, it uses Standard.
+- **CORE-MODEL-3:** With Ultrafast selected, an OpenAI model used through another provider sends the same request and
+  reports the same cost as before.
+- **CORE-MODEL-4:** If the model or account does not offer the chosen speed, the request uses the next available speed.
+  RunWield reports the matching cost and shows a notice once for that model and pair of speeds.
+- **CORE-MODEL-5:** In an SSH Session with Fast chosen on the laptop, the laptop sends the Agent's request at Fast when
+  available. A slower-speed notice reaches the remote Session when needed.
+- **CORE-MODEL-6:** A saved `codex-claude` or `claude-mixed` selection opens `claude-codex` or `claude` respectively
+  without a settings write. If the user has a preset under the old name, that preset still takes precedence.
 - When the user changes a model, the Session and workflow stay the same and the model is visible across clients.
-- Given no personal presets, Model Presets lists all five bundled choices with their models and required access.
+- Given no personal or project presets, Model Presets lists all seven bundled choices with their models and required access.
 - Given a personal preset with a bundled name, the personal definition takes effect in full.
 - Given `Unexpected EOF` followed by a successful retry, the user sees the interruption and retry progress, then the
   answer, with completed tools kept.

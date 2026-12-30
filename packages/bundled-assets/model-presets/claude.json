@@ -1,32 +1,32 @@
 {
-    "description": "Codex and Claude Code accounts: Codex for routing and execution, Opus for planning and review.",
+    "description": "Claude Code sign-in: Sonnet for routing and execution, Opus for planning and review.",
     "agents": {
         "router": {
-            "model": "openai-codex/gpt-6-luna",
+            "model": "claude-cli/sonnet",
             "thinkingLevel": "medium"
         },
         "operator": {
-            "model": "openai-codex/gpt-6-luna",
-            "thinkingLevel": "medium"
+            "model": "claude-cli/sonnet",
+            "thinkingLevel": "high"
         },
         "slicer": {
-            "model": "openai-codex/gpt-6.1-sol",
+            "model": "claude-cli/sonnet",
             "thinkingLevel": "high"
         },
         "guide": {
-            "model": "openai-codex/gpt-6.1-sol",
+            "model": "claude-cli/sonnet",
             "thinkingLevel": "medium"
         },
         "engineer": {
-            "model": "openai-codex/gpt-6.1-sol",
+            "model": "claude-cli/sonnet",
             "thinkingLevel": "medium"
         },
         "frontend-engineer": {
-            "model": "openai-codex/gpt-6.1-sol",
+            "model": "claude-cli/sonnet",
             "thinkingLevel": "medium"
         },
         "init": {
-            "model": "openai-codex/gpt-6.1-sol",
+            "model": "claude-cli/sonnet",
             "thinkingLevel": "medium"
         },
         "architect": {
@@ -42,6 +42,14 @@
             "thinkingLevel": "high"
         },
         "reviewer": {
+            "model": "claude-cli/opus",
+            "thinkingLevel": "medium"
+        },
+        "plan-engineer": {
+            "model": "claude-cli/sonnet",
+            "thinkingLevel": "medium"
+        },
+        "product-planner": {
             "model": "claude-cli/opus",
             "thinkingLevel": "high"
         }

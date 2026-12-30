@@ -1,6 +1,6 @@
 /** Adds Markdown section reads and keeps binary/control-byte text out of terminal output. */
 
-import { open as fsOpen, readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
+import { lstat, open as fsOpen, readFile as fsReadFile } from "node:fs/promises";
 import {
     createReadToolDefinition,
     DEFAULT_MAX_BYTES,
@@ -12,9 +12,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Buffer } from "node:buffer";
-import { join, resolve as resolvePath } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { getHomeDir } from "@runwield/resources/home";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import { extractMarkdownSection, parseMarkdownAnchorTarget, type MarkdownSection } from "./markdown-section.ts";
 
@@ -125,63 +122,24 @@ function readToolPath(args: ReadToolArgs): string | undefined {
     return args?.path ?? args?.file_path;
 }
 
-function normalizeReadToolPath(path: string): string {
-    // Match Pi's path normalization before checking the filesystem directly.
-    return (path.startsWith("@") ? path.slice(1) : path).replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
-}
-
-function resolveReadToolPath(cwd: string, path: string): string {
-    const normalizedPath = normalizeReadToolPath(path);
-    if (normalizedPath.startsWith("file://")) return resolvePath(cwd, fileURLToPath(normalizedPath));
-    if (normalizedPath.startsWith("~/") || (process.platform === "win32" && normalizedPath.startsWith("~\\"))) {
-        return join(getHomeDir(), normalizedPath.slice(2));
-    }
-    if (process.platform === "win32" && !normalizedPath.includes("\\")) {
-        const drivePath = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(normalizedPath);
-        if (drivePath) return resolvePath(`${drivePath[1].toUpperCase()}:\\${drivePath[2] ?? ""}`);
-    }
-    return resolvePath(cwd, normalizedPath);
-}
-
 function withReadToolPath<T extends ReadToolArgs>(args: T, path: string): T {
     return { ...args, path, ...(args.file_path === undefined ? {} : { file_path: path }) };
 }
 
-async function literalPathExists(path: string): Promise<boolean> {
+async function fileLooksBinaryForDisplay(path: string | undefined): Promise<boolean> {
+    if (!path) return false;
     try {
-        await fsStat(path);
-        return true;
-    } catch (error) {
-        if (
-            error instanceof Error &&
-            "code" in error &&
-            (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "ENAMETOOLONG")
-        ) {
-            return false;
-        }
-        throw error;
-    }
-}
-
-async function fileLooksBinaryForDisplay(cwd: string, args: ReadToolArgs): Promise<boolean> {
-    const path = readToolPath(args);
-    if (typeof path !== "string" || path.length === 0) return false;
-
-    try {
-        const bytes = await readDisplaySampleBytes(resolveReadToolPath(cwd, path));
-        return bytesLookBinaryForDisplay(bytes);
+        return bytesLookBinaryForDisplay(await readDisplaySampleBytes(path));
     } catch {
         return false;
     }
 }
 
-async function readDisplayImage(cwd: string, args: ReadToolArgs): Promise<DisplayImage | null> {
-    const path = readToolPath(args);
-    if (typeof path !== "string" || path.length === 0) return null;
-
+async function readDisplayImage(path: string | undefined): Promise<DisplayImage | null> {
+    if (!path) return null;
     try {
         const mimeType = mimeTypeForImagePath(path);
-        const bytes = await fsReadFile(resolveReadToolPath(cwd, path));
+        const bytes = await fsReadFile(path);
         return { base64: Buffer.from(bytes).toString("base64"), mimeType };
     } catch {
         return null;
@@ -212,21 +170,36 @@ async function resolvePiReadPath(
     path: string,
     signal: AbortSignal | undefined,
     context: ExtensionToolContext,
-): Promise<string> {
+): Promise<string | undefined> {
     let resolvedPath: string | undefined;
-    // Use Pi's local path lookup, including filename variants, without reading the file.
+    // Check each Pi filename variant without reading its contents.
     const lookup = createReadToolDefinition(cwd, {
         operations: {
-            access: (absolutePath) => {
+            access: async (absolutePath) => {
+                await lstat(absolutePath);
                 resolvedPath = absolutePath;
-                return Promise.resolve();
             },
             readFile: () => Promise.resolve(Buffer.alloc(0)),
         },
     });
-    await lookup.execute("", { path }, signal, undefined, context);
-    if (resolvedPath === undefined) throw new Error(`Pi did not resolve the read path: ${path}`);
-    return resolvedPath;
+    const withoutAt = path.replace(/^@/, "");
+    const spellings = new Set([path, withoutAt, withoutAt.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ")]);
+    for (const spelling of spellings) {
+        try {
+            await lookup.execute("", { path: spelling }, signal, undefined, context);
+            return resolvedPath;
+        } catch (error) {
+            if (
+                error instanceof Error &&
+                "code" in error &&
+                (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "ENAMETOOLONG")
+            ) {
+                continue;
+            }
+            throw error;
+        }
+    }
+    return undefined;
 }
 
 function shortenNoticeField(text: string): string {
@@ -311,50 +284,42 @@ export function createRunWieldReadToolDefinition(cwd: string): RunWieldReadToolD
     ];
     tool.execute = async (toolCallId, args, signal, onUpdate, context) => {
         if (signal?.aborted) throw new Error("Operation aborted");
-        const readCwd = context?.cwd || cwd;
         const path = readToolPath(args);
         let target = path ? parseMarkdownAnchorTarget(path) : null;
-        let readArgs = args;
-        let missingSectionNotice: string | undefined;
-        if (target && path) {
-            const isFileUrl = normalizeReadToolPath(path).startsWith("file://");
-            // Encode the hash in a file URL so Pi treats it as part of the filename.
-            const literalPath = isFileUrl
-                ? pathToFileURL(`${resolveReadToolPath(readCwd, target.barePath)}#${target.anchor}`).href
+        // Encode the hash in a file URL so Pi checks for a literal filename first.
+        const literalPath =
+            target && target.barePath.replace(/^@/, "").startsWith("file://")
+                ? `${target.barePath}%23${encodeURIComponent(target.anchor)}`
                 : path;
-            const literalFile = await resolvePiReadPath(cwd, literalPath, signal, context);
-            const literalExists = await literalPathExists(literalFile);
+        let selectedPath = literalPath ? await resolvePiReadPath(cwd, literalPath, signal, context) : undefined;
+        let missingSectionNotice: string | undefined;
+        if (selectedPath) {
+            target = null;
+        } else if (target) {
+            selectedPath = await resolvePiReadPath(cwd, target.barePath, signal, context);
+            const markdown = selectedPath
+                ? await fsReadFile(selectedPath, { encoding: "utf8", signal }).catch(() => null)
+                : null;
             if (signal?.aborted) throw new Error("Operation aborted");
-            if (literalExists) {
-                readArgs = withReadToolPath(args, literalPath);
-                target = null;
-            } else {
-                readArgs = withReadToolPath(args, target.barePath);
-                const bareFile = await resolvePiReadPath(cwd, target.barePath, signal, context);
-                const markdown = await fsReadFile(bareFile, {
-                    encoding: "utf8",
-                    signal,
-                }).catch(() => null);
-                if (signal?.aborted) throw new Error("Operation aborted");
-                // On a read error, let Pi report the error for the bare path.
-                if (markdown !== null) {
-                    const section = extractMarkdownSection(markdown, target.anchor);
-                    if (section) return createSectionResult(section, target.barePath, args);
-                    missingSectionNotice = `[Section "#${shortenNoticeField(target.anchor)}" was not found in ${shortenNoticeField(target.barePath)}. Showing the whole file.]`;
-                }
+            // On a read error, let Pi report the error for the bare path.
+            if (markdown !== null) {
+                const section = extractMarkdownSection(markdown, target.anchor);
+                if (section) return createSectionResult(section, target.barePath, args);
+                missingSectionNotice = `[Section "#${shortenNoticeField(target.anchor)}" was not found in ${shortenNoticeField(target.barePath)}. Showing the whole file.]`;
             }
         }
 
+        const readPath = selectedPath ?? target?.barePath ?? path;
+        const readArgs = readPath ? withReadToolPath(args, readPath) : args;
         const result = await originalExecute(toolCallId, readArgs, signal, onUpdate, context);
         if (target) result.details = { ...result.details, runwieldMarkdownPath: target.barePath };
         if (missingSectionNotice) appendReadNotice(result, missingSectionNotice);
-        const displayCwd = target ? readCwd : cwd;
-        const displayImage = !resultHasImageContent(result) ? await readDisplayImage(displayCwd, readArgs) : null;
+        const displayImage = !resultHasImageContent(result) ? await readDisplayImage(selectedPath) : null;
         if (displayImage) attachImageContent(result, displayImage);
         if (
             !displayImage &&
             !resultHasImageContent(result) &&
-            (resultLooksUnsafeForDisplay(result) || (await fileLooksBinaryForDisplay(displayCwd, readArgs)))
+            (resultLooksUnsafeForDisplay(result) || (await fileLooksBinaryForDisplay(selectedPath)))
         ) {
             markBinaryDisplaySuppressed(result);
         }

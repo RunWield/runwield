@@ -811,8 +811,10 @@ export async function buildAgentSession({
     const resolvedTemperature = temperatureOverride ?? configuredTemperature ?? agentDef.temperature;
     codingAgent.configureProvider(session, {
         temperature: resolvedTemperature,
+        openaiSpeed: () => modelPreferences.openaiSpeed(sessionCwd, agentName),
         projectSystemPrompt: true,
     });
+    if (targetHostedSession) nativePiSessionEvents.observeOpenAISpeed(session, targetHostedSession);
 
     if (extensionsResult?.errors?.length) {
         for (const err of extensionsResult.errors) {

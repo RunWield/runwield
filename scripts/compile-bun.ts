@@ -126,7 +126,7 @@ export async function compileBun(
     const require = createRequire(import.meta.url);
     const piRoot = dirname(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))));
     const piManifest = JSON.parse(await readFile(join(piRoot, "package.json"), "utf8"));
-    const qualifiedPiVersion = "1.10.0";
+    const qualifiedPiVersion = "1.12.0";
     if (piManifest.version !== qualifiedPiVersion) {
         throw new Error(`Codemode asset adapter requires Pi ${qualifiedPiVersion}; requalify before upgrading.`);
     }

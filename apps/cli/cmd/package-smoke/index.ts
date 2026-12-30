@@ -192,7 +192,7 @@ export async function runPackageSmokeCommand(argv: string[]): Promise<void> {
     if (subcommand === "model-presets") {
         const projectRoot = getCwd();
         const { activeName, presets } = modelPreferences.listPresets(projectRoot);
-        if (activeName !== "codex" || !presets.codex || !presets["claude-mixed"]) {
+        if (activeName !== "codex" || !presets.codex || !presets.claude) {
             throw new Error("The packaged CLI could not load the bundled preset catalog.");
         }
         const engineer = modelPreferences.forAgent(projectRoot, "engineer");

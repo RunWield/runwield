@@ -24,19 +24,21 @@ If a user asks what their setup does, read these files before answering.
 - `model`: a string in `provider/model_id` form.
 - `thinkingLevel`: `off`, `minimal`, `low`, `medium`, `high`, or `xhigh`.
 - `temperature`: a number from `0` to `2`.
+- `openaiSpeed`: `standard`, `fast`, or `ultrafast` for OpenAI and Codex requests.
 
 Bundled Agent names are `architect`, `engineer`, `guide`, `ideator`, `operator`, `planner`, `router`, and `tester`.
 
 ## Model presets
 
-RunWield ships `codex`, `opencode`, `claude-mixed`, `claude-opus`, and `codex-claude`. They are available in
-`/settings` without personal preset definitions. Files in `~/.wld/bundled-model-presets/` are disposable copies of
+RunWield ships `codex`, `claude-codex`, `claude`, `claude-opus`, `opencode`, `gemini`, and `gemini-codex`. They are
+available in `/settings` without personal preset definitions. Files in `~/.wld/bundled-model-presets/` are disposable copies of
 bundled assets. Copy a definition into settings to customize it. Presets resolve by name: project over personal over
 bundled, replacing the whole lower-priority preset. Bundled presets are never activated automatically.
 
 `activeModelPreset` names a bundled or user-defined entry in `modelPresets`. If it is unset, missing, or unknown,
 RunWield uses base `agents` settings. Presets are partial: missing values fall back per Agent to the base `agents`
-entry. A manual `/model` override wins until the active Agent changes.
+entry. A manual `/model` override wins until the active Agent changes. Saved selections `codex-claude` and `claude-mixed`
+open `claude-codex` and `claude` unless the user defines a preset under the old name. RunWield leaves the saved name as written.
 
 Working example:
 
@@ -90,6 +92,14 @@ Working example:
 
 To make Router cheaper, add or edit `agents.router` in the active preset, then set `activeModelPreset` to that preset
 name and run `/reload` in active sessions.
+
+## OpenAI speed
+
+Set personal `openaiSpeed` in `~/.wld/settings.json` or choose **OpenAI speed** in `/settings` when signed in to
+`openai` or `openai-codex`. Changes apply to the next request, including over SSH. The first valid value wins: Agent in
+the active preset, base Agent, active preset, personal setting, then `standard`. Fast and Ultrafast can cost more or use
+more of a ChatGPT plan. If the selected speed is unavailable, RunWield uses the next available speed and shows a notice.
+Other providers are unchanged.
 
 ## `visionFallback`
 
