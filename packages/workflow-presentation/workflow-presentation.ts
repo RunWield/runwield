@@ -242,9 +242,9 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
     const live = input.liveValidationProgress;
     const awaitingResult = live?.outcome === "running" || live?.outcome === "paused";
     const status = clean(input.status);
-    const ciSkipped = live ? live.checks.ci === "skipped" : input.progressFacts?.some(
-        (fact) => fact.kind === "mechanical_check" && fact.state === "skipped",
-    );
+    const ciSkipped = live
+        ? live.checks.ci === "skipped"
+        : input.progressFacts?.some((fact) => fact.kind === "mechanical_check" && fact.state === "skipped");
     if (
         (status === PlanStatuses.VERIFIED && !awaitingResult) ||
         status === PlanStatuses.USER_VERIFIED ||

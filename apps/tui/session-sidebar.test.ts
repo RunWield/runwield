@@ -171,7 +171,10 @@ test("workflow sidebar follows question state independently of running CI", () =
         });
         assertEquals(answered.workflow.currentStage?.id, "mechanical");
         assertEquals(answered.workflow.action, null);
-        assertEquals(answered.workflow.currentStage?.detail, "Run or skip Project checks according to the Project setting.");
+        assertEquals(
+            answered.workflow.currentStage?.detail,
+            "Run or skip Project checks according to the Project setting.",
+        );
     }
 });
 

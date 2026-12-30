@@ -609,9 +609,11 @@ export async function runEpicIntegrationGate(
                 return { kind: "paused", reason: checks.result.failure.message };
             const check = checks.result;
             const skipped = check.kind === "skipped";
-            const checksSummary = skipped ? "Project checks did not run because Mechanical Validation is off."
-                : checks.finding ? `${checks.finding.title}. ${checks.finding.detail}`
-                : "Project checks passed.";
+            const checksSummary = skipped
+                ? "Project checks did not run because Mechanical Validation is off."
+                : checks.finding
+                  ? `${checks.finding.title}. ${checks.finding.detail}`
+                  : "Project checks passed.";
             const scenarios = await collectScenarioEvidence({
                 cwd: path,
                 commit: head,

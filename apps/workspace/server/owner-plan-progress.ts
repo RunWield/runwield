@@ -300,8 +300,9 @@ export async function loadOwnerPlanProgress(
             type: plan.type,
             executionAgent: typeof plan.settings.executionAgent === "string" ? plan.settings.executionAgent : undefined,
             updatedAt: state.completion?.at ?? state.closedAt ?? state.heldAt,
-            validationPhase: triage.validationPhase ?? (
-                state.status === PlanStatuses.IMPLEMENTED
+            validationPhase:
+                triage.validationPhase ??
+                (state.status === PlanStatuses.IMPLEMENTED
                     ? state.validation.status === "passed"
                         ? "semantic"
                         : "mechanical"
@@ -333,10 +334,12 @@ export async function loadOwnerPlanProgress(
     } else if (state.validation.status === "passed" && state.status === PlanStatuses.IMPLEMENTED) {
         facts.push({ kind: "validation_checkpoint", phase: "semantic", state: "ready" });
     }
-    const report = !checkpoint && plan.deliveryReportAttachment
-        ? await storeApi.plans.deliveryReport(plan.id)
-        : undefined;
-    if (triage.validationCiSkipped || (report && latestMechanicalEvidence(parseDeliveryReport(report).validationEvidence)?.kind === "ci-skip")) {
+    const report =
+        !checkpoint && plan.deliveryReportAttachment ? await storeApi.plans.deliveryReport(plan.id) : undefined;
+    if (
+        triage.validationCiSkipped ||
+        (report && latestMechanicalEvidence(parseDeliveryReport(report).validationEvidence)?.kind === "ci-skip")
+    ) {
         facts.push({ kind: "mechanical_check", state: "skipped" });
     }
     if (state.publication.status !== "pending") {

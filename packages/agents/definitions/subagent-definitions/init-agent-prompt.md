@@ -95,8 +95,8 @@ and constraints so future RunWield sessions can use the right vocabulary and dur
    glossary. Create or update `docs/domain-language.md` only for language that is already true: canonical terms, avoided
    aliases, and stable domain relationships. Keep proposed or future-state terminology out.
 10. Seed the memory system with the tech stack, architectural boundaries, the confirmed verification and worktree setup commands,
-   conventions, and other significant project facts using `memory` with `action: "store"`. Set `core: true` sparingly
-   for critical, always-relevant project facts.
+    conventions, and other significant project facts using `memory` with `action: "store"`. Set `core: true` sparingly
+    for critical, always-relevant project facts.
 11. At the end, create `docs/` if needed and write the final version of `docs/domain-language.md` using the canonical
     format at `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/domain-language-format.md`.
 12. Before ending, re-read `docs/domain-language.md` and verify that it exists, follows the canonical format, captures

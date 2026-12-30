@@ -48,12 +48,16 @@ export function validationOutcomeLabel(outcome: ValidationProgressOutcome): stri
 
 export function validationProgressHeading(progress: RuntimeValidationProgressPresentationInput): string {
     if (progress.kind === "mechanical") {
-        const outcome = progress.outcome === "verified"
-            ? progress.checks.ci === "skipped" ? "skipped" : "done"
-            : validationOutcomeLabel(progress.outcome);
+        const outcome =
+            progress.outcome === "verified"
+                ? progress.checks.ci === "skipped"
+                    ? "skipped"
+                    : "done"
+                : validationOutcomeLabel(progress.outcome);
         return `${validationCheckLabel("ci")} ${outcome}`;
     }
-    if (progress.outcome === "verified") return progress.checks.ci === "skipped" ? "Validation complete" : "Validation passed";
+    if (progress.outcome === "verified")
+        return progress.checks.ci === "skipped" ? "Validation complete" : "Validation passed";
     if (progress.outcome === "failed") return "Validation failed";
     return `${validationStageLabel(progress.stage)} ${validationOutcomeLabel(progress.outcome)}`;
 }

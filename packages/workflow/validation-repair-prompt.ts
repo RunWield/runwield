@@ -52,3 +52,34 @@ export function buildValidationRepairPrompt(input: ValidationRepairPromptInput):
             "When the repair is complete, call task_completed with a concise bullet-point report of the repair and verification result.",
     ].join("\n");
 }
+
+interface SetupRepairPromptInput {
+    executionCwd: string;
+    repairCwd: string;
+    command: string;
+    exitCode?: number;
+    reason?: string;
+    output: string;
+    preservedPath?: string;
+    worktreeBaseBranch?: string;
+    staging?: boolean;
+}
+
+export function buildSetupRepairPrompt(input: SetupRepairPromptInput): string {
+    return buildValidationRepairPrompt({
+        executionCwd: input.executionCwd,
+        repairCwd: input.repairCwd,
+        worktreeBaseBranch: input.worktreeBaseBranch,
+        authorityNote: input.staging
+            ? "Work only in the publication checkout. Leave the original execution worktree and landing branch unchanged."
+            : "Work only in the execution worktree. Leave the primary Project checkout unchanged.",
+        repairsNeeded: [
+            input.reason ?? `Worktree setup failed${input.exitCode === undefined ? "" : ` (exit ${input.exitCode})`}.`,
+            `Setup command:\n${input.command}`,
+            `Setup output:\n${input.output || "(The command did not produce output.)"}`,
+            ...(input.preservedPath ? [`Files and Git state were preserved at ${input.preservedPath}.`] : []),
+            "Fix the repository files used by setup, or edit worktree_setup_command in this checkout's .wld/settings.json. Setup commands must not change Git history or merge state.",
+        ].join("\n\n"),
+        completionInstruction: "When the repair is complete, call task_completed. RunWield will retry setup.",
+    });
+}

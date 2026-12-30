@@ -27,10 +27,26 @@ export {
 
 export type PlanValidation = { status: "pending" } | { status: "passed" } | { status: "failed"; reason: string };
 
+export type HookAdjustmentSite =
+    "implementation_checkpoint" | "source_seal" | "staging_merge" | "repair_reintegration" | "repair_seal" | "setup";
+
+export type HookAdjustment = {
+    site: HookAdjustmentSite;
+    files: string[];
+    expectedTree: string;
+    committedTree: string;
+};
+
 export type PlanPublication =
     | { status: "pending" }
     | { status: "failed"; reason: string }
-    | { status: "published"; landingBranch: string; commit: string; remote?: { name: string; ref: string } }
+    | {
+          status: "published";
+          landingBranch: string;
+          commit: string;
+          remote?: { name: string; ref: string };
+          hookAdjustments?: HookAdjustment[];
+      }
     | { status: "in_place" };
 
 export type PlanCompletion =
@@ -63,7 +79,9 @@ export type PlanExecution =
           /** Target commit incorporated before execution, separate from the checkout baseline. */
           targetCommit?: string;
           landingBranch?: string;
+          setupHookAdjustment?: HookAdjustment;
           implementationCommit?: string;
+          implementationHookAdjustment?: HookAdjustment;
       };
 
 export interface PlanState {
@@ -111,7 +129,7 @@ export type PlanEvent =
           body: string;
           dependencies: readonly PlanDependency[];
       }
-    | { type: "implement"; commit?: string }
+    | { type: "implement"; commit?: string; hookAdjustment?: HookAdjustment }
     | { type: "review_epic"; commit: string }
     | { type: "validation"; outcome: PlanValidation }
     | { type: "publication"; outcome: PlanPublication }
@@ -353,7 +371,12 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 event.executionId === state.executionId
             )
                 throw new Error("This Plan cannot reset its execution worktree.");
-            const { implementationCommit: _implementationCommit, ...baseline } = execution;
+            const {
+                setupHookAdjustment: _setupHookAdjustment,
+                implementationCommit: _implementationCommit,
+                implementationHookAdjustment: _implementationHookAdjustment,
+                ...baseline
+            } = execution;
             return {
                 ...initialState(),
                 status: PlanStatuses.ON_HOLD,
@@ -426,7 +449,21 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const implemented = setStatus(state, PlanStatuses.IMPLEMENTED);
             if (execution?.mode !== "worktree") return implemented;
             if (!event.commit?.trim()) throw new Error("The worktree needs an implementation commit.");
-            return { ...implemented, execution: { ...execution, implementationCommit: event.commit } };
+            const {
+                implementationCommit: previousCommit,
+                implementationHookAdjustment: previousAdjustment,
+                ...baseline
+            } = execution;
+            const implementationHookAdjustment =
+                event.hookAdjustment ?? (previousCommit === event.commit ? previousAdjustment : undefined);
+            return {
+                ...implemented,
+                execution: {
+                    ...baseline,
+                    implementationCommit: event.commit,
+                    ...(implementationHookAdjustment && { implementationHookAdjustment }),
+                },
+            };
         }
         case "progress":
             if (state.status !== PlanStatuses.IN_PROGRESS)

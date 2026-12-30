@@ -1,10 +1,11 @@
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, planRevision, type PlanWriter } from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
 import { captureForegroundProcess, isMissingExecutableError } from "@runwield/resources/process";
 import { executionGit } from "./execution-git.ts";
 import { executionRoles } from "./execution-roles.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
-import { workflowExecutionSetup } from "./execution-setup.ts";
+import { SetupMovedHistory, SetupRejected, workflowExecutionSetup } from "./execution-setup.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
@@ -15,6 +16,7 @@ import { planTakeoverPrompt, takeoverConfirmed } from "./plan-takeover.ts";
 import { resolveExecutionDelivery } from "./plan-target.ts";
 
 export interface ExecutionStartOptions {
+    signal?: AbortSignal;
     cwd?: string;
     project?: Project;
     planId?: string;
@@ -27,6 +29,8 @@ export interface ExecutionStartOptions {
     collaborationStyle?: "autonomous" | "pair";
     collaborationRecommendation?: "autonomous" | "pair";
     now?: () => number;
+    retryAfterRepair?: boolean;
+    repairLocalCommandBaseline?: string | null;
 }
 
 type Plans = ReturnType<typeof openPlanStore>["plans"];
@@ -179,17 +183,40 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     throw new Error(
                         `The saved worktree is on ${worktree.branch}. Restore ${worktree.ownedBranch} to continue.`,
                     );
+                const localBeforeRefresh =
+                    options.retryAfterRepair && options.repairLocalCommandBaseline !== undefined && existingWorktree
+                        ? workflowExecutionSetup.readLocalCommand(worktree.path)
+                        : undefined;
                 const initialTargetCommit = await refreshPlanningCheckout(
                     project,
                     { ...worktree, checkout: planningCheckout },
                     baseBranch,
                     targetSnapshot,
                 );
-                await workflowExecutionSetup.prepare(worktree.path, {
-                    projectRoot: project.root,
-                    interaction: host?.setupInteraction,
-                    targetCommit: targetSnapshot.commit,
-                });
+                const { adjustment: setupHookAdjustment } = await workflowExecutionSetup
+                    .prepare(worktree.path, {
+                        projectRoot: project.root,
+                        signal: options.signal,
+                        interaction: host?.setupInteraction,
+                        targetCommit: targetSnapshot.commit,
+                        retryAfterRepair: options.retryAfterRepair,
+                        // A target refresh can bring in a repository setting. Only trust a repair edit that survives the refresh.
+                        repairLocalCommandBaseline:
+                            localBeforeRefresh !== undefined &&
+                            localBeforeRefresh === workflowExecutionSetup.readLocalCommand(worktree.path)
+                                ? options.repairLocalCommandBaseline
+                                : undefined,
+                    })
+                    .catch(async (error: Error) => {
+                        if (
+                            (error instanceof SetupRejected || error instanceof SetupMovedHistory) &&
+                            plan.state.status === PlanStatuses.APPROVED
+                        ) {
+                            await plans.checkStart(writer, revision);
+                            await plans.advance(writer, { type: "set_status", status: PlanStatuses.READY_FOR_WORK });
+                        }
+                        throw error;
+                    });
                 const baseCommit = await executionGit(worktree.path, "rev-parse", "HEAD^{commit}");
                 const baselineTree = await executionGit(worktree.path, "rev-parse", "HEAD^{tree}");
                 if (!existingWorktree || planningCheckout) await indexWorktree(worktree.path, host);
@@ -205,10 +232,12 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     worktreeBaseCommit: baseCommit,
                     landingBranch,
                     baselineTree,
+                    setupHookAdjustment,
                 };
             }
         }
         host?.assertLive();
+        options.signal?.throwIfAborted();
         const active = await plans.start(
             writer,
             revision,
@@ -216,6 +245,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                 ? {
                       mode: "worktree",
                       baselineTree: location.baselineTree,
+                      setupHookAdjustment: location.setupHookAdjustment,
                       baseCommit: location.worktreeBaseCommit,
                       baseBranch: location.worktreeBaseBranch,
                       targetCommit: location.initialTargetCommit,

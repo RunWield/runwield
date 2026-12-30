@@ -360,6 +360,11 @@ fixes, and fixes are explicitly forward-ported to `main`. _Avoid_: Feature branc
 **Publication Candidate**: The exact locally validated revision RunWield intends to publish through a Forge Change
 Request. _Avoid_: Release Candidate, Execution worktree, unvalidated branch, implementation draft
 
+**Hook Adjustment**: The recorded files and trees that show what a Project Git hook or approved worktree setup changed.
+A Hook Adjustment does not create a new Publication Candidate or change Code Review approval. Changes outside the hook
+or setup remain drift if they change the reviewed candidate.
+_Avoid_: drift, reviewed change
+
 **Change Request Finalization**: The post-merge RunWield action that proves Forge delivery and records terminal Plan and
 Work Record evidence in the canonical repository. _Avoid_: Forge merge, contributor synchronization, local-only status
 

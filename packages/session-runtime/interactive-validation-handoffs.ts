@@ -407,10 +407,7 @@ export async function runMechanicalValidation(
     const active = completingWorkflow ?? hostedSession.getActiveExecutionWorkflow();
     const workflow = active?.triageMeta.classification === "QUICK_FIX" ? active : undefined;
     const manualQaName = qaName ?? workflow?.manualQaName ?? "quick-fix";
-    const manualQaContext =
-        qaContext ??
-        workflow?.manualQaContext ??
-        "The Quick Fix implementation is complete.";
+    const manualQaContext = qaContext ?? workflow?.manualQaContext ?? "The Quick Fix implementation is complete.";
     const metricProjectRoot = projectRoot;
     const validationCwd = cwd || workflow?.executionCwd || hostedSession.getActiveExecutionCwd() || projectRoot;
     const validationOperationId = crypto.randomUUID();
@@ -484,28 +481,38 @@ export async function runMechanicalValidation(
             settingsPolicy: "exact-project",
             onCommandStart(_command, check) {
                 progress = updateValidationProgress(progress, { stage: "ci", checks: { ci: "running" } });
-                sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "ci_running", check }), "info", progress);
+                sessionValidationFeedback.emitStatus(
+                    hostedSession,
+                    buildValidationUserMessage({ kind: "ci_running", check }),
+                    "info",
+                    progress,
+                );
             },
         });
-        if (ciResult.kind === "completed" && ciResult.check.coverage === "full" && (ciResult.exitCode !== 0 || ciResult.timedOut)) {
+        if (
+            ciResult.kind === "completed" &&
+            ciResult.check.coverage === "full" &&
+            (ciResult.exitCode !== 0 || ciResult.timedOut)
+        ) {
             quickFixRequiresFull = true;
         }
 
-        if (ciResult.kind !== "skipped") await workflowMetrics.outcomes.capture(metricProjectRoot, {
-            category: "validation",
-            event: "validation_attempt",
-            operationId: ciOperationId,
-            attempt: repairAttempts + 1,
-            phase: "mechanical",
-            outcome:
-                ciResult.kind === "operational_failure"
-                    ? "incomplete"
-                    : ciResult.kind === "canceled"
-                      ? "interrupted"
-                      : ciResult.kind === "completed" && ciResult.exitCode === 0 && !ciResult.timedOut
-                        ? "succeeded"
-                        : "failed",
-        });
+        if (ciResult.kind !== "skipped")
+            await workflowMetrics.outcomes.capture(metricProjectRoot, {
+                category: "validation",
+                event: "validation_attempt",
+                operationId: ciOperationId,
+                attempt: repairAttempts + 1,
+                phase: "mechanical",
+                outcome:
+                    ciResult.kind === "operational_failure"
+                        ? "incomplete"
+                        : ciResult.kind === "canceled"
+                          ? "interrupted"
+                          : ciResult.kind === "completed" && ciResult.exitCode === 0 && !ciResult.timedOut
+                            ? "succeeded"
+                            : "failed",
+            });
         const decision = decideQuickFixMechanicalOutcome(ciResult, repairAttempts);
         if (decision.kind === "blocked") {
             progress = updateValidationProgress(progress, {
@@ -542,19 +549,22 @@ export async function runMechanicalValidation(
         }
         if (decision.kind === "passed" || decision.kind === "skipped") {
             const skipped = decision.kind === "skipped";
-            const message = ciResult.kind === "completed"
-                ? buildValidationUserMessage({ kind: "checks_passed", check: ciResult.check })
-                : buildValidationUserMessage({ kind: "checks_skipped" });
+            const message =
+                ciResult.kind === "completed"
+                    ? buildValidationUserMessage({ kind: "checks_passed", check: ciResult.check })
+                    : buildValidationUserMessage({ kind: "checks_skipped" });
             progress = updateValidationProgress(progress, {
-                stage: "cycle", checks: { ci: skipped ? "skipped" : "passed" },
+                stage: "cycle",
+                checks: { ci: skipped ? "skipped" : "passed" },
             });
             sessionValidationFeedback.emitStatus(hostedSession, message, skipped ? "info" : "success", progress);
-            if (!skipped) await recordWorkflowMetricImpl({
-                category: "validation",
-                event: "mechanical_validation_finished",
-                planName: "quick-fix",
-                details: { passed: true, attempts: repairAttempts },
-            });
+            if (!skipped)
+                await recordWorkflowMetricImpl({
+                    category: "validation",
+                    event: "mechanical_validation_finished",
+                    planName: "quick-fix",
+                    details: { passed: true, attempts: repairAttempts },
+                });
             if (workflowExecutionPreferences.read(workflow?.projectRoot ?? projectRoot).generateManualQaChecklist) {
                 progress = updateValidationProgress(progress, {
                     outcome: "running",

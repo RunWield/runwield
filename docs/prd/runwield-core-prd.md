@@ -894,6 +894,31 @@ completion as User Verified without publication. A Project without Git completes
 retry limits, internal errors, canceled turns, and pauses preserve my work and the next step. If I abandon the
 workflow, RunWield keeps unmerged work unless I authorize deletion or cleanup can finish without losing it.
 
+**Repair a rejected implementation checkpoint in the execution checkout.** In Core or through Connect, RunWield
+sends the Git hook output to the Repair Engineer in the same checkout. The Plan stays in progress until the checkpoint
+succeeds. RunWield retries the checkpoint after each repair and starts CI and AI review after success. If the repair
+limit is reached, RunWield asks before starting another repair.
+
+**Repair rejected publication commits where they ran.** RunWield sends a rejected source seal to CI repair in the
+execution checkout. After the fix, RunWield runs validation and review again. For a rejected staging merge,
+reintegration, or conflict-repair seal, the Engineer gets the Git hook output in the saved staging checkout.
+RunWield preserves the merge parents and retries publication within the existing repair limit.
+
+**Repair failed worktree setup in the checkout where it ran.** In Core and Connect, RunWield gives the Repair
+Engineer the setup command and output. RunWield retries setup after the repair. The Plan stays ready until startup
+setup succeeds. After two automatic startup repairs, I can allow another repair, edit the Project command, or stop.
+If I stop, a later start in Core or Connect asks me to confirm or correct the command and keeps my changes.
+If startup setup moves Git history, RunWield keeps the checkout and asks me to edit the command or stop.
+For staging, RunWield keeps a rejected setup's merge state and retries within the publication repair limit.
+If staging setup moves Git history or changes the conflict stages, RunWield saves the checkout and rebuilds staging.
+It gives one repair turn for this failure and pauses if setup moves history or changes the conflict stages again.
+
+**Validate new execution edits in the same run.** If an edit outside a Git hook changes the execution worktree,
+RunWield checks the updated candidate in the same run. It does not reuse CI results, AI review, or Code Review approval
+from the previous candidate. If a repair report, Reviewer response, or Code Review answer arrives for the previous
+candidate, RunWield ignores the answer and validates the new candidate in the same call. If CI changes the worktree
+again after one automatic retry, RunWield pauses.
+
 **Open saved progress and continue the same work.** I can open a Plan by ID and see its saved execution,
 validation, and publication status without changing the Plan or checking a remote. I can read the Plan
 from another client or [take over the work](#one-writer-per-plan). A missing worktree can pause execution
@@ -967,10 +992,10 @@ original baseline.
 **Prepare the worktree before Agent work.** RunWield runs the Project's configured worktree setup command, or a
 command the user confirms, before the first commit that runs the Project's Git hooks. If hooks exist and there
 is no command, RunWield asks for a command or confirmation that setup is unnecessary. RunWield remembers that
-choice and any correction for future worktrees. A worktree can override the Project default. If preparation
-fails or is canceled, the Plan stays ready and the worktree and setup output remain available for retry.
-Resuming a prepared worktree reuses its setup. User changes already present in that worktree remain available
-for implementation and stay out of the preparation commit.
+choice and any correction for future worktrees. After a setup repair, RunWield can use a command edited in that
+checkout if the Project already has a nonempty approved command. A command from the repository cannot replace a
+missing approval or an explicit skip. Resuming a prepared worktree reuses its setup. RunWield records only the
+edits made by setup and includes them in the next commit. Earlier user edits remain available for implementation.
 
 **Carry the Project's setup into new worktrees.** New planning, execution, and Tutorial worktrees carry the
 primary checkout's uncommitted Project settings, domain glossary, and RunWield-managed Git ignore rules.
@@ -1045,11 +1070,11 @@ commands, including their shell syntax and checkout-specific fixes.
 `mechanicalValidation` from the primary checkout, with a Project setting taking precedence over a personal setting.
 I can ask for a full run earlier. Outside managed work, the Agent runs the Project’s checks.
 
-| Mode | Mechanical Validation |
-| --- | --- |
+| Mode             | Mechanical Validation                                                                                                                                                                                                                                                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auto` (default) | Run the full Verification Command for the first Plan check, after a failed Plan check, and at the Epic Integration Gate. For Quick Fixes and Plan review repairs, run affected tests when available. Review repairs compare against the last passing full check. An independent change to the candidate requires a new full Plan check. |
-| `full` | Always run the full Verification Command. An invalid setting also uses this mode. |
-| `off` | Skip Project checks without asking for a command. Review and delivery continue. |
+| `full`           | Always run the full Verification Command. An invalid setting also uses this mode.                                                                                                                                                                                                                                                       |
+| `off`            | Skip Project checks without asking for a command. Review and delivery continue.                                                                                                                                                                                                                                                         |
 
 For affected tests, RunWield substitutes the selected files for `{tests}` in `affected_tests_command`. When selection
 or command preparation fails, including when this setting is absent, RunWield runs the full Verification Command and
@@ -1139,6 +1164,12 @@ delivery.
   RunWield can restore the branch from its same-name `origin` tracking ref if a fresh fetch confirms the branch still
   contains the recorded target commit. The saved worktree stays intact. A stale tracking ref alone does not let
   validation continue.
+- **CORE-VAL-23** When a Git hook rejects the implementation checkpoint in Core or Connect, the Repair Engineer
+  receives the hook output in the saved execution checkout. RunWield retries the checkpoint before CI or AI review.
+  If the repair limit is reached, RunWield offers the existing repair choices and preserves the work, even when
+  Project checks are off.
+- **CORE-VAL-24** When a repair report or review answer arrives for a candidate that changed, RunWield does not use the
+  answer and runs validation on the new candidate in the same call.
 - **CORE-VAL-6** Retained work keeps its counts through reapproval, publication, archive, restore, and report
   failure. The report matches Plan metadata. An interrupted reset retains the counts; a destructive reset that
   finishes in draft clears them.
@@ -1191,7 +1222,7 @@ fails, Core shows a warning and keeps the successful result.
 - I turn generation on for all Projects and off for this Project. A delivered child here adds no checklist and the Epic
   continues. A Project without an override inherits On and gets a checklist after verified delivery.
 - I turn generation off after receiving a checklist. I can still open the saved Session entry or Epic child attachment.
-- **CORE-VAL-12** Given Manual QA generation is on, when a repair Plan from the Epic Integration Gate finishes
+- **CORE-VAL-25** Given Manual QA generation is on, when a repair Plan from the Epic Integration Gate finishes
   verified delivery, then Core starts no Manual QA turn and saves no checklist. The Epic can continue.
 
 #### Code Review gate
@@ -1238,6 +1269,8 @@ Review offers **Auto**, and Code Review's `none` setting appears as **Never**.
 
 #### Delivery and publication
 
+**Scenario ID prefix:** `CORE-PUB`.
+
 **Deliver validated work and confirm where it landed.** RunWield reports which commit it validated, which
 branch received it, and whether publication finished. I can check whether the validated commit reached the
 chosen branch. Until then, I can see that validation passed and delivery is pending. After confirmation,
@@ -1273,12 +1306,28 @@ After delivery, that checkout shows the published work, even if it is another wo
 requires a conflict repair, RunWield continues verification and publication once the repair is accepted.
 If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
 
+**Publish after successful Git hook edits.** This rule covers implementation checkpoints, source seals, clean staging
+merges, repair reintegration, conflict-repair seals, and approved worktree setup. Before RunWield finishes a clean staging
+or reintegration merge with `git commit`, it runs the Project's `pre-merge-commit` hook, and `git commit` then runs
+`pre-commit`. A conflict-repair seal runs `pre-commit` only. RunWield publishes the adjusted commit with the same parents
+and records the changed files and both trees in the publication receipt. Files that commit hooks leave, before or after
+the commit, are part of the recorded Hook Adjustment. RunWield adds these files without running the hooks again.
+RunWield does not repeat CI or AI review or ask for new Code Review approval for a recorded Hook Adjustment.
+
 **Prepare staging before a publication commit.** RunWield uses the Project's approved
 [worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
 handoff that can commit. Preparation in the execution checkout does not prepare staging. A retry reuses completed
-setup in staging. If setup fails, is canceled, or changes HEAD, the index, project files, or the recorded merge parents,
-RunWield stops before committing or publishing. RunWield keeps the checkout and reports the problem and the checkout
-path. Publication skips setup and setup prompts when it can fast-forward, confirm delivery, or publish an existing commit.
+setup in staging when the landing tip is unchanged. RunWield restores staged resolutions when setup unstages them,
+even if another path is still in conflict.
+RunWield combines compatible setup edits with publication and asks for a conflict resolution when edits overlap and
+cannot be combined. Cancellation preserves the checkout. Publication skips setup and setup prompts when it can
+fast-forward, confirm delivery, or publish an existing commit.
+
+**Save stray staging files and continue publication.** RunWield saves files outside a recorded resolution before
+resetting its publication checkout. This includes files left in staging after a fast-forward. It reports where it saved
+the files and continues in the same run. RunWield keeps recorded resolutions and leaves the user's landing checkout
+untouched by staging recovery. If the landing branch moves before RunWield publishes a saved staging merge, a retry
+merges the reviewed source onto the new tip.
 
 **Remove worktrees and merged branches after delivery.** RunWield removes a delivered Change's worktree and
 merged local branches when `cleanupMergedWorktrees` is `true` (the default). RunWield keeps the landing branch.
@@ -1325,6 +1374,27 @@ delivery, it reports the checkout as unavailable and keeps the Session history.
 - **CORE-PUB-18** If the worktree or a submodule has local work that delivery or the submodule remote does not contain,
   RunWield keeps the worktree, reports its location, and leaves the Plan Verified.
 - **CORE-PUB-19** `wld plans doctor` lists delivered leftovers without changing files. With `--repair`, RunWield removes only the safe ones.
+- **CORE-PUB-20** When setup unstages a resolved path while another path is still in conflict, RunWield restores the
+  staged resolution.
+- **CORE-PUB-21** When startup setup needs a command in Connect, including after I stop at the repair limit, RunWield
+  asks me to confirm or correct the command and keeps my changes.
+- **CORE-PUB-22** When RunWield finishes a clean staging or reintegration merge, it runs the Project's
+  `pre-merge-commit` hook before the commit and `pre-commit` during it. A rejection from either hook starts a staging
+  repair with the hook output. Edits from either hook are recorded in the Hook Adjustment.
+- **CORE-PUB-23** When a commit hook reformats and re-stages files during publication, RunWield publishes the commit,
+  records the adjusted files, and does not run validation again.
+- **CORE-PUB-24** When a commit hook leaves unstaged edits, RunWield adds them to the same commit with the same parents
+  and does not run the hooks again.
+- **CORE-PUB-25** When a commit hook rejects a publication commit, RunWield sends the hook output to repair in the
+  checkout where the hook ran. RunWield does not report a merge conflict for a hook rejection.
+- **CORE-PUB-26** When a hook leaves stray files in the staging checkout, RunWield saves them at a reported location
+  and continues publication in the same run.
+- **CORE-PUB-27** When the approved setup command changes files, RunWield records the change and continues.
+  When setup fails, a repair turn gets the setup output.
+- **CORE-PUB-28** When a hook leaves files in staging after a fast-forward publication, RunWield saves them at a
+  reported location, publishes without them, and removes the staging checkout.
+- **CORE-PUB-29** When the landing branch moves after RunWield saved a staging merge that it did not publish, the retry
+  merges again onto the new tip and publishes, or starts a conflict repair.
 - If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
 - If files remain after worktree cleanup, I can find the saved files at the reported location.
 - If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in
@@ -1533,12 +1603,11 @@ candidate before it can use that checkpoint.
 If the same worktree checkpoint later records only RunWield's own Git ignore update, the saved review remains valid
 when its original tree and the exact update can be verified.
 
-**Acceptance: Retry an interrupted Git checkpoint.** If a Git hook rejects a reviewed candidate, its pending receipt
-keeps its original target. After repairing and reviewing changed files, the owner can record a separate candidate
-in the same validation run. A checked retry of an older pending receipt retains its original target and verifies the
-committed files against the accepted review, including after a Git hook changes the files. If the hook commits changed
-files, the original receipt stays rejected. The owner can review those files as a separate candidate in the same
-validation run, and later recovery leaves the rejected receipt intact.
+**Acceptance: Retry an interrupted Git checkpoint.** A pending receipt keeps its original target. On retry,
+RunWield checks the committed files against the accepted review and any recorded Hook Adjustment. If a publication
+hook commits adjusted files, RunWield records the adjustment and keeps the original review approval. If the source
+seal hook rejects the commit, the pending receipt retains its target and RunWield sends the work to CI repair.
+RunWield checks and reviews the repair as a new candidate in the same validation run.
 
 **Requirement: Bind saved human approval to the current candidate.**
 

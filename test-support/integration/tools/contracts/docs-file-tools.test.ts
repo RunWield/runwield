@@ -13,7 +13,11 @@ import { join } from "node:path";
 import { createWriteToolDefinition, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { TextContent } from "@earendil-works/pi-ai";
 import { toolRegistry } from "@runwield/tools";
-import { createEditDocsToolDefinition, createSingleEditToolDefinition, createWriteDocsToolDefinition } from "@runwield/session-runtime/host/native-file-shell-tools";
+import {
+    createEditDocsToolDefinition,
+    createSingleEditToolDefinition,
+    createWriteDocsToolDefinition,
+} from "@runwield/session-runtime/host/native-file-shell-tools";
 
 type DocsTool = ReturnType<typeof createWriteDocsToolDefinition | typeof createEditDocsToolDefinition>;
 

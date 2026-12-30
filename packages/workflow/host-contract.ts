@@ -81,6 +81,7 @@ export interface EpicContinuation {
 export type WorkflowValidationResult = {
     kind: "verified" | "paused" | "failed" | "validation_repair_handoff" | "host_request";
     hostRequest?: ValidationHostRequest;
+    preservedFiles?: string[];
     workRecord?: WorkRecord;
     planName: string;
     projectRoot: string;
@@ -134,6 +135,8 @@ export async function hostReportReceipt(
 
 export interface HostValidationOptions {
     signal?: AbortSignal;
+    /** Allow a current response to restart validation if its candidate changed. */
+    submittingResponse?: boolean;
     /** The carrier saved this response before a previous process lost its acknowledgement. */
     recover?: boolean;
 }
@@ -440,6 +443,7 @@ export type ValidationInteractionRequest<
     type: ValidationInteractionType;
     options?: ValidationInteractionOption[];
     allowEmpty?: boolean;
+    defaultValue?: string;
 };
 
 /** Review attachments may carry image bytes or a reference to the saved image. */
@@ -482,9 +486,7 @@ export type PostVerificationHandoffParams = {
     projectRoot: string;
 };
 
-export type ValidationCheck =
-    | { coverage: "full"; fallbackReason?: string }
-    | { coverage: "affected"; tests: number };
+export type ValidationCheck = { coverage: "full"; fallbackReason?: string } | { coverage: "affected"; tests: number };
 
 /** Local CI result shape the engine consumes. */
 export type ValidationLocalCIResult =

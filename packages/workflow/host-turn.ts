@@ -10,6 +10,7 @@ import {
 } from "./host-contract.ts";
 import { readSettledHostCompletion } from "./host-delivery.ts";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
+import { buildValidationUserMessage } from "./validation-user-messages.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
 
 export function createHostValidationAttempt(state: ActiveExecutionWorkflow): HostValidationAttempt {
@@ -52,14 +53,23 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
             });
             if (result.kind === "host_request" && result.hostRequest)
                 return { kind: "host_request" as const, request: result.hostRequest };
-            if (result.kind === "verified")
+            if (result.kind === "verified") {
+                const warning = [
+                    result.reason,
+                    ...(result.preservedFiles ?? []).map((path) =>
+                        buildValidationUserMessage({ kind: "publication_files_preserved", path }),
+                    ),
+                ]
+                    .filter(Boolean)
+                    .join("\n");
                 return {
                     kind: "verified" as const,
                     planName: plan.name,
                     completionMode: result.completionMode,
                     workRecord: result.workRecord,
-                    ...(result.reason && { warning: result.reason }),
+                    ...(warning && { warning }),
                 };
+            }
             return hostValidationPause(result.kind === "failed" ? "failed" : "paused", result.reason, result.recovery);
         } catch (error) {
             if (!(error instanceof ValidationHostRejected)) throw error;
@@ -74,8 +84,12 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
         async preflightHostValidation(response, options) {
             assertHostValidationLive(options?.signal);
             const plan = await planFor(response.identity.attemptId);
-            const { preflightValidationHostResponse } = await import("./validation-supervisor.ts");
-            await preflightValidationHostResponse({
+            const { preflightValidationHostResponse, preflightValidationHostSubmission } =
+                await import("./validation-supervisor.ts");
+            const preflight = options?.submittingResponse
+                ? preflightValidationHostSubmission
+                : preflightValidationHostResponse;
+            await preflight({
                 projectRoot: project.root,
                 planName: plan.name,
                 expectedPlanId: plan.id,

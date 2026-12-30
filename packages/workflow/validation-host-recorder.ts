@@ -2,6 +2,7 @@ import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { toolRegistry } from "@runwield/tools";
 import type { Project } from "@runwield/projects";
 import { openWorkRecordRecording } from "./work-record-recording.ts";
+import { publishedCommitLines } from "./publication.ts";
 import { ValidationHostRejected } from "./host-contract.ts";
 
 const recorderTool = toolRegistry.get("work_record_completed");
@@ -28,13 +29,11 @@ export function parseRecorderSections(json: string): RecorderSections {
 }
 
 export function recorderPrompt(plan: Plan): string {
-    const landing = plan.state.publication;
     const delivery =
-        landing.status === "published"
-            ? `Published commit ${landing.commit} on ${landing.landingBranch}.`
-            : plan.state.completion?.kind === "user" && plan.state.completion.withoutRepositoryChanges
-              ? plan.state.completion.note
-              : "Validation passed in place. Recording must finish before verification.";
+        publishedCommitLines(plan.state.publication) ??
+        (plan.state.completion?.kind === "user" && plan.state.completion.withoutRepositoryChanges
+            ? plan.state.completion.note
+            : "Validation passed in place. Recording must finish before verification.");
     return [
         "Create a Work Record for the delivered Plan. Submit the work_record_completed sections.",
         "Read the execution report for the accepted implementation and validation evidence before writing.",

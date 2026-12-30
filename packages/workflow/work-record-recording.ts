@@ -8,6 +8,7 @@ import {
 } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { ToolParameters } from "@runwield/tools";
+import { publishedCommitLines } from "./publication.ts";
 import { epicChildRecordingSkipReason, isEpicChild, isEpicRepair } from "./epic-child-policy.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { ValidationHostRejected, ValidationHostShutdown, ValidationHostWait } from "./host-contract.ts";
@@ -83,7 +84,12 @@ function formatCompletion(plan: Plan): string {
     const { completion } = plan.state;
     if (completion?.kind === "user") return `User verified on ${completion.at}.\n\n${completion.note}`;
     if (completion?.kind === "runwield") {
-        return `RunWield verified on ${completion.at}.`;
+        const publication = plan.state.publication;
+        const delivery =
+            publication.status === "published" && publication.hookAdjustments?.length
+                ? publishedCommitLines(publication)
+                : undefined;
+        return [`RunWield verified on ${completion.at}.`, delivery].filter(Boolean).join("\n\n");
     }
     if (isInPlaceDelivery(plan)) return "Validation passed in place.";
     return plan.state.status === PlanStatuses.USER_VERIFIED ? "User verified." : "RunWield verified.";

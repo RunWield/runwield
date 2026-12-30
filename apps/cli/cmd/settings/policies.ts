@@ -51,7 +51,12 @@ export function getPolicySettings(projectRoot: string): PolicySetting[] {
             current: executionPreferences.mechanicalValidation,
             description: "Choose which automated Project checks run",
             choices: [
-                { value: "auto", label: "Auto (default)", description: "Affected tests for Quick Fixes and review repairs when available; full checks otherwise" },
+                {
+                    value: "auto",
+                    label: "Auto (default)",
+                    description:
+                        "Affected tests for Quick Fixes and review repairs when available; full checks otherwise",
+                },
                 { value: "full", label: "Full", description: "Always run the full Verification Command" },
                 { value: "off", label: "Off", description: "Skip Mechanical Validation" },
             ],

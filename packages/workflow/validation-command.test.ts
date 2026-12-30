@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile, stat as fsStat, readFile as fsReadFile } from "node:fs/promises";
+import {
+    mkdtemp as fsMkdtemp,
+    rm as fsRm,
+    writeFile as fsWriteFile,
+    stat as fsStat,
+    readFile as fsReadFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";

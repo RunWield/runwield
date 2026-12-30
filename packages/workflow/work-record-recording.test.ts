@@ -173,7 +173,10 @@ test("CORE-WR-1: an Epic child gets no automatic record or backfill", async (t) 
         store,
         runRecorder() {
             recorderTurns++;
-            return Promise.resolve({ kind: "submitted", sections: { title: "Delivered work", summary: "The result." } });
+            return Promise.resolve({
+                kind: "submitted",
+                sections: { title: "Delivered work", summary: "The result." },
+            });
         },
     });
     for (const child of [ordinary, repair]) {

@@ -18,8 +18,7 @@ export type ValidationUserMessageKey =
 const MESSAGES: Record<ValidationUserMessageKey, string> = {
     running_tests: "Running tests and CI now.",
     plan_fixed: "The Plan copy is fixed. We will go on.",
-    publication_note_failed:
-        "RunWield could not save the validation note. Your work is safe. Try again.",
+    publication_note_failed: "RunWield could not save the validation note. Your work is safe. Try again.",
     merge_failed: "The merge did not work. Your work is safe. RunWield will try to fix it.",
     retry_pause: "The check stopped. Your work is safe. Try again.",
     already_running: "The check is still on.",
@@ -44,7 +43,7 @@ export type ValidationMessageRequest =
     | { kind: "repair_feedback_default" }
     | { kind: "reviewer_nudge"; round: number; attempt: number }
     | { kind: "integration_notes_saved"; count: number; epicPlanName: string }
-    | { kind: "ci_limit"; repairs: number; check?: ValidationCheck }
+    | { kind: "ci_limit"; repairs: number; checkpoint?: boolean; check?: ValidationCheck }
     | { kind: "no_changes_prompt"; report: string }
     | { kind: "no_changes_note"; report: string }
     | { kind: "no_changes_verified" }
@@ -73,6 +72,7 @@ export type ValidationMessageRequest =
     | { kind: "merge_dispatch" }
     | { kind: "publication_target_changed"; targetBranch: string; savedTargetBranch: string }
     | { kind: "publication_files_preserved"; path: string }
+    | { kind: "setup_history_moved_again"; path: string }
     | {
           kind: "publication_blocked";
           planName: string;
@@ -206,6 +206,8 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                 request.count === 1 ? "" : "s"
             } for Epic ${request.epicPlanName}. These are for its later check. They do not ask for a fix.`;
         case "ci_limit":
+            if (request.checkpoint)
+                return `A Git hook still rejects the implementation checkpoint after ${request.repairs} repairs. Choose how to continue.`;
             return request.check?.coverage === "affected"
                 ? `The affected tests failed. CI repairs so far: ${request.repairs}. Choose how to continue.`
                 : `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
@@ -271,11 +273,11 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                 case "artifact_preparation":
                     return `Publishing ${request.planName} is paused because RunWield could not save its completion records, even after retrying. Your checked changes and review decision are saved. Report this RunWield error before retrying publication; reloading the Plan alone will not fix it.`;
                 case "candidate_checkpoint":
-                    return `Git could not save the final validation files for ${request.planName}, so publication is paused. Your changes and review decision are saved in the worktree. Fix the Git hook or commit error reported in the console, then retry publication.`;
+                    return `Git could not save the final validation files for ${request.planName}, so publication is paused. Your changes and review decision are saved in the worktree. See the Git error in the console for details.`;
                 case "lifecycle_staging":
                     return `Publishing ${request.planName} is paused because RunWield could not save the Plan's completed validation, even after retrying. Your checked changes and review decision are saved. Report this RunWield error before retrying publication; reloading the Plan alone will not fix it.`;
                 case "candidate_sealing":
-                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. Fix the Git hook or commit error reported in the console, then load this Plan and run validation again.`;
+                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. See the Git error in the console for details.`;
                 case "git_publication":
                     return `RunWield could not finish adding ${request.planName} to its target branch. The validated commits are safe on the source branch. Load this Plan and run validation again to resume publication.`;
                 default: {
@@ -283,6 +285,8 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                     return exhaustiveStage;
                 }
             }
+        case "setup_history_moved_again":
+            return `Worktree setup moved Git history again. The staging checkout was preserved at ${request.path}. Correct worktree_setup_command before retrying.`;
         case "publication_files_preserved":
             return `Leftover files were saved at ${request.path}.`;
         case "publication_cleanup_incomplete": {

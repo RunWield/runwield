@@ -206,7 +206,10 @@ test("Workspace progress reads skipped checks from the saved attempt and Deliver
     await withExecution(async ({ project, plans, plan, writer, progress }) => {
         setExactProjectCustomSetting("mechanicalValidation", "off", project.root);
         setExactProjectCustomSetting("codereview", "none", project.root);
-        await workflowExecutionPreferences.update(project.root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+        await workflowExecutionPreferences.update(project.root, "project", {
+            key: "autoGenerateWorkRecords",
+            enabled: false,
+        });
         const args = { planName: plan.name, projectRoot: project.root, writer, runtime: { kind: "host" as const } };
         const initial = await runValidationAttempt(args);
         const reviewer = initial.hostRequest;
@@ -216,10 +219,15 @@ test("Workspace progress reads skipped checks from the saved attempt and Deliver
         const check = paused.stages.find(({ id }) => id === "mechanical");
         assertEquals(check?.state, "not_required");
         assertEquals(check?.detail, "Project checks did not run.");
-        const delivered = await runValidationAttempt({ ...args, hostResume: {
-            kind: "reviewer", identity: reviewer.identity, outcome: { approved: true },
-            coverage: [{ scope: "full", path: "README.md", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
-        } });
+        const delivered = await runValidationAttempt({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: true },
+                coverage: [{ scope: "full", path: "README.md", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+            },
+        });
         assertEquals(delivered.kind, "verified");
         assertEquals((await plans.get(plan.id)).validationCheckpoint, undefined);
         const reopened = await progress();
@@ -235,9 +243,14 @@ test("Workspace progress shows the saved CI failure and log at the repair limit"
         for (let round = 0; round < 3; round++) {
             const repair = result.hostRequest;
             if (repair?.kind !== "repair") throw new Error(result.reason ?? "Expected a CI repair.");
-            result = await runValidationAttempt({ ...args, hostResume: {
-                kind: "task_completed", identity: repair.identity, report: "Tried to fix the check.",
-            } });
+            result = await runValidationAttempt({
+                ...args,
+                hostResume: {
+                    kind: "task_completed",
+                    identity: repair.identity,
+                    report: "Tried to fix the check.",
+                },
+            });
         }
         assertEquals(result.hostRequest?.kind === "decision" && result.hostRequest.identity.key, "ci_limit");
         await plans.unlock(writer);
@@ -260,11 +273,15 @@ test("Workspace Plan detail keeps an AI review failure visible when Project chec
         const initial = await runValidationAttempt(args);
         const reviewer = initial.hostRequest;
         if (reviewer?.kind !== "reviewer") throw new Error(initial.reason ?? "Expected AI review with checks off.");
-        const repaired = await runValidationAttempt({ ...args, hostResume: {
-            kind: "reviewer", identity: reviewer.identity,
-            outcome: { approved: false, findings: [{ title: "Missing README instructions" }] },
-            coverage: [{ scope: "full", path: "README.md", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
-        } });
+        const repaired = await runValidationAttempt({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: false, findings: [{ title: "Missing README instructions" }] },
+                coverage: [{ scope: "full", path: "README.md", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+            },
+        });
         assertEquals(repaired.hostRequest?.kind, "repair");
         const detail = await loadWorkspaceDetail(project.root, plan.id);
         assertStringIncludes(detail.failureReason, "Missing README instructions");
@@ -275,16 +292,26 @@ test("Workspace Plan detail keeps an AI review failure visible when Project chec
 test("a fresh Session recording delivery shows the saved passing check", async () => {
     await withExecution(async ({ project, plans, plan, writer }) => {
         setExactProjectCustomSetting("codereview", "none", project.root);
-        await workflowExecutionPreferences.update(project.root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+        await workflowExecutionPreferences.update(project.root, "project", {
+            key: "autoGenerateWorkRecords",
+            enabled: false,
+        });
         await workflowValidationCommand.save(project.root, "true");
         const args = { planName: plan.name, projectRoot: project.root, writer, runtime: { kind: "host" as const } };
         const initial = await runValidationAttempt(args);
         const reviewer = initial.hostRequest;
-        if (reviewer?.kind !== "reviewer") throw new Error(initial.reason ?? "Expected AI review after the full check.");
-        const approved = await runValidationAttempt({ ...args, singleStep: true, hostResume: {
-            kind: "reviewer", identity: reviewer.identity, outcome: { approved: true },
-            coverage: [{ scope: "full", path: "README.md", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
-        } });
+        if (reviewer?.kind !== "reviewer")
+            throw new Error(initial.reason ?? "Expected AI review after the full check.");
+        const approved = await runValidationAttempt({
+            ...args,
+            singleStep: true,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: true },
+                coverage: [{ scope: "full", path: "README.md", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+            },
+        });
         assertEquals(approved.continueValidation, true);
         const published = await runValidationAttempt({ ...args, singleStep: true });
         assertEquals(published.continueValidation, true);
@@ -295,15 +322,26 @@ test("a fresh Session recording delivery shows the saved passing check", async (
         const session = createValidationSessionPort(hosted);
         try {
             assertEquals(session.getCurrentProgress(), undefined);
-            const delivered = await runValidationAttempt({ ...args, runtime: {
-                kind: "core", session, bindPorts: () => ({
-                    session, git: projectGit,
-                    localCI: { run: () => Promise.reject(new Error("Recording must not rerun checks.")) },
-                }),
-            } });
+            const delivered = await runValidationAttempt({
+                ...args,
+                runtime: {
+                    kind: "core",
+                    session,
+                    bindPorts: () => ({
+                        session,
+                        git: projectGit,
+                        localCI: { run: () => Promise.reject(new Error("Recording must not rerun checks.")) },
+                    }),
+                },
+            });
             assertEquals(delivered.kind, "verified");
-            const terminal = ui.systemCalls.find(({ validationProgress }) => validationProgress?.deliveryReport)?.validationProgress;
-            assertEquals(terminal?.deliveryReport?.rows.find(({ label }) => label === "Mechanical tests / CI")?.outcome, "Passed");
+            const terminal = ui.systemCalls.find(
+                ({ validationProgress }) => validationProgress?.deliveryReport,
+            )?.validationProgress;
+            assertEquals(
+                terminal?.deliveryReport?.rows.find(({ label }) => label === "Mechanical tests / CI")?.outcome,
+                "Passed",
+            );
             assertEquals(terminal?.checks.ci, "passed");
         } finally {
             await hosted.dispose();

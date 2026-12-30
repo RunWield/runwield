@@ -151,12 +151,22 @@ test("Init saves an optional affected tests command and planning cannot set it",
     const affectedTestsCommand = "npm run lint && npx vitest run {tests}";
     assertEquals((await executeTool(operation, { affectedTestsCommand: "vitest run" })).details.outcome, "rejected");
     const planning = createSaveProjectCommandsTool(projectRoot, { planning: true });
-    const forbidden = await planning.execute("planning", { command: "npm run ci", affectedTestsCommand }, undefined, undefined, EXTENSION_CONTEXT);
+    const forbidden = await planning.execute(
+        "planning",
+        { command: "npm run ci", affectedTestsCommand },
+        undefined,
+        undefined,
+        EXTENSION_CONTEXT,
+    );
     assertEquals(forbidden.details.outcome, "rejected");
     await assertRejects(() => fsStat(join(projectRoot, ".wld", "settings.json")), Error, "ENOENT");
-    assertEquals((await executeTool(operation, { affectedTestsCommand })).details, { outcome: "saved", affectedTestsCommand });
+    assertEquals((await executeTool(operation, { affectedTestsCommand })).details, {
+        outcome: "saved",
+        affectedTestsCommand,
+    });
     await executeTool(operation, { command: "npm run ci" });
     assertEquals(await readProjectSettings(projectRoot), {
-        verification_command: "npm run ci", affected_tests_command: affectedTestsCommand,
+        verification_command: "npm run ci",
+        affected_tests_command: affectedTestsCommand,
     });
 });

@@ -217,12 +217,17 @@ function scenarioPattern(id: string) {
 }
 
 /** Find repository-relative paths carrying an exact claimed ID at the candidate commit. */
-export async function findClaimedScenarioFiles(cwd: string, commit: string, claimed: readonly ScenarioClaim[]): Promise<string[]> {
+export async function findClaimedScenarioFiles(
+    cwd: string,
+    commit: string,
+    claimed: readonly ScenarioClaim[],
+): Promise<string[]> {
     if (!claimed.length) return [];
     const ids = [...new Set(claimed.map(({ id }) => id))];
     const patterns = ids.map(scenarioPattern);
     const files = await searchCommit(cwd, commit, ids);
-    return [...files].filter(([, lines]) => lines.some((line) => patterns.some((pattern) => pattern.test(line))))
+    return [...files]
+        .filter(([, lines]) => lines.some((line) => patterns.some((pattern) => pattern.test(line))))
         .map(([path]) => path);
 }
 

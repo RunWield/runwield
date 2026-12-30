@@ -1,19 +1,26 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { link, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
 import { captureReviewCandidate, captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
+import { SetupMovedHistory, SetupNeedsCommand, workflowExecutionSetup } from "./execution-setup.ts";
 import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
 import { finishPlanPublication, publishValidatedPlan, verifyPublication } from "./publication.ts";
-import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
+import {
+    preparePublicationRepair,
+    PublicationConflict,
+    publishExecutionWorktreeIsolated,
+    sealPublicationRepair,
+} from "./isolated-publication.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
+import type { StagingMerge } from "./validation-attempt.ts";
 
 const directories: string[] = [];
 
@@ -589,6 +596,98 @@ describe("execution with the Plan Store", () => {
         expect(current.state.executionId).toBeUndefined();
     });
 
+    test("CORE-PUB-27: approved setup edits are recorded in the next commit", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup edits");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
+        await writeFile(join(tree.path, "planning.txt"), "planning\n");
+        setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' >> source.txt", cwd);
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        let checks = 0;
+        host.assertLive = () => {
+            if (++checks === 3) throw new Error("Interrupted before start");
+        };
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+            "Interrupted before start",
+        );
+        expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
+        const workflow = await openCheckoutWorkflow({ cwd, planId: plan.id, planName: plan.name });
+        const attempt = await workflow.startOrResume();
+        try {
+            const saved = (await plans.get(plan.id)).state.execution;
+            if (saved?.mode !== "worktree") throw new Error("Expected a saved worktree execution");
+            expect(saved.setupHookAdjustment?.files).toEqual(["source.txt"]);
+            expect(saved.setupHookAdjustment).toEqual(attempt.state.setupHookAdjustment);
+            await attempt.acceptCompletion({ executionReport: "Finish the Plan." });
+            expect(git(tree.path, "show", "HEAD:source.txt")).toBe("before\nsetup");
+            expect(git(tree.path, "show", "HEAD:planning.txt")).toBe("planning");
+        } finally {
+            await attempt.release();
+        }
+    });
+
+    test("CORE-PUB-27: setup moving HEAD leaves startup ready and keeps the worktree", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup moves HEAD");
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "git switch --detach HEAD; printf keep > recovery.txt",
+            cwd,
+        );
+        const moved = await startActiveExecutionWorkflow({ project, planId: plan.id }).then(
+            () => {
+                throw new Error("Expected setup to reject the detached HEAD");
+            },
+            (error: Error) => {
+                if (!(error instanceof SetupMovedHistory)) throw error;
+                return error;
+            },
+        );
+        const saved = await plans.get(plan.id);
+        expect(saved.state.status).toBe("ready_for_work");
+        expect(saved.state.executionId).toBeUndefined();
+        expect(await readFile(join(moved.cwd, "recovery.txt"), "utf8")).toBe("keep");
+    });
+
+    test("CORE-PUB-27: a repository setup command cannot override startup approval", async () => {
+        const { cwd, project, approve } = await fixture(true);
+        const plan = await approve("approval required");
+        await mkdir(join(cwd, ".wld"), { recursive: true });
+        await writeFile(
+            join(cwd, ".wld/settings.json"),
+            JSON.stringify({ worktree_setup_command: "printf unapproved > unapproved.txt" }),
+        );
+        git(cwd, "add", "-f", ".wld/settings.json");
+        git(cwd, "commit", "-qm", "Repository setup setting");
+        git(cwd, "switch", "-qc", "primary", "HEAD^");
+        git(cwd, "config", "core.hooksPath", join(cwd, ".git", "hooks"));
+        await writeFile(join(cwd, ".git/hooks/pre-commit"), "#!/bin/sh\ntrue\n", { mode: 0o755 });
+        const startup = startActiveExecutionWorkflow({ project, planId: plan.id });
+        await expect(startup).rejects.toBeInstanceOf(SetupNeedsCommand);
+        await expect(startup).rejects.toThrow("needs an approved command");
+        const tree = await projectGit.worktree(project, plan.id);
+        expect(tree).toBeDefined();
+        expect(workflowExecutionSetup.readLocalCommand(tree!.path)).toBe("printf unapproved > unapproved.txt");
+        const repairLocalCommandBaseline = workflowExecutionSetup.readLocalCommand(tree!.path);
+        for (const command of ["exit 7", "", "true"]) {
+            await workflowExecutionSetup.clearReceipt(tree!.path);
+            setExactProjectCustomSetting("worktree_setup_command", command, cwd);
+            const attempt = workflowExecutionSetup.prepare(tree!.path, {
+                projectRoot: cwd,
+                retryAfterRepair: true,
+                repairLocalCommandBaseline,
+            });
+            if (command === "exit 7") await expect(attempt).rejects.toThrow("failed (exit 7)");
+            else await attempt;
+            await expect(readFile(join(tree!.path, "unapproved.txt"))).rejects.toThrow("ENOENT");
+        }
+    });
+
     test("keeps setup failures resumable without starting execution", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const plan = await approve("setup");
@@ -1079,7 +1178,7 @@ exec git "$@"
                 process.execPath,
                 [
                     "-e",
-                    `import { publishExecutionWorktreeIsolated } from ${JSON.stringify(new URL("./isolated-publication.ts", import.meta.url).href)};
+                    `import { preparePublicationRepair, PublicationConflict, publishExecutionWorktreeIsolated, sealPublicationRepair } from ${JSON.stringify(new URL("./isolated-publication.ts", import.meta.url).href)};
 process.env.RUNWIELD_TEST_PID = String(process.pid);
 await publishExecutionWorktreeIsolated({ ...${JSON.stringify(input)}, assertCurrent: async () => {} });`,
                 ],
@@ -1330,4 +1429,445 @@ exec git "$@"
         expect(git(remote, "rev-parse", "main")).toBe(external);
         expect(git(cwd, "rev-parse", "refs/remotes/upstream/main")).toBe(external);
     });
+});
+
+for (const mode of ["interrupted fold", "staged stray", "untracked stray", "failed delivery"] as const) {
+    const interruptFold = mode !== "failed delivery";
+    const moved = mode === "staged stray" || mode === "untracked stray";
+    const title = moved
+        ? `${mode === "untracked stray" ? "R3-10" : "CORE-PUB-29"}: staging preserves the ${mode} after the landing tip moves during a fold`
+        : `CORE-PUB-24: staging ${interruptFold ? "resumes an interrupted fold" : "reuses an adjusted merge after failed delivery"}`;
+    test(title, async () => {
+        const { cwd, project } = await fixture(true);
+        const base = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-qc", "source");
+        await writeFile(join(cwd, "source.txt"), "reviewed\n");
+        git(cwd, "commit", "-qam", "Source");
+        const sourceCommit = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-q", "main");
+        git(cwd, "commit", "--allow-empty", "-qm", "Advance landing");
+        let target = git(cwd, "rev-parse", "HEAD");
+        const planId = crypto.randomUUID();
+        const stage = join(project.path, "staging", planId);
+        setExactProjectCustomSetting("worktree_setup_command", "true", cwd);
+        const hooks = join(cwd, ".git", "hooks");
+        git(cwd, "config", "core.hooksPath", hooks);
+        await writeFile(
+            join(hooks, "pre-commit"),
+            `#!/bin/sh
+set -eu
+printf '.hook-counter\n' >> "$(git rev-parse --git-common-dir)/info/exclude"
+printf '1\n' >> .hook-counter
+printf 'formatted\n' > source.txt
+`,
+            { mode: 0o755 },
+        );
+        const saved: { merge?: StagingMerge } = {};
+        let stop = interruptFold;
+        let stopBeforeCheckpoint = false;
+        const preserved: string[] = [];
+        const publish = () =>
+            publishExecutionWorktreeIsolated({
+                project,
+                planId,
+                sourceCommit,
+                landingBranch: "main",
+                stagingMerge: saved.merge,
+                onPreservedFiles(path) {
+                    preserved.push(path);
+                },
+                onStagingMerge(merge) {
+                    if (stopBeforeCheckpoint)
+                        return Promise.reject(new Error("Interrupted before saving the new merge"));
+                    saved.merge = merge;
+                    if (merge.fold && stop) return Promise.reject(new Error("Interrupted after saving the fold"));
+                    return Promise.resolve();
+                },
+                async assertCurrent() {},
+            });
+        if (!interruptFold) await writeFile(join(cwd, "source.txt"), "blocking landing edit\n");
+        await expect(publish()).rejects.toThrow(interruptFold ? "Could not integrate" : "has local edits");
+        expect(git(cwd, "rev-parse", "main")).toBe(target);
+        if (interruptFold) {
+            const fold = saved.merge?.fold;
+            if (!fold) throw new Error("Expected a saved fold checkpoint");
+            expect(fold.site).toBe("staging_merge");
+            expect(git(stage, "status", "--porcelain")).toContain("source.txt");
+            stop = false;
+            if (moved) {
+                await writeFile(join(stage, "stray.txt"), "stray after fold checkpoint\n");
+                if (mode === "staged stray") {
+                    git(stage, "add", "stray.txt");
+                    expect(git(stage, "write-tree")).not.toBe(fold.tree);
+                } else {
+                    expect(git(stage, "write-tree")).toBe(fold.tree);
+                    expect(git(stage, "status", "--porcelain", "--", "stray.txt")).toBe("?? stray.txt");
+                }
+                const next = git(cwd, "commit-tree", "main^{tree}", "-p", target, "-m", "New landing tip");
+                git(cwd, "update-ref", "refs/heads/main", next, target);
+                target = next;
+                const stale = saved.merge;
+                stopBeforeCheckpoint = true;
+                await expect(publish()).rejects.toThrow("Interrupted before saving the new merge");
+                expect(saved.merge).toBe(stale);
+                expect(git(stage, "rev-parse", "HEAD")).toBe(target);
+                expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
+                stopBeforeCheckpoint = false;
+            }
+        } else {
+            const original = saved.merge?.commit;
+            expect(saved.merge?.adjustment?.site).toBe("staging_merge");
+            await writeFile(join(cwd, "source.txt"), "before\n");
+            const impostor = git(
+                stage,
+                "commit-tree",
+                `${base}^{tree}`,
+                "-p",
+                target,
+                "-p",
+                sourceCommit,
+                "-m",
+                "Unexplained rewrite",
+            );
+            git(stage, "checkout", "--detach", impostor);
+            await expect(publish()).rejects.toThrow("reviewed source changed");
+            expect(git(cwd, "rev-parse", "main")).toBe(target);
+            expect(original).toBeDefined();
+            git(stage, "checkout", "--detach", original!);
+            await writeFile(join(stage, "stray.txt"), "stray after merge\n");
+        }
+        const landed = await publish();
+        expect(saved.merge?.fold).toBeUndefined();
+        if (mode === "interrupted fold") expect(preserved).toEqual([]);
+        else {
+            expect(preserved).toHaveLength(1);
+            expect(await readFile(join(preserved[0]!, "stray.txt"), "utf8")).toBe(
+                moved ? "stray after fold checkpoint\n" : "stray after merge\n",
+            );
+            expect(await readdir(preserved[0]!)).toEqual(["stray.txt"]);
+            expect(git(cwd, "ls-tree", "main", "stray.txt")).toBe("");
+        }
+        expect(saved.merge?.adjustment).toEqual({
+            site: "staging_merge",
+            files: ["source.txt"],
+            expectedTree: git(cwd, "rev-parse", `${sourceCommit}^{tree}`),
+            committedTree: git(cwd, "rev-parse", "main^{tree}"),
+        });
+        expect(landed).toBe(git(cwd, "rev-parse", "main"));
+        expect(git(cwd, "show", "-s", "--format=%P", landed)).toBe(`${target} ${sourceCommit}`);
+        expect(git(cwd, "show", "main:source.txt")).toBe("formatted");
+        expect(await readFile(join(stage, ".hook-counter"), "utf8")).toBe(moved ? "1\n1\n" : "1\n");
+    });
+}
+
+for (const window of [
+    "before checkpoint",
+    "before commit",
+    "before commit with a moved target",
+    "after commit",
+] as const) {
+    const beforeCheckpoint = window === "before checkpoint";
+    const moved = window === "before commit with a moved target";
+    const beforeCommit = window !== "after commit";
+    const scenario = moved
+        ? "CORE-PUB-29: staging resumes the replacement merge before its checkpoint is saved"
+        : beforeCheckpoint
+          ? "CORE-PUB-27: staging resumes a setup merge without a checkpoint"
+          : beforeCommit
+            ? "CORE-PUB-27: staging resumes a saved setup merge before commit"
+            : "CORE-PUB-27: staging resumes a hook-adjusted setup merge";
+    test(scenario, async () => {
+        const { cwd, project } = await fixture(true);
+        const base = git(cwd, "rev-parse", "HEAD");
+        await writeFile(join(cwd, "source.txt"), "reviewed\n");
+        git(cwd, "add", "source.txt");
+        const sourceCommit = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Reviewed source");
+        git(cwd, "reset", "--hard", base);
+        git(cwd, "commit", "--allow-empty", "-qm", "Advance landing");
+        let target = git(cwd, "rev-parse", "main");
+        const planId = crypto.randomUUID();
+        const stage = join(project.path, "staging", planId);
+        const hooks = join(cwd, ".git", "hooks");
+        git(cwd, "config", "core.hooksPath", hooks);
+        setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' > setup.txt", cwd);
+        await writeFile(
+            join(hooks, "pre-commit"),
+            "#!/bin/sh\nprintf 'formatted\\n' > source.txt\ngit add source.txt\n",
+            { mode: 0o755 },
+        );
+        if (!beforeCommit) {
+            const marker = join(cwd, ".git", "interrupted");
+            await writeFile(
+                join(hooks, "post-commit"),
+                `#!/bin/sh
+if test ! -f '${marker}'; then touch '${marker}'; kill -TERM "$PPID"; fi
+`,
+                { mode: 0o755 },
+            );
+        }
+        let saved: StagingMerge | undefined;
+        let stop = beforeCommit;
+        let saveCheckpoint = !beforeCheckpoint;
+        const publish = () =>
+            publishExecutionWorktreeIsolated({
+                project,
+                planId,
+                sourceCommit,
+                landingBranch: "main",
+                stagingMerge: saved,
+                onStagingMerge(merge) {
+                    if (!stop || saveCheckpoint) saved = merge;
+                    return stop ? Promise.reject(new Error("Interrupted before commit")) : Promise.resolve();
+                },
+                async assertCurrent() {},
+            });
+        await expect(publish()).rejects.toThrow(beforeCommit ? "Interrupted before commit" : "Could not integrate");
+        expect(saved?.commit).toBeUndefined();
+        expect(git(cwd, "rev-parse", "main")).toBe(target);
+        if (beforeCommit) expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
+        if (moved) {
+            const stale = saved;
+            const next = git(cwd, "commit-tree", "main^{tree}", "-p", target, "-m", "New landing tip");
+            git(cwd, "update-ref", "refs/heads/main", next, target);
+            target = next;
+            saveCheckpoint = false;
+            await expect(publish()).rejects.toThrow("Interrupted before commit");
+            expect(saved).toBe(stale);
+            expect(git(stage, "rev-parse", "HEAD")).toBe(target);
+            expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
+        }
+        const committed = beforeCommit ? undefined : git(stage, "rev-parse", "HEAD");
+        stop = false;
+        const landed = await publish();
+        if (committed) expect(landed).toBe(committed);
+        expect(git(cwd, "show", "-s", "--format=%P", landed)).toBe(`${target} ${sourceCommit}`);
+        expect(git(cwd, "show", "main:source.txt")).toBe("formatted");
+        expect(git(cwd, "show", "main:setup.txt")).toBe("setup");
+        expect(saved?.setupAdjustment?.files).toEqual(["setup.txt"]);
+        expect(saved?.adjustment?.files).toEqual(["source.txt"]);
+        expect(saved?.setupAdjustment?.committedTree).toBe(saved?.adjustment?.expectedTree);
+    });
+}
+
+test("CORE-PUB-20: setup keeps a staged resolution beside an open conflict", async () => {
+    const { cwd, project } = await fixture(true);
+    for (const name of ["first.txt", "second.txt"]) await writeFile(join(cwd, name), "base\n");
+    git(cwd, "add", "first.txt", "second.txt");
+    git(cwd, "commit", "-qm", "Track both conflict paths");
+    const base = git(cwd, "rev-parse", "HEAD");
+    for (const name of ["first.txt", "second.txt"]) await writeFile(join(cwd, name), "source\n");
+    git(cwd, "add", "first.txt", "second.txt");
+    const sourceCommit = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Source edits");
+    for (const name of ["first.txt", "second.txt"]) await writeFile(join(cwd, name), "landing\n");
+    git(cwd, "commit", "-qam", "Landing edits");
+    const planId = crypto.randomUUID();
+    const input = { project, planId, sourceCommit, landingBranch: "main", assertCurrent: async () => {} };
+    const conflict = await publishExecutionWorktreeIsolated(input).then(
+        () => {
+            throw new Error("Expected a publication conflict");
+        },
+        (error: Error) => {
+            if (!(error instanceof PublicationConflict)) throw error;
+            return error;
+        },
+    );
+    const stage = conflict.cwd;
+    await writeFile(join(stage, "first.txt"), "first resolution\n");
+    git(stage, "add", "first.txt");
+    const first = git(stage, "ls-files", "-s", "first.txt");
+    const second = git(stage, "ls-files", "-s", "second.txt");
+    expect(first).toMatch(/ 0\tfirst\.txt$/);
+    expect(second.split("\n").map((entry) => entry.split(" ")[2])).toEqual([
+        "1\tsecond.txt",
+        "2\tsecond.txt",
+        "3\tsecond.txt",
+    ]);
+    setExactProjectCustomSetting("worktree_setup_command", "git reset -q HEAD -- first.txt", cwd);
+    await preparePublicationRepair(input, conflict.evidence);
+    expect(git(stage, "ls-files", "-s", "first.txt")).toBe(first);
+    expect(git(stage, "ls-files", "-s", "second.txt")).toBe(second);
+    await writeFile(join(stage, "second.txt"), "second resolution\n");
+    git(stage, "add", "second.txt");
+    const sealed = await sealPublicationRepair(input, conflict.evidence);
+    if (!("commit" in sealed) || !sealed.commit) throw new Error("Expected a sealed merge");
+    await publishExecutionWorktreeIsolated({
+        ...input,
+        repair: { evidence: conflict.evidence, commit: sealed.commit },
+    });
+    expect(git(cwd, "show", "main:first.txt")).toBe("first resolution");
+    expect(git(cwd, "show", "main:second.txt")).toBe("second resolution");
+});
+
+test("hook-running Git commits use the shared hook module", async () => {
+    const directory = new URL("./", import.meta.url);
+    for (const file of await readdir(directory, { recursive: true })) {
+        if (
+            !file.endsWith(".ts") ||
+            file.endsWith(".test.ts") ||
+            file === "hook-commit.ts" ||
+            file.split("/").includes("node_modules")
+        )
+            continue;
+        const source = await Bun.file(new URL(file, directory)).text();
+        expect(source).not.toContain("--no-verify");
+        expect(source).not.toContain("Worktree setup changed project files");
+        expect(source).not.toContain("The staged resolution changed before committing");
+        const outsideHookModule = source.replace(/\bcommitThroughHooks\s*\([^;]*?\[\s*["'](?:commit|merge)["']/gs, "");
+        // Match command literals even when a local wrapper, rather than executionGit, takes the arguments.
+        expect(outsideHookModule, file).not.toMatch(/(?:[(,\[]\s*)["']commit["'](?=\s*[,\])])/);
+        expect(outsideHookModule, file).not.toMatch(/["']merge["']\s*,\s*["']--(?!ff-only["'])/);
+        expect(outsideHookModule, file).not.toMatch(
+            /(?:\bexecutionGit(?:WithSignal)?\s*\([^;]*?|[(\[]\s*)["']merge["'](?!\s*,\s*["']--ff-only["'])/s,
+        );
+    }
+});
+
+test("staging saves checkout hook files and staged-only entries before merging", async () => {
+    const { cwd, project } = await fixture(true);
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "reviewed\n");
+    git(cwd, "commit", "-qam", "Source");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    const hooks = join(cwd, ".git", "hooks");
+    git(cwd, "config", "core.hooksPath", hooks);
+    const planId = crypto.randomUUID();
+    await writeFile(
+        join(hooks, "post-checkout"),
+        `#!/bin/sh
+set -eu
+printf 'stray\n' >> source.txt
+printf 'index only\n' > index-only.txt
+git add index-only.txt
+rm index-only.txt
+printf 'staged version\n' > two-versions.txt
+git add two-versions.txt
+printf 'working version\n' > two-versions.txt
+ln -s ../outside stray-link
+`,
+        { mode: 0o755 },
+    );
+    const preserved: string[] = [];
+    await expect(
+        publishExecutionWorktreeIsolated({
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        }),
+    ).resolves.toBe(sourceCommit);
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]).toStartWith(join(project.path, "staging-preserved", planId));
+    expect(await readFile(join(preserved[0]!, "source.txt"), "utf8")).toBe("before\nstray\n");
+    expect(await readFile(join(preserved[0]!, "index-only.txt"), "utf8")).toBe("index only\n");
+    expect(await readlink(join(preserved[0]!, "stray-link"))).toBe("../outside");
+    expect(await readFile(join(preserved[0]!, "two-versions.txt"), "utf8")).toBe("working version\n");
+    const metadata = (await readdir(preserved[0]!)).find((name) => name.startsWith(".index-"));
+    expect(await readFile(join(preserved[0]!, metadata!, "staged.patch"), "utf8")).toContain("+staged version\n");
+    expect(git(cwd, "show", "main:source.txt")).toBe("reviewed");
+    expect(git(join(project.path, "staging", planId), "status", "--porcelain")).toBe("");
+});
+
+test("a superseded staging commit does not block publication or lose a tracked edit hidden by Git's cache", async () => {
+    const { cwd, project } = await fixture(true);
+    git(cwd, "config", "core.trustctime", "false");
+    const target = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "reviewed\n");
+    git(cwd, "commit", "-qam", "Current candidate");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    const planId = crypto.randomUUID();
+    const stage = join(project.path, "staging", planId);
+    const previous = git(cwd, "commit-tree", `${target}^{tree}`, "-p", target, "-m", "Superseded candidate");
+    git(cwd, "worktree", "add", "--detach", stage, previous);
+    const file = join(stage, "source.txt");
+    const time = new Date("2000-01-01T00:00:00Z");
+    await utimes(file, time, time);
+    git(stage, "update-index", "--refresh");
+    await writeFile(file, "hidden\n");
+    await utimes(file, time, time);
+    expect(git(stage, "status", "--porcelain")).toBe("");
+    const preserved: string[] = [];
+    expect(
+        await publishExecutionWorktreeIsolated({
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        }),
+    ).toBe(sourceCommit);
+    expect(await readFile(join(preserved[0]!, "source.txt"), "utf8")).toBe("hidden\n");
+    expect(await readFile(file, "utf8")).toBe("reviewed\n");
+    expect(git(stage, "status", "--porcelain")).toBe("");
+});
+
+test("repair reintegration saves stray files without replacing the previous repair", async () => {
+    const { cwd, project } = await fixture(true);
+    const previousTarget = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "source\n");
+    git(cwd, "commit", "-qam", "Source");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    await writeFile(join(cwd, "new.txt"), "new landing file\n");
+    git(cwd, "add", "new.txt");
+    git(cwd, "commit", "-qm", "Advance landing");
+    const targetHead = git(cwd, "rev-parse", "HEAD");
+    const previousRepairCommit = git(
+        cwd,
+        "commit-tree",
+        `${sourceCommit}^{tree}`,
+        "-p",
+        previousTarget,
+        "-p",
+        sourceCommit,
+        "-m",
+        "Accepted repair",
+    );
+    const planId = crypto.randomUUID();
+    const stage = join(project.path, "staging", planId);
+    git(cwd, "worktree", "add", "--detach", stage, previousRepairCommit);
+    await writeFile(join(stage, "untracked.txt"), "reintegration stray\n");
+    const preserved: string[] = [];
+    const result = await preparePublicationRepair(
+        {
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        },
+        { landingBranch: "main", targetHead, sourceCommit, previousRepairCommit, createRemote: false },
+    );
+    expect(result.merging).toBe(false);
+    expect(git(stage, "show", "-s", "--format=%P", result.head)).toBe(`${previousRepairCommit} ${targetHead}`);
+    expect(git(stage, "show", "HEAD:source.txt")).toBe("source");
+    expect(await readFile(join(preserved[0]!, "untracked.txt"), "utf8")).toBe("reintegration stray\n");
+    expect(git(stage, "status", "--porcelain")).toBe("");
+});
+
+test("retired publication errors are absent and the staging-recovery scenario is documented", async () => {
+    const directory = new URL("./", import.meta.url);
+    for (const file of await readdir(directory, { recursive: true })) {
+        if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+        const source = await Bun.file(new URL(file, directory)).text();
+        expect(source).not.toMatch(
+            /changed while committing|changed while sealing|accepted publication repair changed|publication checkout has unfinished changes/,
+        );
+    }
+    const prd = await Bun.file(new URL("../../docs/prd/runwield-core-prd.md", import.meta.url)).text();
+    expect(prd).toContain("#delivery-and-publication");
+    for (let id = 10; id <= 16; id++) expect(prd).toContain(`**CORE-PUB-${id}**`);
 });

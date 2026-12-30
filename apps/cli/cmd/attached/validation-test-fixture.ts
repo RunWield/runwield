@@ -19,6 +19,7 @@ import {
     writeAttachedWorkflowRecord,
 } from "@runwield/workflow/attached-record-store";
 import {
+    ATTACHED_IMPLEMENTER_CONTRACT_VERSION,
     type AttachedJsonObject,
     type AttachedLifecycleOperationName,
     type AttachedOperationResult,
@@ -29,6 +30,7 @@ interface HostFixtureOptions {
     nonGit?: boolean;
     command?: string | null;
     planOnly?: boolean;
+    implementationPending?: boolean;
     deliveryBranch?: string;
     planMarkdown?: string;
     epicRepair?: boolean;
@@ -101,7 +103,8 @@ async function hostFixture(options: HostFixtureOptions) {
         const issuedPlan = await plans.get(plan.id);
         if (!options.planOnly)
             await writeFile(join(cwd, "implementation.ts"), "export const value = 1; // implemented\n");
-        await attempt.acceptCompletion({ executionReport: options.attrs?.executionReport });
+        if (!options.implementationPending)
+            await attempt.acceptCompletion({ executionReport: options.attrs?.executionReport });
         if (options.attrs?.status === "reviewed")
             await plans.advance(execution.writer!, { type: "set_status", status: "reviewed" });
         const bin = join(parent, "bin");
@@ -152,15 +155,22 @@ export async function attachedValidationFixture(options: HostFixtureOptions = {}
     const location = locateAttachedWorkflows(fixture.root);
     const loaded = await loadAttachedWorkflowRecord(location, activated.workflow.workflowId);
     assert(loaded.status === "found");
+    const actionId = crypto.randomUUID();
     const seeded = {
         ...loaded.record,
         revision: loaded.record.revision + 1,
-        state: "implemented" as const,
-        pendingAction: null,
+        state: options.implementationPending ? ("implementing" as const) : ("implemented" as const),
+        pendingAction: options.implementationPending
+            ? {
+                  actionId,
+                  role: "engineer" as const,
+                  contractVersion: ATTACHED_IMPLEMENTER_CONTRACT_VERSION,
+              }
+            : null,
         plan: { planId: fixture.planId, planName: "p" },
         execution: {
             ...fixture.execution,
-            actionId: crypto.randomUUID(),
+            actionId,
             planRevision: planRevision(fixture.issuedPlan),
             planBodyRevision: approvalHash(fixture.issuedPlan.body),
         },

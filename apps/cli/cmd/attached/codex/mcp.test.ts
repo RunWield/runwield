@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
-import { CLI_PATH, EVIDENCE, activateInput, readRecordBytes, submitReview, withProject } from "../attached-test-fixture.ts";
+import {
+    CLI_PATH,
+    EVIDENCE,
+    activateInput,
+    readRecordBytes,
+    submitReview,
+    withProject,
+} from "../attached-test-fixture.ts";
 import { attachedValidationFixture } from "../validation-test-fixture.ts";
 import type { AttachedCarrierResult } from "@runwield/connect";
 import type { AttachedWorkflowRecord } from "@runwield/workflow/attached-record-store";
@@ -216,7 +223,10 @@ for (const adapterContract of [0, 2]) {
 
 test("CORE-VAL-16: Codex reaches AI review when checks are off and no command is configured", async () => {
     const version = "0.164.0-alpha.11.1";
-    const fixture = await attachedValidationFixture({ command: null }, { ...EVIDENCE, host: "codex", hostVersion: version });
+    const fixture = await attachedValidationFixture(
+        { command: null },
+        { ...EVIDENCE, host: "codex", hostVersion: version },
+    );
     const transport = new StdioClientTransport({
         command: process.execPath,
         args: bunRunArgs(CLI_PATH, "attached", "mcp", "codex"),
@@ -229,9 +239,15 @@ test("CORE-VAL-16: Codex reaches AI review when checks are off and no command is
         await setCustomSetting("mechanicalValidation", "off", "project", fixture.root);
         const position = await fixture.status();
         await client.connect(transport);
-        const response = await client.callTool({ name: "start_validation", arguments: {
-            operationId: "codex-checks-off", workflowId: fixture.workflowId, expectedRevision: position.revision, payload: {},
-        } });
+        const response = await client.callTool({
+            name: "start_validation",
+            arguments: {
+                operationId: "codex-checks-off",
+                workflowId: fixture.workflowId,
+                expectedRevision: position.revision,
+                payload: {},
+            },
+        });
         const result: AttachedCarrierResult = JSON.parse(JSON.stringify(response.structuredContent));
         assert(result.ok && result.workflow?.nextAction.kind === "validation", JSON.stringify(result));
         equal(result.workflow.nextAction.request.kind, "reviewer");

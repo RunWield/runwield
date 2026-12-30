@@ -185,7 +185,7 @@ test("the validation handoff generates an Epic child checklist and reuses the sa
     );
 });
 
-test("CORE-VAL-12: an Epic repair gets no Manual QA checklist when the setting is on", async (t) => {
+test("CORE-VAL-25: an Epic repair gets no Manual QA checklist when the setting is on", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "runwield-epic-repair-qa-"));
     const session = new HostedSession({ id: crypto.randomUUID(), cwd: root });
     t.after(async () => {

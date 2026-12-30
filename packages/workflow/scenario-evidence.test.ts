@@ -194,8 +194,14 @@ test("preserves repository-relative scenario evidence below the checkout root", 
         "nested/spec.ts": "test('PLAN-1: example');\n",
         "outside.md": "- **PLAN-1** Outside the selected directory.\n",
     });
-    const evidence = await collectScenarioEvidence({ ...repo, cwd: join(repo.cwd, "nested"), claimed: claims("PLAN-1") });
-    assert.deepEqual(evidence.duplicateDeclarations, [{ id: "PLAN-1", paths: ["nested/first.md", "nested/second[example].md"] }]);
+    const evidence = await collectScenarioEvidence({
+        ...repo,
+        cwd: join(repo.cwd, "nested"),
+        claimed: claims("PLAN-1"),
+    });
+    assert.deepEqual(evidence.duplicateDeclarations, [
+        { id: "PLAN-1", paths: ["nested/first.md", "nested/second[example].md"] },
+    ]);
     assert.deepEqual(evidence.rows, [
         { id: "PLAN-1", sources: [source], result: "tagged; suite passed", matches: ["nested/spec.ts"] },
     ]);

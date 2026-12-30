@@ -1,3 +1,11 @@
+import {
+    SetupMovedHistory,
+    SetupRejected,
+    STARTUP_SETUP_REPAIR_LIMIT,
+    workflowExecutionSetup,
+} from "@runwield/workflow/execution-setup";
+import { buildSetupRepairPrompt } from "@runwield/workflow/validation-repair-prompt";
+import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { planTakeoverPrompt, takeoverConfirmed } from "@runwield/workflow/plan-takeover";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
@@ -13,7 +21,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus, type HostedSession } from "./host.ts";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff, type EngineerTurnResult } from "./execution-agent.ts";
-import { sessionExecutionPreparationHost } from "./execution-setup.ts";
+import { sessionExecutionPreparationHost, sessionExecutionSetupInteraction } from "./execution-setup.ts";
 import type { RuntimeExecutePlanOptions } from "./runtime/workflow-options.ts";
 
 /** Outcome of a native execution turn or a prepared handoff to its next segment. */
@@ -101,7 +109,10 @@ async function settle(
         ) {
             throw new Error("The completion belongs to another execution.");
         }
-        await attempt.acceptCompletion({ executionReport: completionReport });
+        const { adjustment } = await attempt.acceptCompletion({ executionReport: completionReport });
+        if (adjustment)
+            emitSystemStatus(session, `Git hook adjusted: ${adjustment.files.join(", ")}.`, { header: "RunWield" });
+        // The saved checkpoint owns any hook rejection. Validation now handles the repair.
         if (completionClaim) acknowledgeTaskCompletion(session, completionClaim);
         return { executionComplete: true, repairRequired: false, executionContext, completionReport };
     } catch (error) {
@@ -158,15 +169,88 @@ export async function executePlan(options: ExecutePlanOptions): Promise<PlanExec
             planName,
             projectId: project.id,
         });
-        const attempt = await workflow.startOrResume({
-            hostedSession: session,
-            executionHost: sessionExecutionPreparationHost(session),
-            expectedRevision: observed.evidence.revision,
-            reviewOperationId: approval?.reviewOperationId,
-            collaborationStyle: collaboration.style,
-            collaborationRecommendation: collaboration.recommendation,
-        });
+        const executionHost = sessionExecutionPreparationHost(session);
+        let expectedRevision = observed.evidence.revision;
+        let retryAfterRepair = false;
+        let repairLocalCommandBaseline: string | null | undefined;
+        let repairs = 0;
+        let attempt: WorkflowAttempt;
+        while (true) {
+            try {
+                attempt = await workflow.startOrResume({
+                    hostedSession: session,
+                    executionHost,
+                    expectedRevision,
+                    reviewOperationId: approval?.reviewOperationId,
+                    collaborationStyle: collaboration.style,
+                    collaborationRecommendation: collaboration.recommendation,
+                    retryAfterRepair,
+                    repairLocalCommandBaseline,
+                });
+                break;
+            } catch (error) {
+                if (!(error instanceof SetupRejected || error instanceof SetupMovedHistory)) throw error;
+                const ready = await plans.get(selected.id);
+                if (
+                    ready.body !== selected.body ||
+                    ready.state.approvedHash !== approvalHash(selected.body) ||
+                    ready.state.status !== "ready_for_work" ||
+                    ready.state.executionId
+                )
+                    throw error;
+                expectedRevision = planRevision(ready);
+                const pausedSetup = { ...stopped(error), paused: true };
+                const options = [
+                    ...(error instanceof SetupRejected ? [{ value: "continue", label: "Try another repair" }] : []),
+                    { value: "edit_command", label: "Edit the setup command" },
+                    { value: "stop", label: "Stop" },
+                ];
+                if (error instanceof SetupMovedHistory || repairs >= STARTUP_SETUP_REPAIR_LIMIT) {
+                    const answer = await executionHost.requestInteraction({
+                        type: "select",
+                        prompt: error.message,
+                        options,
+                    });
+                    if (answer.outcome !== "selected" || answer.value === "stop") return pausedSetup;
+                    if (answer.value === "edit_command") {
+                        const command = await sessionExecutionSetupInteraction(session).requestCommand({
+                            prompt: "Enter the Project setup command, or leave it empty to skip setup.",
+                            defaultValue: error.command,
+                        });
+                        if (command === null) return pausedSetup;
+                        executionHost.assertLive();
+                        workflowExecutionSetup.saveApprovedCommand(project.root, command);
+                        repairLocalCommandBaseline = undefined;
+                        retryAfterRepair = true;
+                        continue;
+                    }
+                    if (answer.value !== "continue") return pausedSetup;
+                }
+                if (!(error instanceof SetupRejected)) return pausedSetup;
+                repairLocalCommandBaseline = workflowExecutionSetup.readLocalCommand(error.cwd);
+                const repair = await createValidationSessionPort(session).runIndependentRepairTurn({
+                    kind: "validation",
+                    agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
+                    cwd: error.cwd,
+                    userRequest: buildSetupRepairPrompt({
+                        executionCwd: error.cwd,
+                        repairCwd: error.cwd,
+                        command: error.command,
+                        exitCode: error.exitCode,
+                        output: error.output,
+                    }),
+                });
+                if (!repair.completed) return { ...stopped(repair.blockerText || error.message), paused: true };
+                repairs++;
+                executionHost.assertLive();
+                retryAfterRepair = true;
+            }
+        }
         const active = attempt.state;
+        if (active.setupHookAdjustment)
+            emitSystemStatus(session, `Worktree setup adjusted: ${active.setupHookAdjustment.files.join(", ")}.`, {
+                header: "RunWield",
+            });
         if (!active.writer || !active.executionCwd)
             return stopped("The execution writer or checkout is missing.", active);
         const current = await plans.checkWriter(active.writer);

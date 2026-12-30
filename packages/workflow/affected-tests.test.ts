@@ -38,11 +38,19 @@ async function fixture(t: TestContext, scope: "root" | "nested" = "root") {
     setExactProjectCustomSetting("verification_command", "bun runner.mjs full", cwd);
     setExactProjectCustomSetting("affected_tests_command", "bun runner.mjs {tests}", cwd);
     return {
-        root, nested, cwd, baseline, output,
+        root,
+        nested,
+        cwd,
+        baseline,
+        output,
         change: () => writeFile(join(nested, changedFile), "export function getAffectedValue() { return 2; }\n"),
-        run: (base = baseline) => workflowValidationCommand.run({ cwd, affectedSince: base, settingsPolicy: "exact-project" }),
+        run: (base = baseline) =>
+            workflowValidationCommand.run({ cwd, affectedSince: base, settingsPolicy: "exact-project" }),
         async received() {
-            return (await readFile(output, "utf8")).trim().split("\n").map((line): string[] => JSON.parse(line));
+            return (await readFile(output, "utf8"))
+                .trim()
+                .split("\n")
+                .map((line): string[] => JSON.parse(line));
         },
     };
 }
@@ -82,18 +90,32 @@ test("runs an untracked test with shell characters as a literal path without cha
     assert.equal(await git(repo.root, ["status", "--porcelain=v1", "--untracked-files=all"]), status);
 });
 
-test("an affected command accepts unquoted and quoted literal environment values on Unix", { skip: process.platform === "win32" }, async (t) => {
-    const repo = await fixture(t, "nested");
-    await repo.change();
-    await writeFile(join(repo.nested, "another.test.ts"), selectedSource);
-    await writeFile(join(repo.cwd, "runner.mjs"), `if (process.argv[2] !== 'full' && process.env.RUN_AFFECTED_TESTS !== '1') process.exit(1);\n${runner}`);
-    const values = ["1", '"1"', "'1'"];
-    for (const value of values) {
-        setExactProjectCustomSetting("affected_tests_command", `RUN_AFFECTED_TESTS=${value} bun runner.mjs {tests}`, repo.cwd);
-        assertAffected(await repo.run(), 2);
-    }
-    assert.deepEqual((await repo.received()).map((paths) => paths.sort()), values.map(() => ["another.test.ts", selectedFile]));
-});
+test(
+    "an affected command accepts unquoted and quoted literal environment values on Unix",
+    { skip: process.platform === "win32" },
+    async (t) => {
+        const repo = await fixture(t, "nested");
+        await repo.change();
+        await writeFile(join(repo.nested, "another.test.ts"), selectedSource);
+        await writeFile(
+            join(repo.cwd, "runner.mjs"),
+            `if (process.argv[2] !== 'full' && process.env.RUN_AFFECTED_TESTS !== '1') process.exit(1);\n${runner}`,
+        );
+        const values = ["1", '"1"', "'1'"];
+        for (const value of values) {
+            setExactProjectCustomSetting(
+                "affected_tests_command",
+                `RUN_AFFECTED_TESTS=${value} bun runner.mjs {tests}`,
+                repo.cwd,
+            );
+            assertAffected(await repo.run(), 2);
+        }
+        assert.deepEqual(
+            (await repo.received()).map((paths) => paths.sort()),
+            values.map(() => ["another.test.ts", selectedFile]),
+        );
+    },
+);
 
 test("CORE-VAL-15: a quoted test placeholder falls back to the full command", async (t) => {
     const repo = await fixture(t, "nested");
@@ -101,13 +123,19 @@ test("CORE-VAL-15: a quoted test placeholder falls back to the full command", as
     await writeFile(join(repo.nested, "another.test.ts"), selectedSource);
     const invalid = ['bun runner.mjs "{tests}"', "bun runner.mjs '{tests}'", "bun runner.mjs --file={tests}"];
     if (process.platform !== "win32") {
-        invalid.push('RUN_AFFECTED_TESTS="{tests}" bun runner.mjs {tests}', 'RUN_AFFECTED_TESTS="$CI" bun runner.mjs {tests}');
+        invalid.push(
+            'RUN_AFFECTED_TESTS="{tests}" bun runner.mjs {tests}',
+            'RUN_AFFECTED_TESTS="$CI" bun runner.mjs {tests}',
+        );
     }
     for (const template of invalid) {
         setExactProjectCustomSetting("affected_tests_command", template, repo.cwd);
         assertFallback(await repo.run(), "The affected_tests_command setting is missing or invalid.");
     }
-    assert.deepEqual(await repo.received(), invalid.map(() => ["full"]));
+    assert.deepEqual(
+        await repo.received(),
+        invalid.map(() => ["full"]),
+    );
 });
 
 test("ignores deleted test files and helpers, and falls back if no files can run", async (t) => {
@@ -127,7 +155,10 @@ test("falls back when the checkout excludes a selected test", async (t) => {
 
 test("falls back when Cymbal reaches its default seed limit", async (t) => {
     const repo = await fixture(t);
-    await writeFile(join(repo.nested, "large.ts"), Array.from({length: 50}, (_, i) => `export function changed${i}() { return ${i}; }`).join("\n"));
+    await writeFile(
+        join(repo.nested, "large.ts"),
+        Array.from({ length: 50 }, (_, i) => `export function changed${i}() { return ${i}; }`).join("\n"),
+    );
     assertFallback(await repo.run(), "The change is too large to analyze.");
     assert.deepEqual(await repo.received(), [["full"]]);
 });
@@ -173,51 +204,61 @@ test("falls back when Cymbal is absent or emits malformed JSON", { skip: process
     assert.deepEqual(await repo.received(), [["full"], ["full"]]);
 });
 
-test("cancellation during Cymbal selection starts no check and removes the temporary index", { skip: process.platform === "win32" }, async (t) => {
-    const repo = await fixture(t);
-    await withProcessGlobalTestLock(async () => {
-        const bin = join(repo.root, "bin");
-        const marker = "cymbal-index-path";
-        await mkdir(bin);
-        await writeFile(join(bin, "cymbal"), `#!/bin/sh\nprintf '%s\\n' "$GIT_INDEX_FILE" > ${marker}\nexec sleep 60\n`, { mode: 0o755 });
-        const previous = process.env.PATH;
-        process.env.PATH = `${bin}:${previous ?? ""}`;
-        const controller = new AbortController();
-        const ready = (async () => {
-            const timeout = AbortSignal.timeout(5_000);
-            while (!timeout.aborted) {
-                try {
-                    const index = (await readFile(join(repo.root, marker), "utf8")).trim();
-                    if (index) {
-                        controller.abort();
-                        return index;
+test(
+    "cancellation during Cymbal selection starts no check and removes the temporary index",
+    { skip: process.platform === "win32" },
+    async (t) => {
+        const repo = await fixture(t);
+        await withProcessGlobalTestLock(async () => {
+            const bin = join(repo.root, "bin");
+            const marker = "cymbal-index-path";
+            await mkdir(bin);
+            await writeFile(
+                join(bin, "cymbal"),
+                `#!/bin/sh\nprintf '%s\\n' "$GIT_INDEX_FILE" > ${marker}\nexec sleep 60\n`,
+                { mode: 0o755 },
+            );
+            const previous = process.env.PATH;
+            process.env.PATH = `${bin}:${previous ?? ""}`;
+            const controller = new AbortController();
+            const ready = (async () => {
+                const timeout = AbortSignal.timeout(5_000);
+                while (!timeout.aborted) {
+                    try {
+                        const index = (await readFile(join(repo.root, marker), "utf8")).trim();
+                        if (index) {
+                            controller.abort();
+                            return index;
+                        }
+                    } catch (error) {
+                        if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
                     }
-                } catch (error) {
-                    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+                    await Bun.sleep(20);
                 }
-                await Bun.sleep(20);
+                throw new Error("Cymbal did not start.");
+            })();
+            let commandStarted = false;
+            const run = workflowValidationCommand.run({
+                cwd: repo.cwd,
+                affectedSince: repo.baseline,
+                settingsPolicy: "exact-project",
+                signal: controller.signal,
+                onCommandStart() {
+                    commandStarted = true;
+                },
+            });
+            try {
+                const [index, result] = await Promise.all([ready, run]);
+                assert.equal(result.kind, "canceled");
+                assert.equal(commandStarted, false);
+                await assert.rejects(stat(index), { code: "ENOENT" });
+                await assert.rejects(stat(repo.output), { code: "ENOENT" });
+            } finally {
+                controller.abort();
+                await run;
+                if (previous === undefined) delete process.env.PATH;
+                else process.env.PATH = previous;
             }
-            throw new Error("Cymbal did not start.");
-        })();
-        let commandStarted = false;
-        const run = workflowValidationCommand.run({
-            cwd: repo.cwd,
-            affectedSince: repo.baseline,
-            settingsPolicy: "exact-project",
-            signal: controller.signal,
-            onCommandStart() { commandStarted = true; },
         });
-        try {
-            const [index, result] = await Promise.all([ready, run]);
-            assert.equal(result.kind, "canceled");
-            assert.equal(commandStarted, false);
-            await assert.rejects(stat(index), { code: "ENOENT" });
-            await assert.rejects(stat(repo.output), { code: "ENOENT" });
-        } finally {
-            controller.abort();
-            await run;
-            if (previous === undefined) delete process.env.PATH;
-            else process.env.PATH = previous;
-        }
-    });
-});
+    },
+);

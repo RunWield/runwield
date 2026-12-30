@@ -63,7 +63,9 @@ export function createSaveProjectCommandsTool(projectRoot: string, options: Save
                         type: "text",
                         text: [
                             ...(command !== undefined ? [`Saved project verification command: ${command}`] : []),
-                            ...(affectedTestsCommand !== undefined ? [`Saved Project affected tests command: ${affectedTestsCommand}`] : []),
+                            ...(affectedTestsCommand !== undefined
+                                ? [`Saved Project affected tests command: ${affectedTestsCommand}`]
+                                : []),
                             ...(setupCommand !== undefined
                                 ? [`Saved project worktree setup command: ${setupCommand || "(no setup required)"}`]
                                 : []),

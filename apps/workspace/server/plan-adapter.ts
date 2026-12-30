@@ -701,8 +701,9 @@ function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
                     : publication.status === "in_place"
                       ? { mode: "in_place" }
                       : undefined,
-            validationPhase: validation.validationPhase ?? (
-                state.status === PlanStatuses.IMPLEMENTED
+            validationPhase:
+                validation.validationPhase ??
+                (state.status === PlanStatuses.IMPLEMENTED
                     ? state.validation.status === "passed"
                         ? "semantic"
                         : "mechanical"

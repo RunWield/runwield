@@ -1,4 +1,12 @@
 import {
+    SetupMovedHistory,
+    SetupNeedsCommand,
+    SetupRejected,
+    STARTUP_SETUP_REPAIR_LIMIT,
+    workflowExecutionSetup,
+} from "@runwield/workflow/execution-setup";
+import { buildSetupRepairPrompt } from "@runwield/workflow/validation-repair-prompt";
+import {
     assertPlanningWrite,
     incompleteDependenciesMessage,
     isUserVerifiedWithoutChanges,
@@ -18,12 +26,13 @@ import {
 import { projectGit, projects } from "@runwield/projects";
 import { isEpicRepair } from "@runwield/workflow/epic-child-policy";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { isGitCheckout } from "@runwield/workflow/execution-git";
+import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
+import { resolveExecutionDelivery } from "@runwield/workflow/plan-target";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
 import { planSettingsFromTriage, type TriageMeta } from "@runwield/workflow/state";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
-import type { CodeReviewAnnotation } from "@runwield/workflow/host-contract";
+import type { CodeReviewAnnotation, ValidationHostRequest } from "@runwield/workflow/host-contract";
 import { parseRecorderSections } from "@runwield/workflow/validation-host-recorder";
 import {
     capturePlanReview,
@@ -126,6 +135,7 @@ import {
     attachedValidationHolderSettled,
     type AttachedWorkflowLocation,
     type AttachedWorkflowRecord,
+    type AttachedSetupRepair,
     type AttachedReviewSubmission,
     loadAttachedWorkflowRecord,
     loadLatestAttachedWorkflowRecord,
@@ -137,6 +147,7 @@ import {
 import { getLockHostname, isLockHolderGone } from "@runwield/resources/locks";
 import {
     type HostValidationReport,
+    type ValidationHostResume,
     sameHostIdentity,
     ValidationHostRejected,
     VALIDATION_OWNER_RESUME_REQUIRED,
@@ -446,7 +457,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     // The Sequence container remains the review authority until a decision names a child.
     // An already saved container can legitimately be Ready For Work while its new review is pending.
     if (record.sequence?.parent.planId === record.plan.planId) return record;
-    if (record.state === "validating" || record.state === "reviewed") {
+    if (!record.setupRepair && (record.state === "validating" || record.state === "reviewed")) {
         const progress = await readAttachedAttemptProgress(record, { confirmDelivery: true });
         const delivery = progress?.confirmedDelivery;
         if (delivery && !progress.validation) {
@@ -468,6 +479,16 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     if (!plan && record.execution) return record;
     if (!plan) throw new Error(`Plan not found: ${record.plan.planName}`);
     const status = plan.archived ? "archived" : plan.state.status;
+    if (record.setupRepair) {
+        if (status === PlanStatuses.IN_PROGRESS && record.executionWriter) return record;
+        if (
+            (status === PlanStatuses.APPROVED || status === PlanStatuses.READY_FOR_WORK) &&
+            planRevision(plan) === record.setupRepair.expectedPlanRevision &&
+            plan.state.approvedHash === approvalHash(plan.body)
+        )
+            return record;
+        record = { ...record, setupRepair: undefined, validation: null };
+    }
     const request = record.validation?.request;
     if (
         record.state === "validating" &&
@@ -481,20 +502,22 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
                 ...record,
                 validation: {
                     coverage: [],
-                    reason: request.interaction.type === "code_review"
-                        ? "The Code Review changed in Core. Call start_validation to restore the current wait."
-                        : "The validation decision changed in Core. Call start_validation to continue.",
+                    reason:
+                        request.interaction.type === "code_review"
+                            ? "The Code Review changed in Core. Call start_validation to restore the current wait."
+                            : "The validation decision changed in Core. Call start_validation to continue.",
                 },
             };
     }
 
     if (
         record.state === "validating" &&
-        (
-            [PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED, PlanStatuses.VERIFIED, PlanStatuses.FAILED] as (
-                PlanStatus | "archived"
-            )[]
-        ).includes(status)
+        ((status === PlanStatuses.IN_PROGRESS && plan.validationCheckpoint) ||
+            (
+                [PlanStatuses.IMPLEMENTED, PlanStatuses.REVIEWED, PlanStatuses.VERIFIED, PlanStatuses.FAILED] as (
+                    PlanStatus | "archived"
+                )[]
+            ).includes(status))
     ) {
         return record;
     }
@@ -1240,7 +1263,10 @@ const NON_GIT_DISCLOSURE =
     "Git is not available for this project. RunWield recommends Git for isolated worktree execution and diff-based review and merge-back. Proceeding edits current files directly and skips Git-only isolation/recovery. Proceed and remember consent for planned Plan work, or decline?";
 
 /** Prepare through the same Core authority as Session execution; no host model turn. */
-export async function startExecution(envelope: StartExecutionEnvelope): Promise<AttachedOperationResult> {
+export async function startExecution(
+    envelope: StartExecutionEnvelope,
+    options: AttachedOperationOptions = {},
+): Promise<AttachedOperationResult> {
     const location = locateAttachedWorkflows(envelope.projectRoot);
     const loaded = await loadForOperation("start_execution", location, envelope.workflowId);
     if ("result" in loaded) return loaded.result;
@@ -1432,6 +1458,7 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     prepared = (
                         await workflow.startOrResume({
                             executionCheckout: root,
+                            signal: options.signal,
                             expectedRevision: source.admission === "ready" ? planRevision(plan) : undefined,
                             writer,
                             reviewOperationId: runApproval?.approvalOperationId,
@@ -1440,6 +1467,27 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                 } catch (error) {
                     await plans.unlock(writer).catch(() => {});
                     await checkpoint({ ...current, executionWriter: undefined });
+                    if (
+                        error instanceof SetupRejected ||
+                        error instanceof SetupMovedHistory ||
+                        error instanceof SetupNeedsCommand
+                    ) {
+                        const ready = await plans.get(plan.id);
+                        return await accept(
+                            "start_execution",
+                            envelope,
+                            current,
+                            startupSetupChanges(current, {
+                                ...(await startupSetupFailure(
+                                    error,
+                                    ready,
+                                    requireProject(root),
+                                    runApproval?.approvalOperationId,
+                                )),
+                                repairs: error instanceof SetupRejected ? 1 : 0,
+                            }),
+                        );
+                    }
                     throw error;
                 }
                 const issuedPlan = await plans.get(current.plan.planId);
@@ -1481,6 +1529,263 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
         : transaction.result;
 }
 
+async function startupSetupFailure(
+    error: SetupRejected | SetupMovedHistory | SetupNeedsCommand,
+    plan: Plan,
+    project: ReturnType<typeof requireProject>,
+    reviewOperationId?: string,
+): Promise<Omit<AttachedSetupRepair, "repairs">> {
+    const delivery = await resolveExecutionDelivery(project, plan);
+    return {
+        cwd: error.cwd,
+        baseBranch: delivery.kind === "git" ? delivery.target : undefined,
+        command: error.command,
+        repairGeneration: crypto.randomUUID(),
+        localCommand: workflowExecutionSetup.readLocalCommand(error.cwd),
+        expectedPlanRevision: planRevision(plan),
+        reviewOperationId,
+        phase:
+            error instanceof SetupNeedsCommand
+                ? "command"
+                : error instanceof SetupMovedHistory
+                  ? "moved_history"
+                  : "repair",
+        commandPrompt: error instanceof SetupNeedsCommand ? error.prompt : undefined,
+        output: error instanceof SetupNeedsCommand ? "" : error.output,
+        reason: error instanceof SetupMovedHistory ? error.reason : undefined,
+        exitCode: error instanceof SetupRejected ? error.exitCode : undefined,
+    };
+}
+
+function startupSetupChanges(record: AttachedWorkflowRecord, setup: AttachedSetupRepair): RecordChanges {
+    const generation = crypto.randomUUID();
+    const identity = { attemptId: record.workflowId, generation };
+    let request: ValidationHostRequest;
+    if (setup.phase === "repair") {
+        request = {
+            kind: "repair",
+            identity: { ...identity, repairGeneration: setup.repairGeneration },
+            repairGeneration: setup.repairGeneration,
+            prompt: buildSetupRepairPrompt({
+                ...setup,
+                executionCwd: setup.cwd,
+                repairCwd: setup.cwd,
+                worktreeBaseBranch: setup.baseBranch,
+            }),
+            cwd: setup.cwd,
+            role: "reviewer-feedback-engineer",
+        };
+    } else {
+        const key =
+            setup.phase === "command"
+                ? "setup_command"
+                : setup.phase === "limit"
+                  ? "setup_limit"
+                  : "setup_moved_history";
+        request = {
+            kind: "decision",
+            identity: { ...identity, kind: "decision", key },
+            interaction:
+                setup.phase === "command"
+                    ? {
+                          type: "text",
+                          allowEmpty: true,
+                          prompt:
+                              setup.commandPrompt ??
+                              "Enter the Project setup command, or leave it empty to skip setup.",
+                          defaultValue: setup.command,
+                      }
+                    : {
+                          type: "select",
+                          prompt: setup.reason ?? "Worktree setup still fails after repair.",
+                          options: [
+                              ...(setup.phase === "limit" ? [{ value: "continue", label: "Try another repair" }] : []),
+                              { value: "edit_command", label: "Edit the setup command" },
+                              { value: "stop", label: "Stop" },
+                          ],
+                      },
+        };
+    }
+    return {
+        state: "validating",
+        executionWriter: undefined,
+        pendingAction: null,
+        pendingConsent: null,
+        setupRepair: setup,
+        validation: { coverage: [], actionId: generation, request },
+    };
+}
+
+async function resumeStartupSetup(
+    operation: AttachedOperationName,
+    envelope: AttachedValidationEnvelope | TaskCompletedEnvelope,
+    options: AttachedOperationOptions,
+) {
+    const location = locateAttachedWorkflows(envelope.projectRoot);
+    const transaction = await transactAttachedWorkflowRecord<AttachedOperationResult>(
+        location,
+        envelope.workflowId,
+        async (current, checkpoint) => {
+            if (!current)
+                return {
+                    result: await rejected(
+                        operation,
+                        rejection("workflow_not_found", "The workflow no longer exists."),
+                    ),
+                };
+            const replay =
+                Object.hasOwn(current.acceptedOperations, envelope.operationId) &&
+                current.acceptedOperations[envelope.operationId];
+            if (replay) return { result: replay.result };
+            if (current.revision !== envelope.expectedRevision)
+                return {
+                    result: await rejected(
+                        operation,
+                        rejection("revision_conflict", `The workflow is at revision ${current.revision}.`),
+                        current,
+                    ),
+                };
+            const record = await reconcilePlanPosition(current);
+            const setup = record.setupRepair;
+            const invalid = () =>
+                rejected(operation, rejection("action_superseded", "This setup action is no longer pending."), record);
+            if (!setup || !record.plan || record.validation?.actionId !== envelope.payload.actionId)
+                return { result: await invalid() };
+            const root = currentAttachedProjectRoot(record);
+            const answer = "answer" in envelope.payload ? envelope.payload.answer : undefined;
+            let command: string | undefined;
+            if (operation === "validation_decision" && answer) {
+                if (setup.phase === "command" && answer.outcome === "text" && typeof answer.value === "string")
+                    command = answer.value;
+                else if (
+                    (setup.phase === "limit" || setup.phase === "moved_history") &&
+                    answer.outcome === "selected"
+                ) {
+                    if (answer.value === "stop")
+                        return await accept(operation, envelope, record, {
+                            state: "plan_ready",
+                            pendingAction: null,
+                            setupRepair: undefined,
+                            validation: null,
+                        });
+                    if (answer.value === "edit_command")
+                        return await accept(
+                            operation,
+                            envelope,
+                            record,
+                            startupSetupChanges(record, { ...setup, phase: "command" }),
+                        );
+                    if (answer.value === "continue" && setup.phase === "limit")
+                        return await accept(
+                            operation,
+                            envelope,
+                            record,
+                            startupSetupChanges(record, {
+                                ...setup,
+                                phase: "repair",
+                                repairs: setup.repairs + 1,
+                                repairGeneration: crypto.randomUUID(),
+                                localCommand: workflowExecutionSetup.readLocalCommand(setup.cwd),
+                            }),
+                        );
+                    return { result: await invalid() };
+                } else return { result: await invalid() };
+            } else if (operation !== "task_completed" || setup.phase !== "repair") return { result: await invalid() };
+            options.signal?.throwIfAborted();
+            const project = requireProject(root);
+            const { plans } = openPlanStore(project);
+            const reserved =
+                record.executionWriter &&
+                (await plans.checkWriter(record.executionWriter).catch((error: Error) => {
+                    if (error.message !== "Plan lock lost") throw error;
+                }));
+            const writer = reserved
+                ? record.executionWriter!
+                : await plans.lock(record.plan.planId, `Attached workflow ${record.workflowId}`);
+            let retained = false;
+            try {
+                const plan = reserved || (await plans.checkWriter(writer));
+                const resuming = Boolean(reserved && plan.state.status === PlanStatuses.IN_PROGRESS);
+                if (!resuming && planRevision(plan) !== setup.expectedPlanRevision) return { result: await invalid() };
+                if (!reserved) await checkpoint({ ...record, executionWriter: writer });
+                if (!resuming && command !== undefined)
+                    workflowExecutionSetup.saveApprovedCommand(project.root, command);
+                const prepared = (
+                    await (
+                        await openAttachedPlanWorkflow(record)
+                    ).startOrResume({
+                        writer,
+                        executionCheckout: root,
+                        signal: options.signal,
+                        expectedRevision: resuming ? undefined : setup.expectedPlanRevision,
+                        reviewOperationId: setup.reviewOperationId,
+                        retryAfterRepair: true,
+                        repairLocalCommandBaseline: command === undefined ? setup.localCommand : undefined,
+                    })
+                ).state;
+                retained = true;
+                const issuedPlan = await plans.get(plan.id);
+                const actionId = crypto.randomUUID();
+                return await accept(operation, envelope, record, {
+                    state: "implementing",
+                    executionWriter: undefined,
+                    setupRepair: undefined,
+                    validation: null,
+                    execution: {
+                        ...prepared,
+                        actionId,
+                        planRevision: planRevision(issuedPlan),
+                        planBodyRevision: approvalHash(issuedPlan.body),
+                    },
+                    pendingAction: {
+                        actionId,
+                        role: prepared.executionAgent,
+                        contractVersion: ATTACHED_IMPLEMENTER_CONTRACT_VERSION,
+                    },
+                });
+            } catch (error) {
+                if (!(
+                    error instanceof SetupRejected ||
+                    error instanceof SetupMovedHistory ||
+                    error instanceof SetupNeedsCommand
+                ))
+                    throw error;
+                const failure = await startupSetupFailure(
+                    error,
+                    await plans.get(record.plan.planId),
+                    project,
+                    setup.reviewOperationId,
+                );
+                const atLimit = failure.phase === "repair" && setup.repairs >= STARTUP_SETUP_REPAIR_LIMIT;
+                return await accept(
+                    operation,
+                    envelope,
+                    record,
+                    startupSetupChanges(record, {
+                        ...failure,
+                        phase: atLimit ? "limit" : failure.phase,
+                        repairs:
+                            failure.phase === "command"
+                                ? 0
+                                : setup.repairs + (failure.phase === "repair" && !atLimit ? 1 : 0),
+                    }),
+                );
+            } finally {
+                if (!retained) {
+                    await plans.unlock(writer).catch((error: Error) => {
+                        // Failed preparation may already have released the writer.
+                        if (error.message !== "Plan lock lost") throw error;
+                    });
+                    await checkpoint({ ...record, executionWriter: undefined });
+                }
+            }
+        },
+    );
+    return transaction.status === "busy"
+        ? await rejected(operation, rejection("workflow_busy", "Another process holds this workflow. Retry."))
+        : transaction.result;
+}
+
 /** Accept only the issued action and live execution evidence, then call Core completion. */
 export async function taskCompleted(
     envelope: TaskCompletedEnvelope,
@@ -1497,10 +1802,11 @@ export async function taskCompleted(
         return await runValidationOperation("task_completed", envelope, options);
     }
 
-    const transaction = await transactAttachedWorkflowRecord<AttachedOperationResult>(
+    type CompletionResult = AttachedOperationResult | { claimed: AttachedWorkflowRecord };
+    const transaction = await transactAttachedWorkflowRecord<CompletionResult>(
         location,
         envelope.workflowId,
-        async (current): Promise<Decision> => {
+        async (current) => {
             if (!current) {
                 return {
                     result: await rejected(
@@ -1530,11 +1836,15 @@ export async function taskCompleted(
                         throw new Error("The registered worktree no longer matches the execution handoff.");
                 }
                 const attempt = await reopenAttachedAttempt(current);
-                await attempt.acceptCompletion({
+                const completion = await attempt.acceptCompletion({
                     executionReport: envelope.payload.message,
                     expectedPlanRevision: execution.planRevision,
                     expectedPlanBodyRevision: execution.planBodyRevision,
                 });
+                if (completion.hookRejected) {
+                    const claimed = claimValidation(current, "task_completed", envelope);
+                    return { result: { claimed }, next: claimed };
+                }
                 return await accept("task_completed", envelope, current, { state: "implemented", pendingAction: null });
             } catch (error) {
                 return {
@@ -1547,9 +1857,14 @@ export async function taskCompleted(
             }
         },
     );
-    return transaction.status === "busy"
-        ? await rejected("task_completed", rejection("workflow_busy", "Another process holds this workflow. Retry."))
-        : transaction.result;
+    if (transaction.status === "busy")
+        return await rejected(
+            "task_completed",
+            rejection("workflow_busy", "Another process holds this workflow. Retry."),
+        );
+    if ("claimed" in transaction.result)
+        return await finishValidationClaim(location, "task_completed", envelope, transaction.result.claimed, options);
+    return transaction.result;
 }
 
 /** The reviewed document and durable round identity a carrier must present together. */
@@ -2466,7 +2781,7 @@ async function runParsedOperation(
     }
     if (name === "start_execution") {
         const parsed = parseStartExecutionInput(projectRoot, input);
-        return parsed.ok ? await startExecution(parsed.envelope) : await rejected(name, parsed.rejection);
+        return parsed.ok ? await startExecution(parsed.envelope, options) : await rejected(name, parsed.rejection);
     }
     if (name === "task_completed") {
         const parsed = parseTaskCompletedInput(projectRoot, input);
@@ -2952,6 +3267,23 @@ export async function runValidationOperation(
     if (!current.plan || !["implemented", "validating", "reviewed"].includes(current.state)) {
         return await rejected(operation, rejection("action_superseded", "No validation action is pending."), current);
     }
+    if (current.setupRepair) {
+        const reconciled = await reconcilePlanPosition(current);
+        if (!reconciled.setupRepair)
+            return await rejected(
+                operation,
+                rejection("action_superseded", "The approved Plan changed. Read status before starting."),
+                reconciled,
+            );
+        if (operation === "task_completed" || operation === "validation_decision")
+            return await resumeStartupSetup(operation, envelope, options);
+        if (operation !== "review_diff")
+            return await rejected(
+                operation,
+                rejection("action_superseded", "Finish the setup action before running validation."),
+                current,
+            );
+    }
     const checkpoint = current.validation ?? { coverage: [] };
     if (await validationOperationIsActive(current)) {
         return await rejected(
@@ -2963,21 +3295,23 @@ export async function runValidationOperation(
     let resume = checkpoint.resume;
     if (operation === "start_validation" && checkpoint.request && !resume && !checkpoint.operationId) {
         let fresh = true;
-        if (checkpoint.request.kind === "reviewer") {
+        const request = checkpoint.request;
+        const probe: ValidationHostResume | undefined =
+            request.kind === "reviewer"
+                ? { kind: "reviewer", identity: request.identity, outcome: null, coverage: [] }
+                : request.kind === "decision"
+                  ? { kind: "decision", identity: request.identity, answer: { outcome: "unsupported" } }
+                  : request.kind === "repair"
+                    ? { kind: "task_completed", identity: request.identity, report: "Check request freshness." }
+                    : undefined;
+        if (probe) {
             try {
-                await (
-                    await reopenAttachedAttempt(current)
-                ).preflightHostValidation({
-                    kind: "reviewer",
-                    identity: checkpoint.request.identity,
-                    outcome: null,
-                    coverage: [],
-                });
+                await (await reopenAttachedAttempt(current)).preflightHostValidation(probe, { signal: options.signal });
             } catch {
                 fresh = false;
             }
         }
-        if (checkpoint.request.kind === "decision") {
+        if (fresh && checkpoint.request.kind === "decision") {
             const pending = (await readAttachedAttemptProgress(current))?.pendingAction;
             fresh = pending?.kind === "decision" && sameHostIdentity(pending.identity, checkpoint.request.identity);
         }
@@ -3107,7 +3441,12 @@ export async function runValidationOperation(
     const validationOptions = { signal: options.signal, recover: operation === "start_validation" };
     if (resume?.kind === "reviewer" || resume?.kind === "recorder") {
         try {
-            await (await reopenAttachedAttempt(current)).preflightHostValidation(resume, validationOptions);
+            await (
+                await reopenAttachedAttempt(current)
+            ).preflightHostValidation(resume, {
+                ...validationOptions,
+                submittingResponse: true,
+            });
         } catch (error) {
             return await rejected(
                 operation,
@@ -3119,9 +3458,28 @@ export async function runValidationOperation(
             );
         }
     }
-    const submittedRecorder =
-        resume?.kind === "recorder" ? resume : checkpoint.resume?.kind === "recorder" ? checkpoint.resume : undefined;
-    const claimed: AttachedWorkflowRecord = {
+    const claimed = claimValidation(current, operation, envelope, resume);
+    const claim = await writeAttachedWorkflowRecord(location, claimed, current.revision);
+    if (claim.status !== "written") {
+        return await rejected(
+            operation,
+            rejection(
+                claim.status === "busy" ? "workflow_busy" : "revision_conflict",
+                "Another call changed validation. Read status and retry.",
+            ),
+        );
+    }
+    return await finishValidationClaim(location, operation, envelope, claimed, options);
+}
+
+function claimValidation(
+    current: AttachedWorkflowRecord,
+    operation: AttachedOperationName,
+    envelope: AttachedValidationEnvelope | TaskCompletedEnvelope,
+    resume?: ValidationHostResume,
+): AttachedWorkflowRecord {
+    const checkpoint = current.validation ?? { coverage: [] };
+    return {
         ...current,
         state: "validating",
         pendingAction: null,
@@ -3142,16 +3500,19 @@ export async function runValidationOperation(
             },
         },
     };
-    const claim = await writeAttachedWorkflowRecord(location, claimed, current.revision);
-    if (claim.status !== "written") {
-        return await rejected(
-            operation,
-            rejection(
-                claim.status === "busy" ? "workflow_busy" : "revision_conflict",
-                "Another call changed validation. Read status and retry.",
-            ),
-        );
-    }
+}
+
+async function finishValidationClaim(
+    location: AttachedWorkflowLocation,
+    operation: AttachedOperationName,
+    envelope: AttachedValidationEnvelope | TaskCompletedEnvelope,
+    claimed: AttachedWorkflowRecord,
+    options: AttachedOperationOptions = {},
+): Promise<AttachedOperationResult> {
+    const checkpoint = claimed.validation!;
+    const { resume } = checkpoint;
+    const submittedRecorder = resume?.kind === "recorder" ? resume : undefined;
+    const validationOptions = { signal: options.signal, recover: operation === "start_validation" };
     try {
         const attempt = await reopenAttachedAttempt(claimed);
         const result =
@@ -3276,5 +3637,7 @@ async function readAttachedRepairDiff(
     record: AttachedWorkflowRecord,
     request: Extract<import("@runwield/workflow/host-contract").ValidationHostRequest, { kind: "repair" }>,
 ): Promise<string> {
+    if (record.setupRepair)
+        return await executionGit(record.setupRepair.cwd, "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--");
     return await (await reopenAttachedAttempt(record)).readHostRepairDiff(request.identity);
 }

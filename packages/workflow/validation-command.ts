@@ -61,7 +61,10 @@ async function saveValidationCommand(
 
 export type ValidationCommandResult = ValidationLocalCIResult | { kind: "command_missing" };
 
-export interface ValidationCommandOptions extends Pick<ValidationLocalCIOptions, "cwd" | "affectedSince" | "scenarioTests" | "onCommandStart"> {
+export interface ValidationCommandOptions extends Pick<
+    ValidationLocalCIOptions,
+    "cwd" | "affectedSince" | "scenarioTests" | "onCommandStart"
+> {
     settingsPolicy?: ValidationCommandSettingsPolicy;
     signal?: AbortSignal;
 }
