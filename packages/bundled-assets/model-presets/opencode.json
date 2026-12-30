@@ -14,19 +14,19 @@
             "thinkingLevel": "high"
         },
         "guide": {
-            "model": "opencode/gpt-6.1-sol",
+            "model": "opencode/gpt-6.2-sol",
             "thinkingLevel": "medium"
         },
         "engineer": {
-            "model": "opencode/gpt-6.1-sol",
+            "model": "opencode/gpt-6.2-sol",
             "thinkingLevel": "medium"
         },
         "frontend-engineer": {
-            "model": "opencode/gpt-6.1-sol",
+            "model": "opencode/gpt-6.2-sol",
             "thinkingLevel": "medium"
         },
         "init": {
-            "model": "opencode/gpt-6.1-sol",
+            "model": "opencode/gpt-6.2-sol",
             "thinkingLevel": "medium"
         },
         "architect": {
@@ -44,6 +44,14 @@
         "reviewer": {
             "model": "opencode/gpt-6.3-astra",
             "thinkingLevel": "medium"
+        },
+        "plan-engineer": {
+            "model": "opencode/gpt-6.2-sol",
+            "thinkingLevel": "medium"
+        },
+        "product-planner": {
+            "model": "opencode/glm-5.3",
+            "thinkingLevel": "high"
         }
     }
 }

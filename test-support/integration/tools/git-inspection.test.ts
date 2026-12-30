@@ -2,6 +2,8 @@ import { deepStrictEqual, equal, match, ok } from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Value } from "typebox/value";
+import { toolRegistry } from "@runwield/tools";
 import { test } from "node:test";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { createGitDiffTool } from "@runwield/session-runtime/host/native-tools/git-diff";
@@ -65,6 +67,8 @@ test("CORE-GIT-1: git_status reports upstream counts, active merge conflict, gro
         const result = await runStatus(repo, { maxUntracked: 2 });
         equal(result.isError, undefined);
         const payload = JSON.parse(result.content[0].type === "text" ? result.content[0].text : "");
+        ok(Value.Check(toolRegistry.get("git_status").definition.outputSchema, result.structuredContent));
+        deepStrictEqual(result.structuredContent, payload);
         equal(payload.branch, "main");
         equal(payload.upstream, "origin/main");
         equal(payload.ahead, 1);
@@ -110,6 +114,8 @@ test("CORE-GIT-2: git_diff summary covers unstaged, staged, range, binary, renam
         await writeFile(join(repo, "first.txt"), "alpha\nbeta\ngamma\n");
         const unstaged = await runDiff(repo, { scope: "unstaged" });
         const unstagedPayload = JSON.parse(unstaged.content[0].type === "text" ? unstaged.content[0].text : "");
+        ok(Value.Check(toolRegistry.get("git_diff").definition.outputSchema, unstaged.structuredContent));
+        deepStrictEqual(unstaged.structuredContent, { mode: "summary", ...unstagedPayload });
         deepStrictEqual(unstagedPayload.totals, { files: 1, added: 1, deleted: 0, binaryFiles: 0 });
 
         git(repo, ["add", "first.txt"]);
@@ -163,6 +169,12 @@ test("CORE-GIT-3: git_diff patch uses deterministic flags, skips bun.lock by def
         const page1 = await runDiff(repo, { mode: "patch", maxBytes: 256 });
         equal(page1.isError, undefined);
         const text1 = page1.content[0].type === "text" ? page1.content[0].text : "";
+        const page = page1.structuredContent;
+        ok(Value.Check(toolRegistry.get("git_diff").definition.outputSchema, page));
+        ok(page.mode === "patch");
+        match(page.patch, /^diff --git a\/a\.txt b\/a\.txt/);
+        deepStrictEqual(page.skippedGenerated, ["bun.lock"]);
+        equal(page.nextOffsetBytes, page1.details.nextOffsetBytes);
         match(text1, /diff --git a\/a\.txt b\/a\.txt/);
         match(text1, /Skipped 1 generated file\(s\): bun\.lock/);
         equal(text1.includes("\x1b["), false);
@@ -207,6 +219,8 @@ test("CORE-GIT-4: git_status and git_diff return isError on non-Git dirs, unknow
 
         const badStatusOpt = await runStatus(repo, { path: "--short" });
         equal(badStatusOpt.isError, true);
+        equal(badStatusOpt.structuredContent, undefined);
+        equal(badOpt.structuredContent, undefined);
         match(badStatusOpt.content[0].type === "text" ? badStatusOpt.content[0].text : "", /must not start with '-'/);
     } finally {
         await rm(nonGit, { recursive: true, force: true });

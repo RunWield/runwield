@@ -16,17 +16,18 @@ import { agentRegistry } from "@runwield/agents";
 const BUNDLED_AGENT_DEFS = fileURLToPath(new URL("./definitions", import.meta.url));
 const SHARED_PRACTICE_DIR = join(BUNDLED_AGENT_DEFS, "shared-practice");
 
-test("managed engineering assigns full validation to RunWield and keeps standalone verification", async () => {
+test("managed engineering follows the Project validation setting and keeps standalone verification", async () => {
     for (const name of ["engineer", "plan-engineer", "frontend-engineer"]) {
         const { systemPrompt } = await agentRegistry.get(name);
         const normalizedPrompt = systemPrompt.replaceAll(/\s+/g, " ");
         assertStringIncludes(normalizedPrompt, "Who Runs Full Validation");
-        assertStringIncludes(normalizedPrompt, "mandatory Mechanical Validation");
+        assertStringIncludes(normalizedPrompt, "RunWield follows the Project setting");
         assertStringIncludes(
             normalizedPrompt,
-            "Outside a managed workflow, run the full project validation command yourself",
+            "Outside a managed workflow, run the Project's full validation command yourself",
         );
-        assertStringIncludes(normalizedPrompt, "full validation is pending");
+        assertStringIncludes(normalizedPrompt, "or skips Mechanical Validation");
+        assertStringIncludes(normalizedPrompt, "Report the commands you ran and their results");
         assertEquals(normalizedPrompt.includes("Run the full command, not just a check"), false);
     }
 });
@@ -87,6 +88,7 @@ const PLANNING_PRACTICE_CONSUMERS: ReadonlyArray<[string, readonly string[]]> = 
             "architecture-vocabulary",
             "domain-design",
             "planning-pending-changes",
+            "saved-plan-orientation",
         ],
     ],
     [
@@ -97,6 +99,7 @@ const PLANNING_PRACTICE_CONSUMERS: ReadonlyArray<[string, readonly string[]]> = 
             "architecture-vocabulary",
             "domain-design",
             "planning-pending-changes",
+            "saved-plan-orientation",
         ],
     ],
     ["ideator", [...PLANNING_DOC_FRAGMENTS]],
@@ -308,6 +311,17 @@ test("planning personas receive the show-the-work practice", async () => {
     }
 });
 
+test("CORE-PLAN-RESUME-1: Planner and Architect orient the user before editing a saved Plan", async () => {
+    for (const agentName of PLANNING_DOC_AUTHORS) {
+        const { systemPrompt } = await agentRegistry.get(agentName);
+        assertStringIncludes(
+            systemPrompt,
+            "Do not call `write_plan` or edit any Plan until the user answers.",
+            `${agentName} is missing saved-plan-orientation`,
+        );
+    }
+});
+
 /** Plan Review recognizes an alert only when its marker is alone on the quoted line. */
 const MARKER_ONLY_CALLOUT = /^> \[!(WARNING|NOTE|TIP)\]$/m;
 
@@ -422,10 +436,28 @@ test("the Slicer receives the show-the-work practice through the subagent regist
     assertStringIncludes(slicer.systemPrompt, SHOW_THE_WORK_MARKER);
 });
 
+test("engineering prompts require fixing root causes instead of symptoms", async () => {
+    for (const name of ["engineer", "plan-engineer", "frontend-engineer"]) {
+        const { systemPrompt } = await agentRegistry.get(name);
+        const normalizedPrompt = systemPrompt.replaceAll(/\s+/g, " ");
+        assertStringIncludes(normalizedPrompt, "Fix the root cause, not the symptom.");
+        assertStringIncludes(normalizedPrompt, "Fix the upstream owner when the invariant belongs there");
+        assertStringIncludes(normalizedPrompt, "Finding the failing line is not the end of diagnosis");
+    }
+    const repairEngineer = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER);
+    const normalizedRepair = repairEngineer.systemPrompt.replaceAll(/\s+/g, " ");
+    assertStringIncludes(normalizedRepair, "Fix the root cause, not the symptom.");
+    assertStringIncludes(normalizedRepair, "Fix the upstream owner when the invariant belongs there");
+});
+
 test("quick fix Engineer receives the bounded-request contract", async () => {
     const { systemPrompt } = await agentRegistry.get("engineer");
     const normalizedPrompt = systemPrompt.replaceAll(/\s+/g, " ");
     assertStringIncludes(systemPrompt, "Quick Fix Checklist");
+    assertStringIncludes(normalizedPrompt, "When to Act Directly vs. Pause Before Editing");
+    assertStringIncludes(normalizedPrompt, "Inspect the relevant code first — and for bugs, diagnose the root cause");
+    assertStringIncludes(normalizedPrompt, "present: (1) root cause vs. symptom");
+    assertEquals(normalizedPrompt.includes("proceed without asking for confirmation"), false);
     assertStringIncludes(
         normalizedPrompt,
         "Multi-step design, architectural decisions, and open-ended exploration belong to the Planner",
@@ -437,10 +469,13 @@ test("quick fix Engineer receives the bounded-request contract", async () => {
     assertStringIncludes(normalizedPrompt, "Finishing vs. Staying Interactive");
     assertStringIncludes(normalizedPrompt, "Exploratory Artifacts");
     assertStringIncludes(normalizedPrompt, "noRepoChanges: true");
-    const planEngineer = await agentRegistry.get("plan-engineer");
-    assertEquals(planEngineer.systemPrompt.includes("Finishing vs. Staying Interactive"), false);
-    assertEquals(planEngineer.systemPrompt.includes("Exploratory Artifacts"), false);
-    assertEquals(planEngineer.systemPrompt.includes("noRepoChanges: true"), false);
+    for (const name of ["plan-engineer", "frontend-engineer"]) {
+        const other = await agentRegistry.get(name);
+        assertEquals(other.systemPrompt.includes("When to Act Directly vs. Pause Before Editing"), false);
+        assertEquals(other.systemPrompt.includes("Finishing vs. Staying Interactive"), false);
+        assertEquals(other.systemPrompt.includes("Exploratory Artifacts"), false);
+        assertEquals(other.systemPrompt.includes("noRepoChanges: true"), false);
+    }
 });
 
 test("plan execution personas receive validation continuation and pair ceremony", async () => {

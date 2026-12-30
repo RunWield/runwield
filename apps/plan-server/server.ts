@@ -2,7 +2,8 @@ import { loadAstroHandle, workspaceBuildUnavailable } from "@runwield/browser-re
 import { createWorkspaceRouter } from "@runwield/browser-review/server/router";
 import { registerStaticRoutes } from "@runwield/browser-review/server/static-assets";
 import { registerRemoteApiRoutes, type RemoteApiState } from "./routes/remote-api.ts";
-import { openRemoteWorkspaceAdapter, type RemoteWorkspaceAdapter } from "./server/remote-adapter.ts";
+import type { RemoteWorkspaceAdapter } from "./server/remote-adapter.ts";
+import { openRemoteWorkspaceAdapter } from "./server/remote-db.ts";
 
 export interface RemoteWorkspaceApp {
     handler(): (request: Request) => Promise<Response>;

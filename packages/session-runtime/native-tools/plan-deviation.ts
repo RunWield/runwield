@@ -1,9 +1,20 @@
 import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { approvalHash, openPlanStore, planRevision, PlanInUse, type PlanWriter } from "@runwield/plan-store";
-import type { PlanDeviation } from "@runwield/plan-lifecycle";
+import {
+    approvalHash,
+    effectiveEpicReplacementOffsets,
+    findRequirement,
+    openPlanStore,
+    planRevision,
+    PlanInUse,
+    PlanReviewConflict,
+    type PlanStore,
+    type PlanWriter,
+} from "@runwield/plan-store";
+import type { EpicFindingDecision, PlanDeviation } from "@runwield/plan-lifecycle";
 import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
-import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { openEpicFindings } from "@runwield/workflow/epic-integration";
+import type { ActiveExecutionWorkflow, TriageMeta } from "@runwield/workflow/state";
 import type { HostedSession } from "../hosted-session.ts";
 import { requestHostedSessionInteraction, supportsHostedSessionInteraction } from "../interaction-broker.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "../interactions.ts";
@@ -13,16 +24,31 @@ const planDeviation = toolRegistry.get("record_plan_deviation");
 const { definition } = planDeviation;
 
 type PlanDeviationDetails =
-    | { decision: "inactive"; reason: "plan_execution_inactive" | "missing_execution_context" }
+    | {
+          decision: "inactive";
+          reason: "plan_execution_inactive" | "missing_execution_context" | "parent_epic_unavailable";
+      }
     | { decision: "canceled"; reason: "deviation_confirmation_canceled" }
     | { decision: "unsupported"; reason: "plan_deviation_confirmation_unavailable" }
-    | { decision: "stale"; reason: "plan_revision_changed" | "execution_context_changed" }
-    | { decision: "recorded"; entry: PlanDeviation; alreadyCommitted: boolean };
+    | { decision: "stale"; reason: "plan_revision_changed" | "execution_context_changed" | "requirement_not_unique" }
+    | {
+          decision: "stale";
+          reason: "finding_not_open";
+          openFindings: Array<Pick<EpicFindingDecision, "findingId" | "title">>;
+      }
+    | {
+          decision: "recorded";
+          entry?: PlanDeviation;
+          epicName?: string;
+          findingDecisions?: EpicFindingDecision[];
+          alreadyCommitted: boolean;
+      };
 
 type PlanDeviationResult = AgentToolResult<PlanDeviationDetails> & { terminate: boolean };
 
 interface PlanDeviationToolOptions {
     hostedSession: HostedSession;
+    triageMeta?: TriageMeta;
 }
 
 function deviationResult(text: string, details: PlanDeviationDetails, terminate = false): PlanDeviationResult {
@@ -35,89 +61,204 @@ function active(workflow: ActiveExecutionWorkflow | null): workflow is ActiveExe
     );
 }
 
-export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOptions) {
+async function readCurrentPlan(plans: PlanStore["plans"], id: string) {
+    try {
+        const plan = await plans.readSavedById(id);
+        return plan.archived ? undefined : plan;
+    } catch (error) {
+        if (error instanceof Error && error.message === `Document not found: ${id}`) return;
+        throw error;
+    }
+}
+
+function sameExecution(previous: ActiveExecutionWorkflow, latest: ActiveExecutionWorkflow | null) {
+    return (
+        active(latest) &&
+        latest.triageMeta.planId === previous.triageMeta.planId &&
+        latest.executionId === previous.executionId &&
+        latest.executionCwd === previous.executionCwd &&
+        latest.writer?.token === previous.writer?.token
+    );
+}
+
+export function createPlanDeviationTool({ hostedSession, triageMeta }: PlanDeviationToolOptions) {
     return defineTool<typeof definition.parameters, PlanDeviationDetails>({
         ...definition,
         async execute(toolCallId, params, signal): Promise<PlanDeviationResult> {
-            const workflow = hostedSession.getActiveExecutionWorkflow();
-            if (!active(workflow))
-                return deviationResult("Plan Deviation recording requires an active execution.", {
-                    decision: "inactive",
-                    reason: "plan_execution_inactive",
-                });
-            const planId = workflow.triageMeta.planId;
-            const project = workflow.project ?? projects.inspect(workflow.projectRoot || hostedSession.cwd);
-            if (!planId || !project)
+            const {
+                target,
+                supersededRequirement,
+                replacementRequirement,
+                reason,
+                findingDecisions = [],
+            } = planDeviation.prepare(params);
+            const observedWorkflow = hostedSession.getActiveExecutionWorkflow();
+            const workflow = active(observedWorkflow) ? observedWorkflow : undefined;
+            const epicTarget = target === "epic";
+            if (!epicTarget && !workflow)
                 return deviationResult(
-                    "The execution Plan is unavailable.",
-                    {
-                        decision: "inactive",
-                        reason: "missing_execution_context",
-                    },
-                    true,
+                    'Plan Deviation recording requires an active execution. To edit a draft, use write_plan. To change the parent Epic, use target: "epic".',
+                    { decision: "inactive", reason: "plan_execution_inactive" },
                 );
+            const inactiveEpic = () =>
+                deviationResult("The current Plan has no saved parent Epic.", {
+                    decision: "inactive",
+                    reason: "parent_epic_unavailable",
+                });
+            const planId = workflow ? workflow.triageMeta.planId : triageMeta?.planId;
+            const project = workflow?.project ?? projects.inspect(workflow?.projectRoot || hostedSession.cwd);
+            if (!planId || !project)
+                return epicTarget
+                    ? inactiveEpic()
+                    : deviationResult(
+                          "The execution Plan is unavailable.",
+                          { decision: "inactive", reason: "missing_execution_context" },
+                          true,
+                      );
 
+            const { plans } = openPlanStore(project);
+            const currentPlan = epicTarget ? await readCurrentPlan(plans, planId) : undefined;
+            const epic = currentPlan?.parentId ? await readCurrentPlan(plans, currentPlan.parentId) : undefined;
+            if (epicTarget && epic?.type !== "epic") return inactiveEpic();
+            const targetId = epic?.id ?? planId;
             const capability = hostedSession.getManagedOperationCapability();
             const request = (prompt: Parameters<typeof requestHostedSessionInteraction>[1]) =>
                 requestHostedSessionInteraction(hostedSession, prompt, signal, capability);
-            const { plans } = openPlanStore(project);
-            const { supersededRequirement, replacementRequirement, reason } = planDeviation.prepare(params);
-            const confirmationReason = reason || `Replace "${supersededRequirement}" with "${replacementRequirement}".`;
-            const save = async (writer: PlanWriter) => {
-                const current = await plans.review(planId);
-                if (workflow.executionId && current.plan.state.executionId !== workflow.executionId) {
+            const confirmTakeover = async (name: string, owner: string) => {
+                const prompt = planTakeoverRequest(name, owner);
+                return acceptedTakeover(prompt, await request(prompt));
+            };
+            const revisionChanged = () =>
+                deviationResult(
+                    `The ${epicTarget ? "Epic" : "Plan"} changed during confirmation. Read the current text before making a new request.`,
+                    { decision: "stale", reason: "plan_revision_changed" },
+                );
+            const unsupported = () => {
+                if (workflow?.collaborationStyle === "pair")
+                    hostedSession.setActiveExecutionWorkflow({ ...workflow, pairPauseReason: "canceled" });
+                return deviationResult(
+                    "This Session cannot confirm a Plan Deviation. Pause the work.",
+                    { decision: "unsupported", reason: "plan_deviation_confirmation_unavailable" },
+                    true,
+                );
+            };
+            const executionChanged = () =>
+                deviationResult("The active execution changed. Ask the user to confirm the change again.", {
+                    decision: "stale",
+                    reason: "execution_context_changed",
+                });
+
+            const confirmAndSave = async (planWriter?: PlanWriter) => {
+                const current = await plans.review(targetId);
+                if (!epicTarget && workflow?.executionId && current.plan.state.executionId !== workflow.executionId)
                     return deviationResult(
                         "The Plan is now running in a different execution.",
-                        {
-                            decision: "stale",
-                            reason: "execution_context_changed",
-                        },
+                        { decision: "stale", reason: "execution_context_changed" },
+                        true,
+                    );
+                const { body, state } = current.plan;
+                if (current.changed) {
+                    return deviationResult(
+                        "The saved Plan differs from the approved Plan. Review the saved changes before proposing a replacement.",
+                        { decision: "stale", reason: "plan_revision_changed" },
                         true,
                     );
                 }
-                const body = current.plan.body;
-                const position = body.indexOf(supersededRequirement);
-                if (position === -1) {
-                    const existing = current.plan.state.deviations.find(
-                        (item) => item.acceptedHash === current.hash && item.reason === confirmationReason,
+
+                const open = findingDecisions.length ? openEpicFindings(current.plan) : [];
+                const pendingFindings: Omit<EpicFindingDecision, "decidedAt">[] = [];
+                const savedFindings: EpicFindingDecision[] = [];
+                for (const input of findingDecisions) {
+                    const item = open.find(({ id }) => id === input.findingId);
+                    if (item) {
+                        pendingFindings.push({ ...input, title: item.title });
+                        continue;
+                    }
+                    const saved = state.findingDecisions.find(
+                        (decision) =>
+                            decision.findingId === input.findingId &&
+                            decision.decision === input.decision &&
+                            decision.reason === input.reason,
                     );
-                    if (existing && body.includes(replacementRequirement))
-                        return deviationResult("This Plan Deviation was already recorded.", {
-                            decision: "recorded",
-                            entry: existing,
-                            alreadyCommitted: true,
+                    if (!saved) {
+                        const openFindings = open.map(({ id, title }) => ({ findingId: id, title }));
+                        const listing = openFindings
+                            .map(({ findingId, title }) => `${findingId} — ${title}`)
+                            .join("\n");
+                        return deviationResult(
+                            `Finding ${input.findingId} is not open. Open Epic findings:\n${listing || "(none)"}`,
+                            { decision: "stale", reason: "finding_not_open", openFindings },
+                        );
+                    }
+                    savedFindings.push(saved);
+                }
+
+                let existing: PlanDeviation | undefined;
+                let proposed:
+                    | { body: string; supersededRequirement: string; replacementRequirement: string; reason: string }
+                    | undefined;
+                if (supersededRequirement && replacementRequirement) {
+                    const changeReason =
+                        reason || `Replace "${supersededRequirement}" with "${replacementRequirement}".`;
+                    const match = findRequirement(body, supersededRequirement);
+                    if (epicTarget || body.includes(replacementRequirement)) {
+                        const offsets = epicTarget ? effectiveEpicReplacementOffsets(current.plan) : undefined;
+                        existing = state.deviations.findLast((entry, index) => {
+                            if (entry.reason !== changeReason) return false;
+                            if (
+                                entry.supersededRequirement &&
+                                entry.replacementRequirement === replacementRequirement
+                            ) {
+                                const sameQuote =
+                                    findRequirement(entry.supersededRequirement, supersededRequirement)?.text ===
+                                    entry.supersededRequirement;
+                                return (
+                                    sameQuote && (entry.acceptedHash === current.hash || offsets?.[index] !== undefined)
+                                );
+                            }
+                            return (
+                                !epicTarget &&
+                                !entry.supersededRequirement &&
+                                !body.includes(supersededRequirement) &&
+                                entry.acceptedHash === current.hash
+                            );
                         });
+                    }
+                    if (!existing) {
+                        if (!match) {
+                            return deviationResult(
+                                "The quoted requirement does not identify one unique passage. Copy one exact passage from the saved Plan below and retry.\n\n" +
+                                    body,
+                                { decision: "stale", reason: "requirement_not_unique" },
+                            );
+                        }
+                        const changed =
+                            body.slice(0, match.position) +
+                            replacementRequirement +
+                            body.slice(match.position + match.text.length);
+                        if (approvalHash(changed) === current.hash) {
+                            return deviationResult("The replacement leaves the approved Plan unchanged.", {
+                                decision: "canceled",
+                                reason: "deviation_confirmation_canceled",
+                            });
+                        }
+                        proposed = {
+                            body: changed,
+                            supersededRequirement: match.text,
+                            replacementRequirement,
+                            reason: changeReason,
+                        };
+                    }
                 }
-                if (position === -1 || body.indexOf(supersededRequirement, position + 1) !== -1 || current.changed) {
-                    return deviationResult(
-                        "Read the current Plan and identify one exact requirement to replace. If the Plan has already changed, review the saved text first.",
-                        { decision: "stale", reason: "plan_revision_changed" },
-                        current.changed,
-                    );
-                }
-                const proposed =
-                    body.slice(0, position) +
-                    replacementRequirement +
-                    body.slice(position + supersededRequirement.length);
-                const proposedHash = approvalHash(proposed);
-                if (proposedHash === current.hash) {
-                    return deviationResult("The replacement leaves the approved Plan unchanged.", {
-                        decision: "canceled",
-                        reason: "deviation_confirmation_canceled",
+                if (!proposed && !pendingFindings.length) {
+                    return deviationResult("This Plan Deviation was already recorded.", {
+                        decision: "recorded",
+                        ...(existing && { entry: existing }),
+                        ...(epicTarget && { epicName: current.plan.name }),
+                        ...(savedFindings.length && { findingDecisions: savedFindings }),
+                        alreadyCommitted: true,
                     });
                 }
-                const unsupported = () => {
-                    if (workflow.collaborationStyle === "pair")
-                        hostedSession.setActiveExecutionWorkflow({ ...workflow, pairPauseReason: "canceled" });
-                    return deviationResult(
-                        "This Session cannot confirm a Plan Deviation. Pause the work.",
-                        {
-                            decision: "unsupported",
-                            reason: "plan_deviation_confirmation_unavailable",
-                        },
-                        true,
-                    );
-                };
                 if (
                     !supportsHostedSessionInteraction(
                         hostedSession,
@@ -128,10 +269,19 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                 const response = await request({
                     type: RuntimeInteractionTypes.PLAN_DEVIATION_CONFIRMATION,
                     prompt: [
-                        "Confirm the change to the approved Plan.",
-                        `Superseded requirement: ${supersededRequirement}`,
-                        `Replacement requirement: ${replacementRequirement}`,
-                        reason ? `Reason: ${reason}` : "",
+                        epicTarget
+                            ? `Confirm the Plan Deviation for Epic ${current.plan.name}.`
+                            : "Confirm the change to the approved Plan.",
+                        proposed ? `Superseded requirement: ${proposed.supersededRequirement}` : "",
+                        proposed ? `Replacement requirement: ${proposed.replacementRequirement}` : "",
+                        proposed && reason ? `Reason: ${reason}` : "",
+                        existing
+                            ? `Replacement already recorded: ${existing.supersededRequirement} → ${existing.replacementRequirement}`
+                            : "",
+                        ...[...savedFindings, ...pendingFindings].map(
+                            (finding) =>
+                                `${finding.findingId} — ${finding.title}: ${finding.decision === "deferred" ? "Defer" : "Won't fix"}. ${finding.reason}`,
+                        ),
                     ]
                         .filter(Boolean)
                         .join("\n\n"),
@@ -141,11 +291,11 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     ],
                     toolCallId,
                     _meta: {
-                        planId,
+                        planId: targetId,
                         planName: current.plan.name,
                         expectedRevision: current.hash,
-                        supersededRequirement,
-                        replacementRequirement,
+                        supersededRequirement: proposed?.supersededRequirement,
+                        replacementRequirement: proposed?.replacementRequirement,
                         reason,
                     },
                 });
@@ -158,71 +308,92 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     response.outcome !== RuntimeInteractionOutcomes.ACCEPTED &&
                     !(response.outcome === RuntimeInteractionOutcomes.SELECTED && response.value === "confirm")
                 ) {
-                    return deviationResult("The original requirement still applies.", {
-                        decision: "canceled",
-                        reason: "deviation_confirmation_canceled",
-                    });
-                }
-                const latestWorkflow = hostedSession.getActiveExecutionWorkflow();
-                if (
-                    !active(latestWorkflow) ||
-                    latestWorkflow.triageMeta.planId !== planId ||
-                    latestWorkflow.executionId !== workflow.executionId ||
-                    latestWorkflow.executionCwd !== workflow.executionCwd ||
-                    latestWorkflow.writer?.token !== workflow.writer?.token
-                ) {
                     return deviationResult(
-                        "The active execution changed. Ask the user to confirm the replacement again.",
+                        epicTarget
+                            ? "No changes were recorded on the Epic."
+                            : "The original requirement still applies.",
                         {
-                            decision: "stale",
-                            reason: "execution_context_changed",
+                            decision: "canceled",
+                            reason: "deviation_confirmation_canceled",
                         },
                     );
                 }
-                const latest = await plans.get(planId);
-                if (
-                    latest.body !== body ||
-                    latest.state.executionId !== current.plan.state.executionId ||
-                    latest.state.approvedHash !== current.plan.state.approvedHash
-                ) {
+
+                const recheck = async () => {
+                    const latestWorkflow = hostedSession.getActiveExecutionWorkflow();
+                    if (workflow ? !sameExecution(workflow, latestWorkflow) : active(latestWorkflow))
+                        return executionChanged();
+                    if (epicTarget && (await readCurrentPlan(plans, planId))?.parentId !== targetId)
+                        return revisionChanged();
+                    const latest = epicTarget ? await readCurrentPlan(plans, targetId) : await plans.getById(targetId);
+                    if (
+                        !latest ||
+                        (epicTarget
+                            ? planRevision(latest) !== planRevision(current.plan)
+                            : latest.body !== body ||
+                              latest.state.executionId !== state.executionId ||
+                              latest.state.approvedHash !== state.approvedHash)
+                    )
+                        return revisionChanged();
+                    return latest;
+                };
+                if (epicTarget) {
+                    const checked = await recheck();
+                    if ("details" in checked) return checked;
+                }
+
+                const save = async (writer: PlanWriter) => {
+                    // The owner may have waited to take over the Epic after confirming the change.
+                    let latest = await recheck();
+                    if ("details" in latest) return latest;
+                    capability?.assertLive();
+                    signal?.throwIfAborted();
+                    let entry = existing;
+                    if (proposed) {
+                        const { body, reason, ...replacement } = proposed;
+                        latest = await plans.saveConfirmedDeviation(
+                            writer,
+                            planRevision(latest),
+                            body,
+                            reason,
+                            replacement,
+                        );
+                        entry = latest.state.deviations.at(-1);
+                        if (!entry) throw new Error("The accepted Plan Deviation is missing.");
+                    }
+                    if (pendingFindings.length) {
+                        capability?.assertLive();
+                        signal?.throwIfAborted();
+                        const decidedAt = new Date().toISOString();
+                        const decisions = pendingFindings.map((finding) => ({ ...finding, decidedAt }));
+                        await plans.saveFindingDecisions(writer, planRevision(latest), decisions);
+                        savedFindings.push(...decisions);
+                    }
                     return deviationResult(
-                        "The Plan changed during confirmation. Read the current Plan before making a new request.",
+                        epicTarget
+                            ? `Plan Deviation recorded on Epic ${current.plan.name}.`
+                            : "Plan Deviation recorded. Continue with the confirmed replacement.",
                         {
-                            decision: "stale",
-                            reason: "plan_revision_changed",
+                            decision: "recorded",
+                            ...(entry && { entry }),
+                            ...(epicTarget && { epicName: current.plan.name }),
+                            ...(savedFindings.length && { findingDecisions: savedFindings }),
+                            alreadyCommitted: false,
                         },
                     );
-                }
-                capability?.assertLive();
-                signal?.throwIfAborted();
-                const accepted = await plans.saveConfirmedDeviation(
-                    writer,
-                    planRevision(latest),
-                    proposed,
-                    confirmationReason,
-                );
-                const entry = accepted.state.deviations.at(-1);
-                if (!entry) throw new Error("The accepted Plan Deviation is missing.");
-                return deviationResult("Plan Deviation recorded. Continue with the confirmed replacement.", {
-                    decision: "recorded",
-                    entry,
-                    alreadyCommitted: false,
-                });
+                };
+                return planWriter
+                    ? save(planWriter)
+                    : withReviewWriter(plans, current.plan, "Plan Deviation", confirmTakeover, save);
             };
-            if (workflow.writer?.id === planId) return save(workflow.writer);
+
             try {
-                const plan = await plans.get(planId);
-                return await withReviewWriter(
-                    plans,
-                    plan,
-                    "Plan Deviation",
-                    async (name, owner) => {
-                        const prompt = planTakeoverRequest(name, owner);
-                        return acceptedTakeover(prompt, await request(prompt));
-                    },
-                    save,
-                );
+                if (epicTarget) return await confirmAndSave();
+                if (workflow?.writer?.id === targetId) return await confirmAndSave(workflow.writer);
+                const plan = await plans.getById(targetId);
+                return await withReviewWriter(plans, plan, "Plan Deviation", confirmTakeover, confirmAndSave);
             } catch (error) {
+                if (error instanceof PlanReviewConflict) return revisionChanged();
                 if (!(error instanceof PlanInUse)) throw error;
                 return deviationResult(
                     error.message,

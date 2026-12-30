@@ -11,11 +11,13 @@ import {
 } from "@runwield/plan-store";
 import { projects, type Project } from "@runwield/projects";
 import type { DeliveryEvidenceEntry } from "./delivery-report.ts";
+import type { HookAdjustment, HookCommitFold } from "./hook-commit.ts";
 import type { PublicationRepairEvidence } from "./isolated-publication.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
 import type { ScenarioEvidence } from "./scenario-evidence.ts";
 import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
 import type { ExtraValidationOperation } from "./validation-policy.ts";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { VALIDATION_CHECKPOINT_VERSION, type ValidationCheckpoint } from "./validation-checkpoint.ts";
 
 export interface ValidationPlanReference {
@@ -28,8 +30,11 @@ export interface ValidationPlanReference {
 }
 
 export type ValidationStep =
+    | "checkpoint"
     | "ci"
     | "ci_failed"
+    | "no_changes"
+    | "no_changes_follow_up"
     | "review"
     | "semantic_limit"
     | "validation_follow_up"
@@ -40,7 +45,7 @@ export type ValidationStep =
     | "publish"
     | "record";
 
-export type ValidationRepairTrigger = "ci" | "review" | "human";
+export type ValidationRepairTrigger = "ci" | "review" | "human" | "user_follow_up";
 
 interface ValidationRepair {
     reason: string;
@@ -51,17 +56,57 @@ interface ValidationRepair {
     sessionId?: string;
     baselineTree?: string;
     dispatched?: true;
+    sessionDispatchGeneration?: string;
 }
 
-interface PublicationRepair {
+export interface PublicationRepair {
+    setupReason?: string;
+    setupExitCode?: number;
+    setupOutput?: string;
+    setupCommand?: string;
+    setupFailureKind?: "rejected" | "moved_history";
+    setupPreMerge?: boolean;
+    setupHistoryRebuilds?: number;
+    setupPreservedPath?: string;
+    setupLocalCommand?: string | null;
+    retrySetupAfterRepair?: boolean;
     unresolvedCompletions?: number;
     generation: string;
     evidence: PublicationRepairEvidence;
     sessionId?: string;
     commit?: string;
+    hookAdjustments?: HookAdjustment[];
+    hookOutput?: string;
+    foldSetupAdjustment?: HookAdjustment;
+    fold?: HookCommitFold;
+}
+
+export interface SealedSource {
+    commit: string;
+    adjustment?: HookAdjustment;
+    fold?: HookCommitFold;
+}
+
+export interface StagingMerge {
+    setupAdjustment?: HookAdjustment;
+    targetHead: string;
+    sourceCommit: string;
+    commit?: string;
+    adjustment?: HookAdjustment;
+    fold?: HookCommitFold;
+}
+
+interface ImplementationCheckpointState {
+    report?: string;
+    hookOutput?: string;
+    foldSetupAdjustment?: HookAdjustment;
+    fold?: HookCommitFold;
 }
 
 export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
+    implementationCheckpoint?: ImplementationCheckpointState;
+    sealedSource?: SealedSource;
+    stagingMerge?: StagingMerge;
     approval: string;
     step: ValidationStep;
     tree?: string;
@@ -76,7 +121,9 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     humanReviewRounds?: number;
     reviewRepairTree?: string;
     afterHumanRepair?: boolean;
-    ciFailure?: { reason: string; runId: string; logPath?: string };
+    fullCheckTree?: string;
+    quickFixRequiresFull?: true;
+    ciFailure?: { reason: string; runId?: string; logPath?: string; sourceSealRejected?: true };
     extraOperations?: readonly ExtraValidationOperation[];
     ledger: ReviewLedger;
     deliveryEvidence: DeliveryEvidenceEntry[];
@@ -86,10 +133,15 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
         recordedAt: string;
     };
     recordSections?: string;
+    cleanupWarning?: string;
     response?: {
         digest: string;
         outcome?: Pick<WorkflowValidationResult, "kind" | "reason" | "recovery">;
     };
+}
+
+export function expectedSealedSourceTree(checkpoint: Pick<ValidationAttemptCheckpoint, "sealedSource" | "tree">) {
+    return checkpoint.sealedSource?.adjustment?.committedTree ?? checkpoint.tree;
 }
 
 export async function readValidationPlan(ref: ValidationPlanReference): Promise<{ project: Project; plan: Plan }> {
@@ -115,7 +167,30 @@ export function readValidationCheckpoint(plan: Plan): ValidationAttemptCheckpoin
         saved.approval !== plan.state.approvedHash
     )
         return undefined;
+    // Before folds carried a site, only repair seals could save one.
+    const fold = saved.publicationRepair?.fold;
+    if (fold && !fold.site) fold.site = "repair_seal";
     return saved;
+}
+
+export function canSkipVerificationCommand(projectRoot: string, checkpoint: ValidationAttemptCheckpoint) {
+    return (
+        checkpoint.implementationCheckpoint?.hookOutput === undefined &&
+        !checkpoint.ciFailure?.sourceSealRejected &&
+        workflowExecutionPreferences.read(projectRoot).mechanicalValidation === "off"
+    );
+}
+
+/** Turning checks off releases a saved Verification Command question, but not a Git hook repair. */
+export function pendingValidationRequest(projectRoot: string, checkpoint: ValidationAttemptCheckpoint) {
+    const request = checkpoint.pending;
+    if (
+        request?.kind === "decision" &&
+        (request.identity.key === "validation-command" || request.identity.key === "ci_limit") &&
+        canSkipVerificationCommand(projectRoot, checkpoint)
+    )
+        return undefined;
+    return request;
 }
 
 function freshCheckpoint(plan: Plan, executionId: string, approval: string): ValidationAttemptCheckpoint {
@@ -189,7 +264,12 @@ export class ValidationAttempt {
                   ? "paused"
                   : "ready";
         next.nextPhase =
-            next.step === "ci" || next.ciFailure || next.step === "repair"
+            next.step === "checkpoint" ||
+            next.step === "ci" ||
+            next.step === "no_changes" ||
+            next.step === "no_changes_follow_up" ||
+            next.ciFailure ||
+            next.step === "repair"
                 ? "mechanical"
                 : next.step === "review" || next.step === "semantic_limit" || next.step === "validation_follow_up"
                   ? "semantic"

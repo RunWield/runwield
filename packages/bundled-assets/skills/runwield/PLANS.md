@@ -26,8 +26,9 @@ A normal FEATURE flow is:
 Plannotator is the browser Plan review surface. Approve & Run authorizes execution; Approve for Later prepares the Plan
 without starting it. FEATURE review exposes `executionAgent` and `collaborationRecommendation` controls.
 
-Read a saved Plan with `read_plan`. Save a draft quietly with `write_plan` and include verification in the Markdown
-`body`. Put metadata under `settings` and pass the body revision from `read_plan` as `expectedHash` when replacing the
+Read a saved Plan with `read_plan`. On an Epic or Sequence, `read_plan` lists its children.
+Save a draft quietly with `write_plan` and include verification in the Markdown `body`.
+Put metadata under `settings` and pass the body revision from `read_plan` as `expectedHash` when replacing the
 body. Submit with `write_plan` using `mode: "review"`. To review a saved Plan without edits, supply only its selector
 and review mode. If a dependency is incomplete or missing, Approve & Run saves approval and explains why work did not start.
 
@@ -68,19 +69,26 @@ Reviewer, no Plannotator Code Review, no Plan status changes, and no merge-back.
 In every Plan execution style, including restored Sessions and validation repairs, explicit user feedback that replaces
 an effective Plan requirement must be confirmed through `record_plan_deviation`. The confirmed entry is saved in
 `planDeviations` on the authoritative execution Plan. Semantic Review uses it over conflicting original Plan text. Work
-Records list confirmed entries under `## Deviations from Plan`. Canceled, stale, unsupported, or inferred feedback does
-not change the Plan. If the session is lost before the write, ask for confirmation again. If it is lost after the write,
-retrying the same tool call recovers the saved entry by tool-call identity and does not replay transcript approval.
+Records list confirmed entries under `## Approved Plan changes`. Canceled, stale, unsupported, or inferred feedback does
+not change the Plan. If the session is lost before the write, ask for confirmation again. If the request matches a saved
+change that still applies, RunWield returns the saved entry without asking again.
 
-For an Epic child, RunWield also projects confirmed entries into one managed child block under `### Child Plan Deviations`
-in the Epic's Objective. The child remains authoritative; the Epic's deviation front matter stays unchanged. The block
-and Integration Notes are written in the execution checkout and travel with child delivery, not through the primary
-checkout. Retries and publication checkpoints restore a missing projection. Integration review reports outcomes changed
-only by approved deviations as advisories naming the outcome and child, not findings. Other defects and unmet replacement
-requirements remain findings. Epic Work Records collect each child entry once. Sequence children keep ordinary recording.
+In native RunWield, Planner and execution Agents can use `target: "epic"` to record an approved requirement replacement
+or decisions to defer or not fix integration findings on the current Plan's saved parent Epic. Include the finding IDs
+and reasons together. Later review rounds keep decided findings closed. The Integration Gate Report and Epic Work Record
+list the decisions. RunWield does not create follow-up Plans for deferred findings.
+
+Epic integration review, the Integration Gate Report, and the Epic Work Record read deviations from the Epic and its
+children. The child stays the source of its entry, and RunWield does not copy entries into the Epic body. Reviewers report
+each changed Epic outcome as an advisory naming its source. Unrelated defects and unmet replacement requirements remain
+findings.
 
 `codereview` controls the Code Review gate after local validation and Semantic Review pass and before merge-back: `none`
 skips the gate, `ask` prompts the user, and `always` requires it.
+
+When **Generate Manual QA checklist** is on, ordinary Epic children get an attachment after verified delivery. Repair
+Plans from the Epic Integration Gate still run checks and review but get no checklist. Connect omits conversational
+manual-check suggestions for those repairs.
 
 ## Statuses users see
 
@@ -101,7 +109,11 @@ skips the gate, `ask` prompts the user, and `always` requires it.
 - `on_hold`: paused and resumable.
 
 RunWield Verified means RunWield collected validation and delivery evidence. User Verified means the user recorded an
-attestation note; it does not set `verifiedAt` or claim Workflow Validation passed.
+attestation note; it does not set `verifiedAt` or claim Workflow Validation passed. A `PLANNED_CHANGE` Git Plan can
+finish without repository changes. RunWield shows the Engineer's completion report and asks the owner to confirm.
+**Mark verified** saves User Verified without Project checks, reviews, or publication. **Send follow-up to Engineer**
+resumes work. **Come back later** or cancel leaves the Plan Implemented. Continue validation to return to the question.
+If repository files change before RunWield saves the answer, normal validation runs.
 
 ## `wld load-plan`, Epics, and Slicer
 
@@ -116,16 +128,20 @@ unsupported status, or needs user planning/approval.
 
 ## Recovery
 
-Use `wld plans doctor` to fix safe Plan and worktree problems. It repairs by default and repeats until no more safe fix
-is available. `--repair` is a compatible alias. Use `--check` for a read-only report. Doctor does not delete an unmerged
-worktree or reset working changes. It asks before either action. Plan loading and validation use the same safe repair
-rules before they ask the user.
+After confirmed delivery, RunWield removes a clean Plan worktree and its merged local branches. It keeps the landing
+branch, including a Plan Branch for your merge or pull request. Local work stays in place, and a cleanup warning does
+not change a Verified result. Set `cleanupMergedWorktrees` to `false` to keep the Plan worktree and branches.
+
+Use `wld plans doctor` or `wld plans doctor --check` to list delivery leftovers without changing files. Run
+`wld plans doctor --repair` to remove safe leftovers from active and archived delivered Changes and restore a missing
+Project marker. Repair skips Plans in use. Both modes respect `cleanupMergedWorktrees` for Plan worktrees and branches.
 
 ## Work Records
 
-Work Records are repo-local Markdown generated at supported Plan completion under `docs/work-records/`. Use `wld wr` to
-list, search, read, backfill missing records, or rebuild the derived index. They summarize completed work for future
-planning; failed generation does not undo a terminal Plan outcome.
+Work Records are Markdown summaries in the personal Project store. Eligible completed standalone Plans, Sequence
+children, and Epics get a record by default. One Epic record covers its children and lasting repair lessons. Automatic
+recording and `wld wr backfill` skip Epic children. `wld wr retry <plan-name>` records the named Plan, including an Epic
+child. A recording failure does not undo delivery.
 
 ## Shared Spaces
 

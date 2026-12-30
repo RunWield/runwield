@@ -58,8 +58,10 @@ state. A conflict leaves the checkout available for retry. The refresh records e
 update. RunWield runs the required setup before it records the immutable baseline and starts execution.
 
 A started attempt reopens with its original directory, branch and baseline, including after a Plan revision or repair.
-Only an explicit reset or abandonment can retire unfinished execution. Reset verifies the registered checkout and
-baseline before changing files. RunWield does not change its process working directory to route work.
+If the directory is missing and the user confirms recreation, RunWield records the new attempt before Git recreates
+or reconnects the checkout. The new attempt keeps the review baseline and can retry unfinished setup. A reset verifies
+the registered checkout and baseline before changing files. RunWield does not change its process working directory to
+route work.
 
 Epic decomposition uses the Architect's checkout and its review branch for integration. If an older Epic has not
 had its branch assigned, RunWield assigns the branch before decomposition. Each child has a separate checkout based

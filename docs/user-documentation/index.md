@@ -36,6 +36,9 @@ fix the failing parser test
 - [Connect for Codex](connect-codex.md) — use `$wld:run` in the desktop app or CLI. The adapter is available for
   FEATURE Preview qualification; complete live workflows on these surfaces remain unqualified.
 
+Both plugins use the same Connect MCP server and Core workflow coordinator. In Connect, the host makes every model
+call. In a Core Session, RunWield can invoke Claude CLI as an execution backend alongside Pi.
+
 ## Use RunWield
 
 - [Using RunWield](usage.md) — commands, Agents, Work Records, and where RunWield keeps its data.

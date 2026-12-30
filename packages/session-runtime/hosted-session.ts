@@ -1,4 +1,5 @@
 import type { LastPlanReviewReference } from "./persistence/file-session-store-types.ts";
+import { readSessionDisplayName } from "./session-name.ts";
 /** Per-conversation runtime state owned by a Session Host entry. */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -175,7 +176,6 @@ export interface ManagedSessionMetadata {
     launchCwd?: string;
     remoteRecords?: RemoteSessionRecords;
     planAssociations?: PlanAssociation[];
-    name: string | null;
     activeAgent: string | null;
     model?: string | null;
     provider?: string | null;
@@ -275,6 +275,7 @@ export class HostedSession implements HostedInteractionSession {
     declare activeThinkingLevel: ThinkingLevel;
     declare activeOnMessage: AgentHandler | null;
     declare rootSessionManager: MinimalSessionManagerLike | null;
+    #sessionName: string | null;
     #eventSink: HostedSessionOptions["eventSink"];
     readonly #eventObservers = new Set<(event: HostedRuntimeEventObservation) => void>();
     declare readonly planReviewConversations: PlanReviewConversationOwner;
@@ -344,6 +345,7 @@ export class HostedSession implements HostedInteractionSession {
         this.activeThinkingLevel = "off";
         this.activeOnMessage = null;
         this.rootSessionManager = options.sessionManager || null;
+        this.#sessionName = readSessionDisplayName([this.rootSessionManager?.getSessionName?.()]);
         this.#eventSink = options.eventSink || null;
         this.planReviewConversations = new PlanReviewConversationOwner();
         this.interactionAdapter = options.interactionAdapter || null;
@@ -568,6 +570,14 @@ export class HostedSession implements HostedInteractionSession {
     /** Read the attached root transcript manager, when available. */
     getRootSessionManager() {
         return this.rootSessionManager;
+    }
+
+    getSessionName() {
+        return this.#sessionName;
+    }
+
+    setSessionName(name: string | null) {
+        this.#sessionName = name;
     }
 
     /** Read workflow reports from the active root transcript branch or its flat history. */

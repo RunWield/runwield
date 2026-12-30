@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { getHomeDir } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { projects } from "@runwield/projects";
 import { workflowExecutionPreferences as preferences } from "@runwield/workflow/execution-preferences";
 
@@ -40,6 +41,7 @@ test("native preferences retain shared settings, preserve Project overrides and 
         );
         const snapshot = preferences.read(project);
         deepEqual(snapshot, {
+            mechanicalValidation: "auto",
             cleanupMergedWorktrees: true,
             autoMergePlansIntoTargetBranch: false,
             generateManualQaChecklist: false,
@@ -76,12 +78,14 @@ test("native preferences retain shared settings, preserve Project overrides and 
             nonGitExecutionConsent: { featurePlan: true, quickFix: true },
         });
         deepEqual(preferences.read(project), {
+            mechanicalValidation: "auto",
             cleanupMergedWorktrees: false,
             autoMergePlansIntoTargetBranch: false,
             generateManualQaChecklist: false,
             publication: { plans: false, workRecords: true, autoGenerateRecords: false },
         });
         deepEqual(preferences.read(nested), {
+            mechanicalValidation: "auto",
             cleanupMergedWorktrees: false,
             autoMergePlansIntoTargetBranch: true,
             generateManualQaChecklist: false,
@@ -159,5 +163,23 @@ test("plans in a linked checkout use the primary Project preference", async () =
         await rejects(readFile(linkedSettings, "utf8"), { code: "ENOENT" });
     } finally {
         await rm(base, { recursive: true, force: true });
+    }
+});
+
+test("Mechanical Validation defaults to auto and uses full for an invalid effective mode", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "wld-mechanical-preferences-"));
+    const other = await mkdtemp(join(tmpdir(), "wld-other-mechanical-preferences-"));
+    t.after(() => Promise.all([rm(root, { recursive: true }), rm(other, { recursive: true })]));
+    equal(preferences.read(root).mechanicalValidation, "auto");
+    await setCustomSetting("mechanicalValidation", "off", "global", root);
+    try {
+        equal(preferences.read(other).mechanicalValidation, "off");
+        await setCustomSetting("mechanicalValidation", "typo", "project", root);
+        equal(preferences.read(root).mechanicalValidation, "full");
+        await setCustomSetting("mechanicalValidation", "auto", "project", root);
+        equal(preferences.read(root).mechanicalValidation, "auto");
+        equal(preferences.read(other).mechanicalValidation, "off");
+    } finally {
+        await rm(join(getHomeDir(), ".wld", "settings.json"), { force: true });
     }
 });

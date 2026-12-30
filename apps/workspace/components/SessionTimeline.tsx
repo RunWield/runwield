@@ -1,3 +1,4 @@
+import type { EpicFindingDecision } from "@runwield/plan-lifecycle";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { ComponentProps, ToggleEvent } from "react";
 import type { RuntimeMessageImage } from "@runwield/session-runtime/events";
@@ -124,6 +125,8 @@ interface SavedPlanDeviation {
 
 interface PlanDeviationDetails extends SavedPlanDeviation {
     entry?: SavedPlanDeviation;
+    epicName?: string;
+    findingDecisions?: EpicFindingDecision[];
 }
 
 type PairCheckpointDetails = Partial<PairCheckpointReport & Pick<CurrentPairCheckpoint["report"], "checkpointNumber">>;
@@ -676,13 +679,24 @@ export function formatPlanDeviationMarkdown(content: string, details: PlanDeviat
     const replacement = text(entry.replacementRequirement || details.replacementRequirement);
     const reason = text(entry.reason || details.reason);
     const approvedAt = text(entry.approvedAt || details.approvedAt);
-    if (superseded || replacement) {
+    const findings = Array.isArray(details.findingDecisions)
+        ? details.findingDecisions
+              .filter((finding) => finding?.findingId && finding.reason)
+              .map(
+                  (finding) =>
+                      `- ${finding.findingId}${finding.title ? ` — ${finding.title}` : ""}: ${finding.decision === "deferred" ? "Deferred" : "Won't fix"}. ${finding.reason}`,
+              )
+        : [];
+    if (superseded || replacement || findings.length) {
         return [
-            "**Plan Deviation recorded in the execution Plan.**",
+            details.epicName
+                ? `**Plan Deviation recorded on Epic ${details.epicName}.**`
+                : "**Plan Deviation recorded in the execution Plan.**",
             superseded ? `**Superseded requirement:**\n\n${superseded}` : "",
             replacement ? `**Replacement requirement:**\n\n${replacement}` : "",
             reason ? `**Reason:**\n\n${reason}` : "",
             approvedAt ? `*Approved at:* ${approvedAt}` : "",
+            findings.length ? `**Owner Finding Decisions**\n\n${findings.join("\n")}` : "",
         ]
             .filter(Boolean)
             .join("\n\n");
@@ -1040,7 +1054,12 @@ export function SessionTimeline({
     sessionPath = "",
     onRetryWorkRecord,
 }: SessionTimelineProps) {
-    const timelineItems = items || reduceSessionEvents(events || []);
+    const timelineItems = (items || reduceSessionEvents(events || [])).filter(
+        (item) =>
+            item.workflowMessage !== "record_plan_deviation" ||
+            item.status !== "completed" ||
+            Boolean(workflowToolMarkdown(item)),
+    );
     if (!timelineItems.length) {
         return emptyMessage ? (
             <section className="session-timeline empty-state">

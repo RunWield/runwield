@@ -60,6 +60,7 @@
         "githooks:uninstall": "git config --unset core.hooksPath",
         "workspace:dev": "bun node_modules/astro/bin/astro.mjs dev --config apps/workspace/astro.config.ts --host 127.0.0.1 --port 5173 --open /dev/",
         "workspace:remote:build": "bun run workspace:build && bun scripts/build-workspace-runtime.ts && bun scripts/build-plan-server-runtime.ts",
+        "workspace:remote:cloudflare:build": "bun run workspace:build && bun scripts/build-plan-server-cloudflare.ts",
         "workspace:remote": "bun apps/plan-server/remote-server.ts",
         "workspace:remote:image:check": "bun scripts/assert-plan-server-image.ts",
         "workspace:react:check": "bun run workspace:check",
@@ -98,12 +99,12 @@
         "@codemirror/legacy-modes": "6.5.3",
         "@codemirror/state": "6.7.6",
         "@codemirror/view": "6.44.2",
-        "@earendil-works/pi-agent-core": "1.10.0",
-        "@earendil-works/pi-ai": "1.10.0",
-        "@earendil-works/pi-codemode": "1.10.0",
-        "@earendil-works/pi-coding-agent": "1.10.0",
-        "@earendil-works/pi-mcp": "1.10.0",
-        "@earendil-works/pi-tui": "1.10.0",
+        "@earendil-works/pi-agent-core": "1.12.0",
+        "@earendil-works/pi-ai": "1.12.0",
+        "@earendil-works/pi-codemode": "1.12.0",
+        "@earendil-works/pi-coding-agent": "1.12.0",
+        "@earendil-works/pi-mcp": "1.12.0",
+        "@earendil-works/pi-tui": "1.12.0",
         "@lezer/common": "1.5.7",
         "@lezer/highlight": "1.2.5",
         "@modelcontextprotocol/sdk": "1.32.2",
@@ -213,12 +214,12 @@
         "@pierre/trees@1.0.0": "third_party/plannotator/patches/@pierre%2Ftrees@1.0.0.patch"
     },
     "overrides": {
-        "@earendil-works/pi-codemode": "1.10.0",
-        "@earendil-works/pi-telemetry": "1.10.0",
-        "@earendil-works/pi-agent-core": "1.10.0",
-        "@earendil-works/pi-ai": "1.10.0",
-        "@earendil-works/pi-coding-agent": "1.10.0",
-        "@earendil-works/pi-mcp": "1.10.0",
-        "@earendil-works/pi-tui": "1.10.0"
+        "@earendil-works/pi-codemode": "1.12.0",
+        "@earendil-works/pi-telemetry": "1.12.0",
+        "@earendil-works/pi-agent-core": "1.12.0",
+        "@earendil-works/pi-ai": "1.12.0",
+        "@earendil-works/pi-coding-agent": "1.12.0",
+        "@earendil-works/pi-mcp": "1.12.0",
+        "@earendil-works/pi-tui": "1.12.0"
     }
 }

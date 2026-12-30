@@ -109,6 +109,24 @@ and upstream when applicable. An Epic child can land on its parent's branch. The
 review and delivery to the final target. After merging, open the Epic and select **Check Epic delivery on
 the target branch**. Opening the menu alone leaves delivery unchanged.
 
+After confirmed delivery, RunWield returns the Session to the primary checkout and removes the clean Change worktree
+and merged local branches. The landing branch stays, including a standalone Plan Branch you still need to merge.
+Cleanup keeps local work and does not change Verified status or unlink saved Sessions. `cleanupMergedWorktrees: false`
+keeps the Plan worktree and branches without changing staging cleanup. `wld plans doctor` lists older leftovers without
+changes. Use `wld plans doctor --repair` to remove safe leftovers from active or archived delivered Changes.
+
+An Implemented Git Plan with no repository changes waits for the owner to confirm the Engineer's completion report.
+**Mark verified** saves User Verified and the confirmation note without changing the target branch, running validation,
+or publishing. **Send follow-up to Engineer** resumes work. **Come back later** or cancel leaves the Plan Implemented;
+load the Plan and continue validation to see the question again. If files change before an answer is saved, normal
+validation runs. The Delivery Report records the confirmation and skipped steps. RunWield keeps the worktree if cleanup
+cannot safely remove it and reports why.
+
+When a started Plan's worktree is missing, **Resume execution** can recreate it after the user confirms. Recreation
+keeps the approved Plan, its review baseline, and any commits RunWield can verify. It starts a new attempt and clears
+previous progress, validation, and publication evidence. The same command continues execution after setup finishes.
+Declining leaves the Plan and repository unchanged. If publication staging exists, continue publication recovery first.
+
 Resetting an execution worktree discards work. An in-progress or implemented Plan becomes a draft and needs fresh
 approval. Check the selected checkout before confirming. If Git stops
 partway through, the Plan stays on hold and the previous validation evidence no longer applies. Inspect the

@@ -189,6 +189,7 @@ export function createTuiInteractionAdapter(
                           `plan-review:${request.id || crypto.randomUUID()}`,
                           "write_plan",
                           `write_plan: ${meta.planName}`,
+                          { mode: "review" },
                       );
                 const block = toolBlock ?? reviewBlock;
                 block?.setOutput("Opening Plan review.");

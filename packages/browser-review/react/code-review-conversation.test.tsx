@@ -359,6 +359,42 @@ async function saveProseComment({ browser, container, enter }, picture) {
     await act(() => [...popover.querySelectorAll("button")].find((node) => node.textContent.trim() === "Save").click());
 }
 
+test("Guided Review details open during generation and remain available before and after success", async () => {
+    await withCodeReview(
+        async ({ container, button }) => {
+            const toolbar = container.querySelector('[aria-label="Diff view options"]');
+            const show = () => button("Show Guided Review details");
+            const hide = () => button("Hide Guided Review details");
+            const disclosure = "Starts an extra LLM call";
+            assertEquals(toolbar.textContent.includes(disclosure), false);
+            assertEquals(show().disabled, false);
+            await act(() => show().click());
+            assertEquals(toolbar.querySelector(".rw-review-status-panel")?.textContent, disclosure);
+            await act(() => hide().click());
+            assertEquals(toolbar.textContent.includes(disclosure), false);
+
+            await act(() => button("Generate guided review").click());
+            assertStringIncludes(toolbar.textContent, "running · guide");
+            assertEquals(hide().disabled, false);
+            await act(() => hide().click());
+            assertEquals(toolbar.textContent.includes("running · guide"), false);
+            await act(() => show().click());
+            assertStringIncludes(toolbar.textContent, "running · guide");
+
+            for (let attempt = 0; attempt < 80 && !button("Back to diff"); attempt++) {
+                await act(() => new Promise((resolve) => setTimeout(resolve, 25)));
+            }
+            assertEquals(Boolean(button("Back to diff")), true);
+            assertEquals(toolbar.textContent.includes("done · guide"), false);
+            await act(() => show().click());
+            assertStringIncludes(toolbar.textContent, "done · guide");
+            await act(() => hide().click());
+            assertEquals(toolbar.textContent.includes("done · guide"), false);
+        },
+        { mode: "dev", guidedReviewFixture: undefined, devGuideResult: proseGuide },
+    );
+});
+
 test("excluding a guide prose comment sends its picture without the quote or chapter", async () => {
     await withCodeReview(
         async (fixture) => {
@@ -423,6 +459,10 @@ test("a failed regeneration keeps new comments on the old guide that is still vi
                 await new Promise((resolve) => setTimeout(resolve, 800));
             });
             assertStringIncludes(container.textContent, "Provider refused");
+            assertStringIncludes(
+                container.querySelector('[aria-label="Guided Review details"]').textContent,
+                "Provider refused",
+            );
             assertEquals(mark(), "Original guide prose");
             await send();
             assertEquals(submitted[1].annotations[0].guideIdentity, "displayed-code-0:original");

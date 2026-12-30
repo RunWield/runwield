@@ -1,5 +1,6 @@
 import {
     type RemoteSessionAdmissionRequest,
+    type RemoteRolloverRecovery,
     type RemoteSessionConnection,
     type RemoteSessionControlRequest,
     type RemoteSessionControlResponse,
@@ -55,8 +56,13 @@ export class RemoteSessionControl {
     async create(sessionId: string, name = ""): Promise<string> {
         return await this.#admit({ kind: "create", sessionId, name, admissionId: crypto.randomUUID() });
     }
-    async begin(sessionId: string): Promise<string> {
-        return await this.#admit({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
+    async begin(sessionId: string, rollover?: RemoteRolloverRecovery): Promise<string> {
+        return await this.#admit({
+            kind: "begin",
+            sessionId,
+            admissionId: crypto.randomUUID(),
+            ...(rollover && { rollover }),
+        });
     }
     async close(operation: string): Promise<void> {
         await this.#request({ kind: "close", operation });

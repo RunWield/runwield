@@ -1,8 +1,8 @@
-export type HostDeliveryMode = "publication" | "in_place";
+export type HostDeliveryMode = "publication" | "in_place" | "user_verified";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import type { WorkRecord } from "@runwield/plan-store";
-import type { projectGit, ReviewTrees } from "@runwield/projects";
+import type { InheritedReviewChange, projectGit, ReviewTrees } from "@runwield/projects";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
@@ -32,6 +32,8 @@ import type {
 } from "./state.ts";
 import type { ValidationInteractionType } from "./validation-policy.ts";
 
+export const VALIDATION_OWNER_RESUME_REQUIRED = "owner_resume_required";
+
 export type ValidationReviewerIdentity = ValidationHostIdentity & {
     semanticRound: number;
     reviewMode: "discovery" | "verify";
@@ -50,6 +52,7 @@ export type ValidationHostRequest =
           requiredScope: ReviewDiffScope;
           fullDiff: string;
           repairDiff: string;
+          inherited: InheritedReviewChange[];
       }
     | PendingHostRepair
     | PendingHostDecision
@@ -78,10 +81,12 @@ export interface EpicContinuation {
 export type WorkflowValidationResult = {
     kind: "verified" | "paused" | "failed" | "validation_repair_handoff" | "host_request";
     hostRequest?: ValidationHostRequest;
+    preservedFiles?: string[];
     workRecord?: WorkRecord;
     planName: string;
     projectRoot: string;
     classification?: string;
+    completionMode?: HostDeliveryMode;
     reason?: string;
     epicContinuation?: EpicContinuation;
     validationRepairHandoff?: ValidationRepairHandoff;
@@ -130,6 +135,8 @@ export async function hostReportReceipt(
 
 export interface HostValidationOptions {
     signal?: AbortSignal;
+    /** Allow a current response to restart validation if its candidate changed. */
+    submittingResponse?: boolean;
     /** The carrier saved this response before a previous process lost its acknowledgement. */
     recover?: boolean;
 }
@@ -281,7 +288,9 @@ export interface SavedRepairTurnRequest {
     userRequest: string;
     cwd: string;
     repairGeneration: string;
-    beforeDispatch?(): Promise<void>;
+    dispatched?: boolean;
+    prepareDispatch?(): Promise<void>;
+    recordDispatch?(): Promise<void>;
 }
 
 /** Which reviewer prompt runs: a Plan's discovery or verification round, or the Epic integration gate. */
@@ -291,6 +300,7 @@ export type ReviewerRoundMode = "discovery" | "verify" | "integration" | "integr
 export type ValidationReviewData = {
     fullDiff: string;
     repairDiff: string;
+    inherited?: InheritedReviewChange[];
     /** A repair can make no changes and still supply a valid empty repair scope. */
     hasRepairScope?: boolean;
     requiredScope: ReviewDiffScope;
@@ -433,6 +443,7 @@ export type ValidationInteractionRequest<
     type: ValidationInteractionType;
     options?: ValidationInteractionOption[];
     allowEmpty?: boolean;
+    defaultValue?: string;
 };
 
 /** Review attachments may carry image bytes or a reference to the saved image. */
@@ -475,22 +486,29 @@ export type PostVerificationHandoffParams = {
     projectRoot: string;
 };
 
+export type ValidationCheck = { coverage: "full"; fallbackReason?: string } | { coverage: "affected"; tests: number };
+
 /** Local CI result shape the engine consumes. */
 export type ValidationLocalCIResult =
     | {
           kind: "completed";
           exitCode: number;
+          check: ValidationCheck;
           output: string;
           timedOut?: boolean;
           logPath?: string;
           runStartedAt?: number;
       }
+    | { kind: "skipped" }
     | { kind: "canceled"; output: string }
     | { kind: "operational_failure"; failure: ValidationOperationalFailure; output: string };
 
 /** The checkout where validation runs the project's CI command. */
 export interface ValidationLocalCIOptions {
     cwd: string;
+    affectedSince?: string;
+    scenarioTests?: string[];
+    onCommandStart?(command: string, check: ValidationCheck): void | Promise<void>;
     afterCommandSaved?(): Promise<void>;
 }
 
@@ -527,6 +545,12 @@ interface ExecutionPreparationDecision {
 /** Severity of status published by validation. */
 export type ValidationStatusLevel = "info" | "success" | "warning" | "error";
 
+export interface ValidationStatusOptions {
+    messageId?: string;
+    /** The corresponding interaction can show this message instead of the transcript. */
+    interactionPresentation?: "code_review";
+}
+
 /**
  * Host operations used while driving a validation run. The interactive adapter
  * binds these to a Session, and the process host advances through saved requests.
@@ -557,7 +581,7 @@ export type ValidationSessionPort<
         message: string,
         level: ValidationStatusLevel,
         progress?: ValidationProgressRecord,
-        messageId?: string,
+        options?: ValidationStatusOptions,
     ): void;
     emitAssistantMessage(
         agentName: string,
@@ -577,6 +601,8 @@ export type ValidationSessionPort<
     runIndependentRepairTurn(request: IndependentRepairTurnRequest): Promise<AgentTurnOutcome>;
     /** Stable identity for a Session that can roll to a persisted repair segment. */
     readonly segmentSessionId?: string;
+    /** Whether the matching saved repair segment contains an accepted prompt. */
+    hasSavedRepairDispatch?(repairGeneration: string): boolean;
     /** Return null until the Session has opened the matching repair segment. */
     runSavedRepairTurn?(request: SavedRepairTurnRequest): Promise<AgentTurnOutcome | null>;
     restoreExecutionAgentAfterRepair?(): Promise<void>;

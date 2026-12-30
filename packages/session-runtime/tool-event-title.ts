@@ -5,6 +5,7 @@
  * of whether the event came from an active turn or persisted history.
  */
 
+import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { RuntimeToolKind } from "./events.ts";
 
 interface CodeBatchOperation {
@@ -47,6 +48,7 @@ export interface RuntimeToolTitleArgs {
     recordId?: string;
     summary?: string;
     supersededRequirement?: string;
+    findingDecisions?: Array<{ findingId: string; decision?: string }>;
     message?: string;
     name?: string;
     brief?: string;
@@ -122,7 +124,11 @@ function getFilePathForTool(toolName: string, args: RuntimeToolTitleArgs | null 
     }
 }
 
-function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | null | undefined): string {
+function formatToolEventTitle(
+    toolName: string,
+    args: RuntimeToolTitleArgs | null | undefined,
+    result?: ToolResult["details"],
+): string {
     const filePath = getFilePathForTool(toolName, args);
     let headerArgs: string | string[] = "";
     if (filePath) headerArgs = filePath;
@@ -165,7 +171,8 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
     } else if (toolName === "read_plan" || toolName === "write_plan") {
         const action =
             toolName === "read_plan" ? "Read Plan" : (PLAN_WRITE_ACTIONS.get(args?.mode ?? "") ?? "Save Plan draft");
-        const target = args?.name || args?.id;
+        const planTitle = Array.isArray(result) ? undefined : result?.planTitle;
+        const target = (typeof planTitle === "string" && planTitle.trim()) || args?.name || args?.id;
         return target ? `${action}: ${target}` : action;
     } else if (toolName === "plan_prototype") {
         const action = args?.action ? `Prototype ${args.action}` : "Prototype";
@@ -224,7 +231,19 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
         headerArgs = summary.length > 60 ? summary.slice(0, 57) + "..." : summary;
     } else if (toolName === "record_plan_deviation") {
         const requirement = String(args?.supersededRequirement || "").trim();
-        headerArgs = requirement.length > 60 ? requirement.slice(0, 57) + "..." : requirement;
+        if (requirement) {
+            headerArgs = requirement.length > 60 ? requirement.slice(0, 57) + "..." : requirement;
+        } else if (Array.isArray(args?.findingDecisions)) {
+            headerArgs = args.findingDecisions
+                .flatMap((finding) => {
+                    const id = typeof finding?.findingId === "string" ? finding.findingId.trim() : "";
+                    if (!id) return [];
+                    if (finding.decision === "deferred") return [`${id}: Deferred`];
+                    if (finding.decision === "wont_fix") return [`${id}: Won't fix`];
+                    return [id];
+                })
+                .join(", ");
+        }
     } else if (toolName === "task_completed") {
         const message = args?.message || "";
         headerArgs = message.length > 60 ? message.slice(0, 57) + "..." : message;
@@ -245,6 +264,7 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
 export function describeRuntimeTool<Args extends RuntimeToolTitleArgs>(
     toolName: string,
     args: Args | null | undefined,
+    result?: ToolResult["details"],
 ): RuntimeToolDescriptor {
     let kind: RuntimeToolKind = "other";
     if (
@@ -293,5 +313,5 @@ export function describeRuntimeTool<Args extends RuntimeToolTitleArgs>(
     else if (toolName === "bash" || toolName === "run_command") kind = "execute";
     else if (toolName === "web_fetch") kind = "fetch";
     else if (toolName === "code_investigate" || toolName === "delegate_agent") kind = "think";
-    return { toolName, title: formatToolEventTitle(toolName, args), kind };
+    return { toolName, title: formatToolEventTitle(toolName, args, result), kind };
 }

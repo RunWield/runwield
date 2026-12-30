@@ -89,7 +89,7 @@ test("ready Plans begin at execution with useful step descriptions", () => {
     );
     assertEquals(
         result.stages.map((stage) => stage.label),
-        ["Planning", "Execution", "Verification Command", "AI review", "Code Review", "Publication", "Completion"],
+        ["Planning", "Execution", "Mechanical Validation", "AI review", "Code Review", "Publication", "Completion"],
     );
 });
 
@@ -216,4 +216,20 @@ test("implemented Plans retain passed CI while the saved semantic phase resumes"
     });
     assertEquals(presentation.stages.find((stage) => stage.id === "mechanical")?.state, "completed");
     assertEquals(presentation.currentStage?.id, "semantic");
+});
+
+test("saved progress shows skipped checks during review and after delivery", () => {
+    for (const status of ["implemented", "verified"]) {
+        const presentation = buildWorkflowPresentation({
+            planName: "checks-off",
+            status,
+            progressFacts: [
+                { kind: "validation_checkpoint", phase: "semantic", state: "paused" },
+                { kind: "mechanical_check", state: "skipped" },
+            ],
+        });
+        const mechanical = presentation.stages.find(({ id }) => id === "mechanical");
+        assertEquals(mechanical?.state, "skipped");
+        assertEquals(mechanical?.detail, "Project checks did not run.");
+    }
 });

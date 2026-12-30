@@ -1,19 +1,38 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+    link,
+    lstat,
+    mkdir,
+    mkdtemp,
+    readFile,
+    readdir,
+    readlink,
+    rm,
+    symlink,
+    utimes,
+    writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
 import { captureReviewCandidate, captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
-import { startActiveExecutionWorkflow } from "./execution-start.ts";
+import { SetupMovedHistory, SetupNeedsCommand, workflowExecutionSetup } from "./execution-setup.ts";
+import { ExecutionStartCanceled, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
 import { finishPlanPublication, publishValidatedPlan, verifyPublication } from "./publication.ts";
-import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
+import {
+    preparePublicationRepair,
+    PublicationConflict,
+    publishExecutionWorktreeIsolated,
+    sealPublicationRepair,
+} from "./isolated-publication.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
+import type { StagingMerge } from "./validation-attempt.ts";
 
 const directories: string[] = [];
 
@@ -63,6 +82,24 @@ function executionHost(cwd: string, choose: ExecutionPreparationHost["requestInt
             emitStatus() {},
             trackCancellation: () => () => {},
         },
+    };
+}
+
+async function recoverySnapshot(project: Awaited<ReturnType<typeof projects.open>>, id: string) {
+    async function registryFile(file: string) {
+        try {
+            return await readFile(join(project.path, file), "utf8");
+        } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+            throw error;
+        }
+    }
+    return {
+        plan: planRevision(await openPlanStore(project).plans.get(id)),
+        registry: await registryFile("registry.json"),
+        checkouts: await registryFile("checkouts.json"),
+        refs: git(project.root, "show-ref"),
+        worktrees: git(project.root, "worktree", "list", "--porcelain"),
     };
 }
 
@@ -128,6 +165,7 @@ describe("execution with the Plan Store", () => {
         expect(await readFile(join(first.executionCwd!, "source.txt"), "utf8")).toBe("before\n");
         await writeFile(join(first.executionCwd!, "source.txt"), "after\n");
         await plans.unlock(first.writer!);
+        setExactProjectCustomSetting("worktree_setup_command", "exit 7", cwd);
         const second = await startActiveExecutionWorkflow({ project, planId: plan.id });
         expect(second.executionId).toBe(first.executionId);
         expect(second.executionCwd).toBe(first.executionCwd);
@@ -143,6 +181,593 @@ describe("execution with the Plan Store", () => {
         });
         expect(await attempt.acceptCompletion({})).toEqual(result);
         await attempt.release();
+    });
+
+    test("CORE-EXEC-23: recreates a missing worktree and continues with its commits", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("keep-commits");
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const first = await workflow.startOrResume();
+        const { executionCwd: path, worktreeBranch: branch, writer } = first.state;
+        await writeFile(join(path!, "committed.txt"), "Kept.\n");
+        git(path!, "add", "committed.txt");
+        git(path!, "commit", "-qm", "Save implementation");
+        const tip = git(path!, "rev-parse", "HEAD");
+        await writeFile(join(path!, "staged.txt"), "Lost.\n");
+        git(path!, "add", "staged.txt");
+        await writeFile(join(path!, "unstaged.txt"), "Also lost.\n");
+        await plans.advance(writer!, { type: "progress", description: "Old progress" });
+        await plans.saveValidationCheckpoint(writer!, "old checkpoint", planRevision(await plans.get(plan.id)));
+        await rm(path!, { recursive: true });
+
+        let acceptedDefault = false;
+        const next = await startActiveExecutionWorkflow({
+            project,
+            planId: plan.id,
+            writer,
+            host: executionHost(cwd, ({ prompt, options }) => {
+                expect(prompt).toContain(path!);
+                expect(prompt).toContain("cannot recover uncommitted changes");
+                expect(prompt).toContain(`Commits on ${branch} since the saved baseline are kept.`);
+                expect(options[0]?.label).toStartWith("Yes");
+                expect(options[0]?.value).toBe("proceed");
+                acceptedDefault = true;
+                return Promise.resolve({ outcome: "selected", value: options[0]!.value });
+            }),
+        });
+        try {
+            expect(acceptedDefault).toBe(true);
+            expect(next).toMatchObject({
+                executionStarted: true,
+                executionCwd: path,
+                worktreeBranch: branch,
+                baselineTree: first.state.baselineTree,
+                worktreeBaseCommit: first.state.worktreeBaseCommit,
+            });
+            expect(next.executionId).not.toBe(first.state.executionId);
+            expect(await readFile(join(path!, "committed.txt"), "utf8")).toBe("Kept.\n");
+            await expect(lstat(join(path!, "staged.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+            await expect(lstat(join(path!, "unstaged.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+            expect(git(path!, "diff", "--cached", "--name-only")).toBe("");
+            expect(git(path!, "rev-parse", "HEAD")).toBe(tip);
+            await expect(first.acceptCompletion({ executionReport: "Old completion" })).rejects.toThrow(
+                /attempt|execution/i,
+            );
+            const saved = await plans.get(plan.id);
+            expect(saved.state.progress).toBeNull();
+            expect(saved.validationCheckpoint).toBeUndefined();
+        } finally {
+            await plans.unlock(next.writer!);
+        }
+    });
+
+    test("CORE-EXEC-23: recreates a worktree whose registration was removed", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("missing-registration");
+        const registry = openRegistry(project);
+        const tree = await projectGit.createPlanningCheckout(project, {
+            planId: plan.id,
+            sessionId: "planner-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+        });
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(first.writer!);
+        await writeFile(join(tree.path, "old-planning-branch.txt"), "Keep on the old branch.\n");
+        git(tree.path, "add", "old-planning-branch.txt");
+        git(tree.path, "commit", "-qm", "Save work on the old planning branch");
+        const tip = git(tree.path, "rev-parse", "HEAD");
+        await rm(tree.path, { recursive: true });
+        const links = (await registry.get(plan.id))!.sessions;
+        await writeFile(join(project.path, "registry.json"), JSON.stringify({ [plan.id]: { sessions: links } }));
+        await writeFile(join(project.path, "checkouts.json"), "{}\n");
+
+        let acceptedDefault = false;
+        const next = await startActiveExecutionWorkflow({
+            project,
+            planId: plan.id,
+            host: executionHost(cwd, ({ prompt, options }) => {
+                expect(prompt).toContain("Work starts again from the saved baseline.");
+                expect(options[0]?.value).toBe("proceed");
+                acceptedDefault = true;
+                return Promise.resolve({ outcome: "selected", value: options[0]!.value });
+            }),
+        });
+        try {
+            expect(acceptedDefault).toBe(true);
+            expect(next.executionId).not.toBe(first.executionId);
+            expect(next.baselineTree).toBe(first.baselineTree);
+            expect(next.executionCwd).toBe(join(project.path, "worktrees", plan.id));
+            expect(git(next.executionCwd!, "branch", "--show-current")).toBe(`wld/${plan.id}`);
+            expect(git(next.executionCwd!, "rev-parse", "HEAD")).toBe(first.worktreeBaseCommit!);
+            expect(git(cwd, "rev-parse", `refs/heads/${tree.branch}`)).toBe(tip);
+            expect((await registry.get(plan.id))?.sessions).toEqual(links);
+        } finally {
+            await plans.unlock(next.writer!);
+        }
+    });
+
+    test("CORE-EXEC-23: R6-12 recreates a sparse worktree at the confirmed commit", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        await mkdir(join(cwd, "excluded"));
+        await writeFile(join(cwd, "excluded", "tracked.txt"), "Outside the sparse checkout.\n");
+        git(cwd, "add", "excluded");
+        git(cwd, "commit", "-qm", "Add a path to exclude");
+        git(cwd, "sparse-checkout", "set", "--no-cone", "/source.txt");
+        const plan = await approve("sparse-recreation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        const path = first.executionCwd!;
+        await plans.unlock(first.writer!);
+        git(cwd, "worktree", "remove", "--", path);
+
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+        await plans.unlock(next.writer!);
+        expect(next).toMatchObject({ executionStarted: true, executionCwd: path, worktreeRecreated: true });
+        expect(next.executionId).not.toBe(first.executionId);
+        expect(git(path, "rev-parse", "HEAD")).toBe(first.worktreeBaseCommit!);
+        expect(await readFile(join(path, "source.txt"), "utf8")).toBe("before\n");
+        await expect(lstat(join(path, "excluded", "tracked.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    test.skipIf(process.platform === "win32")(
+        "CORE-EXEC-23: R6-13 indexes a reconnected worktree without repeating setup",
+        async () => {
+            const { cwd, project, plans, approve } = await fixture(true);
+            await writeFile(join(cwd, ".git", "info", "exclude"), "installed.txt\nindexed.txt\n");
+            setExactProjectCustomSetting("worktree_setup_command", "echo setup >> installed.txt", cwd);
+            const plan = await approve("reconnect-prepared");
+            const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+            const path = first.executionCwd!;
+            await plans.unlock(first.writer!);
+            await openRegistry(project).setWorktree(plan.id, undefined);
+
+            const bin = join(cwd, "bin");
+            await mkdir(bin);
+            await writeFile(
+                join(bin, "cymbal"),
+                '#!/bin/sh\n[ "$1 $2" = "index ." ] && echo indexed >> indexed.txt\n',
+                {
+                    mode: 0o755,
+                },
+            );
+            const host = executionHost(cwd, () => Promise.resolve(proceed));
+            const next = await withProcessGlobalTestLock(async () => {
+                const previous = process.env.PATH;
+                process.env.PATH = `${bin}:${previous ?? ""}`;
+                try {
+                    return await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+                } finally {
+                    if (previous === undefined) delete process.env.PATH;
+                    else process.env.PATH = previous;
+                }
+            });
+            await plans.unlock(next.writer!);
+            expect(next).toMatchObject({ executionStarted: true, executionCwd: path, worktreeRecreated: true });
+            expect(await readFile(join(path, "installed.txt"), "utf8")).toBe("setup\n");
+            expect(await readFile(join(path, "indexed.txt"), "utf8")).toBe("indexed\n");
+        },
+    );
+
+    for (const choice of ["select No", "close the question"]) {
+        test(`CORE-EXEC-24: declining recreation changes nothing (${choice})`, async () => {
+            const { cwd, project, plans, approve } = await fixture(true);
+            const plan = await approve("decline-recreation");
+            const worktree = await projectGit.createPlanningCheckout(project, {
+                planId: plan.id,
+                sessionId: "planner-session",
+                targetBranch: "main",
+                startCommit: git(cwd, "rev-parse", "HEAD"),
+            });
+            const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+            await rm(worktree.path, { recursive: true });
+            const before = await recoverySnapshot(project, plan.id);
+            let answered = false;
+            await expect(
+                startActiveExecutionWorkflow({
+                    project,
+                    planId: plan.id,
+                    existingExecution: first,
+                    host: executionHost(cwd, ({ prompt, options }) => {
+                        expect(prompt).toContain(worktree.path);
+                        const no = options.find(({ label }) => label.startsWith("No,"));
+                        expect(no).toBeDefined();
+                        answered = true;
+                        return Promise.resolve(
+                            choice === "select No"
+                                ? { outcome: "selected", value: no!.value }
+                                : { outcome: "canceled" },
+                        );
+                    }),
+                }),
+            ).rejects.toBeInstanceOf(ExecutionStartCanceled);
+            expect(answered).toBe(true);
+            expect(await recoverySnapshot(project, plan.id)).toEqual(before);
+            await expect(lstat(worktree.path)).rejects.toMatchObject({ code: "ENOENT" });
+            await plans.unlock(await plans.lock(plan.id, "another client"));
+        });
+    }
+
+    for (const problem of [
+        "unrelated destination",
+        "locked worktree",
+        "checked out elsewhere",
+        "diverged branch",
+        "missing base",
+        "different baseline tree",
+        "publication staging",
+        "outside the Project",
+    ]) {
+        test(`does not offer to recreate an unsafe worktree (${problem})`, async () => {
+            const { cwd, project, plans, approve } = await fixture(true);
+            const plan = await approve("unsafe-recreation");
+            const path = join(project.path, "worktrees", plan.id);
+            const branch = `wld/${plan.id}`;
+            const baseCommit = git(cwd, "rev-parse", "HEAD");
+            const baseTree = git(cwd, "rev-parse", "HEAD^{tree}");
+            const missing = "a".repeat(baseCommit.length);
+            if (problem === "missing base" || problem === "different baseline tree") {
+                const writer = await plans.lock(plan.id, "saved execution");
+                await plans.start(writer, undefined, {
+                    mode: "worktree",
+                    baseBranch: "main",
+                    baseCommit: problem === "missing base" ? missing : baseCommit,
+                    baselineTree: problem === "different baseline tree" ? missing : baseTree,
+                });
+                await plans.unlock(writer);
+            } else {
+                const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+                await plans.unlock(first.writer!);
+                if (problem === "locked worktree") git(cwd, "worktree", "lock", "--reason", "external drive", path);
+                await rm(path, { recursive: true });
+            }
+            let expected: string;
+            switch (problem) {
+                case "unrelated destination":
+                    await openRegistry(project).setWorktree(plan.id, undefined);
+                    await mkdir(path);
+                    await writeFile(join(path, "valuable.txt"), "Preserve me.\n");
+                    expected = `The destination ${path} is not a verified Project worktree`;
+                    break;
+                case "locked worktree":
+                    expected = `Git worktree ${path} is locked`;
+                    break;
+                case "checked out elsewhere": {
+                    const other = join(cwd, "other");
+                    git(cwd, "worktree", "remove", "--", path);
+                    git(cwd, "worktree", "add", "--", other, branch);
+                    expected = `Branch ${branch} is already checked out`;
+                    break;
+                }
+                case "diverged branch":
+                    git(
+                        cwd,
+                        "update-ref",
+                        `refs/heads/${branch}`,
+                        git(cwd, "commit-tree", baseTree, "-m", "Independent root"),
+                    );
+                    expected = `Branch ${branch} does not contain saved base commit ${baseCommit}`;
+                    break;
+                case "missing base":
+                    expected = `Saved base commit ${missing} is missing`;
+                    break;
+                case "different baseline tree":
+                    expected = `does not match baseline tree ${missing}`;
+                    break;
+                case "outside the Project": {
+                    await symlink(cwd, path, "junction");
+                    expected = `Symbolic link in storage path: ${path}`;
+                    break;
+                }
+                default: {
+                    const staging = join(project.path, "staging", plan.id);
+                    await mkdir(staging, { recursive: true });
+                    expected = "Continue publication recovery";
+                }
+            }
+            const before = await recoverySnapshot(project, plan.id);
+            await expect(
+                startActiveExecutionWorkflow({
+                    project,
+                    planId: plan.id,
+                    host: executionHost(cwd, () => {
+                        throw new Error("Recovery must not ask");
+                    }),
+                }),
+            ).rejects.toThrow(expected);
+            expect(await recoverySnapshot(project, plan.id)).toEqual(before);
+            if (problem === "unrelated destination")
+                expect(await readFile(join(path, "valuable.txt"), "utf8")).toBe("Preserve me.\n");
+        });
+    }
+
+    test("requires a host that can confirm recreation", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("unattended-recreation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(first.writer!);
+        await rm(first.executionCwd!, { recursive: true });
+        const before = await recoverySnapshot(project, plan.id);
+        for (const host of [undefined, executionHost(cwd, () => Promise.resolve({ outcome: "unsupported" }))]) {
+            await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+                `The worktree at ${first.executionCwd} is missing. Load the Plan in wld and choose Resume execution.`,
+            );
+            expect(await recoverySnapshot(project, plan.id)).toEqual(before);
+        }
+    });
+
+    test("retries setup after recreating a worktree", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup-after-recreation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(first.writer!);
+        await rm(first.executionCwd!, { recursive: true });
+        await writeFile(join(cwd, ".git", "info", "exclude"), "installed.txt\n");
+        setExactProjectCustomSetting("worktree_setup_command", "exit 7", cwd);
+        const acceptingHost = executionHost(cwd, () => Promise.resolve(proceed));
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host: acceptingHost })).rejects.toThrow(
+            "failed (exit 7)",
+        );
+        const restarted = await plans.get(plan.id);
+        expect(restarted.state.executionId).not.toBe(first.executionId);
+        const host = executionHost(cwd, () => {
+            throw new Error("Recreation must not ask again");
+        });
+        host.setupInteraction.requestCommand = ({ defaultValue }) => {
+            expect(defaultValue).toBe("exit 7");
+            return Promise.resolve("echo run >> installed.txt; echo adjusted > source.txt");
+        };
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+        expect(next.executionStarted).toBe(true);
+        expect(next.executionId).toBe(restarted.state.executionId);
+        expect(next.setupHookAdjustment?.files).toEqual(["source.txt"]);
+        expect(next.baselineTree).toBe(first.baselineTree);
+        await plans.unlock(next.writer!);
+        const resumed = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        expect(await readFile(join(next.executionCwd!, "installed.txt"), "utf8")).toBe("run\n");
+        expect(resumed.executionId).toBe(next.executionId);
+        expect(resumed.setupHookAdjustment).toEqual(next.setupHookAdjustment);
+        await plans.unlock(resumed.writer!);
+    });
+
+    test("retries setup when it was canceled before writing a receipt", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup-canceled-after-recreation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(first.writer!);
+        await rm(first.executionCwd!, { recursive: true });
+        const hooks = join(cwd, ".git", "hooks");
+        await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const acceptingHost = executionHost(cwd, () => Promise.resolve(proceed));
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host: acceptingHost })).rejects.toThrow(
+            "Worktree setup canceled",
+        );
+        const host = executionHost(cwd, () => {
+            throw new Error("Recreation must not ask again");
+        });
+        let asked = false;
+        host.setupInteraction.requestCommand = () => {
+            asked = true;
+            return Promise.resolve("");
+        };
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+        expect(asked).toBe(true);
+        expect(next.executionStarted).toBe(true);
+        expect(next.worktreeRecreated).toBe(true);
+        await plans.unlock(next.writer!);
+        const resumed = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        expect(resumed.executionId).toBe(next.executionId);
+        expect(resumed.worktreeRecreated).toBeUndefined();
+        await plans.unlock(resumed.writer!);
+    });
+
+    test("recreation keeps the confirmed implementation commit when Git cannot create the branch on the first try", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("interrupted-branch-creation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        const path = first.executionCwd!;
+        const branch = first.worktreeBranch!;
+        await writeFile(join(path, "source.txt"), "kept implementation\n");
+        git(path, "commit", "-qam", "Implement");
+        const tip = git(path, "rev-parse", "HEAD");
+        await plans.advance(first.writer!, { type: "implement", commit: tip });
+        const draft = await plans.advance(first.writer!, { type: "return_to_planning" });
+        await plans.unlock(first.writer!);
+        await plans.approve(plan.id, approvalHash(draft.body));
+        git(cwd, "worktree", "remove", "--", path);
+        git(cwd, "branch", "-D", "--", branch);
+        const lock = join(cwd, ".git", "refs", "heads", `${branch}.lock`);
+        await mkdir(join(cwd, ".git", "refs", "heads", "wld"), { recursive: true });
+        await writeFile(lock, "");
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        const before = await plans.get(plan.id);
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(".lock");
+        expect((await plans.get(plan.id)).state.executionId).not.toBe(before.state.executionId);
+        await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+        await rm(lock);
+
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+        await plans.unlock(next.writer!);
+        expect(git(path, "rev-parse", "HEAD")).toBe(tip);
+        expect(await readFile(join(path, "source.txt"), "utf8")).toBe("kept implementation\n");
+    });
+
+    test.each(["ordinary", "assume-unchanged"])("R2-7: retry waits for missing files (%s)", async (entry) => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("incomplete-checkout");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        const path = first.executionCwd!;
+        await plans.unlock(first.writer!);
+        git(cwd, "worktree", "remove", "--", path);
+        const hook = join(cwd, ".git", "hooks", "post-checkout");
+        const mark = entry === "assume-unchanged" ? "git update-index --assume-unchanged source.txt || exit 1\n" : "";
+        await writeFile(hook, `#!/bin/sh\n${mark}rm source.txt\nexit 7\n`, { mode: 0o755 });
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow("worktree add");
+        expect(git(path, "rev-parse", "HEAD")).toBe(first.worktreeBaseCommit!);
+        await expect(lstat(join(path, "source.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+        await writeFile(join(path, "local.txt"), "Keep this edit.\n");
+        const before = await recoverySnapshot(project, plan.id);
+
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow(
+            "Restore the missing committed files",
+        );
+        expect(await recoverySnapshot(project, plan.id)).toEqual(before);
+        expect(await readFile(join(path, "local.txt"), "utf8")).toBe("Keep this edit.\n");
+        await rm(hook);
+        if (entry === "assume-unchanged") git(path, "update-index", "--no-assume-unchanged", "source.txt");
+        git(path, "restore", "--source=HEAD", "--worktree", "--", "source.txt");
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(next.writer!);
+        expect(next.executionStarted).toBe(true);
+        expect(await readFile(join(path, "source.txt"), "utf8")).toBe("before\n");
+    });
+
+    test("recreation does not start if setup switches branches at the confirmed commit", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup-switches-branch");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        const path = first.executionCwd!;
+        const commit = git(path, "rev-parse", "HEAD");
+        await plans.unlock(first.writer!);
+        git(cwd, "worktree", "remove", "--", path);
+        git(cwd, "branch", "other", commit);
+        setExactProjectCustomSetting("worktree_setup_command", "git switch other", cwd);
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+
+        // Shared setup rejects a branch change before recreation reaches its final checkout check.
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toBeInstanceOf(
+            SetupMovedHistory,
+        );
+        expect(git(path, "branch", "--show-current")).toBe("other");
+        expect(git(path, "rev-parse", "HEAD")).toBe(commit);
+        expect(host.getActiveWorkflow()).toBeNull();
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow(
+            `Restore ${first.worktreeBranch} to continue`,
+        );
+        git(path, "switch", first.worktreeBranch!);
+        host.setupInteraction.requestCommand = () => Promise.resolve("");
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+        await plans.unlock(next.writer!);
+        expect(next.worktreeBranch).toBe(first.worktreeBranch!);
+        expect(next.worktreeRecreated).toBe(true);
+    });
+
+    test("recreation retries the captured Project files before starting execution", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("interrupted-project-files");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        const path = first.executionCwd!;
+        await plans.unlock(first.writer!);
+        git(cwd, "worktree", "remove", "--", path);
+        await mkdir(join(cwd, "docs"));
+        await writeFile(join(cwd, "docs", "domain-language.md"), "Captured guidance.\n");
+        const hook = join(cwd, ".git", "hooks", "post-checkout");
+        await writeFile(hook, "#!/bin/sh\nmkdir -p docs\necho 'Keep these edits' > docs/domain-language.md\n", {
+            mode: 0o755,
+        });
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+            "Project setup changed during worktree creation",
+        );
+        const doc = join(path, "docs", "domain-language.md");
+        expect(await readFile(doc, "utf8")).toBe("Keep these edits\n");
+        await writeFile(join(cwd, "docs", "domain-language.md"), "Later Project edit.\n");
+        await rm(doc);
+        const restarted = await plans.get(plan.id);
+        const next = await startActiveExecutionWorkflow({
+            project,
+            planId: plan.id,
+            host: executionHost(cwd, () => {
+                throw new Error("Recreation must not ask again");
+            }),
+        });
+        await plans.unlock(next.writer!);
+        expect(next.executionId).toBe(restarted.state.executionId);
+        expect(await readFile(doc, "utf8")).toBe("Captured guidance.\n");
+    });
+
+    test("recreation does not take a held Plan off hold when the worktree is missing", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("held-without-worktree");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.advance(first.writer!, { type: "set_status", status: "on_hold" });
+        await plans.unlock(first.writer!);
+        await rm(first.executionCwd!, { recursive: true });
+        const before = await recoverySnapshot(project, plan.id);
+        const host = executionHost(cwd, () => {
+            throw new Error("A held Plan must not offer recreation");
+        });
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+            "The saved worktree is missing. Recover the worktree before resuming.",
+        );
+        expect(await recoverySnapshot(project, plan.id)).toEqual(before);
+    });
+
+    test("recreation rejects a branch that moves during Git worktree creation, including on retry", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("branch-race-on-recreation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        const path = first.executionCwd!;
+        const confirmedTip = git(path, "rev-parse", "HEAD");
+        await plans.unlock(first.writer!);
+        git(cwd, "worktree", "remove", "--", path);
+        git(cwd, "commit", "--allow-empty", "-qm", "Unconfirmed commit");
+        const otherTip = git(cwd, "rev-parse", "HEAD");
+        const hook = join(cwd, ".git", "hooks", "post-checkout");
+        await writeFile(hook, `#!/bin/sh\ngit update-ref HEAD ${otherTip}\n`, { mode: 0o755 });
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+            "changed after confirmation",
+        );
+        expect(git(path, "rev-parse", "HEAD")).toBe(otherTip);
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow(
+            "changed after confirmation",
+        );
+        git(path, "update-ref", "HEAD", confirmedTip, otherTip);
+        const next = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(next.writer!);
+        expect(next.executionStarted).toBe(true);
+    });
+
+    test("restores the planning checkout before first execution without asking about recreation", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("first-start-without-planning-folder");
+        const checkout = await projectGit.createPlanningCheckout(project, {
+            planId: plan.id,
+            sessionId: "planner-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+        });
+        git(cwd, "worktree", "remove", "--", checkout.path);
+        const started = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        expect(started.executionCwd).toBe(checkout.path);
+        expect(started.worktreeBranch).toBe(checkout.branch);
+        expect(started.executionStarted).toBe(true);
+        await plans.unlock(started.writer!);
+    });
+
+    test("asks again if recreation stops after the attempt restarts", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("interrupted-recreation");
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await rm(first.executionCwd!, { recursive: true });
+        const before = await plans.get(plan.id);
+        const restarted = await plans.restartExecution(first.writer!, planRevision(before), first.worktreeBaseCommit!);
+        await plans.unlock(first.writer!);
+        let asked = false;
+        const next = await startActiveExecutionWorkflow({
+            project,
+            planId: plan.id,
+            host: executionHost(cwd, () => {
+                asked = true;
+                return Promise.resolve(proceed);
+            }),
+        });
+        expect(asked).toBe(true);
+        expect(next.executionId).not.toBe(restarted.state.executionId);
+        expect(next.executionCwd).toBe(first.executionCwd);
+        await plans.unlock(next.writer!);
     });
 
     for (const autoMerge of [false, true]) {
@@ -589,6 +1214,98 @@ describe("execution with the Plan Store", () => {
         expect(current.state.executionId).toBeUndefined();
     });
 
+    test("CORE-PUB-27: approved setup edits are recorded in the next commit", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup edits");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
+        await writeFile(join(tree.path, "planning.txt"), "planning\n");
+        setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' >> source.txt", cwd);
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        let checks = 0;
+        host.assertLive = () => {
+            if (++checks === 3) throw new Error("Interrupted before start");
+        };
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host })).rejects.toThrow(
+            "Interrupted before start",
+        );
+        expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
+        const workflow = await openCheckoutWorkflow({ cwd, planId: plan.id, planName: plan.name });
+        const attempt = await workflow.startOrResume();
+        try {
+            const saved = (await plans.get(plan.id)).state.execution;
+            if (saved?.mode !== "worktree") throw new Error("Expected a saved worktree execution");
+            expect(saved.setupHookAdjustment?.files).toEqual(["source.txt"]);
+            expect(saved.setupHookAdjustment).toEqual(attempt.state.setupHookAdjustment);
+            await attempt.acceptCompletion({ executionReport: "Finish the Plan." });
+            expect(git(tree.path, "show", "HEAD:source.txt")).toBe("before\nsetup");
+            expect(git(tree.path, "show", "HEAD:planning.txt")).toBe("planning");
+        } finally {
+            await attempt.release();
+        }
+    });
+
+    test("CORE-PUB-27: setup moving HEAD leaves startup ready and keeps the worktree", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup moves HEAD");
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "git switch --detach HEAD; printf keep > recovery.txt",
+            cwd,
+        );
+        const moved = await startActiveExecutionWorkflow({ project, planId: plan.id }).then(
+            () => {
+                throw new Error("Expected setup to reject the detached HEAD");
+            },
+            (error: Error) => {
+                if (!(error instanceof SetupMovedHistory)) throw error;
+                return error;
+            },
+        );
+        const saved = await plans.get(plan.id);
+        expect(saved.state.status).toBe("ready_for_work");
+        expect(saved.state.executionId).toBeUndefined();
+        expect(await readFile(join(moved.cwd, "recovery.txt"), "utf8")).toBe("keep");
+    });
+
+    test("CORE-PUB-27: a repository setup command cannot override startup approval", async () => {
+        const { cwd, project, approve } = await fixture(true);
+        const plan = await approve("approval required");
+        await mkdir(join(cwd, ".wld"), { recursive: true });
+        await writeFile(
+            join(cwd, ".wld/settings.json"),
+            JSON.stringify({ worktree_setup_command: "printf unapproved > unapproved.txt" }),
+        );
+        git(cwd, "add", "-f", ".wld/settings.json");
+        git(cwd, "commit", "-qm", "Repository setup setting");
+        git(cwd, "switch", "-qc", "primary", "HEAD^");
+        git(cwd, "config", "core.hooksPath", join(cwd, ".git", "hooks"));
+        await writeFile(join(cwd, ".git/hooks/pre-commit"), "#!/bin/sh\ntrue\n", { mode: 0o755 });
+        const startup = startActiveExecutionWorkflow({ project, planId: plan.id });
+        await expect(startup).rejects.toBeInstanceOf(SetupNeedsCommand);
+        await expect(startup).rejects.toThrow("needs an approved command");
+        const tree = await projectGit.worktree(project, plan.id);
+        expect(tree).toBeDefined();
+        expect(workflowExecutionSetup.readLocalCommand(tree!.path)).toBe("printf unapproved > unapproved.txt");
+        const repairLocalCommandBaseline = workflowExecutionSetup.readLocalCommand(tree!.path);
+        for (const command of ["exit 7", "", "true"]) {
+            await workflowExecutionSetup.clearReceipt(tree!.path);
+            setExactProjectCustomSetting("worktree_setup_command", command, cwd);
+            const attempt = workflowExecutionSetup.prepare(tree!.path, {
+                projectRoot: cwd,
+                retryAfterRepair: true,
+                repairLocalCommandBaseline,
+            });
+            if (command === "exit 7") await expect(attempt).rejects.toThrow("failed (exit 7)");
+            else await attempt;
+            await expect(readFile(join(tree!.path, "unapproved.txt"))).rejects.toThrow("ENOENT");
+        }
+    });
+
     test("keeps setup failures resumable without starting execution", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const plan = await approve("setup");
@@ -731,6 +1448,41 @@ describe("execution with the Plan Store", () => {
         expect(verified.state.status).toBe("verified");
         expect(await finishPlanPublication(project, writer!, executionId!, hash)).toEqual(verified);
         await expect(readFile(join(stage, "source.txt"), "utf8")).rejects.toThrow("ENOENT");
+    });
+
+    test("CORE-PUB-13: removes the publication checkout after a merge that installed ignored dependencies", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        await writeFile(join(cwd, ".gitignore"), ".wld/\ngenerated-dependencies/\n");
+        git(cwd, "add", ".gitignore");
+        git(cwd, "commit", "-qm", "Ignore generated dependencies");
+        const plan = await approve("publish with dependencies");
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.startOrResume();
+        const { executionCwd, executionId, writer } = attempt.state;
+        await writeFile(join(executionCwd!, "source.txt"), "delivered\n");
+        await attempt.acceptCompletion({});
+        await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer!, { type: "set_status", status: "reviewed" });
+        git(cwd, "commit", "-qm", "Advance landing", "--allow-empty");
+        setExactProjectCustomSetting(
+            "worktree_setup_command",
+            "mkdir generated-dependencies && echo installed > generated-dependencies/proof",
+            cwd,
+        );
+        const expectedTree = await captureWorktreeTree(executionCwd!);
+        const hash = approvalHash(plan.body);
+        await publishValidatedPlan(project, writer!, executionId!, hash, { expectedTree });
+        const stage = join(project.path, "staging", plan.id);
+        expect(await readFile(join(stage, "generated-dependencies", "proof"), "utf8")).toBe("installed\n");
+
+        const verified = await finishPlanPublication(project, writer!, executionId!, hash);
+        expect(verified.state.status).toBe("verified");
+        await expect(lstat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(git(cwd, "worktree", "list", "--porcelain")).not.toContain(stage);
     });
 
     test("default standalone delivery keeps its Plan Branch when auto-merge changes", async () => {
@@ -1044,7 +1796,7 @@ exec git "$@"
                 process.execPath,
                 [
                     "-e",
-                    `import { publishExecutionWorktreeIsolated } from ${JSON.stringify(new URL("./isolated-publication.ts", import.meta.url).href)};
+                    `import { preparePublicationRepair, PublicationConflict, publishExecutionWorktreeIsolated, sealPublicationRepair } from ${JSON.stringify(new URL("./isolated-publication.ts", import.meta.url).href)};
 process.env.RUNWIELD_TEST_PID = String(process.pid);
 await publishExecutionWorktreeIsolated({ ...${JSON.stringify(input)}, assertCurrent: async () => {} });`,
                 ],
@@ -1295,4 +2047,445 @@ exec git "$@"
         expect(git(remote, "rev-parse", "main")).toBe(external);
         expect(git(cwd, "rev-parse", "refs/remotes/upstream/main")).toBe(external);
     });
+});
+
+for (const mode of ["interrupted fold", "staged stray", "untracked stray", "failed delivery"] as const) {
+    const interruptFold = mode !== "failed delivery";
+    const moved = mode === "staged stray" || mode === "untracked stray";
+    const title = moved
+        ? `${mode === "untracked stray" ? "R3-10" : "CORE-PUB-29"}: staging preserves the ${mode} after the landing tip moves during a fold`
+        : `CORE-PUB-24: staging ${interruptFold ? "resumes an interrupted fold" : "reuses an adjusted merge after failed delivery"}`;
+    test(title, async () => {
+        const { cwd, project } = await fixture(true);
+        const base = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-qc", "source");
+        await writeFile(join(cwd, "source.txt"), "reviewed\n");
+        git(cwd, "commit", "-qam", "Source");
+        const sourceCommit = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "switch", "-q", "main");
+        git(cwd, "commit", "--allow-empty", "-qm", "Advance landing");
+        let target = git(cwd, "rev-parse", "HEAD");
+        const planId = crypto.randomUUID();
+        const stage = join(project.path, "staging", planId);
+        setExactProjectCustomSetting("worktree_setup_command", "true", cwd);
+        const hooks = join(cwd, ".git", "hooks");
+        git(cwd, "config", "core.hooksPath", hooks);
+        await writeFile(
+            join(hooks, "pre-commit"),
+            `#!/bin/sh
+set -eu
+printf '.hook-counter\n' >> "$(git rev-parse --git-common-dir)/info/exclude"
+printf '1\n' >> .hook-counter
+printf 'formatted\n' > source.txt
+`,
+            { mode: 0o755 },
+        );
+        const saved: { merge?: StagingMerge } = {};
+        let stop = interruptFold;
+        let stopBeforeCheckpoint = false;
+        const preserved: string[] = [];
+        const publish = () =>
+            publishExecutionWorktreeIsolated({
+                project,
+                planId,
+                sourceCommit,
+                landingBranch: "main",
+                stagingMerge: saved.merge,
+                onPreservedFiles(path) {
+                    preserved.push(path);
+                },
+                onStagingMerge(merge) {
+                    if (stopBeforeCheckpoint)
+                        return Promise.reject(new Error("Interrupted before saving the new merge"));
+                    saved.merge = merge;
+                    if (merge.fold && stop) return Promise.reject(new Error("Interrupted after saving the fold"));
+                    return Promise.resolve();
+                },
+                async assertCurrent() {},
+            });
+        if (!interruptFold) await writeFile(join(cwd, "source.txt"), "blocking landing edit\n");
+        await expect(publish()).rejects.toThrow(interruptFold ? "Could not integrate" : "has local edits");
+        expect(git(cwd, "rev-parse", "main")).toBe(target);
+        if (interruptFold) {
+            const fold = saved.merge?.fold;
+            if (!fold) throw new Error("Expected a saved fold checkpoint");
+            expect(fold.site).toBe("staging_merge");
+            expect(git(stage, "status", "--porcelain")).toContain("source.txt");
+            stop = false;
+            if (moved) {
+                await writeFile(join(stage, "stray.txt"), "stray after fold checkpoint\n");
+                if (mode === "staged stray") {
+                    git(stage, "add", "stray.txt");
+                    expect(git(stage, "write-tree")).not.toBe(fold.tree);
+                } else {
+                    expect(git(stage, "write-tree")).toBe(fold.tree);
+                    expect(git(stage, "status", "--porcelain", "--", "stray.txt")).toBe("?? stray.txt");
+                }
+                const next = git(cwd, "commit-tree", "main^{tree}", "-p", target, "-m", "New landing tip");
+                git(cwd, "update-ref", "refs/heads/main", next, target);
+                target = next;
+                const stale = saved.merge;
+                stopBeforeCheckpoint = true;
+                await expect(publish()).rejects.toThrow("Interrupted before saving the new merge");
+                expect(saved.merge).toBe(stale);
+                expect(git(stage, "rev-parse", "HEAD")).toBe(target);
+                expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
+                stopBeforeCheckpoint = false;
+            }
+        } else {
+            const original = saved.merge?.commit;
+            expect(saved.merge?.adjustment?.site).toBe("staging_merge");
+            await writeFile(join(cwd, "source.txt"), "before\n");
+            const impostor = git(
+                stage,
+                "commit-tree",
+                `${base}^{tree}`,
+                "-p",
+                target,
+                "-p",
+                sourceCommit,
+                "-m",
+                "Unexplained rewrite",
+            );
+            git(stage, "checkout", "--detach", impostor);
+            await expect(publish()).rejects.toThrow("reviewed source changed");
+            expect(git(cwd, "rev-parse", "main")).toBe(target);
+            expect(original).toBeDefined();
+            git(stage, "checkout", "--detach", original!);
+            await writeFile(join(stage, "stray.txt"), "stray after merge\n");
+        }
+        const landed = await publish();
+        expect(saved.merge?.fold).toBeUndefined();
+        if (mode === "interrupted fold") expect(preserved).toEqual([]);
+        else {
+            expect(preserved).toHaveLength(1);
+            expect(await readFile(join(preserved[0]!, "stray.txt"), "utf8")).toBe(
+                moved ? "stray after fold checkpoint\n" : "stray after merge\n",
+            );
+            expect(await readdir(preserved[0]!)).toEqual(["stray.txt"]);
+            expect(git(cwd, "ls-tree", "main", "stray.txt")).toBe("");
+        }
+        expect(saved.merge?.adjustment).toEqual({
+            site: "staging_merge",
+            files: ["source.txt"],
+            expectedTree: git(cwd, "rev-parse", `${sourceCommit}^{tree}`),
+            committedTree: git(cwd, "rev-parse", "main^{tree}"),
+        });
+        expect(landed).toBe(git(cwd, "rev-parse", "main"));
+        expect(git(cwd, "show", "-s", "--format=%P", landed)).toBe(`${target} ${sourceCommit}`);
+        expect(git(cwd, "show", "main:source.txt")).toBe("formatted");
+        expect(await readFile(join(stage, ".hook-counter"), "utf8")).toBe(moved ? "1\n1\n" : "1\n");
+    });
+}
+
+for (const window of [
+    "before checkpoint",
+    "before commit",
+    "before commit with a moved target",
+    "after commit",
+] as const) {
+    const beforeCheckpoint = window === "before checkpoint";
+    const moved = window === "before commit with a moved target";
+    const beforeCommit = window !== "after commit";
+    const scenario = moved
+        ? "CORE-PUB-29: staging resumes the replacement merge before its checkpoint is saved"
+        : beforeCheckpoint
+          ? "CORE-PUB-27: staging resumes a setup merge without a checkpoint"
+          : beforeCommit
+            ? "CORE-PUB-27: staging resumes a saved setup merge before commit"
+            : "CORE-PUB-27: staging resumes a hook-adjusted setup merge";
+    test(scenario, async () => {
+        const { cwd, project } = await fixture(true);
+        const base = git(cwd, "rev-parse", "HEAD");
+        await writeFile(join(cwd, "source.txt"), "reviewed\n");
+        git(cwd, "add", "source.txt");
+        const sourceCommit = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Reviewed source");
+        git(cwd, "reset", "--hard", base);
+        git(cwd, "commit", "--allow-empty", "-qm", "Advance landing");
+        let target = git(cwd, "rev-parse", "main");
+        const planId = crypto.randomUUID();
+        const stage = join(project.path, "staging", planId);
+        const hooks = join(cwd, ".git", "hooks");
+        git(cwd, "config", "core.hooksPath", hooks);
+        setExactProjectCustomSetting("worktree_setup_command", "printf 'setup\\n' > setup.txt", cwd);
+        await writeFile(
+            join(hooks, "pre-commit"),
+            "#!/bin/sh\nprintf 'formatted\\n' > source.txt\ngit add source.txt\n",
+            { mode: 0o755 },
+        );
+        if (!beforeCommit) {
+            const marker = join(cwd, ".git", "interrupted");
+            await writeFile(
+                join(hooks, "post-commit"),
+                `#!/bin/sh
+if test ! -f '${marker}'; then touch '${marker}'; kill -TERM "$PPID"; fi
+`,
+                { mode: 0o755 },
+            );
+        }
+        let saved: StagingMerge | undefined;
+        let stop = beforeCommit;
+        let saveCheckpoint = !beforeCheckpoint;
+        const publish = () =>
+            publishExecutionWorktreeIsolated({
+                project,
+                planId,
+                sourceCommit,
+                landingBranch: "main",
+                stagingMerge: saved,
+                onStagingMerge(merge) {
+                    if (!stop || saveCheckpoint) saved = merge;
+                    return stop ? Promise.reject(new Error("Interrupted before commit")) : Promise.resolve();
+                },
+                async assertCurrent() {},
+            });
+        await expect(publish()).rejects.toThrow(beforeCommit ? "Interrupted before commit" : "Could not integrate");
+        expect(saved?.commit).toBeUndefined();
+        expect(git(cwd, "rev-parse", "main")).toBe(target);
+        if (beforeCommit) expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
+        if (moved) {
+            const stale = saved;
+            const next = git(cwd, "commit-tree", "main^{tree}", "-p", target, "-m", "New landing tip");
+            git(cwd, "update-ref", "refs/heads/main", next, target);
+            target = next;
+            saveCheckpoint = false;
+            await expect(publish()).rejects.toThrow("Interrupted before commit");
+            expect(saved).toBe(stale);
+            expect(git(stage, "rev-parse", "HEAD")).toBe(target);
+            expect(git(stage, "rev-parse", "MERGE_HEAD")).toBe(sourceCommit);
+        }
+        const committed = beforeCommit ? undefined : git(stage, "rev-parse", "HEAD");
+        stop = false;
+        const landed = await publish();
+        if (committed) expect(landed).toBe(committed);
+        expect(git(cwd, "show", "-s", "--format=%P", landed)).toBe(`${target} ${sourceCommit}`);
+        expect(git(cwd, "show", "main:source.txt")).toBe("formatted");
+        expect(git(cwd, "show", "main:setup.txt")).toBe("setup");
+        expect(saved?.setupAdjustment?.files).toEqual(["setup.txt"]);
+        expect(saved?.adjustment?.files).toEqual(["source.txt"]);
+        expect(saved?.setupAdjustment?.committedTree).toBe(saved?.adjustment?.expectedTree);
+    });
+}
+
+test("CORE-PUB-20: setup keeps a staged resolution beside an open conflict", async () => {
+    const { cwd, project } = await fixture(true);
+    for (const name of ["first.txt", "second.txt"]) await writeFile(join(cwd, name), "base\n");
+    git(cwd, "add", "first.txt", "second.txt");
+    git(cwd, "commit", "-qm", "Track both conflict paths");
+    const base = git(cwd, "rev-parse", "HEAD");
+    for (const name of ["first.txt", "second.txt"]) await writeFile(join(cwd, name), "source\n");
+    git(cwd, "add", "first.txt", "second.txt");
+    const sourceCommit = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Source edits");
+    for (const name of ["first.txt", "second.txt"]) await writeFile(join(cwd, name), "landing\n");
+    git(cwd, "commit", "-qam", "Landing edits");
+    const planId = crypto.randomUUID();
+    const input = { project, planId, sourceCommit, landingBranch: "main", assertCurrent: async () => {} };
+    const conflict = await publishExecutionWorktreeIsolated(input).then(
+        () => {
+            throw new Error("Expected a publication conflict");
+        },
+        (error: Error) => {
+            if (!(error instanceof PublicationConflict)) throw error;
+            return error;
+        },
+    );
+    const stage = conflict.cwd;
+    await writeFile(join(stage, "first.txt"), "first resolution\n");
+    git(stage, "add", "first.txt");
+    const first = git(stage, "ls-files", "-s", "first.txt");
+    const second = git(stage, "ls-files", "-s", "second.txt");
+    expect(first).toMatch(/ 0\tfirst\.txt$/);
+    expect(second.split("\n").map((entry) => entry.split(" ")[2])).toEqual([
+        "1\tsecond.txt",
+        "2\tsecond.txt",
+        "3\tsecond.txt",
+    ]);
+    setExactProjectCustomSetting("worktree_setup_command", "git reset -q HEAD -- first.txt", cwd);
+    await preparePublicationRepair(input, conflict.evidence);
+    expect(git(stage, "ls-files", "-s", "first.txt")).toBe(first);
+    expect(git(stage, "ls-files", "-s", "second.txt")).toBe(second);
+    await writeFile(join(stage, "second.txt"), "second resolution\n");
+    git(stage, "add", "second.txt");
+    const sealed = await sealPublicationRepair(input, conflict.evidence);
+    if (!("commit" in sealed) || !sealed.commit) throw new Error("Expected a sealed merge");
+    await publishExecutionWorktreeIsolated({
+        ...input,
+        repair: { evidence: conflict.evidence, commit: sealed.commit },
+    });
+    expect(git(cwd, "show", "main:first.txt")).toBe("first resolution");
+    expect(git(cwd, "show", "main:second.txt")).toBe("second resolution");
+});
+
+test("hook-running Git commits use the shared hook module", async () => {
+    const directory = new URL("./", import.meta.url);
+    for (const file of await readdir(directory, { recursive: true })) {
+        if (
+            !file.endsWith(".ts") ||
+            file.endsWith(".test.ts") ||
+            file === "hook-commit.ts" ||
+            file.split("/").includes("node_modules")
+        )
+            continue;
+        const source = await Bun.file(new URL(file, directory)).text();
+        expect(source).not.toContain("--no-verify");
+        expect(source).not.toContain("Worktree setup changed project files");
+        expect(source).not.toContain("The staged resolution changed before committing");
+        const outsideHookModule = source.replace(/\bcommitThroughHooks\s*\([^;]*?\[\s*["'](?:commit|merge)["']/gs, "");
+        // Match command literals even when a local wrapper, rather than executionGit, takes the arguments.
+        expect(outsideHookModule, file).not.toMatch(/(?:[(,\[]\s*)["']commit["'](?=\s*[,\])])/);
+        expect(outsideHookModule, file).not.toMatch(/["']merge["']\s*,\s*["']--(?!ff-only["'])/);
+        expect(outsideHookModule, file).not.toMatch(
+            /(?:\bexecutionGit(?:WithSignal)?\s*\([^;]*?|[(\[]\s*)["']merge["'](?!\s*,\s*["']--ff-only["'])/s,
+        );
+    }
+});
+
+test("staging saves checkout hook files and staged-only entries before merging", async () => {
+    const { cwd, project } = await fixture(true);
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "reviewed\n");
+    git(cwd, "commit", "-qam", "Source");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    const hooks = join(cwd, ".git", "hooks");
+    git(cwd, "config", "core.hooksPath", hooks);
+    const planId = crypto.randomUUID();
+    await writeFile(
+        join(hooks, "post-checkout"),
+        `#!/bin/sh
+set -eu
+printf 'stray\n' >> source.txt
+printf 'index only\n' > index-only.txt
+git add index-only.txt
+rm index-only.txt
+printf 'staged version\n' > two-versions.txt
+git add two-versions.txt
+printf 'working version\n' > two-versions.txt
+ln -s ../outside stray-link
+`,
+        { mode: 0o755 },
+    );
+    const preserved: string[] = [];
+    await expect(
+        publishExecutionWorktreeIsolated({
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        }),
+    ).resolves.toBe(sourceCommit);
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]).toStartWith(join(project.path, "staging-preserved", planId));
+    expect(await readFile(join(preserved[0]!, "source.txt"), "utf8")).toBe("before\nstray\n");
+    expect(await readFile(join(preserved[0]!, "index-only.txt"), "utf8")).toBe("index only\n");
+    expect(await readlink(join(preserved[0]!, "stray-link"))).toBe("../outside");
+    expect(await readFile(join(preserved[0]!, "two-versions.txt"), "utf8")).toBe("working version\n");
+    const metadata = (await readdir(preserved[0]!)).find((name) => name.startsWith(".index-"));
+    expect(await readFile(join(preserved[0]!, metadata!, "staged.patch"), "utf8")).toContain("+staged version\n");
+    expect(git(cwd, "show", "main:source.txt")).toBe("reviewed");
+    expect(git(join(project.path, "staging", planId), "status", "--porcelain")).toBe("");
+});
+
+test("a superseded staging commit does not block publication or lose a tracked edit hidden by Git's cache", async () => {
+    const { cwd, project } = await fixture(true);
+    git(cwd, "config", "core.trustctime", "false");
+    const target = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "reviewed\n");
+    git(cwd, "commit", "-qam", "Current candidate");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    const planId = crypto.randomUUID();
+    const stage = join(project.path, "staging", planId);
+    const previous = git(cwd, "commit-tree", `${target}^{tree}`, "-p", target, "-m", "Superseded candidate");
+    git(cwd, "worktree", "add", "--detach", stage, previous);
+    const file = join(stage, "source.txt");
+    const time = new Date("2000-01-01T00:00:00Z");
+    await utimes(file, time, time);
+    git(stage, "update-index", "--refresh");
+    await writeFile(file, "hidden\n");
+    await utimes(file, time, time);
+    expect(git(stage, "status", "--porcelain")).toBe("");
+    const preserved: string[] = [];
+    expect(
+        await publishExecutionWorktreeIsolated({
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        }),
+    ).toBe(sourceCommit);
+    expect(await readFile(join(preserved[0]!, "source.txt"), "utf8")).toBe("hidden\n");
+    expect(await readFile(file, "utf8")).toBe("reviewed\n");
+    expect(git(stage, "status", "--porcelain")).toBe("");
+});
+
+test("repair reintegration saves stray files without replacing the previous repair", async () => {
+    const { cwd, project } = await fixture(true);
+    const previousTarget = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-qc", "source");
+    await writeFile(join(cwd, "source.txt"), "source\n");
+    git(cwd, "commit", "-qam", "Source");
+    const sourceCommit = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "switch", "-q", "main");
+    await writeFile(join(cwd, "new.txt"), "new landing file\n");
+    git(cwd, "add", "new.txt");
+    git(cwd, "commit", "-qm", "Advance landing");
+    const targetHead = git(cwd, "rev-parse", "HEAD");
+    const previousRepairCommit = git(
+        cwd,
+        "commit-tree",
+        `${sourceCommit}^{tree}`,
+        "-p",
+        previousTarget,
+        "-p",
+        sourceCommit,
+        "-m",
+        "Accepted repair",
+    );
+    const planId = crypto.randomUUID();
+    const stage = join(project.path, "staging", planId);
+    git(cwd, "worktree", "add", "--detach", stage, previousRepairCommit);
+    await writeFile(join(stage, "untracked.txt"), "reintegration stray\n");
+    const preserved: string[] = [];
+    const result = await preparePublicationRepair(
+        {
+            project,
+            planId,
+            sourceCommit,
+            landingBranch: "main",
+            async assertCurrent() {},
+            onPreservedFiles(path) {
+                preserved.push(path);
+            },
+        },
+        { landingBranch: "main", targetHead, sourceCommit, previousRepairCommit, createRemote: false },
+    );
+    expect(result.merging).toBe(false);
+    expect(git(stage, "show", "-s", "--format=%P", result.head)).toBe(`${previousRepairCommit} ${targetHead}`);
+    expect(git(stage, "show", "HEAD:source.txt")).toBe("source");
+    expect(await readFile(join(preserved[0]!, "untracked.txt"), "utf8")).toBe("reintegration stray\n");
+    expect(git(stage, "status", "--porcelain")).toBe("");
+});
+
+test("retired publication errors are absent and the staging-recovery scenario is documented", async () => {
+    const directory = new URL("./", import.meta.url);
+    for (const file of await readdir(directory, { recursive: true })) {
+        if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+        const source = await Bun.file(new URL(file, directory)).text();
+        expect(source).not.toMatch(
+            /changed while committing|changed while sealing|accepted publication repair changed|publication checkout has unfinished changes/,
+        );
+    }
+    const prd = await Bun.file(new URL("../../docs/prd/runwield-core-prd.md", import.meta.url)).text();
+    expect(prd).toContain("#delivery-and-publication");
+    for (let id = 10; id <= 16; id++) expect(prd).toContain(`**CORE-PUB-${id}**`);
 });

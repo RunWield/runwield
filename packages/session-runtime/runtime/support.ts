@@ -318,6 +318,7 @@ export function workflowProgressFactsFromActiveMeta(
             updatedAt: typeof source.updatedAt === "string" ? source.updatedAt : null,
         });
     }
+    if (activeWorkflowMeta.validationCiSkipped === true) facts.push({ kind: "mechanical_check", state: "skipped" });
     const publication = activeWorkflowMeta.publication;
     if (publication && typeof publication === "object" && !Array.isArray(publication)) {
         const source = publication;

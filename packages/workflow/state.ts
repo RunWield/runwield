@@ -9,9 +9,10 @@ export type {
     ValidationCheckpointState,
 } from "./validation-checkpoint.ts";
 import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
-import { readValidationCheckpoint } from "./validation-attempt.ts";
+import { latestMechanicalEvidence } from "./delivery-report.ts";
+import { readValidationCheckpoint, type ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
-import { type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
+import { type HookAdjustment, type PlanDelivery, PlanStatuses } from "@runwield/plan-lifecycle";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta {
@@ -42,6 +43,7 @@ export interface TriageMeta {
     validationCheckpoint?: ValidationCheckpoint;
     validationPhase?: ValidationCheckpointPhase;
     validationCiAttempts?: number;
+    validationCiSkipped?: boolean;
     validationSemanticRounds?: number;
     humanReviewMode?: string;
     humanReviewDecision?: string;
@@ -85,11 +87,13 @@ export interface ValidationWorkflowState {
 
 /** Tracks the execution location, agent, collaboration choices, and validation state for one attempt. */
 export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
+    setupHookAdjustment?: HookAdjustment;
     project?: Project;
     writer?: PlanWriter;
     packageAttemptId?: string;
     inPlaceAttemptId?: string;
     executionAttemptStartedAtMs?: number;
+    worktreeRecreated?: true;
     collaborationStyle?: "autonomous" | "pair";
     collaborationRecommendation?: "autonomous" | "pair";
     pairCheckpointCount?: number;
@@ -97,6 +101,8 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
     pairCapabilityLost?: boolean;
     pairPauseReason?: "stop" | "canceled";
     pairStopRequested?: boolean;
+    checkBaseTree?: string;
+    quickFixRequiresFull?: true;
     manualQaName?: string;
     manualQaContext?: string;
 }
@@ -104,6 +110,7 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
 /** Facts recorded when native routing starts a Quick Fix. */
 export interface QuickFixWorkflowStart {
     triage: TriageOutcome;
+    checkBaseTree?: string;
     projectRoot: string;
     manualQaName: string;
     manualQaContext: string;
@@ -113,6 +120,7 @@ export interface QuickFixWorkflowStart {
 /** Build the initial execution state for a Quick Fix in the current checkout. */
 export function createQuickFixWorkflow({
     triage,
+    checkBaseTree,
     projectRoot,
     manualQaName,
     manualQaContext,
@@ -126,6 +134,7 @@ export function createQuickFixWorkflow({
         executionAttemptStartedAtMs: startedAtMs,
         projectRoot,
         executionCwd: projectRoot,
+        checkBaseTree,
         manualQaName,
         manualQaContext,
     };
@@ -133,6 +142,7 @@ export function createQuickFixWorkflow({
 
 /** Checkout and QA context to retain while the Engineer addresses a blocker. */
 export interface QuickFixPendingRepair {
+    quickFixRequiresFull?: true;
     projectRoot: string;
     executionCwd: string;
     manualQaName: string;
@@ -163,6 +173,7 @@ export function rearmQuickFixExecution(
     return {
         ...workflow,
         validationContinuation: undefined,
+        quickFixRequiresFull: undefined,
         executionStarted: true,
         executionAttemptStartedAtMs: startedAtMs,
     };
@@ -197,7 +208,7 @@ export {
 
 /** Progress evidence from a stored attempt or a live Session. */
 export interface WorkflowProgressFact {
-    kind: "validation_checkpoint" | "publication" | "registry" | "session";
+    kind: "mechanical_check" | "validation_checkpoint" | "publication" | "registry" | "session";
     phase?: string | null;
     state?: string | null;
     status?: string | null;
@@ -294,7 +305,10 @@ export function planSettingsFromTriage(input: TriageMeta): Plan["settings"] {
     return settings;
 }
 
-export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
+export function planTriage(
+    plan: Plan,
+    fallback?: TriageMeta,
+): TriageMeta & { validationCheckpoint?: ValidationAttemptCheckpoint } {
     const {
         classification,
         executionAgent,
@@ -332,6 +346,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         validationCheckpoint: checkpoint,
         validationPhase: checkpoint?.nextPhase,
         validationCiAttempts: plan.validationCounts?.ciRepairs,
+        validationCiSkipped: latestMechanicalEvidence(checkpoint?.deliveryEvidence)?.kind === "ci-skip",
         validationSemanticRounds: checkpoint?.rounds,
         order: typeof order === "number" ? order : undefined,
         tickets:

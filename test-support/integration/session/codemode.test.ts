@@ -3,9 +3,18 @@ import { deepEqual, equal, match, ok, rejects } from "node:assert/strict";
 import { mkdir, writeFile, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+    fauxAssistantMessage,
+    fauxToolCall,
+    getCurrentSystemPrompt,
+    getCurrentTools,
+    type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { SessionManager, defineTool, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { Value } from "typebox/value";
+import type { JsonValue } from "@runwield/parsing/jsonc";
+import { toolRegistry } from "@runwield/tools";
 import {
     withRuntimeCommandFixture,
     type RuntimeCommandFixture,
@@ -261,6 +270,7 @@ test("codemode calls the real MCP connection and follows root replacement withou
                     mcpIntegration: integration,
                 });
                 try {
+                    if (agentName === "engineer") ok(!session.getActiveToolNames().includes("code_search"));
                     const name = integration.getTools()[0].name;
                     const result = await script(
                         f,
@@ -282,6 +292,10 @@ test("codemode calls the real MCP connection and follows root replacement withou
                     );
                     match(error.text, /"isError":true/);
                     if (agentName === "engineer") {
+                        for (const tool of conditionalTools) {
+                            ok(session.getCallableToolNames().includes(tool), tool);
+                            ok(!session.getActiveToolNames().includes(tool), tool);
+                        }
                         await writeFile(toolsPath, "fixture_next");
                         const deadline = Date.now() + 2000;
                         while (
@@ -486,6 +500,357 @@ test("script images retain native content and recursive codemode remains unavail
     });
 });
 
+const conditionalTools = [
+    "code_search",
+    "code_show",
+    "code_outline",
+    "code_batch",
+    "code_refs",
+    "code_impact",
+    "code_trace",
+    "code_investigate",
+    "code_structure",
+    "code_impls",
+    "code_importers",
+    "web_search",
+    "web_fetch",
+    "web_code_search",
+    "web_docs_search",
+    "git_status",
+    "git_diff",
+] as const;
+
+function availableTools(prompt: string) {
+    const section = prompt.split("## Available tools\n")[1]?.split(/^## /m)[0];
+    ok(section, "prompt contains the Available tools section");
+    return section;
+}
+
+function codemodeSection(prompt: string) {
+    const section = /<codemode>\s*\n([\s\S]*?)<\/codemode>/.exec(prompt)?.[1];
+    ok(section, "first model request contains Pi's Codemode section");
+    return section;
+}
+
+async function captureRequest(f: RuntimeCommandFixture, session: AgentSession) {
+    let request: TranscriptContext | undefined;
+    f.setModelResponseFactory((context) => {
+        request = context;
+        return fauxAssistantMessage("Done");
+    });
+    await session.prompt("Inspect the tools available for this request.");
+    ok(request);
+    return {
+        prompt: getCurrentSystemPrompt(request.messages),
+        declared: getCurrentTools(request.messages).map(({ name }) => name),
+    };
+}
+
+function assertDirectFamilyTools(session: AgentSession, prompt: string) {
+    const list = availableTools(prompt);
+    ok(!list.includes("Codemode-only tools:"));
+    for (const name of conditionalTools) {
+        ok(session.getActiveToolNames().includes(name), name);
+        ok(list.includes(`- ${name} -`), name);
+        equal(session.getToolDefinition(name)?.exposure, "direct", name);
+    }
+}
+
+test("CORE-CODEMODE-1: conditional exposure hides code_*, web_*, and git_* from active declarations while keeping them callable and inlined in <codemode>", async () => {
+    await withRuntimeCommandFixture("codemode-inline-", async (f) => {
+        const hostedSession = new HostedSession({ id: "codemode-inline", cwd: f.projectRoot });
+        const { session, effectiveToolDefinitions, contextProjection } = await buildAgentSession({
+            agentName: "engineer",
+            cwd: f.projectRoot,
+            hostedSession,
+        });
+        try {
+            const { prompt, declared } = await captureRequest(f, session);
+            const list = availableTools(prompt);
+            const section = codemodeSection(prompt);
+            match(list, /Codemode-only tools:[\s\S]*await tools\.<name>\(args\)[\s\S]*<codemode>/);
+            for (const family of ["code", "web", "git"]) ok(section.includes(`- ${family}:`), family);
+            for (const name of conditionalTools) {
+                ok(!session.getActiveToolNames().includes(name), name);
+                ok(!declared.includes(name), name);
+                ok(!effectiveToolDefinitions.some((tool) => tool.name === name), name);
+                ok(
+                    !contextProjection.categories
+                        .find(({ id }) => id === "tools")
+                        ?.items?.some((item) => item.name === name),
+                    name,
+                );
+                ok(session.getCallableToolNames().includes(name), name);
+                ok(!list.includes(`- ${name} -`), name);
+                ok(list.includes(`\`${name}\``), name);
+                ok(section.includes(`### \`${name}\``), `${name} is inlined at 3000 tokens`);
+            }
+
+            const delegateCallId = crypto.randomUUID();
+            const childReply = "Child inspected the tool list.";
+            let childPrompt = "";
+            f.setModelResponseFactories([
+                () =>
+                    fauxAssistantMessage(
+                        fauxToolCall(
+                            "delegate_agent",
+                            { mode: "read", brief: "Check inherited read tools." },
+                            { id: delegateCallId },
+                        ),
+                    ),
+                (context) => {
+                    const requestPrompt = getCurrentSystemPrompt(context.messages);
+                    if (!requestPrompt.includes("You are the Delegated Agent"))
+                        return fauxAssistantMessage("Parent done.");
+                    childPrompt = requestPrompt;
+                    return fauxAssistantMessage(childReply);
+                },
+                () => fauxAssistantMessage("Parent done."),
+            ]);
+            await session.prompt("Delegate one read-only inspection.");
+            const delegated = session.messages.findLast(
+                (message) => message.role === "toolResult" && message.toolCallId === delegateCallId,
+            );
+            ok(delegated?.role === "toolResult", "parent received the delegate tool result");
+            const delegatedText = delegated.content.find((item) => item.type === "text")?.text;
+            equal(delegated.isError, false, delegatedText ?? "delegate_agent returned an error");
+            equal(delegatedText, childReply);
+            const childSection = codemodeSection(childPrompt);
+            for (const name of conditionalTools) ok(childSection.includes(`### \`${name}\``), `${name} was inherited`);
+        } finally {
+            session.dispose();
+        }
+        await setCustomSetting("codemode", { inlineBudget: 0 }, "project", f.projectRoot);
+        const lazy = await buildAgentSession({ agentName: "engineer", cwd: f.projectRoot });
+        try {
+            const { prompt } = await captureRequest(f, lazy.session);
+            const section = codemodeSection(prompt);
+            for (const family of ["code", "web", "git"]) ok(section.includes(`- ${family}:`), family);
+            for (const name of conditionalTools) ok(!section.includes(`### \`${name}\``), name);
+        } finally {
+            lazy.session.dispose();
+        }
+    });
+});
+
+test("CORE-CODEMODE-2: sessions without codemode expose code_*, web_*, and git_* directly", async () => {
+    await withRuntimeCommandFixture("codemode-direct-", async (f) => {
+        const { session, agentDef } = await buildAgentSession({
+            agentName: "engineer",
+            cwd: f.projectRoot,
+            toolNames: [...conditionalTools],
+        });
+        try {
+            const { prompt, declared } = await captureRequest(f, session);
+            assertDirectFamilyTools(session, prompt);
+            ok(!session.getActiveToolNames().includes("codemode"));
+            for (const name of conditionalTools) ok(declared.includes(name), name);
+        } finally {
+            session.dispose();
+        }
+        const bridged = await composeClaudeCliBridgedTools({
+            agentDef,
+            agentName: "engineer",
+            hostedSession: null,
+            triageMeta: undefined,
+            cwd: f.projectRoot,
+        });
+        for (const name of conditionalTools)
+            equal(bridged.find((tool) => tool.name === name)?.exposure, "direct", name);
+    });
+});
+
+test("CORE-CODEMODE-3: codemode settings and modelPresets resolve off/on/only and inlineBudget with preset and agent overrides", async () => {
+    await withRuntimeCommandFixture("codemode-opt-out-", async (f) => {
+        await setCustomSetting("modelPresets", { local: { codemode: { mode: "off" } } }, "project", f.projectRoot);
+        await setCustomSetting("activeModelPreset", "local", "project", f.projectRoot);
+        const { session } = await buildAgentSession({ agentName: "engineer", cwd: f.projectRoot });
+        try {
+            const { prompt, declared } = await captureRequest(f, session);
+            assertDirectFamilyTools(session, prompt);
+            ok(!session.getActiveToolNames().includes("codemode"));
+            ok(!declared.includes("codemode"));
+        } finally {
+            session.dispose();
+        }
+    });
+});
+
+test("CORE-CODEMODE-5: agent tool restrictions exclude disallowed conditional tools from codemode discovery and execution", async () => {
+    await withRuntimeCommandFixture("codemode-restricted-families-", async (f) => {
+        const { session } = await buildAgentSession({
+            agentName: "engineer",
+            cwd: f.projectRoot,
+            toolNames: ["codemode", "code_search"],
+        });
+        try {
+            const { prompt } = await captureRequest(f, session);
+            const list = availableTools(prompt);
+            const section = codemodeSection(prompt);
+            const discovery = await script(f, session, "text(await api()); text(ALL_TOOLS.map(t => t.name));");
+            equal(discovery.result.isError, false, discovery.text);
+            ok(discovery.text.includes("code_search"));
+            for (const name of conditionalTools.filter((name) => name !== "code_search")) {
+                ok(!session.getCallableToolNames().includes(name), name);
+                ok(!list.includes(name), name);
+                ok(!section.includes(name), name);
+                ok(!discovery.text.includes(name), name);
+            }
+            for (const name of ["web_fetch", "git_status", "code_show"]) {
+                const rejected = await script(f, session, `await tools.${name}({});`);
+                equal(rejected.result.isError, true, rejected.text);
+                match(rejected.text, /tools\.\w+ does not exist/i);
+            }
+        } finally {
+            session.dispose();
+        }
+    });
+});
+
+function assertStructured(name: (typeof conditionalTools)[number], value: JsonValue) {
+    equal(typeof value, "object", name);
+    ok(Value.Check(toolRegistry.get(name).definition.outputSchema, value), `${name}: ${JSON.stringify(value)}`);
+}
+
+function fixtureCommand(cwd: string, ...args: string[]) {
+    const result = Bun.spawnSync(args, { cwd });
+    equal(result.exitCode, 0, `${args.join(" ")}: ${result.stderr.toString()}`);
+}
+
+test("CORE-CODEMODE-4: all 17 code_*, web_*, and git_* tools resolve to schema-valid objects in codemode scripts and reject on error while keeping text content for direct callers", async () => {
+    await withRuntimeCommandFixture(
+        "codemode-family-contract-",
+        async (f) => {
+            const cwd = f.projectRoot;
+            fixtureCommand(cwd, "git", "init", "-b", "main");
+            fixtureCommand(cwd, "git", "config", "user.email", "test@example.com");
+            fixtureCommand(cwd, "git", "config", "user.name", "Test User");
+            await writeFile(
+                join(cwd, "core.ts"),
+                [
+                    "export interface Worker { run(): number; }",
+                    "export class Builder implements Worker { run() { return helper(); } }",
+                    "export function helper() { return 1; }\n",
+                ].join("\n"),
+            );
+            await writeFile(
+                join(cwd, "app.ts"),
+                'import { helper } from "./core";\nexport function start() { return helper(); }\n',
+            );
+            fixtureCommand(cwd, "git", "add", "app.ts", "core.ts");
+            fixtureCommand(cwd, "git", "commit", "-m", "fixture");
+            await writeFile(
+                join(cwd, "app.ts"),
+                'import { helper } from "./core";\nexport function start() { return helper() + 1; }\n',
+            );
+            fixtureCommand(cwd, "cymbal", "--no-federate", "index", ".");
+
+            const url = "https://example.test/docs";
+            const responses = {
+                search: [{ title: "Fixture docs", url }],
+                scrape: { url, title: "Fixture docs", markdown: "Fixture Markdown" },
+                code: [{ repo: "owner/repo", path: "app.ts", line: 2, snippet: "export function start", url }],
+                docs: [{ library: "fixture", title: "Fixture docs", snippet: "Fixture library docs" }],
+            };
+            await mkdir(join(cwd, ".wld"), { recursive: true });
+            for (const [command, payload] of Object.entries(responses)) {
+                await writeFile(join(cwd, ".wld", `ketch-${command}.json`), JSON.stringify(payload));
+            }
+            const calls = {
+                code_search: { query: "helper" },
+                code_show: { target: "helper" },
+                code_outline: { file: "core.ts" },
+                code_batch: {
+                    operations: [
+                        { op: "show", target: "helper" },
+                        { op: "show", target: "start" },
+                        { op: "outline", file: "core.ts" },
+                        { op: "outline", file: "app.ts" },
+                    ],
+                },
+                code_refs: { symbol: "helper" },
+                code_impact: { symbol: "helper" },
+                code_trace: { symbol: "start" },
+                code_investigate: { symbol: "helper" },
+                code_structure: {},
+                code_impls: { symbol: "Worker" },
+                code_importers: { target: "core.ts" },
+                web_search: { query: "fixture" },
+                web_fetch: { url },
+                web_code_search: { query: "fixture" },
+                web_docs_search: { query: "fixture" },
+                git_status: {},
+                git_diff: {},
+            } satisfies Record<(typeof conditionalTools)[number], JsonValue>;
+            const { session } = await buildAgentSession({ agentName: "engineer", cwd });
+            try {
+                const result = await script(
+                    f,
+                    session,
+                    [
+                        '// @options: {"max_output_tokens":20000}',
+                        "const results = [];",
+                        `for (const [name, args] of Object.entries(${JSON.stringify(calls)})) results.push([name, await tools[name](args)]);`,
+                        'results.push(["git_diff", await tools.git_diff({mode:"patch"})]);',
+                        "text(JSON.stringify(results));",
+                    ].join("\n"),
+                );
+                equal(result.result.isError, false, result.text);
+                const output = result.text.split("Output:\n")[1]?.trim();
+                ok(output, result.text);
+                const entries: [(typeof conditionalTools)[number], JsonValue][] = JSON.parse(output);
+                equal(entries.length, conditionalTools.length + 1, result.text);
+                for (const [index, [reportedName, value]] of entries.entries()) {
+                    const name = Object.keys(calls)[index] ?? "git_diff";
+                    equal(reportedName, name);
+                    ok(Object.hasOwn(calls, reportedName));
+                    assertStructured(reportedName, value);
+                    if (index === conditionalTools.length) {
+                        ok(Value.Check(toolRegistry.get("git_diff").definition.outputSchema, value));
+                        ok(value.mode === "patch");
+                        match(value.patch, /diff --git a\/app\.ts b\/app\.ts/);
+                    }
+                }
+                for (const [call, message] of [
+                    ['tools.code_show({target:"missingCodemodeSymbol"})', /missingCodemodeSymbol|no requested symbol/],
+                    ['tools.web_search({query:"fixture-ketch-error"})', /Ketch fixture failure/],
+                    ['tools.git_diff({scope:"range",target:"--unsafe"})', /must not start with/],
+                ] as const) {
+                    const failure = await script(f, session, `await ${call};`);
+                    equal(failure.result.isError, true, failure.text);
+                    match(failure.text, message);
+                }
+            } finally {
+                session.dispose();
+            }
+            const direct = await buildAgentSession({ agentName: "engineer", cwd, toolNames: [...conditionalTools] });
+            try {
+                for (const [name, expected] of [
+                    ["code_show", /export function helper/],
+                    ["web_fetch", /Fixture Markdown/],
+                    ["git_status", /"branch":"main"/],
+                ] as const) {
+                    const id = crypto.randomUUID();
+                    f.setModelMessages([
+                        fauxAssistantMessage(fauxToolCall(name, calls[name], { id })),
+                        fauxAssistantMessage("Done"),
+                    ]);
+                    await direct.session.prompt("Call the inspection tool directly.");
+                    const result = direct.session.messages.findLast(
+                        (message) => message.role === "toolResult" && message.toolCallId === id,
+                    );
+                    ok(result?.role === "toolResult");
+                    equal(result.isError, false);
+                    match(result.content.find((item) => item.type === "text")?.text ?? "", expected);
+                }
+            } finally {
+                direct.session.dispose();
+            }
+        },
+        { useRealCymbal: true },
+    );
+});
+
 test("CORE-GIT-5: codemode executes git_status and git_diff, honors restrictions, and Claude CLI bridge keeps exact names", async () => {
     await withRuntimeCommandFixture("codemode-git-", async (f) => {
         const runGit = (args: string[]) => {
@@ -507,21 +872,36 @@ test("CORE-GIT-5: codemode executes git_status and git_diff, honors restrictions
                 f,
                 session,
                 [
-                    "const status = JSON.parse(await tools.git_status({}));",
-                    "const diff = JSON.parse(await tools.git_diff({ scope: 'unstaged' }));",
-                    "text(JSON.stringify({ branch: status.branch, untracked: status.untracked, added: diff.totals.added, hasStatus: ALL_TOOLS.some(t => t.name === 'git_status'), hasDiff: ALL_TOOLS.some(t => t.name === 'git_diff') }));",
+                    "const status = await tools.git_status({});",
+                    "const diff = await tools.git_diff({ scope: 'unstaged' });",
+                    "text(JSON.stringify({ status, diff, hasStatus: ALL_TOOLS.some(t => t.name === 'git_status'), hasDiff: ALL_TOOLS.some(t => t.name === 'git_diff') }));",
                 ].join("\n"),
             );
             equal(result.result.isError, false, result.text);
             const outputLine = result.text.split("Output:\n")[1]?.trim() ?? "";
             const parsed = JSON.parse(outputLine);
-            deepEqual(parsed, {
-                branch: "main",
-                untracked: ["extra.txt"],
-                added: 1,
-                hasStatus: true,
-                hasDiff: true,
-            });
+            for (const name of ["git_status", "git_diff"]) {
+                ok(!session.getActiveToolNames().includes(name));
+                ok(session.getCallableToolNames().includes(name));
+            }
+            assertStructured("git_status", parsed.status);
+            assertStructured("git_diff", parsed.diff);
+            deepEqual(
+                {
+                    branch: parsed.status.branch,
+                    untracked: parsed.status.untracked,
+                    added: parsed.diff.totals.added,
+                    hasStatus: parsed.hasStatus,
+                    hasDiff: parsed.hasDiff,
+                },
+                {
+                    branch: "main",
+                    untracked: ["extra.txt"],
+                    added: 1,
+                    hasStatus: true,
+                    hasDiff: true,
+                },
+            );
         } finally {
             session.dispose();
         }

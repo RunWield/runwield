@@ -130,7 +130,7 @@ test("code_search tool executes correctly", async () => {
 
     const call = calls.at(-1);
     assertEquals(call?.command, "cymbal");
-    assertEquals(call?.args, ["--no-federate", "search", "AuthHandler"]);
+    assertEquals(call?.args, ["--no-federate", "--json", "search", "AuthHandler"]);
 });
 
 test("cymbal tools map public params to cymbal commands", async () => {
@@ -144,17 +144,33 @@ test("cymbal tools map public params to cymbal commands", async () => {
         {
             name: "code_search",
             params: { query: "AuthHandler" },
-            args: ["--no-federate", "search", "AuthHandler"],
+            args: ["--no-federate", "--json", "search", "AuthHandler"],
         },
-        { name: "code_structure", params: {}, args: ["--no-federate", "structure"] },
-        { name: "code_impls", params: { symbol: "Session" }, args: ["--no-federate", "impls", "Session"] },
-        { name: "code_importers", params: { target: "./mod.js" }, args: ["--no-federate", "importers", "./mod.js"] },
-        { name: "code_show", params: { target: "src/mod.js:1-5" }, args: ["--no-federate", "show", "src/mod.js:1-5"] },
-        { name: "code_outline", params: { file: "src/mod.js" }, args: ["--no-federate", "outline", "src/mod.js"] },
-        { name: "code_refs", params: { symbol: "run" }, args: ["--no-federate", "refs", "run"] },
-        { name: "code_impact", params: { symbol: "run" }, args: ["--no-federate", "impact", "run"] },
-        { name: "code_trace", params: { symbol: "run" }, args: ["--no-federate", "trace", "run"] },
-        { name: "code_investigate", params: { symbol: "run" }, args: ["--no-federate", "investigate", "run"] },
+        { name: "code_structure", params: {}, args: ["--no-federate", "--json", "structure"] },
+        { name: "code_impls", params: { symbol: "Session" }, args: ["--no-federate", "--json", "impls", "Session"] },
+        {
+            name: "code_importers",
+            params: { target: "./mod.js" },
+            args: ["--no-federate", "--json", "importers", "./mod.js"],
+        },
+        {
+            name: "code_show",
+            params: { target: "src/mod.js:1-5" },
+            args: ["--no-federate", "--json", "show", "src/mod.js:1-5"],
+        },
+        {
+            name: "code_outline",
+            params: { file: "src/mod.js" },
+            args: ["--no-federate", "--json", "outline", "src/mod.js"],
+        },
+        { name: "code_refs", params: { symbol: "run" }, args: ["--no-federate", "--json", "refs", "run"] },
+        { name: "code_impact", params: { symbol: "run" }, args: ["--no-federate", "--json", "impact", "run"] },
+        { name: "code_trace", params: { symbol: "run" }, args: ["--no-federate", "--json", "trace", "run"] },
+        {
+            name: "code_investigate",
+            params: { symbol: "run" },
+            args: ["--no-federate", "--json", "investigate", "run"],
+        },
     ];
 
     for (const item of cases) {
@@ -171,7 +187,7 @@ test("cymbal tools map public params to cymbal commands", async () => {
 
 test("code_batch isolates per-operation errors and normalizes empty output", async () => {
     const { getTool } = setup((_command, args) => {
-        if (args[1] === "show") {
+        if (args[2] === "show") {
             return Promise.resolve({ code: 2, stdout: "", stderr: "bad target\nUsage: cymbal show" });
         }
         return Promise.resolve({ code: 0, stdout: "", stderr: "" });

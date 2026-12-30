@@ -111,14 +111,7 @@ RunWield Connect primarily serves:
 - users who prefer to remain permanently on Connect and accept host-specific UX or enforcement limitations while keeping
   RunWield's verification semantics intact.
 
-External Agent Host priority is:
-
-1. Claude Code
-2. Codex
-3. OpenCode
-4. Pi
-
-This order is a product and distribution priority, not a judgment that later hosts have weaker extension APIs.
+Claude Code and Codex are the current first-party Connect hosts. OpenCode and Pi are later adapter targets, in that order.
 
 ## Capability Requirements
 
@@ -126,6 +119,7 @@ These are agreed Connect product requirements, not evidence that each adapter ha
 sets Preview and stable acceptance. Core owns shared workflow behavior; Connect owns host activation, model ownership,
 compatibility, privacy at the host boundary, and host-specific continuation.
 
+- [Shared behavior across hosts](#shared-behavior-across-hosts)
 - [Explicit per-request activation](#explicit-per-request-activation)
 - [Host-owned role conversations](#host-owned-role-conversations)
 - [Host-owned reasoning](#host-owned-reasoning)
@@ -135,6 +129,20 @@ compatibility, privacy at the host boundary, and host-specific continuation.
 - [Lazy project setup and recovery](#lazy-project-setup-and-recovery)
 - [Compatibility and honest availability](#compatibility-and-honest-availability)
 - [First-class Connect use](#first-class-connect-use)
+
+### Shared behavior across hosts
+
+**Requirement: Keep shared Connect capabilities available on both hosts.**
+
+Claude Code and Codex use one Connect MCP server and one Core workflow coordinator. Implement shared workflow rules
+there. Keep differences in host entrypoints, worker dispatch, and other host APIs in the adapters. RunWield's Claude
+CLI execution backend runs turns for Core-owned Sessions and is separate from Connect.
+
+**Acceptance scenario: Change a shared Connect capability.**
+
+Given a change to a shared Connect operation, verify the applicable outcome through both host adapters in the same
+change. When a host API prevents the same experience, document the limitation and supported path. Shared automated
+checks do not replace live acceptance for each host and surface.
 
 <a id="per-request-opt-in"></a>
 <a id="installation-and-inactive-use"></a>
@@ -298,10 +306,11 @@ open delivery resume. Handoff receipts save neither role prompts nor dispatch se
 **Requirement: Preserve role meaning without claiming unavailable tools.**
 
 Ideator retains its interview, research, and requested PRD synthesis. Guide remains read-mostly: it answers from
-project evidence and writes an ordinary Markdown explanation only when asked. Guide does not edit source, settings,
-Plans, PRDs, ADRs, domain glossaries, Work Records, or other workflow artifacts. Its role boundaries are instructions,
-not a host permission sandbox. Native file, search, web, delegation, and plain-text questions provide available host
-equivalents. Work Records can be read as project artifacts with their status notices intact.
+project evidence and saves explanations as ordinary Markdown or single-page HTML only when asked. Guide does not
+edit source, settings, Plans, PRDs, ADRs, domain glossaries, Work Records, or other workflow artifacts. Its role
+boundaries are instructions, not a host permission sandbox. Connect uses available host file, search, web, and
+delegation tools and asks questions in plain text. Guide can read Work Records as project artifacts with their status
+notices intact.
 
 Already available host/MCP Memory or image capabilities may be used only when they provide the requested function.
 Missing capabilities require an honest limit, not a persistence or image-file claim. This entry adds no tool bridge.
@@ -325,8 +334,8 @@ reads and `write_plan` to save a draft. Draft saves keep the pending planning ac
   Router hands off to Ideator and Guide respectively. Closing the routing record does not end the discussion.
 - **Fresh definitions:** Change a project Agent or Skill override between reads. The next role response uses the new
   content and shared practices, not a saved handoff prompt or packaged copy.
-- **Tool limits:** Guide cites project evidence, creates no unsolicited file, and preserves an explanation as ordinary
-  Markdown only when asked. An unavailable image or Memory capability produces a limit, not a false success claim.
+- **Tool limits:** Guide cites project evidence and saves explanations as ordinary Markdown or single-page HTML only
+  when asked. If the host has no image or Memory capability, Guide states the limit.
 - **PRD to Plan:** Ideator interviews across replies and saves a PRD only when asked, without Core registration.
   Only a later explicit planning request enters normal Router/Planner preparation and review using task and references.
 - **No conversation resume:** Keep an older delivery workflow open, then use both conversational entry paths. Connect
@@ -458,13 +467,13 @@ continues into saved Code Review, Claude recording, and shared publication. Auto
 cover delivery and recovery. Headed MCP checks confirm feedback, a refreshed diff, approval, and pending-review restore.
 Live Claude Code 2.1.299 confirms fresh Recorder dispatch, section submission, proven publication, and indexed
 recording; a private conversation sentinel stays out of RunWield artifacts and the memory index. The integrated
-headless result and release evidence boundary are recorded under [Preview Acceptance](#preview-acceptance). Attached Plan and Code Review chat uses the
-coordinating Claude session. Core owns shared delivery and record requirements.
+headless result and release evidence boundary are recorded under [Preview Acceptance](#preview-acceptance). Attached
+Plan and Code Review chat uses the coordinating host session. Core owns shared delivery and record requirements.
 
-**Draft follow-up consideration — deliver review decisions to an idle host session:** When Claude is actively waiting
+**Draft follow-up consideration — deliver review decisions to an idle host session:** When the host is actively waiting
 through bounded `status`, a browser decision returns to that turn for the next workflow action. If the host turn has ended,
 the user resumes the workflow to retrieve the saved outcome. A future Connect capability could deliver Plannotator
-Feedback or approval into an idle Claude session as a host message, without starting a model call in Core or changing Core's
+Feedback or approval into an idle host session as a host message, without starting a model call in Core or changing Core's
 authority over the decision and workflow state.
 
 **Requirement: Keep host status and artifact handoffs bounded.**
@@ -575,17 +584,18 @@ Approve for Later leaves the group saved without an execution attempt. In a late
 only the first eligible child's ordinary workflow. After publication, Connect names the next eligible child and stops
 before starting it. A resume without a parent ID does not open a new workflow.
 
-**Requirement: Answer review chat in the coordinating Claude session.**
+**Requirement: Answer review chat in the coordinating host session.**
 
 Both Attached review pages offer chat. Compact status reports chat presence; an explicit current-action read returns
-the oldest queued message and its selections. Claude answers with `review_reply`; a question changes no Plan status, validation gate, or review decision. A
-Plan change ends the round without recording Feedback and requests a revised Plan. The pending Planner action keeps
-Claude's short change summary across process restarts until the revised Plan is submitted. The next submission opens a
+the oldest queued message and its selections. The host answers with `review_reply`. A question changes no Plan status,
+validation gate, or review decision. A Plan change ends the round without recording Feedback and requests a revised
+Plan. The pending Planner action keeps
+the host’s short change summary across process restarts until the revised Plan is submitted. The next submission opens a
 new round on the same page. Only structured browser decisions approve or reject.
 
 **Acceptance scenario: Ask this session on both review pages.**
 
-Given an Attached Plan or Code Review round, when the user sends two messages before Claude replies, Claude receives
+Given an Attached Plan or Code Review round, when the user sends two messages before the host replies, the host receives
 them in order. The page shows each answer without deciding the review. A queued message survives a fresh Core process
 and page restore: the new page shows the saved user message, resumes waiting, and displays the answer without another
 submission. Stale, answered, closed-round, and out-of-order replies cannot change the workflow. A Plan change opens
@@ -601,22 +611,28 @@ revision. Core starts no model turn for chat.
   requires it. The MCP server hosts the shared `/review/code` page and saves the pending wait with its diff identity.
 - Approval is structured and bound to the current candidate diff hash. A changed candidate rejects stale approval.
 - Send Annotations records structured browser Feedback, not a chat turn. Browser Feedback becomes a `human_feedback`
-  action for a fresh Claude repair worker. Core reruns configured re-verification before opening a new Code Review
+  action for a fresh host repair worker. Core reruns configured re-verification before opening a new Code Review
   round. Core starts no model turn for that repair.
-- Code Review chat is answered by the coordinating Claude session. A question leaves the review open. A code change
-  uses a Claude-written change summary in the shared `human_feedback` repair path, then re-verification and a new
+- Code Review chat is answered by the coordinating host session. A question leaves the review open. A code change
+  uses the host’s change summary in the shared `human_feedback` repair path, then re-verification and a new
   diff-bound review. Chat prose cannot approve code or replace a structured decision.
 
 **Requirement: Close Attached delivery only on shared completion proof.**
 
 Git delivery uses Core's publication authority, recorded landing branch, sealing, and recovery. Local checks, staged
-metadata, Claude prose, or a successful subprocess alone cannot claim publication. Only shared publication proof permits
-Verified and closure with reason `delivered`, which removes active host restrictions. Non-Git work instead uses
-consented shared Core in-place completion: Claude recording runs before Verified, and the outcome makes no Git
+metadata, host prose, or a successful subprocess alone cannot claim publication. Only shared publication proof permits
+RunWield Verified and closure as published, with reason `delivered`, which removes active host restrictions. Non-Git work instead uses
+consented shared Core in-place completion: host recording runs before Verified, and the outcome makes no Git
 publication claim. Canonical Plans, Work Records, and recovery evidence remain. Normal proven cleanup can remove the
 execution worktree; interrupted or uncertain delivery retains work and recovery artifacts.
 
-A repairable publication conflict issues a durable repair action for a fresh Claude worker in the publication root.
+For an approved Git Plan with no repository changes, Claude Code and Codex show the saved Core decision with the
+Engineer's completion report. Only an explicit owner answer submitted for the current decision can confirm completion.
+Core checks the diff again, records User Verified if still empty, and closes the workflow as `delivered` with
+`completionMode: user_verified`. The host makes no Git publication claim. Dismissal leaves the Plan Implemented and
+keeps the question available for resume.
+
+A repairable publication conflict issues a durable repair action for a fresh host worker in the publication root.
 The worker resolves and stages conflicted files; Core completes the merge and publication. Completion resumes delivery
 without repeating passed CI, Code Review, or recording. The shared merge-repair budget persists across processes.
 
@@ -624,25 +640,30 @@ without repeating passed CI, Code Review, or recording. The shared merge-repair 
 
 - **Saved current-diff decision:** Given `codeReview: always`, status returns the saved Code Review page. A fresh
   process restores the pending wait. Approval of a different diff is rejected and does not authorize publication.
-- **Human Feedback repair:** Given browser Feedback, a fresh Claude worker repairs the issued `human_feedback` action.
+- **Human Feedback repair:** Given browser Feedback, a fresh host worker repairs the issued `human_feedback` action.
   Core reruns configured re-verification, then opens a new Code Review round for the repaired diff.
-- **Publication conflict:** Given a repairable conflict, a fresh Claude worker receives the publication directory.
+- **Publication conflict:** Given a repairable conflict, a fresh host worker receives the publication directory.
   After it resolves and stages the files, Core confirms publication and closes delivery without rerunning CI. Two
   unresolved repair completions exhaust the shared repair budget and retain recovery evidence; no third repair is
   issued.
 - **Proof before closure:** Given passed local checks but no publication proof, the Attached workflow stays open. Proven
   Git publication closes it as `delivered` and releases host restrictions without claiming an onward merge.
-- **Consented in-place completion:** Given consented non-Git execution, Claude recording precedes shared Core completion
+- **Consented in-place completion:** Given consented non-Git execution, host recording precedes shared Core completion
   and Verified. The outcome reports in-place completion, not Git publication.
+- **No-change completion in Claude Code or Codex:** When an approved Git Plan has no changes, both hosts show the same
+  decision. A `task_completed` message cannot answer it. **Come back later** or cancellation pauses validation until
+  the owner asks to resume. The owner's **Mark verified** answer closes the workflow as
+  User Verified with no checks, reviews, or publication, as long as the diff is still empty.
 - Given a host message claiming completion, when required checks or delivery evidence are missing, the Plan does not
   become Verified.
-- When the user submits browser review feedback, Claude retrieves the durable Feedback and image paths, revises, and
+- When the user submits browser review feedback, the host retrieves the durable Feedback and image paths, revises, and
   submits the next round into the same Plannotator page. Browser edits are saved once, not repeated by the Planner.
 - Given an unchanged semantic Plan revision, approval records Core approval and readiness and leaves the Plan
   `ready_for_work`. A meaningful edit rejects a stale decision; formatting-only changes do not discard approval.
-- Given process loss during review, `/wld:plan-review` in a fresh Claude conversation restores the most recent open
-  workflow. A pending round reopens; an applied outcome is retrieved without repeating transitions.
-- When the user cancels or exits browser review, Claude receives a cancellation note. Closing a tab or losing the MCP
+- Given process loss during review, the host’s resume entrypoint (`/wld:plan-review` in Claude Code or `$wld:run resume`
+  in Codex) restores the most recent open workflow. A pending round reopens. The host retrieves an applied outcome
+  without repeating transitions.
+- When the user cancels or exits browser review, the host receives a cancellation note. Closing a tab or losing the MCP
   process does not fabricate cancellation or abandon the workflow.
 - When a host cannot satisfy a required verification condition, it exposes the limitation and a supported continuation
   or deliberate abandonment without weakening Verified or silently ending the workflow.
@@ -777,17 +798,19 @@ headless evidence is linked under [Preview Acceptance](#preview-acceptance).
 
 Raw review messages, selections, and replies live only on the open Attached review round, including across restart.
 Closure removes them, including from operation receipts. They never enter the Plan validation checkpoint, Work Record,
-memory index, telemetry, or publication evidence. A code change stores only Claude's short change summary in repair and
-delivery evidence. A Plan change records no Feedback. It keeps only Claude's short change summary on the pending
+memory index, telemetry, or publication evidence. A code change stores only the host’s short change summary in repair and
+delivery evidence. A Plan change records no Feedback. It keeps only the host’s short change summary on the pending
 Planner action until the revised Plan is submitted, then removes it from the action and operation receipts. The revised
 Plan is the durable result.
 
-**Requirement: Use a fresh Claude Recorder with canonical artifacts only.**
+**Requirement: Use a fresh host Recorder with canonical artifacts only.**
 
 Core issues a saved `recorder` action with Recorder instructions and canonical Plan, execution diff, and validation
-evidence. A fresh Claude subagent returns sections; the coordinator submits them unchanged through
+evidence. A fresh host worker returns sections; the coordinator submits them unchanged through
 `work_record_completed`. No RunWield model preset or Core Recorder Session is required. Core owns validation,
 persistence, deduplication, and derived indexing under [Work records](runwield-core-prd.md#work-records).
+Connect does not request a new Work Record for an Epic child. If automatic recording is on, the Delivery Report
+explains that the Epic record covers the child. Connect still honors a saved Recorder decision when delivery resumes.
 
 One invalid submission returns validation errors and allows one fresh Recorder retry. A second invalid submission
 records failure and does not block publication. The delivery notice separates delivery from recording failure.
@@ -797,8 +820,9 @@ use. The earlier record remains current until explicit confirmation.
 **Requirement: Suggest manual checks without a Core Manual QA turn.**
 
 Attached delivery starts no Core Operator or Manual QA model turn and saves no Epic-child Manual QA artifact. After
-`delivered`, `/wld:validate` instructs Claude to suggest manual checks from the Plan in the conversation. These
-checks are not saved as documents, Memories, or Work Records and do not claim user verification. Core's
+`delivered`, the host suggests manual checks from the Plan in the conversation, except for Epic repair Plans.
+RunWield does not save these checks as
+documents, Memories, or Work Records. The suggestions do not claim user verification. Core's
 [Manual QA checklist setting](runwield-core-prd.md#manual-qa-checklist) does not control these suggestions.
 
 Shared requirements: [Core Work records](runwield-core-prd.md#work-records) and
@@ -807,7 +831,7 @@ Attached planning uses the same guidance within each user project’s own PRD st
 
 **Acceptance scenarios:**
 
-- **Canonical-only recording:** Given a pending Recorder action, a fresh Claude worker receives canonical artifacts, not
+- **Canonical-only recording:** Given a pending Recorder action, a fresh host worker receives canonical artifacts, not
   the host conversation. Core accepts valid sections through the same record rules as Core execution, without a Core
   model turn or preset. Private host text is not copied into records, indexing, telemetry, or publication evidence.
 - **Bounded invalid recording:** Given two invalid Recorder submissions, the first returns errors for one retry; the
@@ -816,8 +840,9 @@ Attached planning uses the same guidance within each user project’s own PRD st
   rejected and delivery as complete. Retrying that submission returns the saved rejection, not success.
 - **Deferred supersession:** Given a Recorder supersession proposal, Attached delivery leaves the earlier record current
   and names `wld wr supersede` for a later user decision.
-- **Conversation-only manual checks:** Given delivered work, Claude suggests checks from the Plan without a Core Manual
-  QA turn or any saved checklist artifact. The suggestion does not claim that the checks ran.
+- **Conversation-only manual checks:** After ordinary delivery, the host suggests checks from the Plan without a Core
+  Manual QA turn or saved checklist. The suggestion does not claim that the checks ran. After an Epic repair, Connect
+  omits the suggestion.
 - When an attached change completes, eligible Work Records are synthesized from its explicit request, artifacts, and
   structured outcomes without importing the host transcript.
 - Given ordinary host conversations outside RunWield, when project memory or record search runs, those conversations
@@ -938,15 +963,15 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
   status, reading instructions, and viewing the Plan leave worktrees untouched. If preparation fails, the user
   can retry the same child after resolving the issue.
 - **Saved delivery recovery:** Given process loss during Code Review, recording, artifact sealing, publication, or
-  cleanup, a fresh Claude conversation uses `status` and `/wld:validate` to resume from shared durable evidence.
+  cleanup, a fresh host conversation uses the host’s resume entrypoint to continue from shared durable evidence.
   Accepted sections and decisions are not repeated. Plans, work, Work Records, and recovery evidence remain available;
   uncertain publication is reconciled before retry. If Core settled a repair completion into a CI decision but the
   final Attached write was lost, recovery shows the same saved decision without running CI again.
-- **Interrupted checks:** Given a running Core validation command, closing Claude stops the owned command process tree
-  and MCP process. A fresh `/wld:validate` runs the checks again; the stopped run records no CI failure, repair
+- **Interrupted checks:** Given a running Core validation command, closing the host stops the owned command process tree
+  and MCP process. Resuming in the host runs the checks again; the stopped run records no CI failure, repair
   attempt, or user pause.
 - **Interruption is not abandonment:** Given failed publication, retry limits, turn cancellation, or host quota loss,
-  the workflow remains resumable. Closing Claude or the review page does not abandon delivery or delete retained work.
+  the workflow remains resumable. Closing the host or the review page does not abandon delivery or delete retained work.
 - When an interrupted command may already have changed external state, recovery reconciles available evidence and asks
   for a user decision only if external uncertainty remains; it never blindly replays the command.
 
@@ -1112,36 +1137,23 @@ The Claude Code Preview is complete only when a user can perform this bounded en
 
 ## Release Strategy
 
-### Stage 1: RunWield Connect for Claude Code FEATURE Preview
+### Preview and stable releases
 
-Ship an explicitly labeled Preview after the complete FEATURE journey succeeds end to end. The Preview must include
-truthful capability documentation and must not imply full Routing Intent parity.
+Release the Claude Code and Codex adapters together through `RunWield/plugins`. Qualify a host surface for FEATURE
+Preview after its complete FEATURE journey passes end to end. A Preview states the capabilities and host surfaces that
+passed acceptance. It may include lighter Routing Intents that meet their usual requirements. Preview coverage does
+not imply support for all Routing Intents.
 
-Lighter Routing Intents may be included when they satisfy their normal semantics, but breadth must not delay proving the
-FEATURE lifecycle.
-
-### Stage 2: Stable RunWield Connect for Claude Code
-
-RunWield Connect for Claude Code becomes stable only when:
+An adapter becomes stable only when:
 
 - every canonical Routing Intent is supported or explicitly proven irrelevant to Connect;
-- lifecycle, review, isolation, validation, recovery, Work Record, and memory behavior meet the shared RunWield
-  semantics;
-- supported Claude Code versions pass repeatable black-box integration coverage;
+- lifecycle, review, isolation, validation, recovery, Work Record, and memory behavior meet the shared RunWield semantics;
+- supported host versions pass repeatable black-box integration coverage;
 - upgrade, disable, uninstall, and stale-workflow recovery behavior are documented and tested.
 
-### Stage 3: Additional External Agent Hosts
-
-Codex has a native package for desktop and CLI using the shared host-aware coordinator. Both surfaces remain available
-for qualification, with no complete live workflow in the Compatibility Matrix. The
-[Codex guide](../user-documentation/connect-codex.md) distinguishes implemented behavior, observed package/protocol
-behavior, and unproven user journeys. This does not make the package available on a published branch or released Core
-binary before that publication occurs.
-
-OpenCode and Pi remain later adapter targets, in that order.
-
-Each adapter begins with a capability-disclosed Preview and reaches stable status only after meeting the same applicable
-product semantics. Later adapters must reuse the host-neutral Core contract rather than copy the Claude implementation.
+Qualify each host and surface separately. The [Claude Code guide](../user-documentation/connect-claude-code.md) and
+[Codex guide](../user-documentation/connect-codex.md) list evidence and limits. A package in source is not proof of a
+published release. Future adapters reuse the shared Core contract.
 
 ## Success Criteria
 
@@ -1280,7 +1292,7 @@ multiple host model calls.
 
 ### Product and Control-Direction Confusion
 
-Users may interpret Connect as RunWield secretly taking over Claude Code, as a weaker verification tier, or as the same
+Users may interpret Connect as RunWield taking over the host, as a weaker verification tier, or as the same
 thing as Core invoking Claude as an Execution Backend. Documentation must consistently explain who makes model calls,
 when RunWield is active, which system owns workflow truth, and why direct Core use or Workspace may offer a smoother
 experience without changing Verified semantics.

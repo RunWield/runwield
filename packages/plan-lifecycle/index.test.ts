@@ -44,6 +44,140 @@ describe("Plan lifecycle", () => {
         expect(reset).toEqual({ ...initialState(), executionId: "second", execution });
     });
 
+    test("implementation hook adjustments belong to the execution that recorded them", () => {
+        const execution = { mode: "worktree" as const, baseBranch: "main", baseCommit: "base", baselineTree: "tree" };
+        const started = transition(approvedPlan(), {
+            type: "start",
+            body,
+            dependencies: [],
+            execution,
+            executionId: "first",
+        });
+        const hookAdjustment = {
+            site: "implementation_checkpoint" as const,
+            files: ["source.txt"],
+            expectedTree: "expected",
+            committedTree: "adjusted",
+        };
+        const implemented = transition(started, { type: "implement", commit: "code", hookAdjustment });
+        expect(implemented.execution).toEqual({
+            ...execution,
+            implementationCommit: "code",
+            implementationHookAdjustment: hookAdjustment,
+        });
+        expect(transition(implemented, { type: "begin_execution_reset", executionId: "second" }).execution).toEqual(
+            execution,
+        );
+        expect(transition(started, { type: "implement", commit: "legacy" }).execution).toStrictEqual({
+            ...execution,
+            implementationCommit: "legacy",
+        });
+    });
+
+    test("CORE-PUB-27: startup setup evidence survives start and clears on execution reset", () => {
+        const execution = { mode: "worktree" as const, baseBranch: "main", baseCommit: "base", baselineTree: "tree" };
+        const setupHookAdjustment = {
+            site: "setup" as const,
+            files: ["lock.txt"],
+            expectedTree: "tree",
+            committedTree: "adjusted",
+        };
+        const started = transition(approvedPlan(), {
+            type: "start",
+            body,
+            dependencies: [],
+            executionId: "first",
+            execution: { ...execution, setupHookAdjustment },
+        });
+        expect(started.execution).toEqual({ ...execution, setupHookAdjustment });
+        expect(transition(started, { type: "begin_execution_reset", executionId: "second" }).execution).toEqual(
+            execution,
+        );
+    });
+
+    test("restarting a missing worktree attempt keeps approval and clears old evidence", () => {
+        const baseline = {
+            mode: "worktree" as const,
+            baseBranch: "main",
+            baseCommit: "base",
+            baselineTree: "tree",
+            targetCommit: "target",
+            landingBranch: "landing",
+        };
+        const approved = approvedPlan();
+        const revised = body + "Keep this accepted change.";
+        const started = transition(
+            transition(approved, {
+                type: "accept_deviation",
+                body: revised,
+                reviewedHash: approvalHash(revised),
+                reason: "Owner approved.",
+            }),
+            {
+                type: "start",
+                body: revised,
+                dependencies: [],
+                execution: baseline,
+                executionId: "old",
+            },
+        );
+        const previous = {
+            ...started,
+            status: "failed" as const,
+            approvedDelivery: { kind: "git" as const, target: "main", merge: "user" as const },
+            progress: "Old report",
+            execution: {
+                ...baseline,
+                setupHookAdjustment: {
+                    site: "setup" as const,
+                    files: ["lock.txt"],
+                    expectedTree: "tree",
+                    committedTree: "setup-tree",
+                },
+                implementationCommit: "implementation",
+                implementationHookAdjustment: {
+                    site: "implementation_checkpoint" as const,
+                    files: ["source.txt"],
+                    expectedTree: "candidate",
+                    committedTree: "adjusted",
+                },
+            },
+            validation: { status: "passed" as const },
+            publication: { status: "failed" as const, reason: "Old publication attempt" },
+        };
+        const restart = { type: "restart_execution" as const, executionId: "new", startCommit: "implementation" };
+        expect(transition(previous, restart)).toEqual({
+            ...previous,
+            progress: null,
+            executionId: "new",
+            execution: baseline,
+            worktreeRecreationPending: { startCommit: "implementation" },
+            validation: { status: "pending" },
+            publication: { status: "pending" },
+        });
+        expect(() => transition(approved, restart)).toThrow("cannot restart");
+        expect(() => transition({ ...previous, execution: { mode: "non_git_in_place" } }, restart)).toThrow(
+            "cannot restart",
+        );
+        expect(() =>
+            transition(transition(previous, { type: "begin_execution_reset", executionId: "reset" }), restart),
+        ).toThrow("unfinished");
+        expect(() =>
+            transition(
+                {
+                    ...previous,
+                    publication: { status: "published", landingBranch: "landing", commit: "implementation" },
+                },
+                restart,
+            ),
+        ).toThrow("cannot restart");
+        expect(() => transition({ ...previous, publication: { status: "in_place" } }, restart)).toThrow(
+            "cannot restart",
+        );
+        expect(() => transition(previous, { ...restart, executionId: "old" })).toThrow("cannot restart");
+        expect(() => transition({ ...previous, status: "implemented" }, restart)).toThrow("Cannot start");
+    });
+
     test("checks dependencies and approval before starting or resuming execution", () => {
         const approved = approvedPlan();
         const dependencies = [
@@ -188,4 +322,28 @@ describe("Plan approval hash", () => {
         expect(approvalHash("`a  b`")).not.toBe(approvalHash("`a b`"));
         expect(approvalHash("```py\nif ready:\n    run()\n```")).not.toBe(approvalHash("```py\nif ready:\nrun()\n```"));
     });
+});
+
+test("finding decisions replace by ID, survive resets, and cannot change on a closed Plan", () => {
+    const deferred = {
+        findingId: "R1-1",
+        title: "Repeated event",
+        decision: "deferred" as const,
+        reason: "Fix with event migration.",
+        decidedAt: at,
+    };
+    const second = { ...deferred, findingId: "R1-2", title: "Missing event detail" };
+    const approved = approvedPlan();
+    expect(approved.findingDecisions).toEqual([]);
+    const first = transition(approved, { type: "decide_findings", decisions: [deferred, second] });
+    const declined = { ...deferred, decision: "wont_fix" as const, reason: "Accept the behavior." };
+    const updated = transition(first, { type: "decide_findings", decisions: [declined] });
+    expect(updated.findingDecisions).toEqual([declined, second]);
+    expect(() => transition(updated, { type: "decide_findings", decisions: [{ ...second, reason: " " }] })).toThrow(
+        /reason/,
+    );
+    const held = transition(updated, { type: "set_status", status: "on_hold" });
+    expect(transition(held, { type: "reset_to_draft" }).findingDecisions).toEqual([declined, second]);
+    const closed = transition(updated, { type: "set_status", status: "closed_without_verification" });
+    expect(() => transition(closed, { type: "decide_findings", decisions: [deferred] })).toThrow(/closed Plan/);
 });

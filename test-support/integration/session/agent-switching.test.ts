@@ -192,10 +192,11 @@ for (const [previousAgent, selectedAgent, routingIntent] of [
                 for (const request of requests.slice(1)) {
                     const systems = request.messages.filter((message) => message.role === "system");
                     assertEquals(systems.length, 1);
-                    assertEquals(getSystemMessageText(systems[0]), root.systemPrompt);
+                    const prompt = getSystemMessageText(systems[0]);
+                    assertEquals(prompt.replace(/\n\n<codemode>[\s\S]*?<\/codemode>$/, ""), root.systemPrompt);
                     assertEquals(request.messages[0], systems[0]);
-                    assert(getSystemMessageText(systems[0]).includes(`You are the ${selectedDisplayName}`));
-                    assert(!getSystemMessageText(systems[0]).includes(`You are the ${previousDisplayName}`));
+                    assert(prompt.includes(`You are the ${selectedDisplayName}`));
+                    assert(!prompt.includes(`You are the ${previousDisplayName}`));
                     assert(JSON.stringify(request.messages).includes(`You are now ${previousDisplayName}.`));
                     assert(JSON.stringify(request.messages).includes(`I am the ${previousDisplayName}`));
                     assert(getCurrentTools(request.messages).some((tool) => tool.name === "bash"));

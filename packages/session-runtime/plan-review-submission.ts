@@ -4,6 +4,7 @@ import {
     openPlanStore,
     PlanInUse,
     planRevision,
+    planTitle,
     type Plan,
     type PlanWriter,
     type WritePlan,
@@ -54,6 +55,7 @@ export {
 interface PlanReviewDetails {
     planName?: string;
     planId?: string;
+    planTitle?: string;
     outcome?: PlanReviewEventPayload["outcome"];
     triageMeta?: TriageMeta;
     feedback?: string;
@@ -209,9 +211,19 @@ export async function submitPlanForReview({
                 });
             }
             if (plan.state.status === PlanStatuses.DRAFT) {
-                const claimed = await claimPlanningCheckout(project, cwd, plan.id);
-                if (claimed && intent === "submit" && agentName !== "product-planner")
-                    await assignReviewBranch(project, plan, cwd);
+                try {
+                    const claimed = await claimPlanningCheckout(project, cwd, plan.id);
+                    if (claimed && intent === "submit" && agentName !== "product-planner")
+                        await assignReviewBranch(project, plan, cwd);
+                } catch (error) {
+                    if (edits.id || intent !== "submit") throw error;
+                    const retry = JSON.stringify({ id: plan.id, mode: "review" });
+                    const reason = error instanceof Error ? error.message : String(error);
+                    throw new Error(
+                        `Draft "${plan.name}" was saved, but review did not open. ${reason}\nAfter resolving the error, retry with write_plan(${retry}).`,
+                        { cause: error },
+                    );
+                }
             }
             const children = await sequenceChildren(plans, plan);
             if (plan.type === "sequence" && !children.length)
@@ -244,6 +256,7 @@ export async function submitPlanForReview({
                 const details = {
                     planName: plan.name,
                     planId: plan.id,
+                    planTitle: planTitle(plan.body, plan.name),
                     triageMeta: meta,
                     planPath: `plan:${plan.id}`,
                 };
@@ -318,7 +331,13 @@ export async function submitPlanForReview({
                                 answer.plan !== undefined ||
                                 answer.sequenceDecision?.documents?.some(({ plan }) => plan !== undefined)
                             ) {
-                                await saveReviewDecision(plans, snapshot, { ...answer, approved: undefined }, writers);
+                                const saved = await saveReviewDecision(
+                                    plans,
+                                    snapshot,
+                                    { ...answer, approved: undefined },
+                                    writers,
+                                );
+                                details.planTitle = planTitle(saved.body, saved.name);
                             }
                             outcome = {
                                 outcome: "conversation",
@@ -338,6 +357,7 @@ export async function submitPlanForReview({
                             break;
                         }
                         const accepted = await saveReviewDecision(plans, snapshot, answer, writers);
+                        details.planTitle = planTitle(accepted.body, accepted.name);
                         if (approved) {
                             const isProductAccept =
                                 answer.approvalAction === "product_continue" ||
@@ -435,7 +455,11 @@ export async function submitPlanForReview({
             confirm,
             async (writer, retain) => {
                 const result = await review(writer);
-                if (result.details?.outcome === "feedback" || result.details?.outcome === "conversation")
+                if (
+                    result.details?.outcome === "feedback" ||
+                    result.details?.outcome === "conversation" ||
+                    result.details?.outcome === "product_accepted_continue"
+                )
                     await hostedSession.keepDraftOpen(project, { projectId: project.id, writer, retain });
                 else if (result.terminate && retained?.token === writer.token) await hostedSession.leaveDraft?.();
                 return result;

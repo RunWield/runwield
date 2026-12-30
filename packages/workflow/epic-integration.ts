@@ -12,6 +12,7 @@ import { isComplete, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecy
 import { projectGit, projects } from "@runwield/projects";
 import { gitContains, verifyPublication } from "./publication-receipt.ts";
 import { publicationUpstream } from "./publication-target.ts";
+import { epicRepairSourceKey } from "./epic-child-policy.ts";
 import {
     formatScenarioTable,
     scenarioSummary,
@@ -24,6 +25,8 @@ import {
     type ScenarioClaim,
     type ScenarioEvidence,
 } from "./scenario-evidence.ts";
+import { applyOwnerDecisions, isOwnerClosed } from "./review-ledger.ts";
+import { renderFindingDecisions, renderPlanDeviations, type PlanDeviationSource } from "./plan-deviation-context.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
 import { planTriage, type ReviewLedger, type TriageMeta } from "./state.ts";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -36,7 +39,6 @@ import {
 import {
     ReviewInspection,
     applyRoundFindings,
-    createLedger,
     normalizeLedger,
     openItems,
     renderOpenItems,
@@ -137,15 +139,16 @@ interface EpicDeliveryState {
     head: string;
     base: string;
     epic: Plan;
-    children: Array<{
-        name: string;
-        id: string;
-        status: string;
-        claims: ScenarioClaim[];
-        settled: boolean;
-        independentTarget?: string;
-        delivery?: { from: string; to: string };
-    }>;
+    children: Array<
+        PlanDeviationSource & {
+            id: string;
+            status: string;
+            claims: ScenarioClaim[];
+            settled: boolean;
+            independentTarget?: string;
+            delivery?: { from: string; to: string };
+        }
+    >;
 }
 
 /** Check child delivery without starting work or changing a branch. */
@@ -182,6 +185,7 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
             id: child.id,
             status,
             claims: claimedScenarios(child.body, child.name),
+            deviations: child.state.deviations,
             settled,
             delivery,
             independentTarget,
@@ -301,6 +305,8 @@ function buildIntegrationReviewRequest(
     checksSummary: string,
     childFiles: string,
     scenarios: ScenarioEvidence,
+    ownerDecisions: string,
+    deviations: string,
 ): string {
     return [
         `You are reviewing the assembled Epic ${state.epic.name} on its branch ${state.branch} at ${state.head}.`,
@@ -314,11 +320,12 @@ function buildIntegrationReviewRequest(
         childFiles || childListing(state),
         "",
         ...(scenarios.rows.length ? ["## Scenario evidence", "", formatScenarioTable(scenarios.rows), ""] : []),
+        ...(ownerDecisions ? ["### Owner Finding Decisions", "", ownerDecisions, ""] : []),
+        ...(deviations ? ["### Plan Deviations", "", deviations, ""] : []),
         "### Epic",
         "",
         "The Objective and Verification Plan are the requirements. The `### Integration Notes` section, when present, lists",
         "places to look that the reviewers of individual children left for you.",
-        "The `### Child Plan Deviations` section, when present, lists user-confirmed replacements from child execution.",
         "",
         state.epic.body,
     ].join("\n");
@@ -360,14 +367,13 @@ async function runIntegrationReview(
         }
         if (session.reviewOutcome) {
             const omitted = unaccountedOpenItems(ledger, session.reviewOutcome.findings);
-            if (mode === "integration_verify" && omitted.length) {
-                prompt = `Account for every open finding: ${omitted.join(", ")}. Report each existing ID as fix_confirmed or fix_rejected with evidence. Do not restart discovery.`;
+            if (omitted.length) {
+                prompt = `${request}\n\nAccount for every open finding: ${omitted.join(", ")}. Report each existing ID as fix_confirmed or fix_rejected with evidence. Do not restart discovery.`;
                 continue;
             }
             return { kind: "completed", outcome: session.reviewOutcome };
         }
-        prompt =
-            "You have not called review_complete yet. Finish this review now by calling review_complete with your decision. Do not restart the review — use what you have already inspected.";
+        prompt = `${request}\n\nYou have not called review_complete yet. Finish this review now by calling review_complete with your decision. Do not restart the review — use what you have already inspected.`;
     }
     return { kind: "paused", reason: "The integration reviewer finished without reporting a decision." };
 }
@@ -488,7 +494,10 @@ function reviewFindings(ledger: ReviewLedger, outcome: ValidationReviewOutcome):
             ...(item.rejectionReason ? ["", `Fix rejected because: ${item.rejectionReason}`] : []),
         ].join("\n"),
     }));
-    if (!outcome.approved && findings.length === 0) {
+    const rejected = outcome.findings.filter((finding) => !finding.resolved);
+    const ownerClosedIds = new Set(ledger.items.filter(isOwnerClosed).map(({ id }) => id));
+    const rejectedOnlyOwnerClosed = rejected.length > 0 && rejected.every(({ id }) => id && ownerClosedIds.has(id));
+    if (!outcome.approved && findings.length === 0 && !rejectedOnlyOwnerClosed) {
         findings.push({
             source: "integration_review",
             title: "Integration review requested changes",
@@ -553,6 +562,18 @@ interface EpicReview {
     round: number;
     ledger: ReviewLedger;
     checkedCommit: string;
+    approvedHash?: string;
+}
+
+function readEpicReview(epic: Plan) {
+    const saved: EpicReview | undefined = epic.validationCheckpoint ? JSON.parse(epic.validationCheckpoint) : undefined;
+    const round = (saved?.round ?? 0) + 1;
+    const ledger = applyOwnerDecisions(normalizeLedger(saved?.ledger), epic.state.findingDecisions, round);
+    return { saved, round, ledger };
+}
+
+export function openEpicFindings(epic: Plan) {
+    return openItems(readEpicReview(epic).ledger);
 }
 
 function codeReviewReportRow(review?: Awaited<ReturnType<typeof runGateCodeReview>>): DeliveryReportRow {
@@ -594,11 +615,13 @@ export async function runEpicIntegrationGate(
         if (planRevision(current) !== planRevision(epic)) throw new Error("The Epic changed. Run the check again.");
         if (current.state.status === PlanStatuses.IN_PROGRESS)
             current = await plans.advance(writer, { type: "implement", commit: head }, planRevision(current));
-        const saved: EpicReview | undefined = current.validationCheckpoint
-            ? JSON.parse(current.validationCheckpoint)
-            : undefined;
-        const round = (saved?.round ?? 0) + 1;
-        const ledger = saved ? normalizeLedger(saved.ledger) : createLedger();
+        const { saved, round, ledger } = readEpicReview(current);
+        const repairReview = saved?.approvedHash === current.state.approvedHash ? saved : undefined;
+        const ownerDecisions = renderFindingDecisions(current.state.findingDecisions);
+        const deviations = renderPlanDeviations([
+            { name: epic.name, deviations: current.state.deviations },
+            ...state.children,
+        ]);
         return await withGateCheckout<EpicIntegrationGateResult>(project.root, head, async (path) => {
             await prepareGateCheckout(path, host);
             const diffText = await runGit(project.root, ["diff", "--no-ext-diff", base, head]);
@@ -606,19 +629,28 @@ export async function runEpicIntegrationGate(
             if (checks.result.kind === "canceled") return { kind: "paused", reason: "Project checks canceled." };
             if (checks.result.kind === "operational_failure")
                 return { kind: "paused", reason: checks.result.failure.message };
+            const check = checks.result;
+            const skipped = check.kind === "skipped";
+            const checksSummary = skipped
+                ? "Project checks did not run because Mechanical Validation is off."
+                : checks.finding
+                  ? `${checks.finding.title}. ${checks.finding.detail}`
+                  : "Project checks passed.";
             const scenarios = await collectScenarioEvidence({
                 cwd: path,
                 commit: head,
                 claimed: [...claimedScenarios(epic.body, "Epic"), ...state.children.flatMap((child) => child.claims)],
-                suitePassed: !checks.finding,
+                suitePassed: check.kind === "completed" && check.check.coverage === "full" && !checks.finding,
                 resultsPath: workflowValidationCommand.resultsPath(path),
-                runStartedAt: checks.result.runStartedAt,
+                runStartedAt: check.kind === "completed" ? check.runStartedAt : undefined,
             });
             const prompt = buildIntegrationReviewRequest(
                 state,
-                checks.finding?.detail ?? "Project checks passed.",
+                checksSummary,
                 await filesByChild(project.root, state),
                 scenarios,
+                ownerDecisions,
+                deviations,
             );
             const saveReport = (
                 review: Omit<DeliveryReportRow, "label">,
@@ -633,13 +665,31 @@ export async function runEpicIntegrationGate(
                     rows: [
                         {
                             label: "Project checks",
-                            outcome: checks.finding ? "Failed" : "Passed",
-                            detail: checks.finding
-                                ? `${checks.finding.title}. ${checks.finding.detail}`
-                                : "Verification Command passed.",
-                            tone: checks.finding ? "warning" : "success",
+                            outcome: skipped ? "Skipped" : checks.finding ? "Failed" : "Passed",
+                            detail: checksSummary,
+                            tone: skipped ? "neutral" : checks.finding ? "warning" : "success",
                         },
                         { label: `Integration review (round ${round})`, ...review },
+                        ...(ownerDecisions
+                            ? [
+                                  {
+                                      label: "Owner Finding Decisions",
+                                      outcome: "Recorded",
+                                      detail: ownerDecisions,
+                                      tone: "neutral" as const,
+                                  },
+                              ]
+                            : []),
+                        ...(deviations
+                            ? [
+                                  {
+                                      label: "Plan Deviations",
+                                      outcome: "Confirmed",
+                                      detail: deviations,
+                                      tone: "neutral" as const,
+                                  },
+                              ]
+                            : []),
                         codeReviewReportRow(human),
                         scenarioSummary(scenarios),
                     ],
@@ -657,8 +707,10 @@ export async function runEpicIntegrationGate(
                 diffText,
                 [prompt, renderOpenItems(ledger), renderResolvedItems(ledger)].join("\n"),
                 ledger,
-                saved ? "integration_verify" : "integration",
-                saved ? await runGit(project.root, ["diff", "--no-ext-diff", saved.checkedCommit, head]) : undefined,
+                repairReview ? "integration_verify" : "integration",
+                repairReview
+                    ? await runGit(project.root, ["diff", "--no-ext-diff", repairReview.checkedCommit, head])
+                    : undefined,
             );
             if (review.kind === "paused") {
                 await saveReport({ outcome: "Paused", detail: review.reason, tone: "neutral" });
@@ -697,7 +749,12 @@ export async function runEpicIntegrationGate(
                     kind: "paused",
                     reason: "The Epic branch or children changed during review. Run the gate again.",
                 };
-            const checkpoint = JSON.stringify({ round, ledger: updated, checkedCommit: head });
+            const checkpoint = JSON.stringify({
+                round,
+                ledger: updated,
+                checkedCommit: head,
+                approvedHash: current.state.approvedHash,
+            });
             current = await plans.saveValidationCheckpoint(writer, checkpoint, planRevision(current));
             if (findings.length) {
                 const report = renderReport(epic.name, state, base, findings);
@@ -705,7 +762,7 @@ export async function runEpicIntegrationGate(
                     parentId: epic.id,
                     name: "integration-repair-" + round,
                     body: report,
-                    sourceKey: "epic-repair:" + epic.id + ":" + head + ":" + approvalHash(report),
+                    sourceKey: epicRepairSourceKey(epic.id, head, approvalHash(report)),
                     settings: { targetBranch: branch },
                 });
                 return {
@@ -734,6 +791,8 @@ export async function runEpicIntegrationGate(
     } catch (error) {
         return { kind: "paused", reason: error instanceof Error ? error.message : String(error) };
     } finally {
-        await plans.unlock(writer);
+        await plans.unlock(writer).catch((error: Error) => {
+            if (error.message !== "Plan lock lost") throw error;
+        });
     }
 }

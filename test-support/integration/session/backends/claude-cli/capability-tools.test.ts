@@ -82,7 +82,7 @@ test("Claude CLI capability tools execute PATH helper binaries", () =>
                 memoryText,
                 `Project memories (${project.id}) — these take precedence over global memories:\nmemory-hit\n\nGlobal memories (cross-project defaults):\nmemory-hit`,
             );
-            assertEquals(codeText, "cymbal:--no-federate search Thing");
+            assertEquals(codeText, "cymbal:--no-federate --json search Thing");
             assertEquals(webText, "Web - https://example.test");
         } finally {
             process.env["PATH"] = oldPath;

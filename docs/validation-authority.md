@@ -10,6 +10,7 @@ Lifecycle, close Review Issues, move a target branch, or authorize cleanup.
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Plan definition and lifecycle status                                           | Saved Plan in the personal Project store                                                                                                                  | Read the saved Plan by ID. Resolve its checkout separately.                                                                            |
 | Human planning policy and history                                              | Plan document: identity, classification, execution policy, intended `targetBranch`, relationships, holds, Plan Deviations, archive and verification notes | Preserve the body and human fields. Derive summaries from Context.                                                                     |
+| Owner Finding Decisions                                                        | Saved parent Epic's Plan state                                                                                                                           | Apply to open Epic integration findings by ID and title.                                                                             |
 | Next operation, saved decisions, remaining permission, and completion receipts | Saved Plan `validationCheckpoint`                                                                                                                         | Reopen with the current writer and revision; check the execution, approval, candidate, and request identity before applying an answer. |
 | Cumulative validation counts and numeric review rounds                         | Saved Plan `validationCounts`                                                                                                                             | Update in the same revision-checked write as the transition that records the operation. Removing a checkpoint does not clear counts.   |
 | Review Issues and semantic repair generation                                   | Temporary ledger and repair fields in the Validation Checkpoint                                                                                           | Consume matching repair completion once. A new ledger does not match old issues by title.                                              |
@@ -40,14 +41,16 @@ The workflow distinguishes these inputs before choosing a lifecycle event:
 
 Error text is for people and diagnostics. It is not a lifecycle discriminator.
 
-Plan Engineer and Frontend Engineer have `record_plan_deviation` in every Plan execution style, including restored
-Sessions and validation repairs. A confirmed Plan Deviation is a Plan-definition write, not a validation checkpoint or
-Plan Amendment gate. It is valid only after the dedicated confirmation interaction writes `planDeviations` to the
-authoritative execution Plan with a fresh Plan revision. If execution stops before that write, there is no durable
-approval and the user must confirm again. If execution stops after that write, retrying the same tool call recovers the
-saved entry by tool-call identity and does not replay transcript approval. Semantic Review reloads that Plan and treats
-the replacement as higher priority than conflicting original text. Work Record generation renders the saved entries
-deterministically.
+Plan Engineer and Frontend Engineer use `record_plan_deviation` during active execution. In native RunWield, Planner
+and execution Agents can also target the current Plan's saved parent Epic. The owner confirms any requirement
+replacement and any Epic finding decisions in a dedicated prompt. RunWield checks the saved revision and uses the writer
+for the target Plan. Only saved entries grant authority. A retry recognizes a saved replacement and can confirm and
+save any missing finding decisions without duplicating the replacement.
+
+The Epic owns its Finding Decisions separately from the validation checkpoint. The gate applies them to open ledger
+items with the same ID and title. Later reviewers cannot reopen those items. Semantic Review uses confirmed replacements
+over conflicting original text. Epic integration review, the Integration Gate Report, and the Epic Work Record read
+Epic and child deviation entries from the source Plans. The Epic body contains no copy of child entries.
 
 ### Continuation without a Session
 
@@ -63,8 +66,8 @@ user choices are saved in the Validation Checkpoint. Each new decision wait has 
 apply to a new wait with the same prompt.
 
 Repair completion records a matching repair generation before validation resumes. A fresh process can consume a saved
-completion and run the full Verification Command. Replaying it starts no extra check and adds no counts. When that
-command fails after the third automatic repair, the checkpoint saves the failure, its available log and candidate, and
+completion and apply the Project’s validation mode. Replaying the completion starts no extra check and adds no counts.
+When the full command fails after the third automatic repair, the checkpoint saves the failure, its available log and candidate, and
 a pending decision. The next call presents that decision before CI or Agent activity. **Continue validation** authorizes
 one extra CI repair, one extra AI review, and its repair beyond the independent automatic allowances. **Send follow-up
 to Engineer** authorizes only the requested repair and its check. **Come back later**, cancel, and blank instructions
@@ -76,7 +79,8 @@ holder projects `validation_running` before any pending host action, with its op
 available checkpoint phase. Inspection never clears the holder, advances validation, or treats elapsed time as proof
 of interruption. A settled or dead holder permits the existing recovery path and original operation-ID replay.
 
-At the repair limit, RunWield saves the latest CI failure and keeps the checkout. A new repair receives the latest saved failure and any user instructions. Repair completion still runs the full configured command before review and publication.
+At the repair limit, RunWield saves the latest CI failure and keeps the checkout. A new repair receives the latest saved failure and any user instructions. After CI repair, a Plan runs the full Verification Command when checks are enabled. Turning checks off lets validation
+continue without another check or repair.
 
 Run `bun scripts/connect-codex-validation-acceptance.ts` to qualify the installed Codex plugin through native MCP in a
 disposable repository. Add `--core <compiled executable>` to qualify a frozen compiled candidate without replacing the
@@ -120,14 +124,16 @@ completion. RunWield resumes the repair and accepts only its matching completion
 does not start a new counted operation. After a completed repair, the checkpoint identifies a check that is due, even if
 Plan validation still records the earlier failure.
 
-The full Verification Command runs automatically when a check is due. An exhausted failed check already ran, so it
-waits for a decision. If the work changes before an answer is applied, RunWield checks the new candidate. A stale answer
+The Validation Checkpoint owns `fullCheckTree`, the candidate tree of the last passing full check. In `auto`, review
+repairs select tests against this tree, including changes from earlier repairs. A failed or skipped check, or an
+independent candidate change, clears the tree. `full` always uses the full Verification Command; `off` skips the check.
+An exhausted failed check waits for a decision unless checks are now off. If the work changes before an answer is applied, RunWield checks the new candidate. A stale answer
 cannot dispatch the old repair or restore automatic allowances.
 
 ## Counts and reports
 
-The Plan saves each completed Verification Command, started CI or AI repair, and accepted AI review with the
-checkpoint transition that records the operation. The required diff scope determines whether a review is full or short.
+The Plan saves each completed full or affected check, started CI or AI repair, and accepted AI review with the
+checkpoint transition that records the operation. Skipped checks add no count. The required diff scope determines whether a review is full or short.
 The temporary ledger classifies blockers from accepted evidence by issue ID: new, still failing, or reopened.
 Confirmed fixes and advisories do not add to either findings or recurrences.
 

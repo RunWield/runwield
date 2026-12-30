@@ -20,9 +20,10 @@ planning.
 
 ### Work Records
 
-- Store canonical Work Records as Markdown under `docs/work-records/`.
-- Automatically generate or link Work Records after supported completed plan outcomes.
-- Generate parent Epic Work Records after supported child-feature completion outcomes.
+- Store canonical Work Records as Markdown in the personal Project store.
+- Automatically record eligible completed standalone Plans, Sequence children, and Epics.
+- Cover Epic children and repair lessons in the Epic record. Skip separate automatic records and backfill for Epic
+  children. Use `wld wr retry <plan-name>` to record a named child.
 - List current Work Records with `wld wr` or `wld wr list`.
 - Include maintenance records with `wld wr list --all`.
 - Search the Work Record index with `wld wr search <query>`.
@@ -108,7 +109,8 @@ work.
 - Use the interactive Slicer to discuss child feature boundaries.
 - Sequence child features and record sibling dependencies.
 - Materialize child `FEATURE` plan drafts under the Epic folder.
-- When enabled, save an advisory Manual QA checklist as an attachment after a child Plan finishes verified delivery.
+- When enabled, save an advisory Manual QA checklist after an ordinary Epic child finishes verified delivery. Epic
+  repairs still run validation and review but get no checklist. Connect omits manual-check suggestions for repairs.
 - Keep checklist generation and results separate from Plan lifecycle decisions.
 - Finalize decomposition only after explicit confirmation.
 - Load an Epic to resume decomposition or choose child feature work.
@@ -131,7 +133,11 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 
 ### Validation and review
 
-- Run Mechanical Validation after direct `QUICK_FIX` work.
+- Choose [Mechanical Validation](user-documentation/settings.md#mechanical-validation) mode: `auto` (default),
+  `full`, or `off`. Auto uses `affected_tests_command` with `{tests}` for Quick Fixes and Plan review repairs when
+  available. If affected tests cannot run, RunWield reports why and runs the full Verification Command. Selection
+  can miss failures. The first Plan check, checks after CI repair on a Plan, and the Epic Integration Gate use the
+  full check in Auto. Off skips checks and keeps reviews available.
 - Run workflow validation after saved executable plan work.
 - Run AI review against the original plan after saved plan implementation, in narrowing rounds: two full plan reviews,
   then verification-only rounds that check the repairs rather than re-reviewing everything.
@@ -142,13 +148,13 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 - Offer another verification round or an immediate code review when automatic rounds run out, rather than stranding the
   work.
 - Discuss code review with a fresh-context agent. In Git projects, reply-only turns keep review and CI results; patch
-  changes rerun CI and reopen the same conversation without another AI review. Non-Git projects still repair on every
+  changes apply the validation policy and reopen the same conversation without another AI review. Non-Git projects still repair on every
   turn. Review rounds continue until you approve or quit.
 - Send validation failures back through repair attempts.
 - Preserve the original execution owner during validation repairs.
 - Optionally use a Code Review gate during validation when configured.
 - Offer [Generate Manual QA checklist](user-documentation/settings.md#manual-qa-checklist), off by default, for
-  successful Quick Fixes and verified Plan delivery. Saved checklists stay available when generation is off.
+  successful Quick Fixes and eligible verified Plan delivery. Saved checklists stay available when generation is off.
 - Record validation, review, and merge outcomes in plan lifecycle metadata.
 - Review the common-ancestor-to-current-files change, including committed and uncommitted execution work.
 - Use browser diff annotations and Guided Review to inspect the implementation and send actionable feedback.
@@ -403,11 +409,15 @@ Run locally and adapt the harness to your Project.
 - Remove installed theme packages with `wld remove <source>`.
 - Reset to the built-in theme when the active external theme is removed.
 
+## RunWield Connect
+
+- Use Connect inside [Claude Code](user-documentation/connect-claude-code.md) or
+  [Codex](user-documentation/connect-codex.md). Both plugins use the same MCP server and Core workflow coordinator.
+- Keep the conversation and model calls in your host. Core saves Plans, review decisions, recovery, and delivery evidence.
+- See each host guide for tested versions and scope. RunWield's Claude CLI execution backend is a separate Core feature.
+
 ## What is still ahead
 
-- **RunWield Connect:** an attached workflow inside external hosts. The first planned preview targets Claude Code;
-  durable host actions and fresh-process outcomes remain work in progress. Existing Claude CLI execution inside RunWield
-  is a separate capability, not proof that Connect has shipped.
 - **Reusable software-factory components:** a product direction, not an already delivered independent component suite.
 - **Remote Session-save redesign:** the October laptop-owned SSH save proof supports design review only, not production
   adoption.
@@ -419,7 +429,7 @@ Run locally and adapt the harness to your Project.
 - [Core capabilities and maturity](prd/runwield-core-prd.md)
 - [Workspace capabilities](prd/runwield-workspace-prd.md)
 - [ACP compatibility](prd/runwield-acp-protocol-prd.md)
-- [Connect target scope](prd/runwield-connect-prd.md)
+- [Connect capabilities and maturity](prd/runwield-connect-prd.md)
 - [Session workflows](user-documentation/sessions.md), [MCP](user-documentation/mcp.md),
   [settings](user-documentation/settings.md), and [Plan lifecycle](plan-lifecycle.md)
 - [Delivery records](work-records/)

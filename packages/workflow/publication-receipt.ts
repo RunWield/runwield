@@ -19,7 +19,8 @@ export function effectiveDeliveryBranch(settings: DeliveryTarget): string | unde
 export async function gitContains(cwd: string, ancestor: string, descendant: string) {
     const result = await captureForegroundProcess("git", {
         cwd,
-        args: ["merge-base", "--is-ancestor", ancestor, descendant],
+        args: ["--no-replace-objects", "merge-base", "--is-ancestor", ancestor, descendant],
+        env: { GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" },
     });
     if (result.code === 1) return false;
     if (!result.success) throw new Error(new TextDecoder().decode(result.stderr).trim());

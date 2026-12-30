@@ -171,6 +171,7 @@ Agent object values:
 - `model`: string in `provider/model_id` format. The provider and model id must exist in the model registry and have
   configured auth.
 - `thinkingLevel`: one of `off`, `minimal`, `low`, `medium`, `high`, or `xhigh`.
+- [`openaiSpeed`](#openaispeed): `standard`, `fast`, or `ultrafast` for OpenAI and Codex requests.
 - `temperature`: number from `0` to `2`. Lower values are better for mechanical classification and operational work;
   higher values are useful for exploratory agents such as Ideator, Planner, and Architect.
 
@@ -179,7 +180,8 @@ Agent object values:
 Type: string.
 
 Names a bundled or user-defined entry in `modelPresets`. If it is unset or names a preset that doesn't exist, RunWield
-uses the base `agents` overrides.
+uses the base `agents` overrides. RunWield opens `claude-codex` for a saved `codex-claude` selection and `claude` for
+`claude-mixed` without changing the settings file. A project or personal preset with the old name still wins.
 
 A model you pick with `/model` overrides the preset for the current Agent. It stays in effect for follow-up messages and
 when you resume that Agent's Session. Switching Agents, with `/agent` or through a workflow handoff, uses the new
@@ -191,18 +193,21 @@ Type: object.
 
 Defines named groups of agent overrides. RunWield includes these presets without requiring a `modelPresets` setting:
 
-| Preset         | Model assignments                                                                                                | Required access                |
-| -------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `codex`        | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GPT-6.3 Astra for planning/review                     | Codex account                  |
-| `opencode`     | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GLM 5.3 for Slicer/planning; GPT-6.3 Astra for review | OpenCode Zen API key           |
-| `claude-mixed` | Sonnet for Router/execution; Opus for planning/review                                                            | Claude Code sign-in            |
-| `claude-opus`  | Opus for every Agent, including Router                                                                           | Claude Code sign-in            |
-| `codex-claude` | Codex Luna/Sol for Router/execution; Claude Opus for planning/review                                             | Codex and Claude Code accounts |
+| Preset         | Planning         | Execution     | Review           | Required access                |
+| -------------- | ---------------- | ------------- | ---------------- | ------------------------------ |
+| `codex`        | GPT-6.3 Astra    | GPT-6.2 Sol   | GPT-6.3 Astra    | Codex account                  |
+| `claude-codex` | Claude Opus      | GPT-6.2 Sol   | Claude Opus      | Claude Code and Codex accounts |
+| `claude`       | Claude Opus      | Claude Sonnet | Claude Opus      | Claude Code sign-in            |
+| `claude-opus`  | Claude Opus      | Claude Opus   | Claude Opus      | Claude Code sign-in            |
+| `opencode`     | GLM 5.3          | GPT-6.2 Sol   | GPT-6.3 Astra    | OpenCode Zen API key           |
+| `gemini`       | Gemini 4 Neon    | Gemini Helium | Gemini 4 Neon    | Gemini API key                 |
+| `gemini-codex` | Gemini 4 Neon    | GPT-6.2 Sol   | GPT-6.3 Astra    | Gemini API key and Codex account |
 
-Planning means Ideator, Planner, and Architect; review means Reviewer. Execution includes Guide, Engineer, Frontend
-Engineer, and Init. Slicer uses Sol in the Codex presets and Sonnet in `claude-mixed`. Operator uses Sonnet in
-`claude-mixed` and Opus in `claude-opus`. Validation Repair Engineer inherits Engineer's model and thinking
-level unless separately configured.
+Preset names put the planning provider first and the execution provider second. A preset that uses one provider for both
+uses one name. `claude-opus` identifies the all-Opus choice. Planning includes Product Planner, Planner, Architect,
+and Ideator. Execution includes Engineer, Plan Engineer, Frontend Engineer, Guide, and Init. In `codex`, `claude-codex`,
+and `gemini-codex`, Router and Operator use GPT-6 Luna through Codex. Refer to the preset files for all Agent assignments.
+Validation Repair Engineer inherits Engineer's model and thinking level unless separately configured.
 
 Select a preset in `/settings` → **Model Presets**, or set `activeModelPreset` to its name. Nothing is activated
 automatically. Configure the listed provider access before using its models; selecting a preset does not sign you in.
@@ -234,9 +239,9 @@ You can also define your own preset:
 }
 ```
 
-Each preset has the same `agents.<agentName>.model`, `agents.<agentName>.thinkingLevel`, and
-`agents.<agentName>.temperature` shape as the base `agents` key. Presets are partial: if the active preset does not
-define a value for an agent, RunWield falls back to that agent's base `agents` entry.
+Each preset accepts the same Agent fields as the base `agents` key: `model`, `thinkingLevel`, `temperature`, and
+`openaiSpeed`. Presets are partial. If the active preset does not define a value for an Agent, RunWield checks the base
+`agents` entry.
 
 ### Resolution order
 
@@ -271,6 +276,37 @@ Temperature resolution:
 RunWield omits the resolved temperature for the ChatGPT Codex Responses endpoint, which does not support that parameter.
 If another provider or model reports that temperature is unsupported before returning assistant content, RunWield
 retries that request once without temperature.
+
+### `openaiSpeed`
+
+In `/settings`, choose **OpenAI speed**. The menu item is available when `openai` or `openai-codex` is signed in,
+including over SSH. A change applies to the next request without `/reload`.
+
+| Menu option | `openaiSpeed` value | What it does |
+| ----------- | ------------------- | ------------ |
+| Standard    | `standard`          | Uses the normal speed. This is the default. |
+| Fast        | `fast`              | Generates tokens faster on supported models. Can cost more or use more of your plan allowance. |
+| Ultrafast   | `ultrafast`         | Requests the fastest speed. Requires model and account support and can use more of your plan allowance than Fast. |
+
+The speed setting does not change the model or its thinking level. To set Fast as your personal default, add
+`"openaiSpeed": "fast"` to the top level of `~/.wld/settings.json`.
+
+RunWield ignores invalid values and uses the first valid value in this order:
+
+1. `modelPresets.<activeModelPreset>.agents.<agent>.openaiSpeed`
+2. `agents.<agent>.openaiSpeed`
+3. `modelPresets.<activeModelPreset>.openaiSpeed`
+4. Personal `openaiSpeed` in `~/.wld/settings.json`
+5. `standard`
+
+The setting applies to OpenAI Responses (`openai`) and Codex (`openai-codex`). It does not apply to OpenAI models through
+OpenCode, OpenRouter, or GitHub Copilot. The `see_image` and `create_image` tools are unchanged. If the model or
+account does not offer the chosen speed, RunWield uses the next available speed and shows one notice for that model
+and pair of speeds.
+
+Faster speeds can cost more or use more of a ChatGPT plan. RunWield estimates cost using API prices for the speed used.
+For Codex, Fast is twice the Standard price. Ultrafast is six times the Standard price, except GPT-6.2 models are three
+times the Standard price through February 28, 2027, Pacific time. Actual ChatGPT plan usage can differ.
 
 ### `maxModelRequests`
 
@@ -504,6 +540,36 @@ or Project settings. The Project values take precedence. RunWield saves these ch
 generation preference with the publication attempt before preparing delivery artifacts. Later edits apply to new
 publications.
 
+## Mechanical Validation
+
+In `/settings`, select **Mechanical validation**. Choose **This project** or **All projects**.
+The Project choice takes precedence. RunWield reads `mechanicalValidation` from the primary checkout, not from an
+execution worktree. An invalid value uses `full`.
+
+| `mechanicalValidation` | What runs                                                                                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto` (default)       | Affected tests for Quick Fixes and Plan review repairs when available. Full checks for the first Plan check, CI repairs on a Plan, and the Epic Integration Gate. |
+| `full`                 | Always run `verification_command`, the full Verification Command.                                                                                                 |
+| `off`                  | Skip Mechanical Validation. RunWield does not ask for a command. Review and delivery continue.                                                                    |
+
+Set `affected_tests_command` in the Project’s `.wld/settings.json`, or confirm one during Init. RunWield replaces
+each `{tests}` with quoted paths to selected test files, relative to the checkout where it runs the command.
+Write `{tests}` as a separate argument without quotes. Use simple commands joined with `&&` if needed. Put shell
+expansions, redirections, or other shell syntax in a script and pass `{tests}` to that script.
+Include lint, type checks, or builds if you want them to run. The Verification Command remains required when checks
+are enabled. If the affected command is missing or invalid, selection fails, or no runnable tests are selected,
+RunWield runs the full Verification Command and shows why.
+
+| Runner | Example `affected_tests_command`                                            |
+| ------ | --------------------------------------------------------------------------- |
+| Vitest | `npm run lint && npx vitest run {tests}`                                    |
+| pytest | `ruff check . && pytest --junitxml=scenario-results.xml {tests}`            |
+| Bun    | `bun test --reporter=junit --reporter-outfile=scenario-results.xml {tests}` |
+
+Affected-test selection can miss tests. Cymbal matches names in source code and cannot follow every callback or
+dynamic call. Use `full` when every test must run. To show fresh [scenario evidence](workflows.md#scenario-evidence),
+make both commands write JUnit XML to `test_results_path`.
+
 ## Manual QA checklist
 
 ### `generateManualQaChecklist`
@@ -527,9 +593,11 @@ For example, set **All projects** to **On**, then set **This project** to **Off 
 
 The Project with the override stays off. Other Projects without an override inherit On.
 
-When on, RunWield generates a checklist after a Quick Fix passes its checks or a Plan finishes verified delivery.
-For an Epic child, RunWield saves the checklist as an attachment. Turning generation off keeps saved checklists
-available. This setting does not change validation, Work Records, or conversational suggestions in Connect.
+When on, RunWield generates a checklist after a Quick Fix passes or skips its checks, or a Plan finishes verified
+delivery. RunWield saves the checklist for an ordinary Epic child as an attachment. An Epic repair Plan gets no
+checklist, even when the setting is on. Turning generation off keeps saved checklists available. This setting does
+not change validation, Work Records, or conversational suggestions in Connect. Connect omits its suggestions for
+Epic repairs.
 
 ## Work Records
 
@@ -543,7 +611,9 @@ protected records and confirmation commands.
 
 Type: boolean, inside the `workRecords` object. Default: `true`.
 
-RunWield writes a [Work Record](usage.md#work-records) whenever a Plan finishes. Set this to `false` to stop that:
+RunWield writes a [Work Record](usage.md#work-records) for eligible completed standalone Plans, Sequence children,
+and Epics. The Sequence itself gets no record. The Epic record covers its children, including repairs.
+Set this to `false` to stop automatic recording:
 
 ```jsonc
 {
@@ -553,7 +623,8 @@ RunWield writes a [Work Record](usage.md#work-records) whenever a Plan finishes.
 }
 ```
 
-Only `false` turns it off. The `wld wr` commands, including `wld wr backfill`, keep working either way.
+Only `false` turns automatic recording off. `wld wr backfill` works with either setting and skips Epic children.
+Use `wld wr retry <plan-name>` to record a named Epic child.
 
 ## Collaboration settings
 
@@ -587,17 +658,20 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `agents`                                   | object            | agent-name map                                  | global + project | Base per-agent `model`, `thinkingLevel`, and `temperature` overrides.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `activeModelPreset`                        | string            | unset                                           | global + project | Selects a named preset from `modelPresets`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `modelPresets`                             | object            | preset-name map                                 | global + project | Named per-agent override sets.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| [`openaiSpeed`](#openaispeed)              | string            | `standard`                                      | global           | Personal default speed for OpenAI and Codex requests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `visionFallback`                           | object            | unset                                           | global + project | Vision-capable fallback model used by `see_image` when the active model is text-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `imageGeneration`                          | object            | unset                                           | global + project | Image model used by the `create_image` tool. See [`imageGeneration`](#imagegeneration).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `compactOnResumeThresholdPercent`          | integer           | `1`-`100`, default `50`                         | global + project | `/resume` offers compaction when estimated context reaches this percentage of the selected model context window.                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `worktree_setup_command`                   | string            | unset                                           | project          | Approved setup command run in the execution worktree before its first preparation commit and Git hooks. For example, `bun run install:locked`. Use an idempotent command that leaves versioned files unchanged and writes dependencies only to ignored paths. An empty string declares that no setup is required. Without configuration, commit hooks prompt for a command or confirmation that setup is already complete; no installer is inferred. Failed or canceled setup pauses execution and preserves command output for retry. |
-| `verification_command`                     | string            | no default                                      | project          | Command used by Workflow Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                                    |
-| `test_results_path`                        | string            | unset                                           | project          | File or directory of [JUnit results](workflows.md#scenario-evidence) written by the Verification Command. Use a relative path inside the execution checkout.                                                                                                                                                                                                                                                                                                                                                                           |
+| `verification_command`                     | string            | no default                                      | project          | Full command used by Mechanical Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                             |
+| `mechanicalValidation`                     | string            | `auto`                                          | global, project  | [Choose full, affected, or skipped checks](#mechanical-validation).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `affected_tests_command`                   | string            | unset                                           | project          | Command for selected files. Include `{tests}`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `test_results_path`                        | string            | unset                                           | project          | File or directory of [JUnit results](workflows.md#scenario-evidence) written by either validation command. Use a relative path inside the execution checkout.                                                                                                                                                                                                                                                                                                                                                                          |
 | `codereview`                               | string            | `none`, `ask`, `always`; default `ask`          | global + project | Optional Plannotator human code review gate after local validation and semantic review pass, before merge-back. Invalid values fall back to `none`.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `guidedReview`                             | string            | `none`, `ask`, `auto`, `always`; default `auto` | global + project | Guided Review Explainer generation policy inside human code review. Invalid values fall back to `none`; manual generation remains available when supported.                                                                                                                                                                                                                                                                                                                                                                            |
-| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | Stored preference for keeping merged worktrees. Confirmed publication completes its recorded checkout cleanup and preserves leftover files.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | `true` removes clean Plan worktrees and merged local branches after confirmed delivery. `false` keeps them, including during `wld plans doctor --repair`. RunWield keeps the landing branch in either case. This setting does not affect staging cleanup.                                                                                                                                                                                                                                                                              |
 | `plans.autoMergeIntoTargetBranch`          | boolean           | default `false`                                 | global + project | Standalone Plans deliver to a Plan Branch when off, or directly to `targetBranch` when on. See [Plan Delivery](#plan-delivery).                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `workRecords.autoGenerateOnPlanCompletion` | boolean           | default `true`                                  | global + project | Writes a Work Record when a Plan finishes. Only `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `workRecords.autoGenerateOnPlanCompletion` | boolean           | default `true`                                  | global + project | Controls [automatic Work Record creation](#work-records). Only `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `mascot`                                   | boolean           | default `true`                                  | global + project | Hides the agent mascot in TUI and Workspace when false.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `notifications`                            | object            | enabled by default                              | global + project | Attention notifications. TUI uses terminal BEL/OSC for agent stops, Plan review, `user_interview`, and `/compact`. Workspace uses browser alerts for live `agentStopped` events. Focused surfaces stay quiet by default.                                                                                                                                                                                                                                                                                                               |
 | `terminalStatus`                           | boolean           | default `true`                                  | global + project | Report Agent activity to the terminal. See [terminalStatus](#terminalstatus).                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -873,7 +947,7 @@ under `none`. Approval can proceed to publication without AI review approval. Th
 From either path, code review chat lets you ask questions or request edits. The Reviewer-Feedback Engineer receives
 your conversation, annotations, and images in a fresh session. For Git projects, RunWield compares the reviewed patch
 before and after the turn, not the Agent's report. An unchanged patch keeps the review decision, evidence, Plan status,
-and CI results; no CI run starts. A changed patch records “Changes requested”, runs CI after repair, and reopens code
+and check results; no check starts. A changed patch records “Changes requested”, applies the Project’s validation policy after repair, and reopens code
 review with the new diff and the same conversation, without another AI review. Scope changes need a confirmed
 [Plan Deviation](../prd/runwield-core-prd.md#plan-deviations); chat agreement alone does not replace the Plan.
 
@@ -1288,9 +1362,8 @@ RunWield and Pi migrate a few older key shapes while loading settings:
 
 ## codemode
 
-Pi-backed Agents read `codemode` through the usual RunWield settings files; project fields override global fields.
-There is no separate codemode `.pi` configuration. Availability is controlled by the Agent's tool list, as described
-under [customization](customization.md#codemode).
+Use `codemode` in global or project settings to configure Pi-backed Agents. An Agent must include `codemode` in its
+tool list to use it. See [Codemode customization](customization.md#codemode).
 
 ```jsonc
 {
@@ -1301,6 +1374,21 @@ under [customization](customization.md#codemode).
 }
 ```
 
-`mode: "on"` keeps ordinary tool declarations alongside codemode. `"only"` presents callable tools through codemode,
-while workflow decisions remain directly declared. `inlineBudget` is the nonnegative estimated-token budget for inline
-tool declarations; `0` relies on script discovery. Neither setting expands tool authority.
+- `mode: "on"` (default): authorized `code_*`, `web_*`, and `git_*` tools run inside Codemode only. Other tools
+  remain directly available when authorized.
+- `mode: "only"`: other script-callable tools also move out of direct model requests. Workflow decisions stay direct.
+- `mode: "off"`: the Session does not offer Codemode. Authorized code, web, and Git tools are available directly.
+- `inlineBudget`: nonnegative estimated-token budget for inline declarations. The default is `3000`. Set `0` to
+  discover namespaced tools with `api()` instead.
+
+Each field uses the first valid value in this order:
+
+1. `modelPresets.<activeModelPreset>.agents.<agentName>.codemode`
+2. `agents.<agentName>.codemode`
+3. `modelPresets.<activeModelPreset>.codemode`
+4. Project `codemode`
+5. Global `codemode`
+6. Defaults
+
+To use direct calls with a local model, add `"codemode": { "mode": "off" }` to its model preset. Neither field adds
+tools to an Agent's allowed list.

@@ -195,6 +195,9 @@ test("bundled validation repair engineer prompt is repair-scoped without Plan co
     // The prompt may describe how to record an authorized Plan change, but it must not receive Plan content.
     assertEquals(prompt.includes("### Approved Plan"), false);
     assertStringIncludes(prompt, "**Your claims are evidence, not resolution.**");
+    assertStringIncludes(prompt, "**Fix each item at its root cause.**");
+    assertStringIncludes(compact, "never band-aid a failing test or symptom");
+    assertEquals(prompt.includes("When to Act Directly vs. Pause Before Editing"), false);
 });
 
 test("validation repair engineer keeps working-tree safety and engineering practice, but not user authority", async () => {

@@ -58,13 +58,13 @@ export type GitDiffScope = "unstaged" | "staged" | "all" | "range";
 export type GitDiffMode = "summary" | "patch";
 export type GitDiffFileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "typechange" | "unmerged";
 
-export interface GitStatusEntry {
+export type GitStatusEntry = {
     path: string;
     status: string;
     oldPath?: string;
-}
+};
 
-export interface GitStatusPayload {
+export type GitStatusPayload = {
     branch: string | null;
     oid: string | null;
     detached: boolean;
@@ -80,7 +80,7 @@ export interface GitStatusPayload {
     untracked: string[];
     untrackedTotal: number;
     untrackedTruncated: boolean;
-}
+};
 
 export interface GitStatusRequest {
     path?: string;
@@ -94,28 +94,28 @@ export interface NormalizedGitStatusRequest {
     maxUntracked: number;
 }
 
-export interface GitDiffFileSummary {
+export type GitDiffFileSummary = {
     path: string;
     status: GitDiffFileStatus;
     oldPath?: string;
     added: number | null;
     deleted: number | null;
     binary: boolean;
-}
+};
 
-export interface GitDiffSummaryTotals {
+export type GitDiffSummaryTotals = {
     files: number;
     added: number;
     deleted: number;
     binaryFiles: number;
-}
+};
 
-export interface GitDiffSummaryPayload {
+export type GitDiffSummaryPayload = {
     scope: GitDiffScope;
     target?: string;
     files: GitDiffFileSummary[];
     totals: GitDiffSummaryTotals;
-}
+};
 
 export interface GitDiffNameStatusEntry {
     path: string;
@@ -174,6 +174,7 @@ export interface GitDiffPatchPageOptions {
 
 export interface GitDiffPatchPage {
     text: string;
+    patch: string;
     totalBytes: number;
     offsetBytes: number;
     returnedBytes: number;
@@ -866,6 +867,7 @@ export function formatGitDiffPatchPage(patchText: string, options: GitDiffPatchP
         }
         return {
             text: parts.join("\n"),
+            patch: "",
             totalBytes: 0,
             offsetBytes: requestedOffset,
             returnedBytes: 0,
@@ -927,6 +929,7 @@ export function formatGitDiffPatchPage(patchText: string, options: GitDiffPatchP
 
     return {
         text: outputParts.join("\n\n"),
+        patch: body,
         totalBytes,
         offsetBytes: start,
         returnedBytes,

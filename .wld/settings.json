@@ -1,8 +1,10 @@
 {
     "worktree_setup_command": "git submodule update --init --recursive && bun run install:locked",
     "verification_command": "bun run ci",
+    "affected_tests_command": "bun run ci --static-only && bun run workspace:build && bun scripts/run-tests.ts --report-dir .ci-cache/tests-report {tests}",
     "test_results_path": ".ci-cache/tests-report",
     "guidedReview": "ask",
+    "planServerUrl": "https://plans.runwield.dev",
     "imageGeneration": {
         "model": "codex-cli/gpt-6.1-sol",
         "thinkingLevel": "low"

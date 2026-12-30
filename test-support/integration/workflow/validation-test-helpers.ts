@@ -87,6 +87,8 @@ export function makeUi() {
         startToolExecution: (id: string, name: string, args: string) => {
             toolCalls.push({ id, name, args });
             return {
+                headerText: args,
+                setTitle: () => {},
                 setOutput: (text: string) => toolOutputs.push(text),
                 endExecution: (isError: boolean, durationMs: number | null) => {
                     toolResults.push({ id, name, result: "", isError, durationMs });

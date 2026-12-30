@@ -3,6 +3,8 @@
  * Settings menu for interactive sessions.
  */
 
+import { getModelRegistry } from "@runwield/pi-ai";
+import { openAISpeedLabels, openAISpeeds, parseOpenAISpeed } from "@runwield/pi-ai/openai-speed";
 import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { modelPreferences, type ModelPreset } from "@runwield/pi-ai/model-presets";
 import { getCwd } from "@runwield/resources/home";
@@ -257,6 +259,11 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
 
     const projectRoot = sessionRuntime.getSessionSnapshot(sessionId)?.cwd || getCwd();
     const settingsManager = getSettingsManager(projectRoot);
+    const registry = getModelRegistry();
+    await registry.ready();
+    const openAISpeedAvailable = ["openai", "openai-codex"].some(
+        (provider) => registry.getProviderAuthStatus(provider).configured,
+    );
     const getActiveSession = (): ContextSession => {
         const usage = sessionRuntime.getSessionSnapshot(sessionId)?.contextUsage || undefined;
         return {
@@ -271,6 +278,13 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
         const mascotEnabled = isMascotEnabled(projectRoot);
         const maxModelRequests = modelPreferences.globalMaxModelRequests(projectRoot);
         const policies = getPolicySettings(projectRoot);
+        const speed = openAISpeedAvailable ? modelPreferences.personalOpenAISpeed(projectRoot) : undefined;
+        const speedOverride =
+            speed &&
+            modelPreferences.openaiSpeedOverride(
+                projectRoot,
+                sessionRuntime.getSessionSnapshot(sessionId)?.activeAgent ?? undefined,
+            );
         const selection = await uiAPI.promptSelect("Settings", [
             ...policies.map((policy) => ({
                 value: policy.key,
@@ -299,6 +313,17 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
                 label: `Model request limit: ${formatModelRequestLimit(maxModelRequests)}`,
                 description: "Global limit per Pi-backed request; an Agent or preset can override it",
             },
+            ...(speed
+                ? [
+                      {
+                          value: "openaiSpeed",
+                          label: `OpenAI speed: ${openAISpeedLabels[speed]}`,
+                          description: speedOverride
+                              ? `${speedOverride.source === "agent" ? "The active Agent" : "The active preset"} overrides this choice with ${openAISpeedLabels[speedOverride.speed]}.`
+                              : "Personal default for OpenAI and Codex. Presets and Agent settings can override it.",
+                      },
+                  ]
+                : []),
             { value: "done", label: "Done" },
         ]);
 
@@ -316,6 +341,30 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
             await setCustomSetting("mascot", !mascotEnabled, "global", projectRoot);
             uiAPI.appendSystemMessage(`Mascot ${!mascotEnabled ? "on" : "off"} (global setting).`);
             uiAPI.requestRender?.();
+            continue;
+        }
+        if (selection === "openaiSpeed" && speed) {
+            const selected = parseOpenAISpeed(
+                await uiAPI.promptSelect(
+                    "OpenAI speed",
+                    openAISpeeds.map((value) => ({
+                        value,
+                        label: `${openAISpeedLabels[value]}${value === speed ? " (current)" : ""}`,
+                        description:
+                            value === "standard"
+                                ? "Standard price and plan usage."
+                                : "Costs more or uses more of your ChatGPT plan.",
+                    })),
+                ),
+            );
+            if (selected && selected !== speed) {
+                try {
+                    await setCustomSetting("openaiSpeed", selected, "global", projectRoot);
+                    uiAPI.appendSystemMessage(`OpenAI speed set to ${openAISpeedLabels[selected]} for all Projects.`);
+                } catch (error) {
+                    uiAPI.appendSystemMessage(error instanceof Error ? error.message : String(error));
+                }
+            }
             continue;
         }
         if (selection === "maxModelRequests") {

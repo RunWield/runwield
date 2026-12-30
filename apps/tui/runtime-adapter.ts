@@ -19,6 +19,7 @@ import type {
     RuntimeQueuedMessage,
     SessionRuntimeEvent,
     RuntimeSessionReplacedEvent,
+    RuntimeValidationProgress,
 } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
 import type { BrowserPort } from "@runwield/resources/browser";
@@ -43,7 +44,12 @@ export interface TuiRuntimeAdapterOptions {
     notifyRunWieldEvent: typeof notifyRunWieldEventQuietly;
     onSessionReplaced?: (replacement: TuiSessionReplacement) => void;
     pauseTutorialPresentation?: boolean;
-    onSessionComplete?: (sessionId: string, workRecordFailed?: boolean, workRecordPlanName?: string) => void;
+    onSessionComplete?: (
+        sessionId: string,
+        workRecordFailed?: boolean,
+        workRecordPlanName?: string,
+        completionMode?: RuntimeValidationProgress["completionMode"],
+    ) => void;
 }
 
 type RuntimeReviewResultPresenter = (
@@ -112,6 +118,7 @@ export function attachTuiRuntimeAdapter({
     let completionPending = false;
     let completionWorkRecordFailed = false;
     let completionWorkRecordPlanName = "";
+    let completionMode: RuntimeValidationProgress["completionMode"];
     let completionGeneration = 0;
     let disposed = false;
 
@@ -133,7 +140,12 @@ export function attachTuiRuntimeAdapter({
                 await presentTutorialEvent({ runtime, sessionId: tutorialSessionId, uiAPI, event });
                 if (!disposed && completionPending && settlementGeneration === completionGeneration) {
                     completionPending = false;
-                    onSessionComplete?.(tutorialSessionId, completionWorkRecordFailed, completionWorkRecordPlanName);
+                    onSessionComplete?.(
+                        tutorialSessionId,
+                        completionWorkRecordFailed,
+                        completionWorkRecordPlanName,
+                        completionMode,
+                    );
                 }
             })
             .catch((error) => console.error(`[RunWield] tutorial_presentation_failed ${error}`));
@@ -241,13 +253,14 @@ export function attachTuiRuntimeAdapter({
                             completionPending = true;
                             completionWorkRecordFailed = event.validationProgress.workRecordFailed === true;
                             completionWorkRecordPlanName = event.validationProgress.workRecordPlanName || "";
+                            completionMode = event.validationProgress.completionMode;
                         }
                     } else {
                         completionPending = false;
                         uiAPI.updateValidationProgress?.(event.validationProgress);
                     }
                 }
-                display.consume(event);
+                if (event.interactionPresentation !== "code_review") display.consume(event);
                 break;
             case RuntimeEventTypes.TERMINAL_ERROR:
                 completionPending = false;

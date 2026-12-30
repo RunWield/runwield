@@ -51,6 +51,12 @@ it does not force a network update. Remote SSH catalogs remain laptop-owned and 
 
 RunWield expects strict `provider/model_id` references for explicit model settings and per-agent overrides.
 
+## OpenAI and Codex speed
+
+If OpenAI or Codex is signed in, open `/settings` → **OpenAI speed** to choose Standard, Fast, or Ultrafast. Faster
+requests can cost more or use more of your plan. When the chosen speed is unavailable, RunWield keeps the model and
+provider and uses the next available speed. See [OpenAI speed settings](settings.md#openaispeed) for cost and overrides.
+
 ## Agent model overrides
 
 RunWield can assign different models to different agents:
@@ -72,7 +78,8 @@ RunWield can assign different models to different agents:
 }
 ```
 
-See [Settings Reference](settings.md) for `agents`, `activeModelPreset`, and `modelPresets`.
+Select a [bundled preset](settings.md#modelpresets) in `/settings` → **Model Presets**: `codex`, `claude-codex`, `claude`,
+`claude-opus`, `opencode`, `gemini`, or `gemini-codex`. See the [Settings Reference](settings.md) to override Agent models.
 
 ## Antigravity CLI (removed)
 
@@ -81,7 +88,8 @@ keeps its original model names. To continue with Gemini, configure the `google/<
 [Google AI Studio API key](https://ai.google.dev/gemini-api/docs/api-key). This uses Gemini API billing, not your
 Antigravity subscription.
 
-If you used the bundled `agy` preset, choose a supported preset in `/settings` or clear `activeModelPreset`.
+If you used the bundled `agy` preset, choose `gemini` in `/settings` after configuring the Gemini API key,
+or clear `activeModelPreset` to use your base model settings.
 Use `/model` to choose a supported model before continuing an affected Session. Update defaults, Agent models,
 and personal or project presets that still refer to `agy-cli/<model>`. Change or clear
 [`visionFallback.model`](settings.md#visionfallback) and [`imageGeneration.model`](settings.md#imagegeneration)

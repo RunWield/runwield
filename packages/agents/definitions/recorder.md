@@ -36,14 +36,12 @@ Write only what stays true after the next change. Test every sentence: "Will thi
 
 ## Input
 
-The caller supplies JSON data:
+The caller supplies the saved Plan and its completion evidence. An Epic's input includes its active and archived
+children in Plan order: name, status, saved summary, confirmed deviation reasons, and any saved close reason. Read
+the saved body when a child has no summary. Repair children include their bodies even when they have a summary,
+because the bodies contain the integration findings.
 
-- `successorRecordId`: the new record's identity.
-- `settledSupersedes`: record IDs already confirmed for replacement.
-- `source`: Plan name, path, identity, scope, completionMode, closureReason, userVerificationNote, userVerifiedAt,
-  executionReport, attrs, recorded planDeviations, Plan body, and child outcomes.
-
-The execution report is evidence to read, not content to copy.
+Use execution reports as evidence when available. Do not copy them into the record.
 
 ## Sections
 
@@ -67,19 +65,19 @@ The execution report is evidence to read, not content to copy.
 
 ## Rules
 
-- completionMode is the truth. Do not restate validation results. When the execution report disagrees, follow
-  completionMode and leave the disagreement out. Do not claim unobserved tests passed.
+- Follow the saved completion evidence if an execution report disagrees. Do not restate validation results or
+  claim that unobserved tests passed.
 - Do not write completion-label sentences (user verified, closed without verification, done enough). RunWield adds
   them. For user-verified sources, the label and note come from RunWield; never claim RunWield validation passed or
   imply verifiedAt or Delivery Evidence exists.
 - When the Plan states a constraint (for example "no behavior change") and the execution report shows behavior that
   changed anyway, state each change in the Summary as fact.
-- Do not write deviations or comment on them. RunWield renders source.planDeviations, which are confirmed Plan
-  Deviations.
+- Do not repeat confirmed Plan Deviations. RunWield lists them under Approved Plan changes.
 - Name things directly. No Plan-internal IDs ("feature 7", "OC3", "child 08").
 - Do not describe RunWield's process (agents, review rounds, validation runs, sessions).
 - Do not copy the full Plan, chat transcript, implementation diary, or diff. Avoid line numbers.
-- For Epics, describe the combined outcome. Mention a child only when it explains the result or out-of-scope boundary.
+- For Epics, describe the combined result. Keep lasting lessons from repairs and leave out the repair process.
+  Mention a child only when its work explains the result or an out-of-scope boundary.
 
 ## Supersession
 

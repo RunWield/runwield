@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { workflowEvents } from "@runwield/workflow/events";
 import { projects } from "@runwield/projects";
-import { openPlanStore, planRevision } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createWritePlanTool } from "@runwield/session-runtime/host/native-tools/write-plan";
 import { test } from "node:test";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals, assertExists, assertRejects } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -21,6 +22,10 @@ import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwi
 
 import { dispatchPostTriage } from "@runwield/session-runtime/host/interactive-workflow";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
+
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
+import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;
@@ -98,6 +103,68 @@ test("agent handler completes a real root turn and requests user attention", asy
         await fixture.hostedSession.dispose();
     });
 });
+
+for (const checks of ["auto", "off"]) {
+    test(`CORE-VAL-23: a Core root-turn completion offers a choice after three rejected checkpoint repairs (checks ${checks})`, async () => {
+        await withRuntimeCommandFixture("root-checkpoint-", async ({ projectRoot, setModelResponseFactories }) => {
+            await setCustomSetting("mechanicalValidation", checks, "project", projectRoot);
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await writeFile(join(projectRoot, "source.txt"), "before\n");
+            await git(projectRoot, ["add", "source.txt"]);
+            await git(projectRoot, ["commit", "-m", "Baseline"]);
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const plan = await plans.write({ name: "root-checkpoint", body: "# Plan\n\nChange source.txt." });
+            await plans.approve(plan.id, approvalHash(plan.body));
+            const checkout = await openCheckoutWorkflow({ cwd: projectRoot, planId: plan.id, planName: plan.name });
+            const attempt = await checkout.startOrResume();
+            const cwd = attempt.state.executionCwd;
+            assertExists(cwd);
+            const hooks = join(projectRoot, ".git", "hooks");
+            await git(projectRoot, ["config", "core.hooksPath", hooks]);
+            await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\necho 'checkpoint repair needed' >&2\nexit 1\n", {
+                mode: 0o755,
+            });
+            await writeFile(join(cwd, "source.txt"), "rejected\n");
+            const events: CapturedRuntimeEvent[] = [];
+            const fixture = await activateHandler(projectRoot, "plan-engineer", events);
+            try {
+                fixture.hostedSession.setActiveExecutionWorkflow({ ...attempt.state });
+                let repairs = 0;
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("task_completed", { message: "Implemented source.txt." })),
+                    ...Array.from(
+                        { length: 3 },
+                        () => (context: Parameters<Parameters<typeof setModelResponseFactories>[0][number]>[0]) => {
+                            const input = JSON.stringify(context.messages);
+                            if (!input.includes("checkpoint repair needed") || input.includes("merge conflict"))
+                                throw new Error(`Wrong repair context: ${input}`);
+                            repairs++;
+                            return fauxAssistantMessage(
+                                fauxToolCall("task_completed", { message: "Checked the same files." }),
+                            );
+                        },
+                    ),
+                ]);
+                await fixture.handler("Finish the Plan.", [], fixture.sessionManager);
+                const saved = await plans.get(plan.id);
+                assertEquals(saved.state.status, "in_progress");
+                assertEquals(repairs, 3);
+                assertEquals(saved.validationCounts?.ciRuns, 0);
+                assertEquals(saved.validationCounts?.ciRepairs, 3);
+                const pending = readValidationCheckpoint(saved)?.pending;
+                assertEquals(pending?.kind === "decision" && pending.identity.key, "ci_limit");
+                assertEquals(
+                    events.some((event) => String(event.message).includes("halted before validation")),
+                    false,
+                );
+            } finally {
+                await attempt.release();
+                await fixture.hostedSession.dispose();
+            }
+        });
+    });
+}
 
 test("agent handler routes a real triage tool outcome through Operator completion", async () => {
     await withRuntimeCommandFixture("agent-handler-operation-", async ({ projectRoot, setModelMessages }) => {

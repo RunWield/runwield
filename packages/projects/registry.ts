@@ -1,13 +1,21 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertContainedPath, atomicWriteTextFile, openNativeFileLock } from "@runwield/resources/fs";
 import type { Project } from "./index.ts";
 import { isPlanningSetup, type PlanningSetupFile } from "./planning-setup.ts";
+import { removeUnchangedWorktree } from "./worktree-git.ts";
+
+interface RecreationSetup {
+    startCommit: string;
+    files: PlanningSetupFile[];
+    checkoutComplete?: boolean;
+}
 
 export interface Registration {
     worktree?: string;
     /** If absent, use `wld/<checkoutId>` for bound planning checkouts or `wld/<planId>` for legacy worktrees. */
     branch?: string;
+    pendingRecreationSetup?: RecreationSetup;
     sessions: string[];
 }
 
@@ -33,7 +41,19 @@ export interface PlanningCheckout {
     pendingSetup?: PlanningSetupFile[];
 }
 
-type SavedCheckout = Omit<PlanningCheckout, "id">;
+interface ReleasedPlanningCheckout {
+    id: string;
+    sessionId: string;
+    planId: string;
+    released: true;
+}
+
+type CheckoutRecord = PlanningCheckout | ReleasedPlanningCheckout;
+type SavedCheckout = Omit<PlanningCheckout, "id"> | Omit<ReleasedPlanningCheckout, "id">;
+
+function isActiveCheckout(checkout: CheckoutRecord): checkout is PlanningCheckout {
+    return !("released" in checkout);
+}
 
 function validateId(id: string) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id)) throw new Error(`Invalid registry ID "${id}".`);
@@ -64,19 +84,26 @@ async function readRegistry(file: string) {
     const registry = new Map<string, Registration>();
     for (const [id, entry] of Object.entries((await readJson(file)) ?? {}) as [string, Registration][]) {
         validateId(id);
+        const setup = entry?.pendingRecreationSetup;
         if (
             !entry ||
             !Array.isArray(entry.sessions) ||
             !entry.sessions.every((session) => typeof session === "string") ||
             (entry.worktree !== undefined && typeof entry.worktree !== "string") ||
-            (entry.branch !== undefined && (typeof entry.branch !== "string" || !entry.worktree))
+            (entry.branch !== undefined && typeof entry.branch !== "string") ||
+            (setup !== undefined &&
+                (!setup ||
+                    typeof setup.startCommit !== "string" ||
+                    !isPlanningSetup(setup.files) ||
+                    (setup.checkoutComplete !== undefined && typeof setup.checkoutComplete !== "boolean")))
         )
             throw new Error(`Invalid registration for Plan "${id}".`);
         for (const sessionId of entry.sessions) validateId(sessionId);
         const worktree = entry.worktree === undefined ? undefined : worktreePath(entry.worktree);
         registry.set(id, {
             ...(worktree && { worktree }),
-            ...(entry.branch && { branch: entry.branch }),
+            ...(worktree && entry.branch && { branch: entry.branch }),
+            ...(setup && { pendingRecreationSetup: setup }),
             sessions: entry.sessions,
         });
     }
@@ -84,9 +111,17 @@ async function readRegistry(file: string) {
 }
 
 async function readCheckouts(file: string) {
-    const checkouts = new Map<string, PlanningCheckout>();
+    const checkouts = new Map<string, CheckoutRecord>();
     for (const [id, entry] of Object.entries((await readJson(file)) ?? {}) as [string, SavedCheckout][]) {
         validateId(id);
+        if (entry && "released" in entry) {
+            if (entry.released !== true || typeof entry.sessionId !== "string" || typeof entry.planId !== "string")
+                throw new Error(`Invalid released planning checkout "${id}".`);
+            validateId(entry.sessionId);
+            validateId(entry.planId);
+            checkouts.set(id, { id, ...entry });
+            continue;
+        }
         if (
             !entry ||
             typeof entry.sessionId !== "string" ||
@@ -115,6 +150,23 @@ export function planningCheckoutBranch(id: string) {
     return `wld/${id}`;
 }
 
+export function resolveWorktreeRegistration(
+    project: Project,
+    planId: string,
+    worktree: string,
+    branch: string | undefined,
+    checkouts: PlanningCheckout[],
+) {
+    const checkout = !branch && checkouts.find(({ planId: owner }) => owner === planId);
+    if (checkout && worktree !== planningCheckoutWorktree(checkout.id))
+        throw new Error("The Plan's worktree registration conflicts with its planning checkout.");
+    return {
+        path: join(project.path, worktree),
+        branch: branch ?? planningCheckoutBranch(checkout ? checkout.id : planId),
+        missingPlanningBranch: checkout ? checkout.id : undefined,
+    };
+}
+
 export function openRegistry(project: Project) {
     const file = join(project.path, "registry.json");
     const checkoutFile = join(project.path, "checkouts.json");
@@ -133,7 +185,7 @@ export function openRegistry(project: Project) {
 
     const writeRegistry = (registry: ReadonlyMap<string, Registration>) =>
         atomicWriteTextFile(file, `${JSON.stringify(Object.fromEntries(registry), null, 2)}\n`);
-    const writeCheckouts = (checkouts: ReadonlyMap<string, PlanningCheckout>) =>
+    const writeCheckouts = (checkouts: ReadonlyMap<string, CheckoutRecord>) =>
         atomicWriteTextFile(
             checkoutFile,
             `${JSON.stringify(Object.fromEntries([...checkouts].map(([id, { id: _id, ...saved }]) => [id, saved])), null, 2)}\n`,
@@ -169,12 +221,76 @@ export function openRegistry(project: Project) {
         }
     }
 
+    function forget(planId: string, cleanup?: { baseBranch: string; expectedHead: string }) {
+        validateId(planId);
+        return locked(async () => {
+            const registry = await readRegistry(file);
+            const checkouts = await readCheckouts(checkoutFile);
+            const owned = [...checkouts.values()].filter((checkout) => checkout.planId === planId);
+            const previous = registry.get(planId);
+            if (cleanup && previous?.worktree) {
+                await validateWorktree(previous.worktree);
+                const { path, branch } = resolveWorktreeRegistration(
+                    project,
+                    planId,
+                    previous.worktree,
+                    previous.branch,
+                    owned.filter(isActiveCheckout),
+                );
+                await removeUnchangedWorktree(project, path, branch, cleanup.baseBranch, cleanup.expectedHead);
+                await validateWorktree(previous.worktree);
+                const present = await lstat(path).catch((error: Error & { code?: string }) => {
+                    if (error.code !== "ENOENT") throw error;
+                    return undefined;
+                });
+                if (present) throw new Error(`The registered worktree still exists at ${path}.`);
+            }
+            if (cleanup && previous?.sessions.length) {
+                if (previous.worktree) {
+                    registry.set(planId, { sessions: previous.sessions });
+                    await writeRegistry(registry);
+                }
+            } else if (registry.delete(planId)) {
+                await writeRegistry(registry);
+            }
+            if (owned.length) {
+                for (const { id } of owned) checkouts.delete(id);
+                await writeCheckouts(checkouts);
+            }
+        });
+    }
+
     return {
         async get(planId: string) {
             validateId(planId);
             const entry = (await readRegistry(file)).get(planId);
             if (entry?.worktree) await validateWorktree(entry.worktree);
             return entry;
+        },
+        async registrations() {
+            return await readRegistry(file);
+        },
+        /** Release a delivered checkout without unlinking any saved Sessions. */
+        releaseWorktree(planId: string, inspectedWorktree: string) {
+            return update(planId, async (previous, registry) => {
+                if (previous?.worktree !== inspectedWorktree)
+                    throw new Error("The Plan's worktree registration changed.");
+                assertUnclaimed(registry, planId, inspectedWorktree);
+                const checkouts = await readCheckouts(checkoutFile);
+                const checkout = checkouts.get(inspectedWorktree.slice("worktrees/".length));
+                if (checkout && isActiveCheckout(checkout) && (checkout.planId ?? checkout.pendingPlanId) === planId) {
+                    // Older Session transcripts may only name the checkout, not the Plan it later acquired.
+                    checkouts.set(checkout.id, {
+                        id: checkout.id,
+                        sessionId: checkout.sessionId,
+                        planId,
+                        released: true,
+                    });
+                    await writeCheckouts(checkouts);
+                }
+                // Keep the worktree link until the release is saved, so a retry can finish.
+                return { sessions: previous.sessions };
+            });
         },
         setWorktree(planId: string, relativePath: string | undefined) {
             return update(planId, async (previous, registry) => {
@@ -186,7 +302,18 @@ export function openRegistry(project: Project) {
                 if (worktree === previous?.worktree) return previous;
                 const sessions = previous?.sessions ?? [];
                 if (!worktree && !sessions.length) return undefined;
-                return { ...(worktree && { worktree }), sessions };
+                const setup = worktree && previous?.pendingRecreationSetup;
+                return { ...(worktree && { worktree }), ...(setup && { pendingRecreationSetup: setup }), sessions };
+            });
+        },
+        setRecreationSetup(planId: string, setup: RecreationSetup) {
+            return update(planId, (previous) => ({ sessions: [], ...previous, pendingRecreationSetup: setup }));
+        },
+        finishRecreationSetup(planId: string) {
+            return update(planId, (previous) => {
+                if (!previous?.pendingRecreationSetup) return previous;
+                const { pendingRecreationSetup: _setup, ...ready } = previous;
+                return ready;
             });
         },
         setWorktreeBranch(planId: string, worktree: string, branch: string) {
@@ -201,7 +328,9 @@ export function openRegistry(project: Project) {
                 const worktree = planningCheckoutWorktree(checkoutId);
                 const branch = planningCheckoutBranch(checkoutId);
                 if (
-                    checkout?.planId !== planId ||
+                    !checkout ||
+                    !isActiveCheckout(checkout) ||
+                    checkout.planId !== planId ||
                     previous?.worktree !== worktree ||
                     (previous.branch && previous.branch !== branch)
                 )
@@ -219,22 +348,16 @@ export function openRegistry(project: Project) {
                 return { ...previous, sessions: [...sessions, sessionId] };
             });
         },
-        /** Forget the Plan and any planning checkout record it owned. */
-        remove(planId: string) {
-            validateId(planId);
-            return locked(async () => {
-                const registry = await readRegistry(file);
-                const checkouts = await readCheckouts(checkoutFile);
-                const owned = [...checkouts.values()].filter((checkout) => checkout.planId === planId);
-                if (registry.delete(planId)) await writeRegistry(registry);
-                if (owned.length) {
-                    for (const { id } of owned) checkouts.delete(id);
-                    await writeCheckouts(checkouts);
-                }
-            });
-        },
+        /** Hold the registry lock across Git cleanup. Clear checkout ownership only after cleanup succeeds. */
+        cleanupWorktree: (planId: string, baseBranch: string, expectedHead: string) =>
+            forget(planId, { baseBranch, expectedHead }),
+        remove: (planId: string) => forget(planId),
         async checkouts() {
-            return [...(await readCheckouts(checkoutFile)).values()];
+            return [...(await readCheckouts(checkoutFile)).values()].filter(isActiveCheckout);
+        },
+        async releasedPlanningCheckout(id: string) {
+            const checkout = (await readCheckouts(checkoutFile)).get(id);
+            if (checkout && !isActiveCheckout(checkout)) return checkout;
         },
         /** Record a planning checkout before Git creates its folder, so an interrupted creation can be resumed. */
         addCheckout(checkout: PlanningCheckout) {
@@ -247,7 +370,9 @@ export function openRegistry(project: Project) {
                 if (checkouts.has(checkout.id)) throw new Error(`Planning checkout "${checkout.id}" already exists.`);
                 if (
                     owner &&
-                    ([...checkouts.values()].some(({ planId, pendingPlanId }) => (planId ?? pendingPlanId) === owner) ||
+                    ([...checkouts.values()]
+                        .filter(isActiveCheckout)
+                        .some(({ planId, pendingPlanId }) => (planId ?? pendingPlanId) === owner) ||
                         (await readRegistry(file)).get(owner)?.worktree)
                 )
                     throw new Error("The Plan already has a worktree. Open the Plan again to use it.");
@@ -260,7 +385,8 @@ export function openRegistry(project: Project) {
             return locked(async () => {
                 const checkouts = await readCheckouts(checkoutFile);
                 const checkout = checkouts.get(id);
-                if (!checkout) throw new Error(`Planning checkout "${id}" is not registered.`);
+                if (!checkout || !isActiveCheckout(checkout))
+                    throw new Error(`Planning checkout "${id}" is not registered.`);
                 if (!checkout.pendingSetup) return;
                 const { pendingSetup: _setup, ...ready } = checkout;
                 checkouts.set(id, ready);
@@ -273,7 +399,12 @@ export function openRegistry(project: Project) {
             return locked(async () => {
                 const checkouts = await readCheckouts(checkoutFile);
                 const checkout = checkouts.get(id);
-                if (!checkout || checkout.planId || checkout.pendingPlanId !== previousPlanId)
+                if (
+                    !checkout ||
+                    !isActiveCheckout(checkout) ||
+                    checkout.planId ||
+                    checkout.pendingPlanId !== previousPlanId
+                )
                     throw new Error("The planning checkout owner changed. Open the draft again.");
                 checkouts.set(id, { ...checkout, pendingPlanId: planId, firstDraftName });
                 await writeCheckouts(checkouts);
@@ -285,7 +416,8 @@ export function openRegistry(project: Project) {
             return locked(async () => {
                 const checkouts = await readCheckouts(checkoutFile);
                 const checkout = checkouts.get(id);
-                if (!checkout) throw new Error(`Planning checkout "${id}" is not registered.`);
+                if (!checkout || !isActiveCheckout(checkout))
+                    throw new Error(`Planning checkout "${id}" is not registered.`);
                 if (checkout.baseCommit === baseCommit) return;
                 checkouts.set(id, { ...checkout, baseCommit });
                 await writeCheckouts(checkouts);
@@ -303,7 +435,8 @@ export function openRegistry(project: Project) {
                 const registry = await readRegistry(file);
                 const checkouts = await readCheckouts(checkoutFile);
                 const checkout = checkouts.get(id);
-                if (!checkout) throw new Error(`Planning checkout "${id}" is not registered.`);
+                if (!checkout || !isActiveCheckout(checkout))
+                    throw new Error(`Planning checkout "${id}" is not registered.`);
                 const owner = checkout.planId ?? checkout.pendingPlanId;
                 if (owner && owner !== planId) return false;
                 const worktree = planningCheckoutWorktree(id);
@@ -313,6 +446,7 @@ export function openRegistry(project: Project) {
                 await validateWorktree(worktree);
                 if (previous?.worktree !== worktree || !previous.branch) {
                     registry.set(planId, {
+                        ...previous,
                         worktree,
                         branch: planningCheckoutBranch(id),
                         sessions: previous?.sessions ?? [],

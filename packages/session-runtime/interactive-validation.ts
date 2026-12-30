@@ -12,7 +12,7 @@ import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { emitPausedProgress } from "@runwield/workflow/validation-feedback";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort, type ValidationSessionOptions } from "./validation-session-adapter.ts";
 import type { RuntimeValidationOptions } from "@runwield/session-runtime/services";
 import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
@@ -54,6 +54,8 @@ export interface ValidationLoopArgs extends Pick<
     semanticReviewPort?: SemanticReviewPort;
     localCI: LocalCIPort;
     supportsValidationRepairHandoff?: boolean;
+    onSavedRepairDispatch?: ValidationSessionOptions["onSavedRepairDispatch"];
+    deferStartupPause?: () => boolean;
 }
 
 /** Continue validation with an optional Task Completion. */
@@ -92,6 +94,7 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
         semanticReviewPort: args.semanticReviewPort,
         reviewerInput: args.reviewerInput,
         supportsValidationRepairHandoff: args.supportsValidationRepairHandoff,
+        onSavedRepairDispatch: args.onSavedRepairDispatch,
     });
     return {
         planName: args.planName,
@@ -131,7 +134,7 @@ async function validationPlan(args: ContinueWorkflowValidationArgs) {
 }
 
 function presentPausedProgress(args: ContinueWorkflowValidationArgs, result: WorkflowValidationResult): void {
-    if (result.kind !== "paused" || result.continueValidation) return;
+    if (result.kind !== "paused" || result.continueValidation || args.deferStartupPause?.()) return;
     emitPausedProgress(createEngineValidationArgs(args), result.reason);
 }
 

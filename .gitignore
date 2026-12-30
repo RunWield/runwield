@@ -49,3 +49,7 @@ src/shared/build-identity.js
 
 # Local timing histories and test reports
 .ci-cache/
+
+.wrangler/
+.dev.vars
+.dev.vars.*

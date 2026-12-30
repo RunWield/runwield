@@ -32,23 +32,25 @@ export function prepareSingleEditArguments<Input>(input: Input): Input | SingleE
     return input;
 }
 
-function validateMarkdownPath<Path>(path: Path, toolName: "edit_docs" | "write_docs"): string | null {
+const DOCS_EXTENSIONS = [".md", ".html", ".htm"];
+
+function validateDocsPath<Path>(path: Path, toolName: "edit_docs" | "write_docs"): string | null {
     if (typeof path !== "string" || !path.trim()) {
-        return `${toolName}: path is required and must end with .md.`;
+        return `${toolName}: path is required and must end with .md, .html, or .htm.`;
     }
-    const fileName = path.replace(/\\/g, "/").split("/").pop() || "";
-    if (!fileName.toLowerCase().endsWith(".md")) {
-        return `${toolName}: only Markdown .md files can be modified. Received: ${path}`;
+    const lowercasePath = path.toLowerCase();
+    if (!DOCS_EXTENSIONS.some((extension) => lowercasePath.endsWith(extension))) {
+        return `${toolName}: only Markdown (.md) or HTML (.html, .htm) files can be modified. Received: ${path}`;
     }
     return null;
 }
 
-/** Return the write tool's validation message for an invalid Markdown target. */
+/** Return the write tool's validation message for an invalid document target. */
 export function validateWriteDocsPath<Path>(path: Path): string | null {
-    return validateMarkdownPath(path, "write_docs");
+    return validateDocsPath(path, "write_docs");
 }
 
-/** Return the edit tool's validation message for an invalid Markdown target. */
+/** Return the edit tool's validation message for an invalid document target. */
 export function validateEditDocsPath<Path>(path: Path): string | null {
-    return validateMarkdownPath(path, "edit_docs");
+    return validateDocsPath(path, "edit_docs");
 }

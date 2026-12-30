@@ -58,6 +58,11 @@ test("Init preparation keeps omitted settings distinct from an explicit empty se
         verificationCommand: "make test",
         setupCommand: "make setup",
     });
+    deepStrictEqual(init.prepare({ affectedTestsCommand: " pytest {tests}  " }), {
+        ok: true,
+        affectedTestsCommand: "pytest {tests}",
+    });
+    equal(init.prepare({ affectedTestsCommand: "pytest" }).ok, false);
     equal(init.placeholder, 'echo "verification not implemented yet"');
     deepStrictEqual(init.prepare({ verificationNotImplemented: true }), {
         ok: true,
@@ -75,12 +80,6 @@ test("edit preparation preserves malformed legacy input for normal schema valida
         edit.prepareArguments({ file_path: "docs/notes.md", edits: [{ oldText: "before", newText: "after" }] }),
         { path: "docs/notes.md", oldText: "before", newText: "after" },
     );
-    equal(edit.validatePath("docs\\notes.MD"), null);
-    equal(
-        edit.validatePath("docs/notes.mdx"),
-        "edit_docs: only Markdown .md files can be modified. Received: docs/notes.mdx",
-    );
-    equal(toolRegistry.get("write_docs").validatePath("  "), "write_docs: path is required and must end with .md.");
 
     const multi = toolRegistry.get("multi_file_edit");
     equal(multi.prepareArguments(incomplete.edits), incomplete.edits);
@@ -101,6 +100,37 @@ test("edit preparation preserves malformed legacy input for normal schema valida
     );
 });
 
+test("DOCHTML-1: both docs tools accept Markdown and HTML paths regardless of case or separator", () => {
+    for (const toolName of ["write_docs", "edit_docs"] as const) {
+        const { validatePath } = toolRegistry.get(toolName);
+        for (const path of ["docs/explainer.html", "docs\\report.HTM", "docs/notes.MD", "docs\\notes.MD"]) {
+            equal(validatePath(path), null, `${toolName}: ${path}`);
+        }
+    }
+});
+
+test("DOCHTML-2: both docs tools report missing paths and reject other extensions", () => {
+    for (const toolName of ["write_docs", "edit_docs"] as const) {
+        const { validatePath } = toolRegistry.get(toolName);
+        for (const path of ["", "  "]) {
+            equal(validatePath(path), `${toolName}: path is required and must end with .md, .html, or .htm.`);
+        }
+        for (const path of [
+            "docs/notes.mdx",
+            "docs/page.xhtml",
+            "docs/notes.markdown",
+            "docs/page.html.bak",
+            "docs/notes",
+            "docs/source.ts",
+        ]) {
+            equal(
+                validatePath(path),
+                `${toolName}: only Markdown (.md) or HTML (.html, .htm) files can be modified. Received: ${path}`,
+            );
+        }
+    }
+});
+
 test("planning input preparation leaves authoritative Plan validation to the caller", () => {
     deepStrictEqual(
         toolRegistry.get("record_plan_deviation").prepare({
@@ -108,11 +138,34 @@ test("planning input preparation leaves authoritative Plan validation to the cal
             replacementRequirement: " replacement ",
             reason: " ",
         }),
-        { supersededRequirement: "original", replacementRequirement: "replacement" },
+        { target: "plan", supersededRequirement: "original", replacementRequirement: "replacement" },
     );
     throws(() => toolRegistry.get("slicer_finalize_decomposition").assertConfirmation(" \n "), {
         message: "Explicit user confirmation is required to finalize decomposition.",
     });
+});
+
+test("Plan Deviation preparation validates target-specific input and trims each decision", () => {
+    const { prepare } = toolRegistry.get("record_plan_deviation");
+    const pair = { supersededRequirement: "old", replacementRequirement: "new" };
+    const finding = { findingId: " R1-2 ", decision: "deferred" as const, reason: " Next release. " };
+    deepStrictEqual(prepare({ target: "epic", findingDecisions: [finding] }), {
+        target: "epic",
+        findingDecisions: [{ findingId: "R1-2", decision: "deferred", reason: "Next release." }],
+    });
+    throws(
+        () => prepare({ target: "epic", supersededRequirement: "old" }),
+        /both supersededRequirement and replacementRequirement/,
+    );
+    throws(() => prepare({ replacementRequirement: "new" }), /both supersededRequirement and replacementRequirement/);
+    throws(() => prepare({}), /"plan" target requires a requirement pair/);
+    throws(() => prepare({ ...pair, findingDecisions: [finding] }), /does not accept finding decisions/);
+    throws(() => prepare({ target: "epic", findingDecisions: [] }), /at least one finding decision/);
+    throws(() => prepare({ target: "epic", findingDecisions: [{ ...finding, reason: " " }] }), /Give a reason.*R1-2/);
+    throws(
+        () => prepare({ target: "epic", findingDecisions: [finding, { ...finding, findingId: "R1-2" }] }),
+        /R1-2 is repeated/,
+    );
 });
 
 test("artifact preparation validates the resolved kind path and infers a title", () => {

@@ -536,7 +536,13 @@ export const projects = {
     },
 };
 
-export { openRegistry, type PlanningCheckout, type Registration } from "./registry.ts";
+export {
+    openRegistry,
+    planningCheckoutBranch,
+    planningCheckoutWorktree,
+    type PlanningCheckout,
+    type Registration,
+} from "./registry.ts";
 export { planWorkspace } from "./workspace.ts";
 export { projectGit, isSameFilesystemPath, type NewPlanningCheckout, type PlanningCheckoutTree } from "./git.ts";
 export {
@@ -544,17 +550,20 @@ export {
     readWorktreeReviewBaseFile,
     getReviewDiff,
     reviewCheckoutParent,
-    removeCleanReviewCheckout,
+    removeCleanWorktree,
     WorktreeReviewComparisonError,
     WorktreeReviewTargetError,
     captureReviewCandidate,
     captureWorktreeReview,
     captureWorktreeTree,
+    withWorktreeIndex,
     diffTrees,
     isReviewTreePath,
     readReviewBlob,
     readReviewWorktreeStatus,
     type CodeReviewStatus,
+    type InheritedReviewChange,
     type ReviewSnapshot,
     type ReviewTrees,
 } from "./review-git.ts";
+export { reviewPatchEntries } from "./review-patch.ts";

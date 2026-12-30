@@ -64,6 +64,41 @@ test("model request limits prefer Agent overrides to the preset and global limit
     });
 });
 
+test("CORE-CODEMODE-3: codemode settings resolve each field across preset, Agent, project, and global scopes", async () => {
+    await withRuntimeCommandFixture("codemode-precedence-", async ({ projectRoot }) => {
+        const settings = () => modelPreferences.codemode(projectRoot, "engineer");
+        assertEquals(settings(), { mode: "on", inlineBudget: 3000 });
+        await setCustomSetting("codemode", { mode: "off", inlineBudget: 2000 }, "global", projectRoot);
+        assertEquals(settings(), { mode: "off", inlineBudget: 2000 });
+        await setCustomSetting("codemode", { mode: "invalid", inlineBudget: 1250 }, "project", projectRoot);
+        assertEquals(settings(), { mode: "off", inlineBudget: 1250 });
+        await setCustomSetting(
+            "modelPresets",
+            {
+                local: { codemode: { mode: "only", inlineBudget: -1 } },
+                override: {
+                    codemode: { mode: "only", inlineBudget: 500 },
+                    agents: { engineer: { codemode: { inlineBudget: 0 } } },
+                },
+            },
+            "project",
+            projectRoot,
+        );
+        await modelPreferences.selectPersonalPreset(projectRoot, "local");
+        assertEquals(settings(), { mode: "only", inlineBudget: 1250 });
+        await setCustomSetting(
+            "agents",
+            { engineer: { codemode: { mode: "on", inlineBudget: 250 } } },
+            "project",
+            projectRoot,
+        );
+        assertEquals(settings(), { mode: "on", inlineBudget: 250 });
+        await modelPreferences.selectPersonalPreset(projectRoot, "override");
+        assertEquals(settings(), { mode: "on", inlineBudget: 0 });
+        assertEquals(modelPreferences.codemode(projectRoot, "router"), { mode: "only", inlineBudget: 500 });
+    });
+});
+
 test("bundled presets refresh disposable files and preserve personal settings", async () => {
     await withRuntimeCommandFixture("bundled-presets-", async ({ homeDir, projectRoot, settingsPath }) => {
         const before = await fsReadFile(settingsPath, "utf8");
@@ -73,7 +108,15 @@ test("bundled presets refresh disposable files and preserve personal settings", 
         await fsWriteFile(join(directory, "retired.json"), "{}");
 
         const { presets } = modelPreferences.listPresets(projectRoot);
-        assertEquals(Object.keys(presets).sort(), ["claude-mixed", "claude-opus", "codex", "codex-claude", "opencode"]);
+        assertEquals(Object.keys(presets).sort(), [
+            "claude",
+            "claude-codex",
+            "claude-opus",
+            "codex",
+            "gemini",
+            "gemini-codex",
+            "opencode",
+        ]);
         assertEquals(
             JSON.parse(await fsReadFile(join(directory, "codex.json"), "utf8")),
             JSON.parse(JSON.stringify(presets.codex)),
@@ -94,7 +137,7 @@ test("bundled presets refresh disposable files and preserve personal settings", 
         await fsWriteFile(join(directory, "codex.json"), "{}");
         assertEquals(
             modelPreferences.listPresets(projectRoot).presets.codex.agents?.engineer.model,
-            "openai-codex/gpt-6.1-sol",
+            "openai-codex/gpt-6.2-sol",
         );
     });
 });
@@ -130,7 +173,7 @@ test("bundled presets remain usable when the extraction cache cannot be created"
 test("preset names layer project over personal over bundled without inheriting replaced presets", async () => {
     await withRuntimeCommandFixture("bundled-presets-layers-", async ({ projectRoot }) => {
         await modelPreferences.selectPersonalPreset(projectRoot, "codex");
-        assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, "openai-codex/gpt-6.1-sol");
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, "openai-codex/gpt-6.2-sol");
         assertEquals(modelPreferences.forAgent(projectRoot, "planner").thinkingLevel, "high");
 
         await setCustomSetting("agents", { router: { model: "base/router" } }, "global", projectRoot);
@@ -157,7 +200,7 @@ test("preset names layer project over personal over bundled without inheriting r
         assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, "project/engineer");
         const { presets } = modelPreferences.listPresets(projectRoot);
         assertEquals(presets.custom.agents?.engineer.model, "personal/custom");
-        assertEquals(presets["claude-mixed"].agents?.router.model, "claude-cli/sonnet");
+        assertEquals(presets.claude.agents?.router.model, "claude-cli/sonnet");
 
         await modelPreferences.selectPersonalPreset(projectRoot, null);
         assertEquals(modelPreferences.forAgent(projectRoot, "router").model, "base/router");
@@ -461,9 +504,11 @@ test("bundled presets cover shipped roles using registered models from their adv
     const providers: Record<string, string[]> = {
         codex: ["openai-codex"],
         opencode: ["opencode"],
-        "claude-mixed": ["claude-cli"],
+        claude: ["claude-cli"],
         "claude-opus": ["claude-cli"],
-        "codex-claude": ["openai-codex", "claude-cli"],
+        "claude-codex": ["openai-codex", "claude-cli"],
+        gemini: ["google"],
+        "gemini-codex": ["google", "openai-codex"],
     };
     const roles = [
         "architect",
@@ -473,7 +518,9 @@ test("bundled presets cover shipped roles using registered models from their adv
         "ideator",
         "init",
         "operator",
+        "plan-engineer",
         "planner",
+        "product-planner",
         "reviewer",
         "router",
         "slicer",
@@ -499,4 +546,93 @@ test("bundled presets cover shipped roles using registered models from their adv
     } finally {
         await fsRm(directory, { recursive: true });
     }
+});
+
+test("CORE-MODEL-6: renamed bundled selections keep working", async () => {
+    await withRuntimeCommandFixture("renamed-presets-", async ({ projectRoot, settingsPath }) => {
+        for (const [oldName, newName, model] of [
+            ["codex-claude", "claude-codex", "openai-codex/gpt-6.2-sol"],
+            ["claude-mixed", "claude", "claude-cli/sonnet"],
+        ]) {
+            await modelPreferences.selectPersonalPreset(projectRoot, oldName);
+            const saved = await fsReadFile(settingsPath, "utf8");
+            assertEquals(modelPreferences.listPresets(projectRoot).activeName, newName);
+            assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, model);
+            assertEquals(await fsReadFile(settingsPath, "utf8"), saved);
+        }
+        for (const scope of ["global", "project"] as const) {
+            const model = `${scope}/engineer`;
+            await setCustomSetting(
+                "modelPresets",
+                {
+                    "claude-mixed": { agents: { engineer: { model } } },
+                },
+                scope,
+                projectRoot,
+            );
+            assertEquals(modelPreferences.listPresets(projectRoot).activeName, "claude-mixed");
+            assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, model);
+        }
+    });
+});
+
+test("CORE-MODEL-2: OpenAI speed resolves across Agent, preset, and personal settings", async () => {
+    await withRuntimeCommandFixture("speed-precedence-", async ({ projectRoot }) => {
+        const speed = (agent = "engineer") => modelPreferences.openaiSpeed(projectRoot, agent);
+        assertEquals(speed(), "standard");
+        await setCustomSetting("openaiSpeed", "turbo", "global", projectRoot);
+        await setCustomSetting("openaiSpeed", "ultrafast", "project", projectRoot);
+        assertEquals(speed(), "standard");
+        await setCustomSetting("openaiSpeed", "fast", "global", projectRoot);
+        assertEquals(speed(), "fast");
+        await setCustomSetting(
+            "modelPresets",
+            {
+                custom: {
+                    openaiSpeed: "ultrafast",
+                    agents: { engineer: { openaiSpeed: "fast" }, architect: { openaiSpeed: false } },
+                },
+            },
+            "project",
+            projectRoot,
+        );
+        await modelPreferences.selectPersonalPreset(projectRoot, "custom");
+        assertEquals(speed(), "fast");
+        assertEquals(speed("router"), "ultrafast");
+        assertEquals(speed("architect"), "ultrafast");
+        await setCustomSetting(
+            "agents",
+            {
+                engineer: { openaiSpeed: "standard" },
+                architect: { openaiSpeed: "standard" },
+                router: { openaiSpeed: "invalid" },
+            },
+            "global",
+            projectRoot,
+        );
+        assertEquals(speed(), "fast");
+        assertEquals(speed("architect"), "standard");
+        assertEquals(speed("router"), "ultrafast");
+        const { presets } = modelPreferences.listPresets(projectRoot);
+        assertEquals(presets.custom.openaiSpeed, "ultrafast");
+        assertEquals(presets.custom.agents?.engineer.openaiSpeed, "fast");
+        assertEquals(presets.custom.agents?.architect.openaiSpeed, undefined);
+        await modelPreferences.selectPersonalPreset(projectRoot, null);
+        assertEquals(speed(), "standard");
+        assertEquals(speed("router"), "fast");
+    });
+});
+
+test("gemini-codex selects Neon for planning and Codex Sol for execution with clean settings", async () => {
+    await withRuntimeCommandFixture("gemini-codex-preset-", async ({ projectRoot }) => {
+        await modelPreferences.selectPersonalPreset(projectRoot, "gemini-codex");
+        for (const role of ["planner", "product-planner", "architect", "ideator", "slicer"]) {
+            const { model, thinkingLevel } = modelPreferences.forAgent(projectRoot, role);
+            assertEquals([model, thinkingLevel], ["google/gemini-4-neon", "high"]);
+        }
+        for (const role of ["engineer", "plan-engineer", "frontend-engineer", "guide", "init"]) {
+            const { model, thinkingLevel } = modelPreferences.forAgent(projectRoot, role);
+            assertEquals([model, thinkingLevel], ["openai-codex/gpt-6.2-sol", "medium"]);
+        }
+    });
 });

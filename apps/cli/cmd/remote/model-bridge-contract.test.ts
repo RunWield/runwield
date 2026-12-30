@@ -1,3 +1,17 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+    configureOpenAIFixture,
+    openAIResponse,
+    readOpenAIRequest,
+} from "../../../../test-support/openai-responses-fixture.ts";
+import { codingAgent } from "@runwield/pi-ai/coding-agent";
+import { configureRemoteModelConnection, createRunWieldModelRuntime, getModelRuntime } from "@runwield/pi-ai/models";
+import { readOpenAISpeedFallback } from "@runwield/pi-ai/openai-speed";
+import { HostedSession } from "@runwield/session-runtime/host";
+import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
+import { configureRemotePersonalResources } from "./personal-resources.ts";
+import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -86,15 +100,15 @@ const events: AssistantMessageEvent[] = [
     { type: "done", reason: "toolUse", message: completed },
 ];
 
-function control(source: ModelRuntime) {
+function control(source: ModelRuntime, credential = "control-token") {
     const bridge = new LocalModelBridge(source);
     let streamBody = "";
     const server = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
-        if (request.headers.get("Authorization") !== "Bearer control-token") return new Response(null, { status: 401 });
+        if (request.headers.get("Authorization") !== `Bearer ${credential}`) return new Response(null, { status: 401 });
         if (new URL(request.url).pathname === "/models/stream") streamBody = await request.clone().text();
         return handleModelRequest(bridge, request, new URL(request.url).pathname);
     });
-    const connection = { port: server.addr.transport === "tcp" ? server.addr.port : 0, credential: "control-token" };
+    const connection = { port: server.addr.transport === "tcp" ? server.addr.port : 0, credential };
     return {
         connection,
         lastStreamBody: () => streamBody,
@@ -414,4 +428,105 @@ test("laptop OAuth renewal stays on laptop and projects subscription status", as
     } finally {
         await test.close();
     }
+});
+
+test("the SSH bridge copies only validated OpenAI speed diagnostic fields", async () => {
+    for (const used of ["standard", "invalid"]) {
+        const message = {
+            ...completed,
+            openAISpeedFallback: { chosen: "fast", used, privateDetail: "laptop-only diagnostic detail" },
+        };
+        const service = await fixture([{ type: "done", reason: "toolUse", message }]);
+        try {
+            const runtime = await createRemoteModelRuntime(
+                service.connection,
+                await fetchRemoteModelCatalog(service.connection),
+            );
+            try {
+                const projected = runtime.getModel(model.provider, model.id);
+                assert(projected);
+                const reply = await runtime.streamSimple(projected, { messages: [] }).result();
+                assertEquals(reply.stopReason, "toolUse");
+                const fallback = readOpenAISpeedFallback(reply);
+                assertEquals(fallback, used === "standard" ? { chosen: "fast", used: "standard" } : undefined);
+                assert(!JSON.stringify(reply).includes("laptop-only diagnostic detail"));
+                if (used === "invalid") assert(!Object.hasOwn(reply, "openAISpeedFallback"));
+            } finally {
+                await runtime.dispose();
+            }
+        } finally {
+            await service.close();
+        }
+    }
+});
+
+test("CORE-MODEL-5: the laptop applies OpenAI speed and the remote Session shows a downgrade", async () => {
+    await withRuntimeCommandFixture("remote-speed-", async ({ projectRoot: cwd, alternateRoot: mount, homeDir }) => {
+        await writeFile(join(mount, "settings.json"), JSON.stringify({ openaiSpeed: "fast", transport: "sse" }));
+        const tiers: Array<string | undefined> = [];
+        const api = Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            async fetch(request) {
+                tiers.push((await readOpenAIRequest(request)).service_tier);
+                return openAIResponse(tiers.length === 1 ? "priority" : "default");
+            },
+        });
+        const source = await createRunWieldModelRuntime();
+        const service = control(source, "a".repeat(64));
+        try {
+            const model = configureOpenAIFixture(source, "openai", "gpt-6-luna", api.url.origin);
+            await source.refresh({ allowNetwork: false });
+            configureRemotePersonalResources({
+                globalRoot: mount,
+                personalOwner: { kind: "managed-remote", identity: homeDir },
+            });
+            const clearModels = await configureRemoteModelConnection(service.connection);
+            const remoteRuntime = await getModelRuntime();
+            try {
+                const notices: string[] = [];
+                const hostedSession = new HostedSession({
+                    id: "remote-model-speed",
+                    cwd,
+                    eventSink: (event) => {
+                        if (event.type === "system_status" && event.message.startsWith("GPT-6 Luna"))
+                            notices.push(event.message);
+                    },
+                });
+                const { session } = await buildAgentSession({
+                    hostedSession,
+                    agentName: "engineer",
+                    toolNames: [],
+                    modelOverride: `${model.provider}/${model.id}`,
+                });
+                try {
+                    await codingAgent.prompt(session, { text: "Use my laptop speed setting" });
+                    assertEquals(tiers, ["priority"]);
+                    const fast = session.messages.at(-1);
+                    assert(fast?.role === "assistant" && fast.stopReason === "stop");
+                    assertEquals(fast.usage.cost.total, 0.0122);
+                    assertEquals(notices, []);
+
+                    await codingAgent.prompt(session, { text: "Use my laptop speed setting again" });
+                    assertEquals(tiers, ["priority", "priority"]);
+                    assertStringIncludes(service.lastStreamBody(), '"serviceTier":"fast"');
+                    assert(!service.lastStreamBody().includes("api-fixture-key"));
+                    const reply = session.messages.at(-1);
+                    assert(reply?.role === "assistant" && reply.stopReason === "stop");
+                    assertEquals(readOpenAISpeedFallback(reply), { chosen: "fast", used: "standard" });
+                    assertEquals(reply.usage.cost.total, 0.0061);
+                    assertEquals(notices, ["GPT-6 Luna is not available at Fast on this account. Using Standard."]);
+                } finally {
+                    session.dispose();
+                }
+            } finally {
+                clearModels();
+                await remoteRuntime.dispose();
+            }
+        } finally {
+            await service.close();
+            await source.dispose();
+            await api.stop(true);
+        }
+    });
 });

@@ -296,19 +296,19 @@ jobs:
               run: |
                   git checkout -B main "$GITHUB_SHA"
                   mkdir -p "$RUNNER_TEMP/runwield-ci-bin"
-                  for binary in cymbal ketch; do
-                    cat > "$RUNNER_TEMP/runwield-ci-bin/$binary" <<'EOF'
+                  cat > "$RUNNER_TEMP/runwield-ci-bin/ketch" <<'EOF'
                   #!/usr/bin/env bash
                   if [[ "$1" == "--help" ]]; then exit 0; fi
-                  printf '%s test stub\n' "$(basename "$0")"
+                  echo 'ketch test stub'
                   EOF
-                    chmod +x "$RUNNER_TEMP/runwield-ci-bin/$binary"
-                  done
+                  chmod +x "$RUNNER_TEMP/runwield-ci-bin/ketch"
                   if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
+            - name: Install pinned Cymbal for source contract tests
+              run: bash scripts/install-ci-cymbal.sh
             - name: Restore Mnemoteca runtime
               uses: actions/cache@v4
               with:

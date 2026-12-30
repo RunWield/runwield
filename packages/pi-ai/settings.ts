@@ -44,6 +44,8 @@ export const ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY = "onboardingTutorial
 export interface CustomSettingReadOptions {
     /** Report unreadable or malformed settings instead of treating them as absent. */
     strict?: boolean;
+    /** Read the current settings without importing legacy Pi settings. */
+    skipMigration?: true;
 }
 
 const projectSettingsRootMemo: Map<string, string> = new Map();
@@ -77,9 +79,12 @@ const RUNWIELD_CUSTOM_SETTING_KEYS = [
     "modelPresets",
     "visionFallback",
     "maxModelRequests",
+    "openaiSpeed",
     "imageGeneration",
     "compactOnResumeThresholdPercent",
     "verification_command",
+    "affected_tests_command",
+    "mechanicalValidation",
     "test_results_path",
     "worktree_setup_command",
     "codereview",
@@ -330,13 +335,13 @@ class RunWieldSettingsStorage {
      * Read settings file content, stripping JSONC comments/trailing commas
      * so callers (Pi's SettingsManager, custom setters) receive valid JSON.
      */
-    #readSettings(scope: SettingsScope, strict: boolean = false): string | undefined {
+    #readSettings(scope: SettingsScope, options: CustomSettingReadOptions = {}): string | undefined {
         const path = this.#resolvePath(scope);
         if (scope === "global") {
             if (remotePersonalResourcesActive()) return readRemoteSettingsSnapshot();
-            migratePiSettingsOnce({ runwieldPath: path });
+            if (!options.skipMigration) migratePiSettingsOnce({ runwieldPath: path });
         }
-        return readSettingsContent(path, strict);
+        return readSettingsContent(path, options.strict);
     }
 
     /** Logic for writing settings. */
@@ -353,7 +358,7 @@ class RunWieldSettingsStorage {
     withLock(scope: SettingsScope, callback: SettingsContentUpdate, options: CustomSettingReadOptions = {}) {
         const path = this.#resolvePath(scope);
 
-        const content = this.#readSettings(scope, options.strict);
+        const content = this.#readSettings(scope, options);
         let newContent = callback(content);
         if (newContent !== undefined) {
             newContent = preserveRunWieldCustomSettingsForWrite(content, newContent);

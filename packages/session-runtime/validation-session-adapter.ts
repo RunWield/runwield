@@ -1,3 +1,4 @@
+import { runRootTurn } from "./native-session.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
     emitAssistantMessage,
@@ -18,7 +19,7 @@ import { logValidationFailure } from "@runwield/workflow/validation-state-errors
 import { createReviewCompletedTool } from "@runwield/session-runtime/review-complete-tool";
 import { createQaChecklistGeneratedTool } from "./qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { releaseActiveAgent, runActiveAgentTurn, switchActiveAgent } from "./active-agent.ts";
+import { releaseActiveAgent, switchActiveAgent } from "./active-agent.ts";
 import { readSavedRepairSegment } from "./execution-workflow-recovery.ts";
 import { executionRoles } from "@runwield/workflow/decisions";
 import {
@@ -198,22 +199,32 @@ function repairCompletionOutcome(
     };
 }
 
-async function runSavedRepairTurn(
-    hostedSession: HostedSession,
-    request: SavedRepairTurnRequest,
-): Promise<AgentTurnOutcome | null> {
+function matchingSavedRepairSegment(hostedSession: HostedSession, repairGeneration: string) {
     const managed = hostedSession.getManagedMetadata();
     const saved = readSavedRepairSegment(hostedSession);
     const workflow = hostedSession.getActiveExecutionWorkflow();
     if (!managed || !saved || !workflow) return null;
-    const { marker, repair: continuation } = saved;
-    if (continuation.repair.repairGeneration !== request.repairGeneration) return null;
+    const { repair: continuation } = saved;
+    if (continuation.repair.repairGeneration !== repairGeneration) return null;
     if (
         continuation.session.runwieldSessionId !== managed.runwieldSessionId ||
         !workflowSegmentHandoffs.matchesExecutionAttempt(continuation.activeWorkflow, workflow)
     )
         throw new Error("The repair segment does not match this Session and execution attempt.");
 
+    return { ...saved, managed, workflow };
+}
+
+async function runSavedRepairTurn(
+    hostedSession: HostedSession,
+    request: SavedRepairTurnRequest,
+    onDispatch?: (generation: string) => void,
+): Promise<AgentTurnOutcome | null> {
+    const saved = matchingSavedRepairSegment(hostedSession, request.repairGeneration);
+    if (!saved) return null;
+    const { marker, repair: continuation, managed, workflow } = saved;
+    const dispatched = request.dispatched || workflowSegmentHandoffs.wasDispatched(marker);
+    if (dispatched) onDispatch?.(request.repairGeneration);
     if (!workflow.writer) throw new Error("The Plan writer is required to continue its repair.");
     const cwd = await workflowSegmentHandoffs.repairCheckout(
         workflow.projectRoot || hostedSession.cwd,
@@ -232,7 +243,7 @@ async function runSavedRepairTurn(
         report: "",
         blockerText: "The Engineer has not reported completion. Continue the repair in this Session.",
     };
-    if (workflowSegmentHandoffs.wasDispatched(marker)) return paused;
+    if (dispatched) return paused;
 
     const resolved = await workflowSegmentHandoffs.resolvePending({
         marker,
@@ -242,14 +253,17 @@ async function runSavedRepairTurn(
     });
     if (resolved.kind !== "pending")
         throw new Error("message" in resolved ? resolved.message : "The repair segment cannot be resumed.");
-    await request.beforeDispatch?.();
-    await runActiveAgentTurn({
+    const agentName = agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER;
+    await switchActiveAgent(hostedSession, { agentName, cwd });
+    await runRootTurn({
         hostedSession,
-        agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
+        agentName,
         userRequest: `${request.userRequest}\n\n${savedRepairReplyInstruction}`,
-        cwd,
         dispatchKind: "validation_repair",
         taskId: request.repairGeneration,
+        prepareDispatch: request.prepareDispatch,
+        recordDispatch: request.recordDispatch,
+        onDispatch: () => onDispatch?.(request.repairGeneration),
     });
     return claim() ?? paused;
 }
@@ -259,12 +273,18 @@ export interface ValidationSessionOptions {
     semanticReviewPort?: SemanticReviewPort;
     reviewerInput?: ReviewerInput;
     supportsValidationRepairHandoff?: boolean;
+    onSavedRepairDispatch?: (generation: string) => void;
 }
 
 /** Bind validation to a live Session and its external Agent runner. */
 export function createValidationSessionPort(
     hostedSession: HostedSession,
-    { semanticReviewPort, reviewerInput, supportsValidationRepairHandoff }: ValidationSessionOptions = {},
+    {
+        semanticReviewPort,
+        reviewerInput,
+        supportsValidationRepairHandoff,
+        onSavedRepairDispatch,
+    }: ValidationSessionOptions = {},
 ): ValidationSessionPort<LiveValidationInteractionMetadata> {
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
     const runReviewer = createHostedValidationReviewer(hostedSession, isolatedSessions, reviewerInput);
@@ -283,7 +303,7 @@ export function createValidationSessionPort(
         clearPosition: (planName) => clearValidationPosition(hostedSession, planName),
         getCurrentProgress: () => sessionValidationFeedback.getProgress(hostedSession),
         setCurrentProgress: (progress) => sessionValidationFeedback.setProgress(hostedSession, progress),
-        emitStatus: (message, level, progress, messageId) => {
+        emitStatus: (message, level, progress, options) => {
             const capability = hostedSession.getManagedOperationCapability?.();
             if (progress?.deliveryReport && capability) {
                 progress = {
@@ -305,7 +325,7 @@ export function createValidationSessionPort(
                 };
             }
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress, messageId);
+            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress, options);
             // Footer persistence can catch a save error. Do not return control to phase writes after it.
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },
@@ -323,7 +343,12 @@ export function createValidationSessionPort(
         ...(segmentSessionId &&
             supportsValidationRepairHandoff && {
                 segmentSessionId,
-                runSavedRepairTurn: (request: SavedRepairTurnRequest) => runSavedRepairTurn(hostedSession, request),
+                hasSavedRepairDispatch: (generation: string) => {
+                    const saved = matchingSavedRepairSegment(hostedSession, generation);
+                    return !!saved && workflowSegmentHandoffs.wasDispatched(saved.marker);
+                },
+                runSavedRepairTurn: (request: SavedRepairTurnRequest) =>
+                    runSavedRepairTurn(hostedSession, request, onSavedRepairDispatch),
                 restoreExecutionAgentAfterRepair: async () => {
                     if (hostedSession.getRootAgentName() !== agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER)
                         return;
@@ -398,7 +423,10 @@ export function createValidationSessionPort(
         },
         getAgentDisplayName: (agentName, projectRoot) => agentRegistry.displayName(agentName, projectRoot),
         handoffVerifiedPublication: async (projectRoot) => {
-            if (!hostedSession.getRootAgentSession?.()) return;
+            if (!hostedSession.getRootAgentSession?.()) {
+                hostedSession.rebindProjectRoot(projectRoot);
+                return;
+            }
             await switchActiveAgent(hostedSession, {
                 agentName: agentRegistry.ids.primary.ENGINEER,
                 cwd: projectRoot,

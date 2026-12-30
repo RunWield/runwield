@@ -685,6 +685,7 @@ const GUIDED_REVIEW_FIXTURE = {
 
 const GUIDE_DEV_VARIANTS = [
     { id: "ready", label: "Ready explainer + widget" },
+    { id: "review-status", label: "Review status panels" },
     { id: "pending-usage", label: "Running + usage pending" },
     { id: "reported-usage", label: "Completed + reported usage" },
     { id: "partial-usage", label: "Completed + partial usage" },
@@ -754,6 +755,27 @@ function buildCodeReviewDevPayload(variant) {
             ],
         },
     };
+    if (variant === "review-status") {
+        const guideJob = {
+            id: "dev-guide-status",
+            provider: "guide",
+            providerName: "fixture",
+            model: "dev-fixture",
+            elapsedMs: 1200,
+            usageState: "available",
+            tokens: { inputTokens: 1240, outputTokens: 250 },
+            cost: { usd: 0.012 },
+        };
+        return {
+            ...base,
+            standaloneReview: { mode: "branch" },
+            devGuideCapabilities: { available: true, providers: [{ id: "ai-review", available: true }] },
+            devGuideResult: GUIDED_REVIEW_FIXTURE,
+            devGuideJobRunning: { ...guideJob, status: "running" },
+            devGuideJobDone: { ...guideJob, status: "done", elapsedMs: 3000 },
+            devAiReviewJob: { ...guideJob, provider: "ai-review" },
+        };
+    }
     if (variant === "no-provider") {
         return {
             ...base,

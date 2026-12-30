@@ -8,7 +8,7 @@ import {
     type ValidationProgressRecord,
     type TriageMeta,
 } from "./state.ts";
-import type { ValidationSessionPort, ValidationStatusLevel } from "./host-contract.ts";
+import type { ValidationSessionPort, ValidationStatusLevel, ValidationStatusOptions } from "./host-contract.ts";
 import { readCiAttempts, SEMANTIC_REVIEW_CYCLES } from "./validation-policy.ts";
 import { agentRegistry } from "@runwield/agents";
 import { buildValidationUserMessage, validationUserMessage } from "./validation-user-messages.ts";
@@ -87,7 +87,7 @@ function seedProgressForStatus(triageMeta: TriageMeta): ValidationProgressRecord
         // starting over at one.
         totalCycle: rounds + readCiAttempts(triageMeta) + 1,
         checks: {
-            ci: ciDone ? "passed" : "pending",
+            ci: triageMeta.validationCiSkipped ? "skipped" : ciDone ? "passed" : "pending",
             semanticReview: semanticDone ? "passed" : ciDone ? "running" : "pending",
             humanReview: semanticDone ? "running" : "pending",
             merge: "pending",
@@ -121,14 +121,16 @@ export function emitProgress(
     message: string,
     level: ValidationStatusLevel,
     patch: ValidationProgressPatch,
+    options?: ValidationStatusOptions,
 ): void {
     const current = args.session.getCurrentProgress() || seedProgressForStatus(args.triageMeta);
     const next = updateValidationProgress(current, patch);
+    if (args.triageMeta.validationCiSkipped && !patch.checks?.ci) next.checks.ci = "skipped";
     // The total counts passes through the loop, so it can never sit below the round
     // it is qualifying. Rounds advance within a run while the total was seeded once
     // from durable counters, which is how the panel came to read "round 2/3 (total 1)".
     const total = Math.max(next.totalCycle || 0, next.cycle || 0, current.totalCycle || 0);
-    emitStatus(args, message, level, total > 0 ? { ...next, totalCycle: total } : next);
+    args.session.emitStatus(message, level, total > 0 ? { ...next, totalCycle: total } : next, options);
 }
 
 /**

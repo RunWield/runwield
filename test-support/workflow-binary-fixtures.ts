@@ -13,6 +13,7 @@ const BINARIES = ["mnemoteca", "cymbal", "ketch", "osascript"];
 
 interface WorkflowBinaryFixtureOptions {
     githubUnavailable?: boolean;
+    useRealCymbal?: boolean;
 }
 
 /** Install only external boundaries used by the default workflow scenarios. */
@@ -22,40 +23,52 @@ export async function writeWorkflowBinaryFixtures(
 ): Promise<string> {
     const binDir = join(root, "bin");
     await fsMkdir(binDir, { recursive: true });
-    const names = options.githubUnavailable ? [...BINARIES, "gh"] : BINARIES;
+    const names = (options.githubUnavailable ? [...BINARIES, "gh"] : BINARIES).filter(
+        (name) => name !== "cymbal" || !options.useRealCymbal,
+    );
     const native = platform === "win32" ? await nativeFixture() : null;
-    await Promise.all(names.map(async (name) => {
-        const path = join(binDir, native ? `${name}.exe` : name);
-        if (native) {
-            try {
-                await link(native, path);
-            } catch (error) {
-                if (!(error instanceof Error && "code" in error && error.code === "EXDEV")) throw error;
-                await copyFile(native, path);
+    await Promise.all(
+        names.map(async (name) => {
+            const path = join(binDir, native ? `${name}.exe` : name);
+            if (native) {
+                try {
+                    await link(native, path);
+                } catch (error) {
+                    if (!(error instanceof Error && "code" in error && error.code === "EXDEV")) throw error;
+                    await copyFile(native, path);
+                }
+            } else {
+                await symlink(EXECUTABLE, path);
             }
-        } else {
-            await symlink(EXECUTABLE, path);
-        }
-    }));
+        }),
+    );
     return binDir;
 }
 
 let nativeCompilation: Promise<string> | undefined;
 function nativeFixture(): Promise<string> {
-    return nativeCompilation ??= (async () => {
+    return (nativeCompilation ??= (async () => {
         const root = await mkdtemp(join(tmpdir(), "workflow-native-fixture-"));
         const binary = join(root, "helper.exe");
         process.once("exit", () => rmSync(root, { recursive: true, force: true }));
         const source = fromFileUrl(new URL("./workflow-binary-fixture.ts", import.meta.url));
         const args = versions.bun
-            ? ["build", "--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", source, "--outfile", binary]
+            ? [
+                  "build",
+                  "--compile",
+                  "--no-compile-autoload-dotenv",
+                  "--no-compile-autoload-bunfig",
+                  source,
+                  "--outfile",
+                  binary,
+              ]
             : ["compile", "-A", "--no-check", "--output", binary, source];
         const result = await captureForegroundProcess(execPath, { args, cwd: root, timeoutMs: 60_000 });
         if (result.code !== 0) {
             throw new Error(`Native workflow fixture compilation failed: ${new TextDecoder().decode(result.stderr)}`);
         }
         return binary;
-    })();
+    })());
 }
 
 /** Fail even if an optional external-call error was caught by the application. */

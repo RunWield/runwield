@@ -1733,7 +1733,7 @@ test("Workflow Resume submits the Plan revision and reports progress and errors 
             settle(Response.json({ operationId: liveOperation.operationId, status: "running" }, { status: 202 }));
         });
         assertStringIncludes(sidebar().textContent, "Running the tests in the execution worktree.");
-        assertEquals(sidebar().querySelector('li[aria-current="step"] span').textContent, "Verification Command");
+        assertEquals(sidebar().querySelector('li[aria-current="step"] span').textContent, "Mechanical Validation");
         assertEquals(resume().textContent, "Open Session");
         await act(() => resume().click());
         assertEquals(container.querySelector(".session-stream-panel").inert, false);
@@ -2981,4 +2981,35 @@ test("WS-PLAN-5: a takeover link shows its live question over a stored operation
                       snapshot: {},
                   }),
     );
+});
+
+test("the Session timeline shows each Epic finding decision without an empty requirement change", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const events = [
+        {
+            type: "tool_end",
+            toolCallId: "deviation-decisions",
+            toolName: "record_plan_deviation",
+            details: {
+                epicName: "Exports",
+                findingDecisions: [
+                    { findingId: "R1-1", title: "Preview", decision: "deferred", reason: "Wait for the redesign." },
+                    { findingId: "R1-2", title: "JSON", decision: "wont_fix", reason: "Keep CSV only." },
+                ],
+            },
+        },
+        {
+            type: "tool_end",
+            toolCallId: "empty-deviation",
+            toolName: "record_plan_deviation",
+            details: { findingDecisions: [] },
+        },
+    ];
+    const html = renderToStaticMarkup(createElement(SessionTimeline, { events }));
+    assertStringIncludes(html, "Plan Deviation recorded on Epic Exports.");
+    assertStringIncludes(html, "R1-1 — Preview: Deferred. Wait for the redesign.");
+    assertStringIncludes(html, "R1-2 — JSON: Won&#39;t fix. Keep CSV only.");
+    assertEquals(html.match(/<strong>Plan Deviation<\/strong>/g)?.length, 1);
+    assertEquals(html.includes("Replacement requirement"), false);
 });

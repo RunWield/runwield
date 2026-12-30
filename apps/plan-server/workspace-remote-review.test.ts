@@ -2,7 +2,7 @@ import { versions } from "node:process";
 import { mkdir as fsMkdir, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
 
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -15,6 +15,7 @@ import {
     remoteCommentToPlannotatorAnnotation,
 } from "./react/remote-review-payload.ts";
 import type { RemoteCommentRecord, RemoteSelectionMeta } from "./react/remote-review-payload.ts";
+import { resolveRemoteReviewSession } from "./react/remote-review-session.ts";
 import { RemoteCommentStateList } from "./react/RemoteCommentStateList.tsx";
 
 test("remote review legacy anchors stay in Plannotator sidebar without fallback highlighting metadata", () => {
@@ -244,4 +245,19 @@ test("remote Workspace wrapper serves built Astro client assets", async () => {
     } finally {
         await fsRm(assetPath).catch(() => {});
     }
+});
+
+test("WS-SHARE-1: review resolves the Shared Space from the URL and rejects a conflicting prop", () => {
+    const href = "https://plans.example.com/p/shared-1#key=plan-key&cap=review-cap&role=reviewer";
+    const expected = {
+        serverUrl: "https://plans.example.com",
+        apiBaseUrl: "https://plans.example.com",
+        spaceId: "shared-1",
+        contentKey: "plan-key",
+        bearerCapability: "review-cap",
+        role: "reviewer",
+    };
+    assertEquals(resolveRemoteReviewSession(href), expected);
+    assertEquals(resolveRemoteReviewSession(href, "shared-1"), expected);
+    assertThrows(() => resolveRemoteReviewSession(href, "another-space"), Error, "does not match");
 });

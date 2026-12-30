@@ -20,8 +20,11 @@ export { WorkflowAttemptChangedError } from "./progress.ts";
 
 /** Carries the host's checkout and collaboration preferences into execution. */
 export interface StartWorkflowOptions {
+    signal?: AbortSignal;
     executionCheckout?: string;
     expectedRevision?: string;
+    retryAfterRepair?: boolean;
+    repairLocalCommandBaseline?: string | null;
     collaborationStyle?: "autonomous" | "pair";
     collaborationRecommendation?: "autonomous" | "pair";
 }

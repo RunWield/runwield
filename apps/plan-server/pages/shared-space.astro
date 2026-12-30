@@ -15,10 +15,9 @@ if (
     return new Response("Not found", { status: 404 });
 }
 
-const spaceId = Astro.params.spaceId ?? "";
 ---
 <ReviewLayout title="Remote Plan Review · RunWield Workspace">
-    <RemotePlanReview spaceId={spaceId} client:only="react">
+    <RemotePlanReview client:only="react">
         <div slot="fallback"><LoadingSurface label="Loading Shared Space" /></div>
     </RemotePlanReview>
 </ReviewLayout>

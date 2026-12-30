@@ -2,6 +2,7 @@ import { appendFile as fsAppendFile } from "node:fs/promises";
 import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
+import { cleanDeliveredPlan } from "@runwield/workflow/delivered-cleanup";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
@@ -140,7 +141,7 @@ test("SessionRuntime exposes opaque ids and snapshots, never HostedSession objec
     assertEquals("getActiveOnMessage" in runtime.listSessions()[0], false);
 });
 
-test("SessionRuntime snapshots keep Session names current with transcript changes", () => {
+test("SessionRuntime snapshots use the hosted Session Name rather than the Pi segment name", () => {
     const sessionHost = new SessionHost();
     const runtime = makeRuntime({ sessionHost });
     const cwd = runtimeProjectRoot();
@@ -166,7 +167,8 @@ test("SessionRuntime snapshots keep Session names current with transcript change
         toolCalls: 1,
         compactionCount: 0,
     });
-    sessionManager.appendSessionInfo("Renamed Session");
+    session.setSessionName("Renamed Session");
+    sessionManager.appendSessionInfo("Older segment name");
     assertEquals(runtime.getSessionSnapshot(session.id)?.name, "Renamed Session");
 });
 
@@ -1410,6 +1412,71 @@ test("CORE-TUI-11: Engineer uses the launch checkout after releasing an executio
     );
 });
 
+test("a saved Planner Session reopens in the primary checkout after another Session delivers its Plan", async () => {
+    await withRuntimeCommandFixture(
+        "delivered-planning-checkout-",
+        async ({ projectRoot, alternateRoot, setModelMessages }) => {
+            const launch = join(alternateRoot, "launch");
+            await createRuntimeCommandLinkedWorktree(projectRoot, launch);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const runtime = createSessionRuntime();
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: launch, agentName: "planner" });
+                setModelMessages([
+                    fauxAssistantMessage(fauxToolCall("write_plan", { name: "original", body: "Draft." })),
+                    fauxAssistantMessage(fauxText("Draft saved.")),
+                ]);
+                equal((await runtime.promptUserTurn(sessionId, { initialRequest: "Save a draft." })).ok, true);
+                const snapshot = runtime.getSessionSnapshot(sessionId);
+                assert(snapshot?.managed);
+                const plan = await plans.get("original");
+                const worktree = await projectGit.worktree(project, plan.id);
+                assert(worktree);
+                await runtime.closeSession(sessionId);
+
+                const writer = await plans.lock(plan.id, "Another Session");
+                try {
+                    const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+                    const baseCommit = await git(project.root, ["rev-parse", "main"]);
+                    await plans.start(writer, planRevision(approved), {
+                        mode: "worktree",
+                        baseBranch: "main",
+                        baseCommit,
+                        baselineTree: await git(project.root, ["rev-parse", "main^{tree}"]),
+                    });
+                    await fsWriteFile(join(worktree.path, "delivered.txt"), "Delivered.\n");
+                    await git(worktree.path, ["add", "delivered.txt"]);
+                    await git(worktree.path, ["commit", "-m", "Deliver change"]);
+                    const commit = await git(worktree.path, ["rev-parse", "HEAD"]);
+                    await plans.advance(writer, { type: "implement", commit });
+                    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                    await git(project.root, ["merge", "--ff-only", worktree.branch]);
+                    await plans.advance(writer, {
+                        type: "publication",
+                        outcome: { status: "published", commit, landingBranch: "main" },
+                    });
+                    await plans.advance(writer, { type: "verify", at: new Date().toISOString() });
+                    const cleanup = await cleanDeliveredPlan(project, writer);
+                    equal(cleanup.kind, "removed", JSON.stringify(cleanup));
+                    await rejects(fsStat(worktree.path), { code: "ENOENT" });
+                } finally {
+                    await plans.unlock(writer);
+                }
+                const resumed = await runtime.resumeSession({
+                    cwd: launch,
+                    sessionId: snapshot.managed.runwieldSessionId,
+                });
+                assert(resumed);
+                equal(resumed.cwd, project.root);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        },
+    );
+});
+
 for (const failure of ["registry loss", "foreign checkout"] as const) {
     test(`CORE-TUI-12: planning refuses to replace its recorded checkout after ${failure}`, async () => {
         await withRuntimeCommandFixture(
@@ -2247,6 +2314,99 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
     });
 }
 
+for (const entry of ["resumed planning", "direct Session"]) {
+    test(`CORE-PRODUCT-HANDOFF-1: Architect starts after Product Review chat revises the agreement (${entry})`, async () => {
+        await withRuntimeCommandFixture(
+            "product-review-chat-handoff-",
+            async ({ projectRoot, setModelResponseFactories }) => {
+                await git(projectRoot, ["init", "-b", "main"]);
+                await configureFixtureIdentity(projectRoot);
+                await git(projectRoot, ["commit", "--allow-empty", "-m", "Initial commit"]);
+                const { plans } = openPlanStore(await projects.open(projectRoot));
+                const draft = await plans.beginProductDraft({
+                    name: "personal-chat",
+                    body: "# Personal chat\n\n## Product Agreement\n\nShow recent messages.",
+                });
+                const revisedBody = `${draft.body.trimEnd()}\n\nKeep drafts after reconnecting.`;
+                const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "product-planner" });
+                let reviews = 0;
+                try {
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: () => true,
+                        async requestInteraction(request) {
+                            equal(request.type, "plan_review");
+                            equal(request._meta?.planId, draft.id);
+                            if (++reviews === 1) {
+                                return {
+                                    outcome: "accepted",
+                                    _meta: {
+                                        approved: false,
+                                        conversationTurn: true,
+                                        feedback: "Keep drafts after reconnecting.",
+                                    },
+                                };
+                            }
+                            equal(reviews, 2);
+                            equal((await plans.get(draft.id)).body, revisedBody);
+                            return {
+                                outcome: "accepted",
+                                _meta: {
+                                    approved: true,
+                                    approvalAction: "product_continue",
+                                    productDestination: "architect",
+                                },
+                            };
+                        },
+                    });
+                    setModelResponseFactories([
+                        () => fauxAssistantMessage(fauxToolCall("write_plan", { id: draft.id, mode: "review" })),
+                        () =>
+                            fauxAssistantMessage(
+                                fauxToolCall("write_plan", {
+                                    id: draft.id,
+                                    body: revisedBody,
+                                    expectedHash: createHash("sha256").update(draft.body).digest("hex"),
+                                    mode: "review",
+                                }),
+                            ),
+                        async ({ messages }) => {
+                            equal(runtime.getRuntimeActiveAgentName(sessionId), "architect");
+                            const accepted = await plans.get(draft.id);
+                            equal(accepted.state.status, "draft");
+                            const revision = accepted.product?.currentAcceptedRevisionId;
+                            assert(revision);
+                            const handoff = JSON.stringify(messages.findLast(({ role }) => role === "user"));
+                            assertStringIncludes(handoff, revision);
+                            assertStringIncludes(handoff, "Keep drafts after reconnecting.");
+                            await rejects(plans.lock(draft.id, "Another Session during Architect turn"), PlanInUse);
+                            return fauxAssistantMessage(fauxText("I will plan the technical work."));
+                        },
+                    ]);
+                    const initialRequest = "Review the Product Agreement.";
+                    if (entry === "resumed planning") {
+                        const result = await runtime.runPlanningAgent(sessionId, {
+                            agentName: "product-planner",
+                            initialRequest,
+                            planName: draft.name,
+                            triageMeta: { planId: draft.id },
+                        });
+                        equal(result.outcome, "no_call");
+                    } else {
+                        const result = await runtime.promptUserTurn(sessionId, { initialRequest });
+                        equal(result.ok, true);
+                    }
+                    equal(reviews, 2);
+                    equal(runtime.getRuntimeActiveAgentName(sessionId), "architect");
+                    equal(await runtime.getLastAssistantText(sessionId), "I will plan the technical work.");
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                }
+            },
+        );
+    });
+}
+
 for (const origin of ["planning", "execution"]) {
     test(`load-plan reopens an implemented Epic child with Planner in its ${origin} worktree`, async () => {
         await withRuntimeCommandFixture("replan-child-", async ({ projectRoot, setModelResponseFactories }) => {
@@ -2290,8 +2450,12 @@ for (const origin of ["planning", "execution"]) {
             try {
                 const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
                 let sawNotes = false;
+                let handoff = "";
                 setModelResponseFactories([
-                    () => fauxAssistantMessage(fauxToolCall("bash", { command: "cat notes.txt" })),
+                    ({ messages }) => {
+                        handoff = JSON.stringify(messages);
+                        return fauxAssistantMessage(fauxToolCall("bash", { command: "cat notes.txt" }));
+                    },
                     (context) => {
                         sawNotes = JSON.stringify(context.messages).includes("Only in the child worktree");
                         return fauxAssistantMessage(fauxText("What would you like to change?"));
@@ -2334,6 +2498,12 @@ for (const origin of ["planning", "execution"]) {
                 assertEquals(await load(), []);
                 equal(runtime.getEffectiveAgentName(sessionId), "planner");
                 equal(sawNotes, true);
+                assert(
+                    handoff.includes(
+                        `(ID ${child.id}). The execution worktree holds its implementation commit ${commit}.`,
+                    ),
+                );
+                assert(handoff.includes(child.body));
                 await rejects(plans.lock(child.id, "Other Session"), PlanInUse);
                 const draft = await plans.get(child.id);
                 equal(draft.state.status, "draft");

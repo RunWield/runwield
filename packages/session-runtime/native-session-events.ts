@@ -1,9 +1,10 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { lazyStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AgentDefinition } from "@runwield/agents";
+import { openAISpeedLabels, readOpenAISpeedFallback } from "@runwield/pi-ai/openai-speed";
 import { formatProviderError, formatProviderRetryExhaustion, normalizeToolResult } from "@runwield/pi-ai/turn";
-import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
+import { emitHostedSessionRuntimeEvent, emitSystemStatus } from "./event-publication.ts";
 import { describeRuntimeTool, RuntimeEventTypes, type RuntimeEventDraft } from "./events.ts";
 import { sessionExecutionRecording } from "./execution-recording.ts";
 import type { HostedSession } from "./hosted-session.ts";
@@ -77,7 +78,7 @@ function attach({
     let currentAssistantMessageId: string | null = null;
     let currentThinkingMessageId: string | null = null;
     const toolStartedAt: Map<string, number> = new Map();
-    const runtimeTools: Map<string, ReturnType<typeof describeRuntimeTool>> = new Map();
+    const runtimeToolArgs = new Map<string, Parameters<typeof describeRuntimeTool>[1]>();
     const runtimeAgentName = agent.displayName || agent.name;
     let cancellationSignal: AbortSignal | undefined;
 
@@ -272,7 +273,7 @@ function attach({
                 invokedToolNames.push(event.toolName);
                 toolStartedAt.set(callId, Date.now());
                 const runtimeTool = describeRuntimeTool(event.toolName, event.args);
-                runtimeTools.set(event.toolCallId, runtimeTool);
+                runtimeToolArgs.set(callId, event.args);
                 if (hostedSession?.cwd) {
                     void sessionExecutionRecording.legacyTools.start(
                         event.toolCallId,
@@ -336,12 +337,17 @@ function attach({
                         ].join("\n"),
                     );
                 }
+                const result = normalizeToolResult(event.partialResult);
                 emitRuntimeEvent({
                     type: RuntimeEventTypes.TOOL_UPDATE,
                     toolCallId: event.toolCallId,
                     ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-                    ...(runtimeTools.get(event.toolCallId) || describeRuntimeTool(event.toolName, event.args)),
-                    ...normalizeToolResult(event.partialResult),
+                    ...describeRuntimeTool(
+                        event.toolName,
+                        runtimeToolArgs.get(event.toolCallId) ?? event.args,
+                        result.details,
+                    ),
+                    ...result,
                 });
                 break;
             }
@@ -374,17 +380,18 @@ function attach({
                         ].join("\n"),
                     );
                 }
+                const result = normalizeToolResult(event.result);
                 emitRuntimeEvent({
                     type: RuntimeEventTypes.TOOL_END,
                     toolCallId: event.toolCallId,
                     ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-                    ...(runtimeTools.get(event.toolCallId) || describeRuntimeTool(event.toolName, undefined)),
+                    ...describeRuntimeTool(event.toolName, runtimeToolArgs.get(callId), result.details),
                     isError: Boolean(event.isError),
-                    ...normalizeToolResult(event.result),
+                    ...result,
                     durationMs,
                 });
                 toolStartedAt.delete(event.toolCallId);
-                runtimeTools.delete(event.toolCallId);
+                runtimeToolArgs.delete(callId);
                 break;
             }
             case "turn_start": {
@@ -470,7 +477,7 @@ function attach({
             cancellationSignal = undefined;
             invokedToolNames = [];
             toolStartedAt.clear();
-            runtimeTools.clear();
+            runtimeToolArgs.clear();
             thinkingActive = false;
             currentAssistantMessageId = null;
             currentThinkingMessageId = null;
@@ -478,5 +485,36 @@ function attach({
     };
 }
 
+const reportedSpeedFallbacks = new WeakMap<HostedSession, Set<string>>();
+
+function observeOpenAISpeed(session: AgentSession, hostedSession: HostedSession): void {
+    const reported = reportedSpeedFallbacks.get(hostedSession) ?? new Set<string>();
+    reportedSpeedFallbacks.set(hostedSession, reported);
+    const stream = session.agent.streamFunction;
+    // Compaction consumes the same stream, but does not emit an assistant message_end event.
+    session.agent.streamFunction = (model, context, options) =>
+        lazyStream(
+            model,
+            async () => await stream(model, context, options),
+            {
+                onEvent(event) {
+                    if (event.type !== "done" && event.type !== "error") return;
+                    const fallback = readOpenAISpeedFallback(event.type === "done" ? event.message : event.error);
+                    if (!fallback) return;
+                    const { chosen, used } = fallback;
+                    const key = JSON.stringify([model.provider, model.id, chosen, used]);
+                    if (reported.has(key)) return;
+                    const shown = emitSystemStatus(
+                        hostedSession,
+                        `${model.name} is not available at ${openAISpeedLabels[chosen]} on this account. Using ${openAISpeedLabels[used]}.`,
+                        { level: "info" },
+                    );
+                    if (shown) reported.add(key);
+                },
+            },
+            options?.signal,
+        );
+}
+
 /** Translate native Pi Session events for root and isolated Agent invocations. */
-export const nativePiSessionEvents = { attach };
+export const nativePiSessionEvents = { attach, observeOpenAISpeed };

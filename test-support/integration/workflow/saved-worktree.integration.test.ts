@@ -108,17 +108,20 @@ test("setup failure leaves a Plan ready and keeps the checkout for an explicit c
     await started.release();
 });
 
-test("a setup command that changes tracked work preserves the changed file without starting a Plan", async (t) => {
+test("CORE-PUB-27: startup accepts and records approved setup changes to a tracked file", async (t) => {
     const { project, root, workflow, plan, plans } = await setupFixture(t);
     setExactProjectCustomSetting(
         "worktree_setup_command",
         command("require('node:fs').writeFileSync('feature.txt', 'unexpected')"),
         root,
     );
-    await assert.rejects(workflow.startOrResume(), /changed project files/);
+    const started = await workflow.startOrResume();
+    t.after(() => started.release());
     const tree = await projectGit.worktree(project, plan.id);
     assert.ok(tree);
     assert.equal(await readFile(join(tree.path, "feature.txt"), "utf8"), "unexpected");
     assert.equal(await git(tree.path, ["show", "HEAD:feature.txt"]), "before");
-    assert.equal((await plans.get(plan.id)).state.executionId, undefined);
+    const saved = (await plans.get(plan.id)).state;
+    assert.ok(saved.executionId && saved.execution?.mode === "worktree");
+    assert.deepEqual(saved.execution.setupHookAdjustment?.files, ["feature.txt"]);
 });

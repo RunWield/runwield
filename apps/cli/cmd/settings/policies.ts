@@ -18,6 +18,7 @@ interface PolicySetting {
     key:
         | "codereview"
         | "guidedReview"
+        | "mechanicalValidation"
         | "defaultProjectTrust"
         | "plans.autoMergeIntoTargetBranch"
         | "generateManualQaChecklist";
@@ -42,6 +43,22 @@ export function getPolicySettings(projectRoot: string): PolicySetting[] {
                 { value: "ask", label: "Ask", description: "Offer code review before merging (default)" },
                 { value: "always", label: "Always", description: "Require code review before merging" },
                 { value: "none", label: "Never", description: "Merge after automated validation without this gate" },
+            ],
+        },
+        {
+            key: "mechanicalValidation",
+            title: "Mechanical validation",
+            current: executionPreferences.mechanicalValidation,
+            description: "Choose which automated Project checks run",
+            choices: [
+                {
+                    value: "auto",
+                    label: "Auto (default)",
+                    description:
+                        "Affected tests for Quick Fixes and review repairs when available; full checks otherwise",
+                },
+                { value: "full", label: "Full", description: "Always run the full Verification Command" },
+                { value: "off", label: "Off", description: "Skip Mechanical Validation" },
             ],
         },
         {

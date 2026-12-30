@@ -19,6 +19,7 @@ import { parseProjectId } from "@runwield/projects";
 
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
 import { executePlan } from "./interactive-execution.ts";
+import { runPlanningAgent } from "./interactive-planning.ts";
 import { dispatchPostTriage } from "./interactive-routing.ts";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { projectGit } from "@runwield/projects";
@@ -392,23 +393,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
         // If review publishes an accepted event, dispatch from that event.
         // Tool-result transcript messages are display and audit data only.
         const planEvent = rootWorkflowEvent?.kind === "plan_review" ? rootWorkflowEvent : null;
-        const outcome = planEvent?.kind === "plan_review" ? (planEvent.payload as PlanReviewEventPayload) : null;
-        const planningDecision = decidePostPlanning(outcome, {
-            planningAgentName: agentName,
-            fallbackTriageMeta: {},
-        });
-        await runDuringWorkflowTransition(() =>
-            recordWorkflowMetricImpl({
-                category: "planning",
-                event: "decision",
-                agentName,
-                planName:
-                    typeof planningDecision.payload.planName === "string"
-                        ? planningDecision.payload.planName
-                        : undefined,
-                details: summarizeWorkflowDecision(planningDecision),
-            }),
-        );
+        const reviewOutcome = planEvent?.kind === "plan_review" ? (planEvent.payload as PlanReviewEventPayload) : null;
         if (planEvent) {
             try {
                 workflowEvents(hostedSession).settle(planEvent);
@@ -417,6 +402,40 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 throw error;
             }
         }
+        const handoff =
+            reviewOutcome?.outcome === "product_accepted_continue" ? reviewOutcome.productHandoff : undefined;
+        const planningAgentName = handoff?.destination ?? agentName;
+        const outcome = handoff
+            ? await runDuringWorkflowTransition(() =>
+                  runPlanningAgent({
+                      agentName: handoff.destination,
+                      initialRequest: handoff.initialRequest,
+                      planName: handoff.planName,
+                      triageMeta: reviewOutcome?.triageMeta,
+                      images: reviewOutcome?.images,
+                      intent: "resume",
+                      hostedSession,
+                      sessionManager,
+                      signal,
+                  }),
+              )
+            : reviewOutcome;
+        const planningDecision = decidePostPlanning(outcome, {
+            planningAgentName,
+            fallbackTriageMeta: {},
+        });
+        await runDuringWorkflowTransition(() =>
+            recordWorkflowMetricImpl({
+                category: "planning",
+                event: "decision",
+                agentName: planningAgentName,
+                planName:
+                    typeof planningDecision.payload.planName === "string"
+                        ? planningDecision.payload.planName
+                        : undefined,
+                details: summarizeWorkflowDecision(planningDecision),
+            }),
+        );
         if (signal?.aborted) {
             completeWorkflowTransition();
             signal.throwIfAborted();
@@ -558,7 +577,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             const activeWorkflowAfterExecution = hostedSession.getActiveExecutionWorkflow();
             const executionCanceledBeforeStart = executionResult?.canceled && !activeWorkflowAfterExecution;
             const executionOwner = executionCanceledBeforeStart
-                ? agentName
+                ? planningAgentName
                 : executionRoles.planRuntimeAgent(
                       activeWorkflowAfterExecution?.executionAgent || executionRoles.planPolicyOwner(triageMeta),
                   );
@@ -595,7 +614,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     triageMeta: validationTriageMeta,
                     sessionManager,
                     executionContext: executionResult.executionContext,
-                    finalAgentName: agentName,
+                    finalAgentName: planningAgentName,
                     git: projectGit,
                     localCI: sessionMechanicalValidation,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
@@ -739,8 +758,16 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         const attempt = await resumeReportedPlanAttempt(hostedSession, projectRoot, savedWorkflow);
                         verified = true;
                         completionCwd = attempt.state.executionCwd || projectRoot;
-                        if (!quickFix && !workflow.validationContinuation)
-                            await attempt.acceptCompletion({ executionReport: acceptedCompletion.report });
+                        if (!quickFix && !workflow.validationContinuation) {
+                            const { adjustment } = await attempt.acceptCompletion({
+                                executionReport: acceptedCompletion.report,
+                            });
+                            if (adjustment)
+                                emitSystemStatus(hostedSession, `Git hook adjusted: ${adjustment.files.join(", ")}.`, {
+                                    header: "RunWield",
+                                });
+                            // A saved hook rejection continues into validation for repair.
+                        }
                         break;
                     } catch (error) {
                         const failure = error instanceof Error ? error.message : String(error);
@@ -751,7 +778,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                             emitSystemStatus(
                                 hostedSession,
                                 verified
-                                    ? `Workflow halted before validation because the implementation checkpoint failed: ${failure}`
+                                    ? `Could not save the implementation checkpoint. The execution files are preserved: ${failure}`
                                     : reportResumeErrorMessage(error instanceof Error ? error : String(error)),
                                 { level: "error", header: "RunWield" },
                             );

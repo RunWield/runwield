@@ -63,7 +63,7 @@ import { runPlanningAgent } from "./interactive-planning.ts";
 import { runMechanicalValidation, skipQuickFixMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
-import { projectGit } from "@runwield/projects";
+import { captureWorktreeTree, projectGit } from "@runwield/projects";
 
 import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/workflow/completion-outbox";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
@@ -191,7 +191,7 @@ function applyAutoSessionName(
 ): void {
     if (!sessionManager) return;
 
-    const existingName = sanitizeSessionName(sessionManager.getSessionName?.() || "");
+    const existingName = hostedSession.getSessionName();
     if (existingName) {
         emitHostedSessionRuntimeEvent(hostedSession, { type: RuntimeEventTypes.SESSION_RENAMED, name: existingName });
         return;
@@ -201,6 +201,7 @@ function applyAutoSessionName(
     if (!sessionName) return;
 
     sessionManager.appendSessionInfo?.(sessionName);
+    hostedSession.setSessionName(sessionName);
     emitHostedSessionRuntimeEvent(hostedSession, { type: RuntimeEventTypes.SESSION_RENAMED, name: sessionName });
 }
 
@@ -334,9 +335,24 @@ export async function dispatchPostTriage({
             return;
         }
 
+        let checkBaseTree: string | undefined;
+        // The Project can switch to auto after Engineer starts.
+        if (gitAvailable) {
+            try {
+                checkBaseTree = await captureWorktreeTree(projectRoot);
+            } catch {
+                checkCanceled();
+                emitSystemStatus(
+                    hostedSession,
+                    "Could not capture the Quick Fix baseline. Affected tests cannot be selected.",
+                    { header: "RunWield", level: "warning" },
+                );
+            }
+        }
         await activateAgent(route.agentName);
         hostedSession.setActiveExecutionWorkflow(
             createQuickFixWorkflow({
+                checkBaseTree,
                 triage: normalizedTriage,
                 projectRoot,
                 manualQaName,
@@ -404,8 +420,8 @@ export async function dispatchPostTriage({
             agentName: route.agentName,
             details: {
                 taskCompletedObserved: true,
-                mechanicalValidationRan: true,
-                mechanicalValidationPassed: mechanicalResult?.passed,
+                mechanicalValidationRan: !mechanicalResult.skipped,
+                mechanicalValidationPassed: mechanicalResult.skipped ? undefined : mechanicalResult.passed,
                 attempts: mechanicalResult?.attempts,
             },
         });

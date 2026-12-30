@@ -48,12 +48,20 @@ agent-browser install --with-deps
    reconnect/restart only after confirming the process and named browser session belong to the current execution
    worktree. Do not attach to or kill a server from another worktree; if ownership is ambiguous, start a separate
    worktree-scoped process on an available port and report the URL used.
-2. Open the page in an isolated named browser session so the same headed window can persist across implementation, Pair
-   checkpoints, and validation repairs. The session name must be assignment- and worktree-specific (for example, include
-   the Plan slug plus a short worktree or branch identifier); do not reuse a fixed shared name across assignments:
+2. Open the page in an isolated named browser session so the same page state can persist across implementation and
+   validation repairs. Sessions are headless by default; keep them that way for everything you verify yourself. The
+   session name must be assignment- and worktree-specific (for example, include the Plan slug plus a short worktree or
+   branch identifier); do not reuse a fixed shared name across assignments:
 
 ```bash
-agent-browser --headed --session runwield-<plan-slug>-<worktree-id> open http://localhost:3000
+agent-browser --session runwield-<plan-slug>-<worktree-id> open http://localhost:3000
+```
+
+Open a headed window only to show the user something: at a Pair checkpoint, when they ask to see it, or when they must
+act in it. Use a separate session so your own checks stay headless:
+
+```bash
+agent-browser --headed --session runwield-<plan-slug>-<worktree-id>-show open http://localhost:3000
 ```
 
 3. Set the viewport or device that matches the bug report or acceptance target:
@@ -196,9 +204,9 @@ agent-browser eval "Array.from(document.querySelectorAll('button')).map(b => b.t
 
 ## Cleanup
 
-Keep the named headed session available while the workflow is active, especially during Pair Execution or validation
-repair, so user-visible state is not discarded unnecessarily. Close sessions at terminal workflow completion, and always
-close auth or persistent-state sessions that are no longer needed:
+Keep the named session available while the workflow is active, including validation repair, so page state is not
+discarded unnecessarily. Keep a headed `-show` session open while the user is looking at it, then close it. Close
+sessions at terminal workflow completion, and always close auth or persistent-state sessions that are no longer needed:
 
 ```bash
 agent-browser close

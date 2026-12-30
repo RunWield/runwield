@@ -150,15 +150,19 @@ export class LaptopSessionControl {
         }
     }
 
-    #closeAdmission(admissionId: string): void {
+    async #closeAdmission(admissionId: string): Promise<void> {
         const admission = this.#admissions.get(admissionId);
         if (admission) admission.cancelled = true;
-        for (const [operation, ownerAdmission] of this.#operationAdmissions) {
-            if (ownerAdmission !== admissionId) continue;
-            this.#owners.get(operation)?.close();
-            this.#owners.delete(operation);
-            this.#operationAdmissions.delete(operation);
-        }
+        const owners = [...this.#operationAdmissions].filter(([, ownerAdmission]) => ownerAdmission === admissionId);
+        await Promise.all(
+            owners.map(async ([operation]) => {
+                const owner = this.#owners.get(operation);
+                owner?.close();
+                await owner?.awaitRolloverSettlement();
+                this.#owners.delete(operation);
+                this.#operationAdmissions.delete(operation);
+            }),
+        );
         this.#settleAdmission(admissionId);
     }
 
@@ -268,11 +272,13 @@ export class LaptopSessionControl {
         if (input.kind === "close") {
             const admissionId =
                 "admissionId" in input ? input.admissionId : this.#operationAdmissions.get(input.operation);
-            if (admissionId) this.#closeAdmission(admissionId);
+            if (admissionId) await this.#closeAdmission(admissionId);
             return {};
         }
         const payload = JSON.stringify(
-            input.kind === "create" ? [input.kind, input.sessionId, input.name] : [input.kind, input.sessionId],
+            input.kind === "create"
+                ? [input.kind, input.sessionId, input.name]
+                : [input.kind, input.sessionId, input.rollover],
         );
         if (this.#settledAdmissions.has(input.admissionId)) throw new Error("Session admission is settled");
         const prior = this.#admissions.get(input.admissionId);
@@ -325,9 +331,18 @@ export class LaptopSessionControl {
                 const { project, manifest } = this.#locate(input.sessionId);
                 const bound = this.#bind(project);
                 if (!manifest.archivedAt) {
-                    const selected = manifest.segments.find(
-                        (segment) => segment.segmentId === manifest.currentSegmentId,
-                    );
+                    const recovery = input.rollover;
+                    const successor =
+                        recovery &&
+                        manifest.segments.find((segment) => segment.segmentId === recovery.successorSegmentId);
+                    if (successor && successor.lineageParentSegmentId !== recovery?.predecessorSegmentId)
+                        throw new Error("Saved rollover successor does not match its predecessor");
+                    const selected =
+                        successor ??
+                        manifest.segments.find(
+                            (segment) =>
+                                segment.segmentId === (recovery?.predecessorSegmentId ?? manifest.currentSegmentId),
+                        );
                     if (selected) {
                         const locator = await readCatalogSafeRootSessionLocator({
                             cwd: selected.transcriptCwd,
@@ -357,7 +372,7 @@ export class LaptopSessionControl {
 
     close(): void {
         this.#closed = true;
-        for (const admissionId of this.#admissions.keys()) this.#closeAdmission(admissionId);
+        for (const admissionId of this.#admissions.keys()) void this.#closeAdmission(admissionId);
         this.#store.close();
     }
 }

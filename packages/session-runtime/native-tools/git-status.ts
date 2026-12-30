@@ -1,4 +1,4 @@
-import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { defineTool, type AgentToolResult, type ToolExposure } from "@earendil-works/pi-coding-agent";
 import { toolRegistry, type GitStatusPayload } from "@runwield/tools";
 import { detectGitOperation, formatGitFailure, runReadOnlyGit } from "./git-exec.ts";
 
@@ -7,6 +7,7 @@ const definition = gitStatusEntry.definition;
 
 interface GitStatusToolOptions {
     cwd: string;
+    exposure?: ToolExposure;
 }
 
 export interface GitStatusDetails {
@@ -17,9 +18,10 @@ export interface GitStatusDetails {
 
 type GitStatusToolResult = AgentToolResult<GitStatusDetails> & { isError?: boolean };
 
-export function createGitStatusTool({ cwd }: GitStatusToolOptions) {
+export function createGitStatusTool({ cwd, exposure = "direct" }: GitStatusToolOptions) {
     return defineTool<typeof definition.parameters, GitStatusDetails>({
         ...definition,
+        exposure,
         async execute(_toolCallId, params, signal): Promise<GitStatusToolResult> {
             try {
                 const validated = gitStatusEntry.validate(params);
@@ -51,6 +53,7 @@ export function createGitStatusTool({ cwd }: GitStatusToolOptions) {
                 return {
                     content: [{ type: "text", text: JSON.stringify(payload) }],
                     details: { cwd, status: payload },
+                    structuredContent: payload,
                 };
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);

@@ -28,9 +28,9 @@ requiring an always-running RunWield daemon.
 
 RunWield follows the Pi approach to agent tools: it gives the model good instructions and trusts it to follow them. In
 Core, the Planner has unrestricted edit, write, and shell tools and is told to write only Plan files. Guide is
-read-mostly, not universally read-only: its role permits explicitly requested ordinary Markdown preservation and
-requested images when a configured capability is available. Connect preserves those role boundaries as instructions,
-not host tool restrictions. Attached Mode uses the same trust model.
+read-mostly: it can save explanations as ordinary Markdown or single-page HTML on request, and create requested
+images when a configured capability is available. Connect preserves those role boundaries as instructions, not host
+tool restrictions. Attached Mode uses the same trust model.
 
 ## Decision
 
@@ -141,8 +141,9 @@ revision and action checks remain authoritative.
 
 Conversational instructions use host-native tools and a final addendum that overrides Core-only `artifact_written`
 and `/agent` directions, including loaded document formats. A requested PRD is reported by path without claiming Core
-registration; Guide's ordinary Markdown boundary remains. Existing host/MCP Memory or image capabilities may be used
-when available, but this entry creates no new bridge or persistence claim. Native permissions still apply.
+registration; Guide still saves explanations as ordinary Markdown or single-page HTML only on request. The host can
+use existing host or MCP Memory or image capabilities when available. This entry creates no new bridge or persistence
+claim. Native permissions still apply.
 
 Codex reuses per-field `connect.codex.roles` settings for Ideator and Guide on both entry paths. Both inherited fields
 keep the current context; an explicit model or effort requires native controls and a fresh worker that fetches its own

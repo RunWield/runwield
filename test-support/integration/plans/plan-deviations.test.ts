@@ -24,6 +24,17 @@ test("only accepted changes appear in delivery evidence, in the order the user a
     const latest = approvalHash(current.body);
     const accepted = await plans.decideDeviation(draft.id, latest, "Remove macOS.", writer);
     equal(accepted.state.approvedHash, latest);
+    deepEqual(accepted.state.findingDecisions, []);
+    deepEqual(
+        accepted.state.deviations.map(({ supersededRequirement, replacementRequirement }) => [
+            supersededRequirement,
+            replacementRequirement,
+        ]),
+        [
+            [undefined, undefined],
+            [undefined, undefined],
+        ],
+    );
     deepEqual(
         accepted.state.deviations.map((d) => d.reason),
         ["Add Windows.", "Remove macOS."],

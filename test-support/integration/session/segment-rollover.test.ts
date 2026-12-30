@@ -61,7 +61,6 @@ async function createManagedFixture(
             piSessionId: session.piSessionId,
             transcriptPath: session.transcriptPath,
             currentSegmentId: segment.segmentId,
-            name: null,
             activeAgent: null,
             workflowContext: null,
             tutorialContext,

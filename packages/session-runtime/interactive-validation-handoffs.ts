@@ -24,6 +24,7 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
+import { isEpicChild, isEpicRepair } from "@runwield/workflow/epic-child-policy";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createManualQaCompletedTool } from "./manual-qa-completed.ts";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
@@ -148,16 +149,9 @@ interface RunFeaturePostVerificationHandoffsOptions {
     ) => Promise<IsolatedAgentSessionOutcome>;
 }
 
-async function presentEpicChecklist(
-    options: RunFeaturePostVerificationHandoffsOptions,
-    plans: ReturnType<typeof openPlanStore>["plans"],
-    child: Plan,
-    parentId: string,
-) {
+async function presentEpicChecklist(options: RunFeaturePostVerificationHandoffsOptions, child: Plan, parentId: string) {
     const { hostedSession, projectRoot, runEpicChecklist } = options;
     try {
-        const parent = await plans.get(parentId);
-        if (parent.type !== "epic") return;
         if (!child.manualQaAttachment) {
             sessionValidationFeedback.emitStatus(
                 hostedSession,
@@ -176,7 +170,7 @@ async function presentEpicChecklist(
                 ].join("\n"),
                 manualQa: {
                     projectRoot,
-                    epicPlanName: parent.id,
+                    epicPlanName: parentId,
                     childPlanName: child.id,
                     childHeading: `## ${child.name}`,
                 },
@@ -209,12 +203,22 @@ async function presentEpicChecklist(
  */
 export async function runFeaturePostVerificationHandoffs(options: RunFeaturePostVerificationHandoffsOptions) {
     const { hostedSession, planName, planContent, projectRoot, pendingPublication, recordOnly, planId } = options;
+    const generateChecklist = !recordOnly && workflowExecutionPreferences.read(projectRoot).generateManualQaChecklist;
+    if (pendingPublication && !generateChecklist) return;
+    const project = projects.inspect(projectRoot);
+    const store = project && openPlanStore(project);
+    const planRef = planId ?? planName;
+    const plan = await store?.plans.get(planRef).catch((error: Error) => {
+        if (error.message !== `Document not found: ${planRef}`) throw error;
+        return undefined;
+    });
+    const epicChild = plan && store && (await isEpicChild(plan, store.plans));
     const manualQa = async () => {
-        if (recordOnly || !workflowExecutionPreferences.read(projectRoot).generateManualQaChecklist) return;
-        const project = projects.inspect(projectRoot);
-        const plans = project && openPlanStore(project).plans;
-        const plan = await plans?.get(planId ?? planName).catch(() => undefined);
-        if (plan?.parentId && plans) return presentEpicChecklist(options, plans, plan, plan.parentId);
+        if (!generateChecklist || (plan && isEpicRepair(plan))) return;
+        if (plan?.parentId) {
+            if (epicChild) await presentEpicChecklist(options, plan, plan.parentId);
+            return;
+        }
         sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_start" }));
         await presentManualQaChecklist({
             hostedSession,
@@ -226,14 +230,17 @@ export async function runFeaturePostVerificationHandoffs(options: RunFeaturePost
     };
     const manualQaPromise = manualQa();
     if (pendingPublication) return manualQaPromise;
-    sessionValidationFeedback.emitStatus(
-        hostedSession,
-        buildValidationUserMessage({ kind: "work_record_start" }),
-        "info",
-    );
+    if (!epicChild) {
+        sessionValidationFeedback.emitStatus(
+            hostedSession,
+            buildValidationUserMessage({ kind: "work_record_start" }),
+            "info",
+        );
+    }
     const workRecordPromise = openNativeWorkRecordRecording(projectRoot, {
+        store,
         signal: hostedSession.getManagedOperationCapability?.()?.signal,
-    }).automatic(planId ?? planName);
+    }).automatic(planRef);
     const [, workRecordResult] = await Promise.all([manualQaPromise, workRecordPromise]);
     sessionValidationFeedback.emitStatus(
         hostedSession,
@@ -251,6 +258,7 @@ export async function runFeaturePostVerificationHandoffs(options: RunFeaturePost
               : "info",
     );
     if (
+        !recordOnly &&
         (workRecordResult.status === "generated" || workRecordResult.status === "linked") &&
         workRecordResult.recordId &&
         workRecordResult.supersessionProposals?.length
@@ -343,6 +351,7 @@ export interface RunMechanicalValidationOptions {
 /** The outcome of configured local CI and any completion-gated repair attempts. */
 export interface MechanicalValidationResult {
     passed: boolean;
+    skipped?: true;
     attempts: number;
     reason?: string;
 }
@@ -398,10 +407,7 @@ export async function runMechanicalValidation(
     const active = completingWorkflow ?? hostedSession.getActiveExecutionWorkflow();
     const workflow = active?.triageMeta.classification === "QUICK_FIX" ? active : undefined;
     const manualQaName = qaName ?? workflow?.manualQaName ?? "quick-fix";
-    const manualQaContext =
-        qaContext ??
-        workflow?.manualQaContext ??
-        "The QUICK_FIX implementation completed and passed automated verification.";
+    const manualQaContext = qaContext ?? workflow?.manualQaContext ?? "The Quick Fix implementation is complete.";
     const metricProjectRoot = projectRoot;
     const validationCwd = cwd || workflow?.executionCwd || hostedSession.getActiveExecutionCwd() || projectRoot;
     const validationOperationId = crypto.randomUUID();
@@ -428,11 +434,12 @@ export async function runMechanicalValidation(
     };
     const maxRepairAttempts = QUICK_FIX_REPAIR_ATTEMPT_LIMIT;
     let repairAttempts = 0;
+    let quickFixRequiresFull = workflow?.quickFixRequiresFull;
     let progress = createValidationProgress({
         kind: "mechanical",
         outcome: "running",
-        stage: "ci",
-        checks: { ci: "running", semanticReview: "skipped", humanReview: "skipped", merge: "skipped" },
+        stage: "cycle",
+        checks: { ci: "pending", semanticReview: "skipped", humanReview: "skipped", merge: "skipped" },
     });
 
     await recordWorkflowMetricImpl({
@@ -451,10 +458,9 @@ export async function runMechanicalValidation(
     while (true) {
         progress = updateValidationProgress(progress, {
             outcome: "running",
-            stage: "ci",
+            stage: "cycle",
             repairAttempt: repairAttempts > 0 ? repairAttempts : null,
             maxRepairAttempts: repairAttempts > 0 ? maxRepairAttempts : null,
-            checks: { ci: "running" },
         });
         sessionValidationFeedback.emitStatus(
             hostedSession,
@@ -468,23 +474,45 @@ export async function runMechanicalValidation(
         );
         hostedSession.getManagedOperationCapability?.()?.assertLive();
         const ciOperationId = crypto.randomUUID();
-        const ciResult = await localCI.run({ hostedSession, cwd: validationCwd });
-
-        await workflowMetrics.outcomes.capture(metricProjectRoot, {
-            category: "validation",
-            event: "validation_attempt",
-            operationId: ciOperationId,
-            attempt: repairAttempts + 1,
-            phase: "mechanical",
-            outcome:
-                ciResult.kind === "operational_failure"
-                    ? "incomplete"
-                    : ciResult.kind === "canceled"
-                      ? "interrupted"
-                      : ciResult.kind === "completed" && ciResult.exitCode === 0
-                        ? "succeeded"
-                        : "failed",
+        const ciResult = await localCI.run({
+            hostedSession,
+            cwd: validationCwd,
+            affectedSince: quickFixRequiresFull ? undefined : workflow?.checkBaseTree,
+            settingsPolicy: "exact-project",
+            onCommandStart(_command, check) {
+                progress = updateValidationProgress(progress, { stage: "ci", checks: { ci: "running" } });
+                sessionValidationFeedback.emitStatus(
+                    hostedSession,
+                    buildValidationUserMessage({ kind: "ci_running", check }),
+                    "info",
+                    progress,
+                );
+            },
         });
+        if (
+            ciResult.kind === "completed" &&
+            ciResult.check.coverage === "full" &&
+            (ciResult.exitCode !== 0 || ciResult.timedOut)
+        ) {
+            quickFixRequiresFull = true;
+        }
+
+        if (ciResult.kind !== "skipped")
+            await workflowMetrics.outcomes.capture(metricProjectRoot, {
+                category: "validation",
+                event: "validation_attempt",
+                operationId: ciOperationId,
+                attempt: repairAttempts + 1,
+                phase: "mechanical",
+                outcome:
+                    ciResult.kind === "operational_failure"
+                        ? "incomplete"
+                        : ciResult.kind === "canceled"
+                          ? "interrupted"
+                          : ciResult.kind === "completed" && ciResult.exitCode === 0 && !ciResult.timedOut
+                            ? "succeeded"
+                            : "failed",
+            });
         const decision = decideQuickFixMechanicalOutcome(ciResult, repairAttempts);
         if (decision.kind === "blocked") {
             progress = updateValidationProgress(progress, {
@@ -519,20 +547,24 @@ export async function runMechanicalValidation(
             await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: "canceled" };
         }
-        if (decision.kind === "passed") {
-            progress = updateValidationProgress(progress, { checks: { ci: "passed" } });
-            sessionValidationFeedback.emitStatus(
-                hostedSession,
-                buildValidationUserMessage({ kind: "quick_fix_ci_passed" }),
-                "success",
-                progress,
-            );
-            await recordWorkflowMetricImpl({
-                category: "validation",
-                event: "mechanical_validation_finished",
-                planName: "quick-fix",
-                details: { passed: true, attempts: repairAttempts },
+        if (decision.kind === "passed" || decision.kind === "skipped") {
+            const skipped = decision.kind === "skipped";
+            const message =
+                ciResult.kind === "completed"
+                    ? buildValidationUserMessage({ kind: "checks_passed", check: ciResult.check })
+                    : buildValidationUserMessage({ kind: "checks_skipped" });
+            progress = updateValidationProgress(progress, {
+                stage: "cycle",
+                checks: { ci: skipped ? "skipped" : "passed" },
             });
+            sessionValidationFeedback.emitStatus(hostedSession, message, skipped ? "info" : "success", progress);
+            if (!skipped)
+                await recordWorkflowMetricImpl({
+                    category: "validation",
+                    event: "mechanical_validation_finished",
+                    planName: "quick-fix",
+                    details: { passed: true, attempts: repairAttempts },
+                });
             if (workflowExecutionPreferences.read(workflow?.projectRoot ?? projectRoot).generateManualQaChecklist) {
                 progress = updateValidationProgress(progress, {
                     outcome: "running",
@@ -549,23 +581,15 @@ export async function runMechanicalValidation(
                     hostedSession,
                     name: manualQaName,
                     classification: "QUICK_FIX",
-                    context: manualQaContext,
+                    context: `${manualQaContext}\n\n${skipped ? "Automated checks did not run." : message}`,
                     cwd: validationCwd,
                 });
             }
-            progress = completeValidationProgress(
-                progress,
-                true,
-                buildValidationUserMessage({ kind: "quick_fix_passed" }),
-            );
-            sessionValidationFeedback.emitStatus(
-                hostedSession,
-                buildValidationUserMessage({ kind: "quick_fix_passed" }),
-                "success",
-                progress,
-            );
+            const finished = `Quick Fix complete. ${message}`;
+            progress = completeValidationProgress(progress, true, finished);
+            sessionValidationFeedback.emitStatus(hostedSession, finished, skipped ? "info" : "success", progress);
             await activateAgent(executionRoles.quickFixAgent);
-            return { passed: true, attempts: repairAttempts };
+            return { passed: !skipped, ...(skipped && { skipped: true }), attempts: repairAttempts };
         }
 
         if (decision.kind === "attempt_limit") {
@@ -674,6 +698,7 @@ export async function runMechanicalValidation(
                     {
                         projectRoot,
                         executionCwd: validationCwd,
+                        quickFixRequiresFull,
                         manualQaName,
                         manualQaContext,
                     },

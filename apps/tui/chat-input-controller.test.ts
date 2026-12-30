@@ -202,10 +202,48 @@ test("composed TUI completes /load-plan names from the current Session checkout 
     });
 });
 
-test("composed TUI shows the live URL in the Agent's write_plan block", async () => {
+test("CORE-TUI-PLAN-BLOCK-1: plan tool header updates to the title on tool end", async () => {
+    await withRuntimeCommandFixture("chat-input-plan-title-", async ({ alternateRoot, setModelResponseFactories }) => {
+        const plan = await writeSavedTuiPlan(alternateRoot, "stored-name", "# Show Plan titles\n\nA saved Plan.");
+        setModelResponseFactories([
+            () => fauxAssistantMessage(fauxToolCall("read_plan", { id: plan.id })),
+            () => fauxAssistantMessage(fauxText("Read the Plan.")),
+        ]);
+        const terminal = new VirtualTerminal({ columns: 120, rows: 45 });
+        const composition = await createInteractiveTuiComposition(null, {
+            browser: NO_OPEN_BROWSER_PORT,
+            terminal,
+            initialAgentName: "planner",
+        });
+        try {
+            await composition.waitForIdle();
+            await submitText(terminal, "Read the saved Plan.");
+            await composition.waitForIdle();
+            await terminal.flush();
+            const screen = terminal.getScreenText();
+            assertStringIncludes(screen, "Read Plan: Show Plan titles");
+            const savedId = `Saved ID: ${plan.id}`;
+            const savedName = `Name: ${plan.name}`;
+            assertEquals(screen.includes(savedId), false);
+            assertEquals(screen.includes(savedName), false);
+
+            terminal.input("\x0f");
+            await waitFor(() => {
+                const expanded = terminal.getScreenText();
+                return expanded.includes(savedId) && expanded.includes(savedName);
+            }, "expanded Plan read");
+        } finally {
+            await composition.dispose();
+        }
+    });
+});
+
+test("CORE-TUI-PLAN-BLOCK-3: composed TUI shows the live URL in the Agent's write_plan block", async () => {
     await withRuntimeCommandFixture("chat-input-agent-plan-review-", async ({ setModelResponseFactory }) => {
         setModelResponseFactory(() =>
-            fauxAssistantMessage(fauxToolCall("write_plan", { name: "target", body: "# Target", mode: "review" })),
+            fauxAssistantMessage(
+                fauxToolCall("write_plan", { name: "target", body: "# Target for review", mode: "review" }),
+            ),
         );
         let reviewUrl = "";
         const terminal = new VirtualTerminal({ columns: 180, rows: 50 });
@@ -227,7 +265,7 @@ test("composed TUI shows the live URL in the Agent's write_plan block", async ()
                 "the Agent's review URL in the terminal",
             );
             const screen = terminal.getScreenText();
-            assertStringIncludes(screen, "write_plan · Review Plan: target");
+            assertStringIncludes(screen, "write_plan · Review Plan: Target for review");
             assertStringIncludes(screen, `Review Plan: ${reviewUrl}`);
             assertEquals(screen.match(/write_plan/g)?.length, 1);
         } finally {

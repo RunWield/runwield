@@ -1,5 +1,5 @@
 import { PlanStatuses } from "@runwield/plan-lifecycle";
-import type { SteerSessionResult } from "@runwield/session-runtime";
+import { readSessionDisplayName, type SteerSessionResult } from "@runwield/session-runtime";
 import { listPromptTemplates, listSkills } from "@runwield/session-runtime/native-commands";
 import {
     liveSession,
@@ -478,9 +478,9 @@ export async function readSessionName(transcriptPath: string) {
     return info.name || info.firstMessage;
 }
 
-async function readSessionDisplayName(paths: string[]) {
+async function readWorkspaceSessionLabel(paths: string[]) {
     const infos = await Promise.all(paths.map(readSessionListInfo));
-    const savedName = infos.findLast((info) => info.name)?.name || "";
+    const savedName = readSessionDisplayName(infos.toReversed().map((info) => info.name));
     const name = savedName && !/^untitled(?: session)?$/i.test(savedName) ? savedName : "";
     return name || infos.find((info) => info.firstMessage)?.firstMessage || "";
 }
@@ -1186,7 +1186,7 @@ export class WorkspaceSessionContinuationService {
             const paths = segments.length
                 ? [...segments].sort((a, b) => a.ordinal - b.ordinal).map((segment) => segment.transcriptPath)
                 : [session.transcriptPath].filter(Boolean);
-            const displayName = await readSessionDisplayName(paths);
+            const displayName = await readWorkspaceSessionLabel(paths);
             if (!options.includeEmpty && !displayName) continue;
             visible.push({ ...session, displayName });
             if (visible.length >= visibleLimit) break;
@@ -1236,7 +1236,7 @@ export class WorkspaceSessionContinuationService {
             beforeEventId: options.beforeEventId,
         });
         if (projection.ok) {
-            projection.snapshot.name = await readSessionDisplayName(
+            projection.snapshot.name = await readWorkspaceSessionLabel(
                 manifest.segments.map((segment) => segment.transcriptPath),
             );
             projection.snapshot.planAssociations = manifest.planAssociations || [];

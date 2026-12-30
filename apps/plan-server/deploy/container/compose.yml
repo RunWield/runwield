@@ -3,8 +3,8 @@
 services:
     runwield-plan-server:
         build:
-            context: .
-            dockerfile: Containerfile
+            context: ../../../..
+            dockerfile: apps/plan-server/deploy/container/Containerfile
             args:
                 BUN_VERSION: ${BUN_VERSION:?Run sh scripts/plan-server-container.sh compose to load .bun-version}
         image: runwield-plan-server:local

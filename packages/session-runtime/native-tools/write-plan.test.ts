@@ -62,6 +62,7 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     });
     const id = first.details?.id;
     assert(id);
+    assert.deepEqual(first.details, { id, name: "account", hash: planBodyHash("scope"), planTitle: "account" });
     assert.equal(session.getWorkflowContext()?.planId, id);
     assert.deepEqual((await plans.get(id)).settings, {
         targetBranch: "main",
@@ -74,14 +75,15 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     await assert.rejects(run({ id }), /Use read_plan/);
     const receipt = await read(id);
     const lock = await plans.lock(id, "Other Session");
-    const update = { id, body: "new scope", expectedHash: receipt.details.hash };
+    const update = { id, body: "# Revised account scope", expectedHash: receipt.details.hash };
     await assert.rejects(run(update), /in use/);
     await plans.unlock(lock);
     const revised = await run({ ...update, settings: { targetBranch: "other" } });
     assert.equal(revised.details?.id, id);
     const revisedHash = revised.details?.hash;
     assert(revisedHash);
-    assert.equal((await read(id)).details.body, "new scope");
+    assert.equal(revised.details?.planTitle, "Revised account scope");
+    assert.equal((await read(id)).details.body, update.body);
     assert.equal((await plans.get(id)).settings.targetBranch, "other");
     assert.equal((await plans.review(id)).previousBody, "scope");
     assert.equal((await plans.get(id)).state.approvedHash, null);
@@ -111,7 +113,20 @@ test("read_plan displays the saved child and its dependency states", async (t) =
     assert.deepEqual((await read(id)).content, [
         {
             type: "text",
-            text: `step-2 (${id})\nHash: ${second.details?.hash}\nStatus: draft\nParent: ${parentId}\nDependencies: step ${dependencyId} (draft)\n\nSecond`,
+            text: [
+                "Current Plan Store metadata:",
+                `Saved ID: ${id}`,
+                "Name: step-2",
+                "Status: draft",
+                "Type: plan",
+                "Placement: active",
+                `Hash: ${second.details?.hash}`,
+                `Parent: account (${parentId})`,
+                `Dependencies: step ${dependencyId} (draft)`,
+                "",
+                "Saved Markdown body (verbatim):",
+                "Second",
+            ].join("\n"),
         },
     ]);
 });
@@ -164,6 +179,7 @@ test("review mode can create one Plan and open one review", async (t) => {
         mode: "review",
     });
     assert.equal(result.details?.outcome, "approved_execute");
+    assert.equal(result.details?.planTitle, "Implementation");
     assert.equal(requests.length, 1);
     assert.deepEqual(
         (await plans.list()).map(({ id }) => id),
@@ -248,6 +264,62 @@ test("retrying the first write recovers the same draft and checkout without repl
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }
+});
+
+test("failed review checkout setup reports the saved draft ID so review can be retried", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "write-plan-review-retry-"));
+    await git(cwd, ["init", "-b", "main"]);
+    await configureFixtureIdentity(cwd);
+    await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+    const project = await projects.open(cwd);
+    const checkout = await projectGit.createPlanningCheckout(project, {
+        sessionId: "fixture-session",
+        targetBranch: "main",
+        startCommit: await git(cwd, ["rev-parse", "HEAD"]),
+    });
+    const requests: RuntimeInteractionRequest[] = [];
+    const session = new HostedSession({
+        id: "fixture-session",
+        cwd,
+        interactionAdapter: {
+            requestInteraction(request) {
+                requests.push(request);
+                return { outcome: "canceled" };
+            },
+        },
+    });
+    t.after(async () => {
+        await session.dispose();
+        await rm(cwd, { recursive: true, force: true });
+    });
+    const tool = createWritePlanTool(checkout.path, session, undefined, "planner");
+    const run = (input: ToolParameters<"write_plan">) =>
+        tool.execute(crypto.randomUUID(), input, undefined, undefined, {} as ExtensionToolContext);
+    const registry = join(project.path, "registry.json");
+    const invalidPlanId = crypto.randomUUID();
+    await writeFile(registry, JSON.stringify({ [invalidPlanId]: { sessions: null } }));
+
+    const { plans } = openPlanStore(project);
+    let message = "";
+    await assert.rejects(run({ name: "login", body: "Initial draft", mode: "review" }), (error: Error) => {
+        message = error.message;
+        return true;
+    });
+    const saved = await plans.get("login");
+    assert.equal(saved.body, "Initial draft");
+    assert.equal(saved.state.status, "draft");
+    assert.ok(message.includes(`write_plan({"id":"${saved.id}","mode":"review"})`), message);
+    assert.ok(message.includes(`Invalid registration for Plan "${invalidPlanId}".`), message);
+    assert.equal(requests.length, 0);
+
+    await writeFile(registry, "{}");
+    await run({ id: saved.id, mode: "review" });
+    assert.equal(requests[0]?._meta?.planId, saved.id);
+    assert.equal((await projectGit.worktree(project, saved.id))?.path, checkout.path);
+    assert.deepEqual(
+        (await plans.list()).map((plan) => plan.id),
+        [saved.id],
+    );
 });
 
 test("editing an unrelated top-level draft does not claim the current planning checkout", async (t) => {

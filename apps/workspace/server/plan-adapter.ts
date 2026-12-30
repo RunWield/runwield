@@ -1,3 +1,4 @@
+import { planTriage } from "@runwield/workflow/state";
 import { createHash } from "node:crypto";
 import type { OwnerProjects } from "@runwield/owner-coordination";
 import {
@@ -74,7 +75,7 @@ export const STATUS_META: Record<string, StatusMetadata> = {
     validated_ci: {
         status: "validated_ci",
         label: "Implemented",
-        description: "Tests and CI passed; AI review is next.",
+        description: "Mechanical Validation is complete; AI review is next.",
     },
     [PlanStatuses.REVIEWED]: {
         status: PlanStatuses.REVIEWED,
@@ -638,6 +639,7 @@ export function openRegisteredWorkspaceProject(projectId: string, registry: Pick
 
 function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
     const { state, settings } = plan;
+    const validation = planTriage(plan);
     const completion = state.completion;
     const publication = state.publication;
     const planStatus =
@@ -700,13 +702,14 @@ function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
                       ? { mode: "in_place" }
                       : undefined,
             validationPhase:
-                state.status === PlanStatuses.IMPLEMENTED
+                validation.validationPhase ??
+                (state.status === PlanStatuses.IMPLEMENTED
                     ? state.validation.status === "passed"
                         ? "semantic"
                         : "mechanical"
                     : state.status === PlanStatuses.REVIEWED
                       ? "delivery"
-                      : undefined,
+                      : undefined),
         },
     };
 }

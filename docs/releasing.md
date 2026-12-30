@@ -67,8 +67,7 @@ and WinGet manifest preparation and submission are paused by owner decision. Exi
 at their original tags; runtime and packaging source remains for later reactivation. Artifact metadata uses the
 existing platform triples; the embedded build identity includes the Bun compiler and dependency graph.
 `--remote-preflight` reports the executing runtime and its version so qualification rejects
-an unexpected Bun version. Bun runs the source and Golden regression gates and the
-native package verification tooling.
+an unexpected Bun version. Bun runs the source tests and the native package verification tools.
 Remote container and historical documentation publishing conversion remain tracked transition work.
 
 The Bun binary gate retains bundled-reference extraction, image resizing, Plans UI, and Plan/code
@@ -106,8 +105,8 @@ promote current `HEAD` by accident.
 Before confirmation, show the selected source commit, target tag, and Release Branch publication when applicable. The
 release command tags an explicit commit and does not switch branches or alter working files. GitHub Actions is the
 authoritative release qualification environment. Its `release-gate` workflow resolves the tag to one exact commit for
-product checks and builds. It runs Ubuntu source quality and Linux Golden checks alongside macOS source and package
-checks, container checks, binary smoke checks, and compilation.
+product checks and builds. It runs Ubuntu static checks and source tests alongside macOS source and package checks,
+container checks, binary smoke checks, and compilation.
 Asset preparation follows compilation immediately. Native Linux and macOS checks execute the actual release archives;
 Homebrew checks also consume the checked release bytes. Publication requires every gate to succeed,
 including all reusable platform workflows. A failed, skipped, or cancelled required gate blocks publication.
@@ -281,10 +280,9 @@ The packaging source remains available for later reactivation. Before restoring 
 
 ## CI tiers
 
-`bun run ci` is the host-native local source and Golden gate. It does not launch Windows, macOS, or container matrices.
-`pr-gate` retains the four Ubuntu source/type/lint shards and four Linux Golden shards, with the existing aggregate
-status contexts `ci` and `golden`. Ordinary PRs do not run the 23 former platform/container jobs; the duplicate four
-Ubuntu source shards are removed rather than repeated in release qualification.
+`bun run ci` runs static checks and source tests on the local machine. It does not launch platform or container jobs.
+`pr-gate` and `release-gate` each run static checks and four Ubuntu source test shards. Their `ci` job requires the
+static checks and all four shards to pass. Only `release-gate` runs the release platform and container jobs.
 
 `release-gate` owns broad platform coverage after the Candidate or Stable tag is created. Its internal
 `release-unix.yml`, `release-windows.yml`, and `release-containers.yml` workflows are reusable and also support manual
@@ -439,10 +437,9 @@ gh workflow run release.yml --ref epic/remote-ssh-development -f qualification_o
 
 Omit `tag`. This mode builds `v0.0.0-rc.1` bytes from the selected branch commit, runs native package checks, and blocks
 release publication, package publication, documentation publication, and release-branch integration. It skips the full
-source/Golden and other release lanes; normal publication still requires them. The unchanged recovery mode requires
-an immutable release `tag`. Deliver the changed workflow before dispatch, then compare Linux job durations and total
-qualification wall time with the previous release run. Live platform/provider qualification belongs to child 13, not
-this smoke check.
+source and other release checks that normal publication requires. Recovery mode requires an immutable release `tag`.
+Deliver the changed workflow before dispatch, then compare Linux job durations and total qualification wall time with
+the previous release run. Live platform/provider qualification belongs to child 13, not this smoke check.
 
 ## Recovery
 
@@ -481,12 +478,9 @@ this smoke check.
 - **Assets published but notes pending**: do not recreate the release. Retry the notes edit and verify the published
   notes.
 
-Golden qualification starts beside source quality, binary smoke checks, and compilation. Source and Golden suites each
-use four required shards; no shard can cancel or substitute for another. It stops scheduling new test files after the
-first failure, but lets active files finish so their evidence remains valid. The workflow retains test logs, Golden
-diagnostic files, per-file timing data, and per-test JUnit results as artifacts. Recovery still uses the tagged test
-runner: older tags that delete their diagnostic files retain only the surviving failure logs. A timeout remains a failed
-gate; it does not trigger an automatic retry or a reduced check.
+The workflow lets all four source test shards finish even if one fails. It retains available failure logs, per-file
+timing data, and JUnit results as artifacts. A timeout fails the gate; it does not trigger an automatic retry or a
+reduced check.
 
 ## Verification expectations
 

@@ -3,6 +3,8 @@
  * Raw errors belong in logs, not in these messages.
  */
 
+import type { ValidationCheck } from "./host-contract.ts";
+
 export type ValidationUserMessageKey =
     | "running_tests"
     | "plan_fixed"
@@ -16,8 +18,7 @@ export type ValidationUserMessageKey =
 const MESSAGES: Record<ValidationUserMessageKey, string> = {
     running_tests: "Running tests and CI now.",
     plan_fixed: "The Plan copy is fixed. We will go on.",
-    publication_note_failed:
-        "Tests and CI passed. RunWield could not save the test note. Your work is safe. Try again.",
+    publication_note_failed: "RunWield could not save the validation note. Your work is safe. Try again.",
     merge_failed: "The merge did not work. Your work is safe. RunWield will try to fix it.",
     retry_pause: "The check stopped. Your work is safe. Try again.",
     already_running: "The check is still on.",
@@ -26,8 +27,9 @@ const MESSAGES: Record<ValidationUserMessageKey, string> = {
 };
 
 export type ValidationMessageRequest =
-    | { kind: "ci_running"; cwd: string }
-    | { kind: "checks_passed" }
+    | { kind: "ci_running"; check: ValidationCheck }
+    | { kind: "checks_passed"; check: ValidationCheck }
+    | { kind: "checks_skipped" }
     | { kind: "repair_waiting"; agent: string }
     | { kind: "repair_blocked"; agent: string; blockerText?: string }
     | { kind: "engineer_follow_up"; agent: string }
@@ -41,7 +43,10 @@ export type ValidationMessageRequest =
     | { kind: "repair_feedback_default" }
     | { kind: "reviewer_nudge"; round: number; attempt: number }
     | { kind: "integration_notes_saved"; count: number; epicPlanName: string }
-    | { kind: "ci_limit"; repairs: number }
+    | { kind: "ci_limit"; repairs: number; checkpoint?: boolean; check?: ValidationCheck }
+    | { kind: "no_changes_prompt"; report: string }
+    | { kind: "no_changes_note"; report: string }
+    | { kind: "no_changes_verified" }
     | { kind: "semantic_limit"; planName: string; rounds: number; openCount: number }
     | { kind: "human_review_offer" }
     | { kind: "human_review_wait"; reviewUrl?: string }
@@ -67,6 +72,7 @@ export type ValidationMessageRequest =
     | { kind: "merge_dispatch" }
     | { kind: "publication_target_changed"; targetBranch: string; savedTargetBranch: string }
     | { kind: "publication_files_preserved"; path: string }
+    | { kind: "setup_history_moved_again"; path: string }
     | {
           kind: "publication_blocked";
           planName: string;
@@ -81,8 +87,6 @@ export type ValidationMessageRequest =
     | {
           kind: "publication_cleanup_incomplete";
           targetBranch: string;
-          worktreePath?: string;
-          worktreeBranch?: string;
           details: string[];
       }
     | { kind: "verified"; planName: string; targetBranch?: string }
@@ -103,9 +107,7 @@ export type ValidationMessageRequest =
     | { kind: "quick_fix_start" }
     | { kind: "quick_fix_running"; attempt: number; maxAttempts: number }
     | { kind: "quick_fix_canceled" }
-    | { kind: "quick_fix_ci_passed" }
     | { kind: "quick_fix_qa" }
-    | { kind: "quick_fix_passed" }
     | { kind: "quick_fix_failed"; maxAttempts: number }
     | { kind: "quick_fix_repair"; agent: string; attempt: number; maxAttempts: number }
     | { kind: "quick_fix_waiting"; agent: string }
@@ -154,9 +156,17 @@ export function buildValidationRecoveryNotice(notice: ValidationRecoveryNotice):
 export function buildValidationUserMessage(request: ValidationMessageRequest): string {
     switch (request.kind) {
         case "ci_running":
-            return `Running the tests in ${request.cwd}.`;
+            if (request.check.coverage === "affected") {
+                const tests = request.check.tests;
+                return `Running ${tests} affected test ${tests === 1 ? "file" : "files"}.`;
+            }
+            return ["Running the full Verification Command.", request.check.fallbackReason].filter(Boolean).join(" ");
         case "checks_passed":
-            return "Tests and CI passed.";
+            return request.check.coverage === "affected"
+                ? `${request.check.tests} affected test ${request.check.tests === 1 ? "file passed" : "files passed"}.`
+                : "The full Verification Command passed.";
+        case "checks_skipped":
+            return "Mechanical Validation skipped: Project checks are off.";
         case "repair_waiting":
             return `${request.agent} stopped. The repair is not done. The check will start when the work note comes.`;
         case "repair_blocked":
@@ -196,9 +206,19 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                 request.count === 1 ? "" : "s"
             } for Epic ${request.epicPlanName}. These are for its later check. They do not ask for a fix.`;
         case "ci_limit":
-            return `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
+            if (request.checkpoint)
+                return `A Git hook still rejects the implementation checkpoint after ${request.repairs} repairs. Choose how to continue.`;
+            return request.check?.coverage === "affected"
+                ? `The affected tests failed. CI repairs so far: ${request.repairs}. Choose how to continue.`
+                : `The Verification Command still fails after ${request.repairs} repairs. Choose how to continue.`;
+        case "no_changes_prompt":
+            return `No repository files changed. Is this Plan complete?\n\nEngineer’s completion report:\n${request.report || "No report was saved."}`;
+        case "no_changes_note":
+            return `The owner confirmed completion without repository changes.\n\nEngineer’s completion report:\n${request.report || "No report was saved."}`;
+        case "no_changes_verified":
+            return "User Verified. No repository files changed; RunWield did not run Project checks, reviews, or publication.";
         case "semantic_limit":
-            return `The Verification Command passed. AI review checked ${request.planName} ${request.rounds} times. Open Review Issues: ${request.openCount}. Choose how to continue.`;
+            return `AI review checked ${request.planName} ${request.rounds} times. Open Review Issues: ${request.openCount}. Choose how to continue.`;
         case "human_review_offer":
             return "AI review passed. Do you want code review before merge?";
         case "human_review_wait":
@@ -253,11 +273,11 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                 case "artifact_preparation":
                     return `Publishing ${request.planName} is paused because RunWield could not save its completion records, even after retrying. Your checked changes and review decision are saved. Report this RunWield error before retrying publication; reloading the Plan alone will not fix it.`;
                 case "candidate_checkpoint":
-                    return `Git could not save the final validation files for ${request.planName}, so publication is paused. Your changes and review decision are saved in the worktree. Fix the Git hook or commit error reported in the console, then retry publication.`;
+                    return `Git could not save the final validation files for ${request.planName}, so publication is paused. Your changes and review decision are saved in the worktree. See the Git error in the console for details.`;
                 case "lifecycle_staging":
                     return `Publishing ${request.planName} is paused because RunWield could not save the Plan's completed validation, even after retrying. Your checked changes and review decision are saved. Report this RunWield error before retrying publication; reloading the Plan alone will not fix it.`;
                 case "candidate_sealing":
-                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. Fix the Git hook or commit error reported in the console, then load this Plan and run validation again.`;
+                    return `Git could not seal the final commits for ${request.planName}. The validated commits are safe. See the Git error in the console for details.`;
                 case "git_publication":
                     return `RunWield could not finish adding ${request.planName} to its target branch. The validated commits are safe on the source branch. Load this Plan and run validation again to resume publication.`;
                 default: {
@@ -265,25 +285,13 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
                     return exhaustiveStage;
                 }
             }
+        case "setup_history_moved_again":
+            return `Worktree setup moved Git history again. The staging checkout was preserved at ${request.path}. Correct worktree_setup_command before retrying.`;
         case "publication_files_preserved":
             return `Leftover files were saved at ${request.path}.`;
         case "publication_cleanup_incomplete": {
             const facts = request.details.map((detail) => `- ${detail}`).join("\n");
-            const checks = [
-                request.worktreePath
-                    ? `Inspect remaining files with \`git -C "${request.worktreePath.replaceAll(
-                          '"',
-                          '\\"',
-                      )}" status --short\`.`
-                    : "",
-                request.worktreeBranch
-                    ? `After saving anything you need, verify and delete the source branch with \`git branch -d ${request.worktreeBranch}\`.`
-                    : "",
-                "Run `wld plans doctor` to confirm no recovery record remains.",
-            ]
-                .filter(Boolean)
-                .join(" ");
-            return `The commits are on ${request.targetBranch}, but Git cleanup is incomplete.\n${facts}\n\n${checks}`;
+            return `Delivery to ${request.targetBranch} is Verified. Git cleanup kept work:\n${facts}\n\nInspect the paths and branches above before removing anything. Run \`wld plans doctor\` to check for remaining registered worktrees.`;
         }
         case "verified":
             return request.targetBranch
@@ -302,7 +310,7 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
         case "work_record_notice":
             return request.message;
         case "manual_qa_failed":
-            return "The checks passed. RunWield could not make the test list. Try again later.";
+            return "RunWield could not make the test list. Try again later.";
         case "manual_qa_start":
             return "Generating the manual QA test list...";
         case "work_record_start":
@@ -312,22 +320,20 @@ export function buildValidationUserMessage(request: ValidationMessageRequest): s
             if (request.status === "failed") {
                 return "Work Record failed. Code is safe. Choose Retry Work Record. wld wr backfill makes missing or failed records again.";
             }
-            if (request.reason === "parent_not_terminal") {
-                return "The Work Record will be made after the parent Epic is finished.";
+            if (request.status === "skipped" && request.reason) {
+                return `Work Record skipped: ${request.reason}.`;
             }
             return "No Work Record was made.";
         case "quick_fix_start":
-            return "The quick fix checks have begun.";
+            return "Applying the Project check setting to this Quick Fix.";
         case "quick_fix_running":
-            return `Running the quick fix tests. Fix try ${request.attempt} of ${request.maxAttempts}.`;
+            return request.attempt === 0
+                ? "Preparing Quick Fix validation."
+                : `Preparing Quick Fix validation after repair ${request.attempt} of ${request.maxAttempts}.`;
         case "quick_fix_canceled":
             return "The quick fix tests were stopped. You can keep work with the Engineer.";
-        case "quick_fix_ci_passed":
-            return "Quick fix tests and CI passed.";
         case "quick_fix_qa":
             return "Making the quick fix test list.";
-        case "quick_fix_passed":
-            return "The quick fix checks passed.";
         case "quick_fix_failed":
             return `The quick fix tests still fail after ${request.maxAttempts} tries.`;
         case "quick_fix_repair":

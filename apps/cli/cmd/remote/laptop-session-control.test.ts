@@ -770,7 +770,6 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
         piSessionId: current.piSessionId,
         transcriptPath: "",
         currentSegmentId: current.segmentId,
-        name: null,
         activeAgent: null,
         workflowContext: null,
     });

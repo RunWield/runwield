@@ -18,12 +18,13 @@ export function activePiRecording(session: AgentSession): ExecutionMetricsRecord
 export async function beginPiRecording(
     session: AgentSession,
     recorder: ExecutionMetricsRecorder,
-    toolNames: string[],
     definitions: readonly ToolExposureObservation[],
     projection: SessionContextProjection | undefined,
 ) {
     await recorder.recordExecutionStart();
-    await recorder.recordToolExposure(assembleToolExposureDefinitions(toolNames, definitions, projection));
+    await recorder.recordToolExposure(
+        assembleToolExposureDefinitions(session.getActiveToolNames(), definitions, projection),
+    );
     await recordPiExecutionContext(recorder, session, projection, "execution_start");
     const priorIds = new Set(session.sessionManager.getEntries().map((entry) => entry.id));
     executionMetricsForSession.set(session, recorder);
@@ -347,16 +348,14 @@ function recordPiExecutionContext(
 }
 
 function assembleToolExposureDefinitions(
-    toolNames: string[],
+    activeToolNames: string[],
     definitions: readonly ToolExposureObservation[],
     projection: SessionContextProjection | undefined,
 ): ToolExposureObservation[] {
     const byName = new Map(definitions.map((tool) => [tool.name, tool]));
-    const projected = new Map(
-        projection?.categories
-            .find((category) => category.id === "tools")
-            ?.items?.map((item) => [item.name, item.tokens]) || [],
-    );
+    const projectedTools = projection?.categories.find((category) => category.id === "tools")?.items;
+    const projected = new Map(projectedTools?.map((item) => [item.name, item.tokens]));
+    const toolNames = projectedTools ? activeToolNames.filter((name) => projected.has(name)) : activeToolNames;
     return toolNames.map((name) => {
         const definition = byName.get(name);
         return {

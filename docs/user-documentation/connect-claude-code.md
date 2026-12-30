@@ -120,8 +120,8 @@ do not restore these discussions; a newer question does not displace older open 
 
 - **Ideator** interviews, researches, and tests assumptions. Ask it to synthesize a PRD when ready. It reports the saved
   path without claiming Core artifact registration. Saving a PRD does not start planning.
-- **Guide** answers from project evidence with citations. It creates or updates an ordinary Markdown explanation only
-  when asked; it does not edit source, settings, Plans, PRDs, ADRs, domain glossaries, or other workflow artifacts.
+- **Guide** answers from project evidence with citations. It saves explanations as Markdown or single-page HTML only
+  when asked. It does not edit source, settings, Plans, PRDs, ADRs, domain glossaries, or other workflow artifacts.
   Guide is read-mostly, not a tool sandbox, and is not [Guided Review](../domain-language.md).
 - Both roles use available Claude-native tools and current layered definitions, shared practices, and Skills. Memory
   or image work requires an already available capability that performs the requested function. No new tool bridge is
@@ -259,7 +259,8 @@ copy of your host conversation.
 
 ## Connect, Core's Claude backend, and ACP
 
-- **Connect:** Claude Code owns the conversation and every worker/model call. Core governs durable workflow truth.
+- **Connect:** Claude Code owns the conversation and every worker/model call. The Claude Code and
+  [Codex](connect-codex.md) plugins use the same MCP server and Core workflow coordinator.
 - **Core's Claude CLI execution backend:** RunWield owns the Session and dispatches work through Claude CLI. This is
   not Connect. See [Providers and models](providers.md).
 - **ACP:** an external client connects to a RunWield-owned Session. Core still runs the Agent turns. See

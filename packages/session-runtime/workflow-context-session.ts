@@ -71,6 +71,7 @@ export interface WorkflowContextTriageMeta {
     validationCheckpoint?: RawWorkflowValidationCheckpoint | JsonValue;
     publication?: RawWorkflowPublication | JsonValue;
     worktreeStatus?: string | null;
+    validationCiSkipped?: boolean;
 }
 
 export interface WorkflowContextInput {
@@ -169,6 +170,7 @@ function progressFactsFromTriageMeta(triageMeta: WorkflowContextTriageMeta | nul
             updatedAt: typeof source.updatedAt === "string" ? source.updatedAt : null,
         });
     }
+    if (triageMeta.validationCiSkipped === true) facts.push({ kind: "mechanical_check", state: "skipped" });
     const publication = triageMeta.publication;
     if (publication && typeof publication === "object" && !Array.isArray(publication)) {
         const source = publication as RawWorkflowPublication;

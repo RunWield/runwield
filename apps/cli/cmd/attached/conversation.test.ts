@@ -82,7 +82,7 @@ function assertRole(result: AttachedCarrierResult, role: AttachedConversationalR
     assert(text.includes("Connect conversation — overrides"));
     assert(text.includes("loaded document formats"));
     assert(text.includes("Do not call artifact_written"));
-    assert(text.includes("ordinary Markdown preservation"));
+    assert(text.includes("explicitly requested Markdown or HTML preservation"));
     assert(text.includes("preserve their status and notices"));
     assert(text.includes("Start planning only after an explicit user request"));
     assert(!text.includes("## RunWield in"));

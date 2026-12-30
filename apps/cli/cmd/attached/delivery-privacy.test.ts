@@ -330,6 +330,7 @@ plugin({ name: "count-core-model-sessions", setup(build) {
         assert(result.ok && result.workflow.nextAction.kind === "delivered", JSON.stringify(result));
         const delivered = await fixture.status();
         assert(delivered.nextAction.kind === "delivered");
+        assertStringIncludes(delivered.nextAction.guidance, "Suggest manual checks from the Plan");
         assertEquals(result.workflow.nextAction.completionMode, delivered.nextAction.completionMode);
         assertEquals(result.workflow.nextAction.workRecord, delivered.nextAction.workRecord);
         assertEquals(await readFile(marker, "utf8"), "");

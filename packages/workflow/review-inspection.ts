@@ -19,17 +19,21 @@ export class ReviewInspection {
 
     constructor(private readonly files: ReviewDiffSize[]) {}
 
-    /** Rebuild receipts only after checking them against the current required diff. */
+    /** Check receipts against the readable diff, including files that do not require coverage. */
     static fromRecorded(
         files: ReviewDiffSize[],
         requiredScope: ReviewDiffScope,
         spans: ReviewDiffSpan[],
+        readable: ReviewDiffSize[] = files,
     ): ReviewInspection {
+        const readableByPath = new Map(
+            readable.filter((file) => file.scope === requiredScope).map((file) => [file.path, file]),
+        );
         for (const span of spans) {
             if (span.scope !== requiredScope) {
                 throw new Error(`Invalid review coverage scope: ${span.scope}; required ${requiredScope}.`);
             }
-            const file = files.find((file) => file.scope === requiredScope && file.path === span.path);
+            const file = readableByPath.get(span.path);
             if (!file) throw new Error(`Invalid review coverage path: ${span.path}.`);
             if (
                 !Number.isSafeInteger(span.start) ||

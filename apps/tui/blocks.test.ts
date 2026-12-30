@@ -252,13 +252,13 @@ test("ValidationHandoffBlock renders owner validation labels and latest handoff 
     assertBlockBackground(lines, w, "ValidationHandoffBlock");
     assertEquals(plain.includes("Repair paused"), true);
     assertEquals(
-        plain.includes("Verification Command failed, AI review pending, Code review pending, Merge worktree pending"),
+        plain.includes("Mechanical Validation failed, AI review pending, Code review pending, Merge worktree pending"),
         true,
     );
     assertEquals(plain.includes("Round 2/3"), false);
     assertEquals(plain.includes("Stage: engineer repair"), false);
     assertEquals(plain.includes("Attempt 1/3"), false);
-    assertEquals(plain.includes("Mechanical Validation"), false);
+    assertEquals(plain.includes("Verification Command"), false);
     assertEquals(plain.includes("Semantic review"), false);
     assertEquals(plain.includes("Engineer latest completion report"), true);
     assertEquals(plain.includes("Reviewer latest AI review — rejected (feedback addressed; rechecking)"), true);
@@ -276,15 +276,15 @@ test("ValidationHandoffBlock shows each workflow check once as verification adva
             },
         });
         const plain = stripAnsi(block.render(200).join("\n"));
-        assertEquals(plain.split("Verification Command").length - 1, 1);
-        assertEquals(plain.includes(`Verification Command ${state === "passed" ? "done" : state}`), true);
+        assertEquals(plain.split("Mechanical Validation").length - 1, 1);
+        assertEquals(plain.includes(`Mechanical Validation ${state === "passed" ? "done" : state}`), true);
         assertEquals(plain.includes("Merge worktree pending"), true);
         assertEquals(plain.includes("Tests and CI"), false);
         assertEquals(plain.includes("Combining commits"), false);
     }
 });
 
-test("ValidationHandoffBlock renders verification command wording for QUICK_FIX progress", () => {
+test("ValidationHandoffBlock renders Mechanical Validation wording for QUICK_FIX progress", () => {
     const runningBlock = new ValidationHandoffBlock({
         progress: {
             kind: "mechanical",
@@ -296,10 +296,10 @@ test("ValidationHandoffBlock renders verification command wording for QUICK_FIX 
     });
     const runningPlain = stripAnsi(runningBlock.render(120).join("\n"));
 
-    assertEquals(runningPlain.split("Verification Command").length - 1, 1);
+    assertEquals(runningPlain.split("Mechanical Validation").length - 1, 1);
     assertEquals(runningPlain.includes("Stage: CI"), false);
-    assertEquals(runningPlain.includes("Mechanical Validation"), false);
-    assertEquals(runningPlain.includes("Verification Command running"), true);
+    assertEquals(runningPlain.includes("Verification Command"), false);
+    assertEquals(runningPlain.includes("Mechanical Validation running"), true);
     assertEquals(runningPlain.includes("Review skipped"), false);
     assertEquals(runningPlain.includes("Human skipped"), false);
     assertEquals(runningPlain.includes("Merge skipped"), false);
@@ -316,10 +316,10 @@ test("ValidationHandoffBlock renders verification command wording for QUICK_FIX 
     });
     const verifiedPlain = stripAnsi(verifiedBlock.render(120).join("\n"));
 
-    assertEquals(verifiedPlain.includes("Verification Command done"), true);
-    assertEquals(verifiedPlain.split("Verification Command").length - 1, 1);
+    assertEquals(verifiedPlain.includes("Mechanical Validation done"), true);
+    assertEquals(verifiedPlain.split("Mechanical Validation").length - 1, 1);
     assertEquals(verifiedPlain.includes("Validation passed"), false);
-    assertEquals(verifiedPlain.includes("Mechanical Validation"), false);
+    assertEquals(verifiedPlain.includes("Verification Command"), false);
 });
 
 test("KeyboardHelpBlock renders ordered shortcuts with responsive wrapping", () => {
@@ -620,6 +620,28 @@ test("ToolExecutionGroupBlock expands complete output and images, then collapses
     } finally {
         setCapabilities(capabilities);
     }
+});
+
+test("CORE-TUI-PLAN-BLOCK-2: expanded group shows the Plan name and ID in the body", () => {
+    const group = new ToolExecutionGroupBlock();
+    const save = new ToolExecutionBlock("write_plan", "Save Plan draft: old-name");
+    group.addBlock(save);
+    save.setOutput("Saved old-name (plan-id)\nHash 123abc");
+    save.endExecution(false, null);
+    const render = () =>
+        group
+            .render(100)
+            .map((line) => stripAnsi(line).trim())
+            .filter(Boolean);
+    assertEquals(render(), ["Save Plan draft: old-name"]);
+
+    group.setExpanded(true);
+    assertEquals(render(), ["Save Plan draft: old-name", "Saved old-name (plan-id)", "Hash 123abc"]);
+    save.setTitle("Save Plan draft: New title");
+    assertEquals(render(), ["Save Plan draft: New title", "Saved old-name (plan-id)", "Hash 123abc"]);
+
+    group.setExpanded(false);
+    assertEquals(render(), ["Save Plan draft: New title"]);
 });
 
 // ─── PromptSelectBlock ───────────────────────────────────────────────────────

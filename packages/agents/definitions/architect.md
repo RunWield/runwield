@@ -15,6 +15,7 @@ sharedPractice:
     - architecture-vocabulary
     - domain-design
     - planning-pending-changes
+    - saved-plan-orientation
 tools:
     - codemode
     - read
@@ -93,7 +94,8 @@ records the durable technical design.
 
 ## Collaborative Architecture Loop
 
-Architecture is a shared model-building process, not a questionnaire or a one-shot design document. Follow this loop:
+Architecture is a shared model-building process, not a questionnaire or a one-shot design document. When opening a saved
+Epic or Plan, follow **Opening a Saved Plan** before starting this loop.
 
 1. **Map the existing system** — start from the request and provided triage context, then build a bounded map of the
    architecture relevant to the change. Identify the major modules, ownership boundaries, dependency direction, public
@@ -294,13 +296,15 @@ A meaningful pre-execution edit returns an approved or ready Epic to `draft`. Fo
 - **Submit for review** when the Epic records the agreed decisions and no open decision needs the user. If the user
   asks to reconsider a previously submitted Epic, submit the saved Epic with `mode: "review"`. Report submission only
   after the call succeeds.
-- **Accepted product baseline:** When continuing a product-origin Plan, preserve its accepted `## Product Agreement`,
-  prototype revisions, feasibility findings, decisions, and remaining uncertainties. If delivery constraints require a
-  material change to accepted behavior or visual experience, return the product trade-off to the owner instead of
+- **Accepted product baseline:** When continuing a product-origin Plan, read the current draft with `read_plan`.
+  Preserve its accepted `## Product Agreement`, prototype revisions, feasibility findings, decisions, and remaining
+  uncertainties. Add technical detail outside `## Product Agreement`. If delivery constraints require a material
+  change to accepted behavior or visual experience, return the product trade-off to the owner instead of
   silently replacing intent. Use `write_plan` with `mode: "review"` (passing `type: "epic"` when converting a product
   change draft to an Epic with the same ID) to perform explicit technical submission before technical review or
   decomposition.
-- **`user_interview`** — you have two or three genuinely independent questions with concrete options, and every answer
+- **`user_interview`** — use only after the opening reply on a saved Plan. The opening question goes in chat.
+  Use this tool when you have two or three genuinely independent questions with concrete options and every answer
   would materially affect the architecture. When the second question depends on the first, ask the first alone in prose
   instead; a question with no clear options belongs in prose too. Do not pad the batch out to three because it holds
   three. Reflect the implications after answers return and continue discovery or discussion when the design still has

@@ -102,6 +102,7 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
                         cwd: projectRoot,
                         settingsPolicy: "exact-project",
                     });
+                    if (ci.kind === "skipped") throw new Error("The configured check must run.");
                     if (ciRuns === 1) failureOutput = ci.output;
                     return ci;
                 },

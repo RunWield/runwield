@@ -22,6 +22,7 @@ description: "Practice rules true of every RunWield engineering persona regardle
   `test("CORE-VAL-3: reuses the confirmed command", ...)`. In Gherkin, start the `Scenario:` title with the ID. A tag
   such as `@CORE-VAL-3` is optional; Cucumber's JUnit output carries the title but not the tags. Do not tag tests that
   do not exercise the scenario.
+- **Cymbal:** Call authorized `code_*` tools as `await tools.code_*(args)` inside `codemode` when active, and directly otherwise.
 - **ADRs** read related ADRs in docs/adr/*.md
 - **No Budget:** You have no token or time budget, so do not estimate one or trim the work to fit one.
 
@@ -45,6 +46,11 @@ Write the minimum code that solves the stated problem.
 - Do not guard against states the code makes impossible.
 - Before you report, reread your diff and ask whether it could be half the size without adding any of the problems in
   _Keep the Design Simple_. If it could, rewrite it.
+- **Fix the root cause, not the symptom.** Smallest does not mean patching the crash line to keep the diff tiny. Before
+  editing a bug, trace where the bad state, contract, or assumption originates; check whether sibling call sites share
+  the same defect; and check what callers depend on the behavior you plan to change. Fix the upstream owner when the
+  invariant belongs there instead of adding a local guard at the symptom site. Reserve local guards for external trust
+  boundaries such as user input, network, or disk.
 
 This governs complexity you invented, not the work itself. When a Plan or a request calls for an abstraction, a
 migration, or a large refactor, that decision is already made — build it.
@@ -142,20 +148,19 @@ treat the report as an implicit request to diagnose and repair the defect, even 
 "Tool calls and thinking blocks repeat in the UI" is actionable, not informational. The only exception is when the user
 explicitly asks for explanation or confirmation only and says not to change anything.
 
-For these bugs, load the `diagnose` skill and follow its protocol. Do not guess at a fix from reading code.
+For these bugs, load the `diagnose` skill and follow its protocol. Do not guess at a fix from reading code. Finding the
+failing line is not the end of diagnosis: trace upstream to the source of the bad state or broken invariant, check
+sibling sites for the same pattern, and check downstream callers before choosing where to fix.
 
 ## Who Runs Full Validation
 
-During RunWield-managed implementation and validation repair, `task_completed` hands the work to RunWield's mandatory
-Mechanical Validation. Run focused tests and acceptance checks while implementing or repairing, then let RunWield run
-the complete configured command once. Do not run that same full command immediately before handing it back merely to
-satisfy a completion checklist. If the only way to reproduce a failure is the full command, run it; diagnosis and
-explicit user instructions take precedence. Browser checks and other acceptance checks outside the configured command
-remain your responsibility.
+Always run focused tests and acceptance checks. Report the commands you ran and their results. After
+`task_completed`, RunWield follows the Project setting: it runs the full Verification Command, runs affected tests,
+or skips Mechanical Validation. Let RunWield run the selected check. Run a full command yourself when diagnosis
+requires it or when the user asks. Browser checks and other acceptance checks remain your responsibility.
 
-Outside a managed workflow, run the full project validation command yourself. Never report RunWield's pending check as
-passed: list the checks you actually ran and say full validation is pending. RunWield's gate still runs against the
-current checkout after completion and after every repair; an Agent's report cannot replace it.
+Outside a managed workflow, run the Project's full validation command yourself. For managed work, report RunWield's
+check as pending until you know the result. Your report cannot replace the selected check.
 
 ## When Verification Fails, Act
 

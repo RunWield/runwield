@@ -125,8 +125,6 @@ export function formatProductAcceptanceHandoff(
         ...uncertaintyLines,
         ...(annotationSummary ? ["", annotationSummary] : []),
         ...(queuedLines.length ? ["", "## Queued Feedback", ...queuedLines] : []),
-        "",
-        `Read the current draft with read_plan (id: "${plan.id}"). Add technical planning outside "## Product Agreement" without altering accepted product intent. When complete, call write_plan with mode: "review"${options.destination === "architect" ? ' (and type: "epic" if converting this product change draft to an Epic)' : ""} for explicit technical submission.`,
     ].join("\n");
 }
 

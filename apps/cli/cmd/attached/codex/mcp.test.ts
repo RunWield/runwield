@@ -5,7 +5,15 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
-import { CLI_PATH, activateInput, readRecordBytes, submitReview, withProject } from "../attached-test-fixture.ts";
+import {
+    CLI_PATH,
+    EVIDENCE,
+    activateInput,
+    readRecordBytes,
+    submitReview,
+    withProject,
+} from "../attached-test-fixture.ts";
+import { attachedValidationFixture } from "../validation-test-fixture.ts";
 import type { AttachedCarrierResult } from "@runwield/connect";
 import type { AttachedWorkflowRecord } from "@runwield/workflow/attached-record-store";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
@@ -212,3 +220,41 @@ for (const adapterContract of [0, 2]) {
         });
     });
 }
+
+test("CORE-VAL-16: Codex reaches AI review when checks are off and no command is configured", async () => {
+    const version = "0.164.0-alpha.11.1";
+    const fixture = await attachedValidationFixture(
+        { command: null },
+        { ...EVIDENCE, host: "codex", hostVersion: version },
+    );
+    const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: bunRunArgs(CLI_PATH, "attached", "mcp", "codex"),
+        cwd: fixture.root,
+        env: processEnvironment(),
+        stderr: "pipe",
+    });
+    const client = new Client({ name: "codex-mcp-client", version });
+    try {
+        await setCustomSetting("mechanicalValidation", "off", "project", fixture.root);
+        const position = await fixture.status();
+        await client.connect(transport);
+        const response = await client.callTool({
+            name: "start_validation",
+            arguments: {
+                operationId: "codex-checks-off",
+                workflowId: fixture.workflowId,
+                expectedRevision: position.revision,
+                payload: {},
+            },
+        });
+        const result: AttachedCarrierResult = JSON.parse(JSON.stringify(response.structuredContent));
+        assert(result.ok && result.workflow?.nextAction.kind === "validation", JSON.stringify(result));
+        equal(result.workflow.nextAction.request.kind, "reviewer");
+        equal(await fixture.ciCount(), 0);
+    } finally {
+        await client.close().catch(() => undefined);
+        await transport.close().catch(() => undefined);
+        await fixture.close();
+    }
+});

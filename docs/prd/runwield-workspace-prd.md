@@ -304,8 +304,11 @@ edit the saved Plan. The board and Plan show what prevents execution separately 
 
 ### Shared Plan collaboration
 
-**Scope and maturity:** Current self-hosted collaboration protocol. The container definitions are for testing; runtime
-isolation for production hosting is deferred.
+**Scenario ID prefix:** `WS-SHARE`.
+
+**Scope and maturity:** Current self-hosted collaboration protocol. Operators can run the Plan Server as a Bun OCI
+container with a persistent SQLite volume or as a Cloudflare Worker with SQLite Durable Object storage and static review
+assets. Both deployments support the same CLI and browser collaboration operations.
 
 **Requirement: Protect shared work from stale updates.** Users cannot edit a shared Plan independently.
 Maintainers can pull the shared revision, revise the Plan, and publish an update. If another maintainer publishes
@@ -370,6 +373,14 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
   the maintainer can confirm cleanup of the matching local binding and credentials. The local Plan keeps its content.
 - Given optional expiry, the maintainer sees the expiry time; restoring a Shared Space from backup restores access to
   its Revisions and comments.
+
+- **WS-SHARE-1:** Given a Plan Server on Cloudflare Workers, clients can create and replay a share, read and push
+  Revisions, comment, resolve and reopen comments, and confirm guarded unshare. Inactive shares expire when retention
+  is enabled. The reviewer link opens the encrypted browser review, the server stores no semantic plaintext, and
+  local Workspace routes return 404.
+- **WS-SHARE-2:** Given the container deployment in `apps/plan-server/deploy/container/`, the container script builds
+  with the pinned Bun image, runs the service as a nonroot user, serves the encrypted API and review assets, and keeps
+  SQLite data across restarts. The image excludes repository source and secrets.
 
 ### Attention dashboard
 

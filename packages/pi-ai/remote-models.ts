@@ -1,4 +1,5 @@
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { readOpenAISpeedFallback } from "./openai-speed.ts";
 import { isExternalCliProvider } from "./model-execution.ts";
 import {
     type Api,
@@ -152,6 +153,7 @@ function safeOptions(
                 "beforeToolCall",
                 "afterToolCall",
                 "finishTurn",
+                "missingToolError",
                 "prepareRequest",
                 "prepareNextTurn",
                 "convertToLlm",
@@ -247,7 +249,9 @@ function safeMessage(message: AssistantMessage): AssistantMessage {
             namespace: part.namespace,
         };
     });
+    const openAISpeedFallback = readOpenAISpeedFallback(message);
     return {
+        ...(openAISpeedFallback ? { openAISpeedFallback } : {}),
         role,
         content,
         api,

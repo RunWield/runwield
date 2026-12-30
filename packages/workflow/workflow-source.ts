@@ -1,3 +1,4 @@
+import type { HookAdjustment } from "@runwield/plan-lifecycle";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
 import { executionGit } from "./execution-git.ts";
@@ -28,6 +29,7 @@ interface WorktreeLocation {
     initialTargetCommit?: string;
     worktreeBaseCommit: string;
     landingBranch?: string;
+    setupHookAdjustment?: HookAdjustment;
 }
 
 interface InPlaceLocation {
@@ -75,6 +77,7 @@ export async function executionLocation(project: Project, plan: Plan): Promise<W
         initialTargetCommit: facts.targetCommit,
         worktreeBaseCommit: facts.baseCommit,
         landingBranch: facts.landingBranch,
+        setupHookAdjustment: facts.setupHookAdjustment,
     };
 }
 

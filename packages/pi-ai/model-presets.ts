@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readBundledModelPresetDefinitions } from "@runwield/bundled-assets/model-presets";
+import { readBundledModelPresetDefinitions, renamedBundledModelPresets } from "@runwield/bundled-assets/model-presets";
+import { parseOpenAISpeed, type OpenAISpeed } from "./openai-speed.ts";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import { getCwd, getHomeDir } from "@runwield/resources/home";
 import {
@@ -18,6 +19,13 @@ export type ModelThinkingLevel = NonNullable<
 /** Default model request limit for one Pi-backed request. */
 export const DEFAULT_MAX_MODEL_REQUESTS = 100;
 
+export type CodemodeMode = "on" | "only" | "off";
+
+export interface ResolvedCodemodeSettings {
+    mode: CodemodeMode;
+    inlineBudget: number;
+}
+
 /** Model declarations that can be set independently for an Agent. */
 export interface AgentModelSettings {
     /** Provider/model reference. */
@@ -29,6 +37,8 @@ export interface AgentModelSettings {
 }
 
 interface PresetAgentModelSettings extends AgentModelSettings {
+    codemode?: Partial<ResolvedCodemodeSettings>;
+    openaiSpeed?: OpenAISpeed;
     /** Positive model request limit for this Agent. */
     maxModelRequests?: number;
 }
@@ -39,8 +49,10 @@ export interface ModelPreset {
     description?: string;
     /** Declared overrides by Agent name. */
     agents?: Record<string, PresetAgentModelSettings>;
+    openaiSpeed?: OpenAISpeed;
     /** Positive model request limit for Agents without an override. */
     maxModelRequests?: number;
+    codemode?: Partial<ResolvedCodemodeSettings>;
     /** Preset-specific vision model, when declared. */
     visionFallback?: ModelPresetVisionFallback;
     /** Image declaration as entered. The image settings owner applies its validation and merge rules. */
@@ -57,7 +69,7 @@ export type ModelPresetsMap = Record<string, ModelPreset>;
 
 /** The selected preset name and catalog for a Project. */
 export interface ModelPresetSelection {
-    /** The configured name, even if its definition is missing. A null value explicitly clears the selection. */
+    /** The effective name, or the configured name if its definition is missing. A null value explicitly clears the selection. */
     activeName: string | null | undefined;
     /** Definitions keyed by name. Project replaces personal, which replaces bundled. */
     presets: ModelPresetsMap;
@@ -79,6 +91,11 @@ export interface ModelDefaults {
     thinkingLevel: ModelThinkingLevel | undefined;
 }
 
+interface OpenAISpeedOverride {
+    speed: OpenAISpeed;
+    source: "agent" | "preset";
+}
+
 /** Effective model preferences over RunWield's native or authenticated SSH settings. */
 export interface ModelPreferences {
     /** Prepare readable copies of bundled presets during onboarding. */
@@ -97,6 +114,14 @@ export interface ModelPreferences {
     globalMaxModelRequests(projectRoot: string): number;
     /** Resolve the Agent, active preset, or global limit for one Pi-backed request. */
     maxModelRequests(projectRoot: string, agentName: string): number;
+    /** Resolve the personal OpenAI speed and any overrides for a request. */
+    openaiSpeed(projectRoot: string, agentName: string): OpenAISpeed;
+    /** Read the personal OpenAI speed, or Standard if none is set. */
+    personalOpenAISpeed(projectRoot: string): OpenAISpeed;
+    /** Identify an Agent or preset override of the personal setting. */
+    openaiSpeedOverride(projectRoot: string, agentName?: string): OpenAISpeedOverride | undefined;
+    /** Resolve Codemode mode and inline budget independently. */
+    codemode(projectRoot: string, agentName: string): ResolvedCodemodeSettings;
     /** Read the persisted default model, provider, and thinking level. */
     defaults(projectRoot?: string): ModelDefaults;
     /** Persist a personal default model. A supplied provider is written with it and an omitted provider stays as set. */
@@ -164,8 +189,12 @@ function readPresets(projectRoot: string): JsonRecord {
 }
 
 function readActiveName(projectRoot: string): string | null | undefined {
-    const activeName = getScopedModelSetting("activeModelPreset", projectRoot);
-    if (activeName === null || typeof activeName === "string") return activeName;
+    const name = getScopedModelSetting("activeModelPreset", projectRoot);
+    if (name === null || typeof name === "string") return name;
+}
+
+function resolvePresetName(name: string, presets: JsonRecord): string {
+    return Object.hasOwn(presets, name) ? name : (renamedBundledModelPresets.get(name) ?? name);
 }
 
 interface ActivePreset {
@@ -175,9 +204,10 @@ interface ActivePreset {
 }
 
 function readActivePreset(projectRoot: string): ActivePreset {
-    const name = readActiveName(projectRoot);
-    if (typeof name !== "string") return {};
+    const configured = readActiveName(projectRoot);
+    if (typeof configured !== "string") return {};
     const presets = readPresets(projectRoot);
+    const name = resolvePresetName(configured, presets);
     if (Object.hasOwn(presets, name)) return { name, definition: asRecord(presets[name]) };
     return name === "agy" ? { name, retiredName: name } : { name };
 }
@@ -211,6 +241,45 @@ function maxModelRequests(projectRoot: string, agentName: string): number {
     );
 }
 
+function personalOpenAISpeed(projectRoot: string): OpenAISpeed {
+    return parseOpenAISpeed(getCustomSetting("openaiSpeed", "global", projectRoot)) ?? "standard";
+}
+
+function openaiSpeedOverride(projectRoot: string, agentName?: string): OpenAISpeedOverride | undefined {
+    const active = readActivePreset(projectRoot);
+    const { base, preset } = readAgentModelDeclarations(projectRoot, active, agentName);
+    const agentSpeed = parseOpenAISpeed(preset?.openaiSpeed) ?? parseOpenAISpeed(base?.openaiSpeed);
+    if (agentSpeed) return { speed: agentSpeed, source: "agent" };
+    const presetSpeed = parseOpenAISpeed(active.definition?.openaiSpeed);
+    if (presetSpeed) return { speed: presetSpeed, source: "preset" };
+}
+
+function parseCodemode(value: JsonValue | undefined): Partial<ResolvedCodemodeSettings> | undefined {
+    const record = asRecord(value);
+    if (!record) return undefined;
+    const { mode, inlineBudget } = record;
+    return {
+        ...(mode === "on" || mode === "only" || mode === "off" ? { mode } : {}),
+        ...(typeof inlineBudget === "number" && Number.isFinite(inlineBudget) && inlineBudget >= 0
+            ? { inlineBudget }
+            : {}),
+    };
+}
+
+function codemode(projectRoot: string, agentName: string): ResolvedCodemodeSettings {
+    const active = readActivePreset(projectRoot);
+    const { base, preset } = readAgentModelDeclarations(projectRoot, active, agentName);
+    return {
+        mode: "on",
+        inlineBudget: 3000,
+        ...parseCodemode(getCustomSetting("codemode", "global", projectRoot)),
+        ...parseCodemode(getCustomSetting("codemode", "project", projectRoot)),
+        ...parseCodemode(active.definition?.codemode),
+        ...parseCodemode(base?.codemode),
+        ...parseCodemode(preset?.codemode),
+    };
+}
+
 function parseAgentSettings(declaration: JsonRecord | undefined): AgentModelSettings {
     return {
         model: asString(declaration?.model),
@@ -225,7 +294,9 @@ function parsePreset(value: JsonValue): ModelPreset {
     const visionModel = asString(asRecord(preset?.visionFallback)?.model);
     return {
         description: asString(preset?.description),
+        openaiSpeed: parseOpenAISpeed(preset?.openaiSpeed),
         maxModelRequests: asModelRequestLimit(preset?.maxModelRequests),
+        ...(preset?.codemode !== undefined ? { codemode: parseCodemode(preset.codemode) } : {}),
         agents:
             agents &&
             Object.fromEntries(
@@ -234,7 +305,9 @@ function parsePreset(value: JsonValue): ModelPreset {
                     if (!agent) return [];
                     const settings = parseAgentSettings(agent);
                     const maxModelRequests = asModelRequestLimit(agent.maxModelRequests);
-                    return [[name, { ...settings, maxModelRequests }]];
+                    const codemode = parseCodemode(agent.codemode);
+                    const openaiSpeed = parseOpenAISpeed(agent.openaiSpeed);
+                    return [[name, { ...settings, maxModelRequests, openaiSpeed, ...(codemode ? { codemode } : {}) }]];
                 }),
             ),
         visionFallback: visionModel === undefined ? undefined : { model: visionModel },
@@ -243,10 +316,10 @@ function parsePreset(value: JsonValue): ModelPreset {
 }
 
 function listPresets(projectRoot: string): ModelPresetSelection {
-    const activeName = readActiveName(projectRoot);
-    const presets = Object.fromEntries(
-        Object.entries(readPresets(projectRoot)).map(([name, value]) => [name, parsePreset(value)]),
-    );
+    const definitions = readPresets(projectRoot);
+    const configured = readActiveName(projectRoot);
+    const activeName = typeof configured === "string" ? resolvePresetName(configured, definitions) : configured;
+    const presets = Object.fromEntries(Object.entries(definitions).map(([name, value]) => [name, parsePreset(value)]));
     return { activeName, presets };
 }
 
@@ -332,6 +405,12 @@ export const modelPreferences: ModelPreferences = {
     },
     globalMaxModelRequests,
     maxModelRequests,
+    personalOpenAISpeed,
+    openaiSpeedOverride,
+    openaiSpeed(projectRoot, agentName) {
+        return openaiSpeedOverride(projectRoot, agentName)?.speed ?? personalOpenAISpeed(projectRoot);
+    },
+    codemode,
     defaults,
     setDefaultModel,
     setDefaultThinkingLevel,

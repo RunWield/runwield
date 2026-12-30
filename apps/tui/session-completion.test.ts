@@ -1,4 +1,8 @@
-import { openPlanStore } from "@runwield/plan-store";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { configureFixtureIdentity, git } from "../../test-support/git-test-fixture.ts";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { writeSavedTuiPlan } from "./testing/saved-plan-fixture.ts";
 import process from "node:process";
@@ -128,10 +132,27 @@ test("the terminal delivery card renders Markdown and opens its saved artifacts 
 });
 
 for (const columns of [60, 140]) {
-    for (const choice of ["new", "load-plan", "escape", "record-failed", "record-retry"]) {
-        test(`completion choices stay visible at ${columns} columns and ${choice} works`, async () => {
-            await withSessionViewFixture(async ({ runtime, sessionId, session, projectRoot }) => {
-                await writeSavedTuiPlan(projectRoot, "next-change", "# Next change\n");
+    for (const choice of [
+        "new",
+        "load-plan",
+        "escape",
+        "record-failed",
+        "record-retry",
+        ...(columns === 140 ? ["record-user-verified"] : []),
+    ]) {
+        const noChanges = choice === "record-user-verified";
+        const name = noChanges
+            ? "CORE-VAL-20: the owner confirms a no-change Git Plan and sees the Work Record failure"
+            : `completion choices stay visible at ${columns} columns and ${choice} works`;
+        test(name, async () => {
+            await withSessionViewFixture(async ({ runtime, sessionId, session, projectRoot, setModelMessages }) => {
+                if (noChanges) {
+                    await git(projectRoot, ["init", "-b", "main"]);
+                    await configureFixtureIdentity(projectRoot);
+                    await git(projectRoot, ["commit", "--allow-empty", "-m", "fixture base"]);
+                } else {
+                    await writeSavedTuiPlan(projectRoot, "next-change", "# Next change\n");
+                }
                 if (choice === "record-retry") {
                     const plan = await writeSavedTuiPlan(projectRoot, "record-retry", "# Delivered", "verified");
                     const { workRecords } = openPlanStore(await projects.open(projectRoot));
@@ -144,7 +165,10 @@ for (const columns of [60, 140]) {
                 }
                 const capture = process.env["RUNWIELD_DELIVERY_SCREENSHOT"] && columns === 140 && choice === "new";
                 const checkReportUpdate = columns === 140 && choice === "escape";
-                const terminal = new VirtualTerminal({ columns, rows: checkReportUpdate ? 100 : capture ? 54 : 30 });
+                const terminal = new VirtualTerminal({
+                    columns,
+                    rows: checkReportUpdate ? 100 : capture ? 54 : 30,
+                });
                 let activeId = sessionId;
                 const tui = new TuiAltScreen(terminal);
                 const view = await createChatView({
@@ -163,7 +187,7 @@ for (const columns of [60, 140]) {
                         uiAPI: view.uiAPI,
                         browser: NO_OPEN_BROWSER_PORT,
                         notifyRunWieldEvent: () => {},
-                        onSessionComplete: (id, failed, name) => controller.offerSessionCompletion(id, failed, name),
+                        onSessionComplete: (...completion) => controller.offerSessionCompletion(...completion),
                     });
                 const controller = createChatInputController({
                     view,
@@ -191,73 +215,118 @@ for (const columns of [60, 140]) {
                     for (let i = 0; i < 40; i++) {
                         view.uiAPI.appendSystemMessage(`Earlier workflow activity ${i}`);
                     }
-                    emitHostedSessionRuntimeEvent(session, {
-                        type: RuntimeEventTypes.SYSTEM_STATUS,
-                        message: "Publishing the Plan",
-                        validationProgress: {
-                            kind: "workflow",
-                            cycle: 1,
-                            maxCycles: 3,
-                            totalCycle: 1,
-                            stage: "merge",
-                            outcome: "running",
-                            checks: {
-                                ci: "passed",
-                                semanticReview: "passed",
-                                humanReview: "skipped",
-                                merge: "running",
-                            },
-                        },
-                    });
-                    tui.renderNow(true);
-                    await terminal.flush();
-                    assertStringIncludes(terminal.getScreenText(), "Publishing");
-                    const completion = {
-                        type: RuntimeEventTypes.SYSTEM_STATUS,
-                        messageId: "delivery-report:fixture-execution",
-                        message: "Plan published successfully",
-                        validationProgress: {
-                            kind: "workflow",
-                            cycle: 1,
-                            maxCycles: 3,
-                            totalCycle: 1,
-                            stage: "terminal",
-                            outcome: "verified",
-                            workRecordFailed: choice.startsWith("record-"),
-                            workRecordPlanName: "record-retry",
-                            deliveryReport: DEV_DELIVERY_REPORT,
-                            checks: {
-                                ci: "passed",
-                                semanticReview: "passed",
-                                humanReview: "skipped",
-                                merge: "passed",
-                            },
-                        },
-                    } as const;
-                    if (checkReportUpdate) {
+                    if (noChanges) {
+                        const report = "Updated the shipping instructions in the external handbook.";
+                        const { plans } = openPlanStore(await projects.open(projectRoot));
+                        const plan = await plans.write({ name: "external-update", body: "# Update the handbook" });
+                        await plans.approve(plan.id, approvalHash(plan.body));
+                        const workflow = await openCheckoutWorkflow({
+                            cwd: projectRoot,
+                            planName: plan.name,
+                            planId: plan.id,
+                        });
+                        const attempt = await workflow.startOrResume();
+                        try {
+                            await attempt.acceptCompletion({ executionReport: report });
+                        } finally {
+                            await attempt.release();
+                        }
+                        await workflowExecutionPreferences.update(projectRoot, "project", {
+                            key: "autoGenerateWorkRecords",
+                            enabled: true,
+                        });
+                        const noSubmission = fauxAssistantMessage(fauxText("No sections submitted."));
+                        setModelMessages([noSubmission, noSubmission]);
+                        const validation = runtime.runValidation(sessionId, {
+                            planName: plan.name,
+                            triageMeta: { planId: plan.id },
+                        });
+                        try {
+                            await waitFor(() => terminal.getScreenText().includes("Mark verified"));
+                            assertStringIncludes(terminal.getScreenText(), "No repository files changed");
+                            assertStringIncludes(terminal.getScreenText(), report);
+                            assertEquals((await plans.get(plan.id)).state.status, "implemented");
+                            terminal.pressEnter();
+                            assertEquals((await validation)?.kind, "verified");
+                            const { state } = await plans.get(plan.id);
+                            assertEquals(state.status, "user_verified");
+                            assertEquals(state.validation.status, "pending");
+                            assertEquals(state.publication.status, "pending");
+                        } catch (error) {
+                            // The prompt may not exist yet, so Escape would miss it.
+                            runtime.cancelSession(sessionId, "stop");
+                            await Promise.allSettled([validation]);
+                            throw error;
+                        }
+                    } else {
                         emitHostedSessionRuntimeEvent(session, {
-                            ...completion,
+                            type: RuntimeEventTypes.SYSTEM_STATUS,
+                            message: "Publishing the Plan",
                             validationProgress: {
-                                ...completion.validationProgress,
-                                deliveryReport: {
-                                    ...DEV_DELIVERY_REPORT,
-                                    rows: DEV_DELIVERY_REPORT.rows.map((row) =>
-                                        row.label === "Work Record" ? { ...row, outcome: "Unavailable" } : row,
-                                    ),
+                                kind: "workflow",
+                                cycle: 1,
+                                maxCycles: 3,
+                                totalCycle: 1,
+                                stage: "merge",
+                                outcome: "running",
+                                checks: {
+                                    ci: "passed",
+                                    semanticReview: "passed",
+                                    humanReview: "skipped",
+                                    merge: "running",
                                 },
                             },
                         });
-                        await waitFor(() => terminal.getScreenText().includes("Work Record: Unavailable"));
+                        tui.renderNow(true);
+                        await terminal.flush();
+                        assertStringIncludes(terminal.getScreenText(), "Publishing");
+                        const completion = {
+                            type: RuntimeEventTypes.SYSTEM_STATUS,
+                            messageId: "delivery-report:fixture-execution",
+                            message: "Plan published successfully",
+                            validationProgress: {
+                                kind: "workflow",
+                                cycle: 1,
+                                maxCycles: 3,
+                                totalCycle: 1,
+                                stage: "terminal",
+                                outcome: "verified",
+                                workRecordFailed: choice.startsWith("record-"),
+                                workRecordPlanName: "record-retry",
+                                deliveryReport: DEV_DELIVERY_REPORT,
+                                checks: {
+                                    ci: "passed",
+                                    semanticReview: "passed",
+                                    humanReview: "skipped",
+                                    merge: "passed",
+                                },
+                            },
+                        } as const;
+                        if (checkReportUpdate) {
+                            emitHostedSessionRuntimeEvent(session, {
+                                ...completion,
+                                validationProgress: {
+                                    ...completion.validationProgress,
+                                    deliveryReport: {
+                                        ...DEV_DELIVERY_REPORT,
+                                        rows: DEV_DELIVERY_REPORT.rows.map((row) =>
+                                            row.label === "Work Record" ? { ...row, outcome: "Unavailable" } : row,
+                                        ),
+                                    },
+                                },
+                            });
+                            await waitFor(() => terminal.getScreenText().includes("Work Record: Unavailable"));
+                        }
+                        emitHostedSessionRuntimeEvent(session, completion);
+                        if (checkReportUpdate) {
+                            await waitFor(() => terminal.getScreenText().includes("Work Record: Created"));
+                            assert(!terminal.getScreenText().includes("Work Record: Unavailable"));
+                        }
+                        emitHostedSessionRuntimeEvent(session, {
+                            type: RuntimeEventTypes.BUSY_CHANGED,
+                            busy: false,
+                        });
                     }
-                    emitHostedSessionRuntimeEvent(session, completion);
-                    if (checkReportUpdate) {
-                        await waitFor(() => terminal.getScreenText().includes("Work Record: Created"));
-                        assert(!terminal.getScreenText().includes("Work Record: Unavailable"));
-                    }
-                    emitHostedSessionRuntimeEvent(session, {
-                        type: RuntimeEventTypes.BUSY_CHANGED,
-                        busy: false,
-                    });
                     await waitFor(() => terminal.getScreenText().includes("What would you like to do next?"));
                     const screen = terminal.getScreenText();
                     if (capture) {
@@ -271,7 +340,12 @@ for (const columns of [60, 140]) {
                         );
                     }
                     if (choice.startsWith("record-")) {
-                        assertStringIncludes(screen, "Code delivered; Work Record failed.");
+                        if (noChanges) {
+                            assertStringIncludes(screen, "User Verified; Work Record failed.");
+                            assert(!screen.includes("Code delivered"));
+                        } else {
+                            assertStringIncludes(screen, "Code delivered; Work Record failed.");
+                        }
                         assertStringIncludes(screen, "wld wr backfill");
                         assertStringIncludes(screen, "Retry Work Record");
                         assert(!screen.includes("Session complete"));
@@ -291,7 +365,7 @@ for (const columns of [60, 140]) {
                         await waitFor(() => !controller.isProcessingSubmission());
                         tui.renderNow(true);
                         await terminal.flush();
-                    } else if (choice === "escape" || choice === "record-failed") {
+                    } else if (choice === "escape" || choice === "record-failed" || noChanges) {
                         terminal.pressEscape();
                         await terminal.flush();
                         await waitFor(() => !controller.isProcessingSubmission());

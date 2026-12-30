@@ -125,7 +125,18 @@ class PiMcpIntegration implements McpIntegration {
                 // New MCP names must be permitted without granting late tools
                 // from another extension authority beyond the Agent's policy.
                 pi.on("before_agent_start", () => {
-                    pi.setActiveTools([...allowedTools, ...this.getTools().map((tool) => tool.name)]);
+                    // Authorization includes script-only tools, but activating them would declare them directly.
+                    const scriptOnly = new Set(
+                        pi
+                            .getAllTools()
+                            .filter((tool) => tool.exposure === "codemode")
+                            .map((tool) => tool.name),
+                    );
+                    pi.setActiveTools(
+                        [...allowedTools, ...this.getTools().map((tool) => tool.name)].filter(
+                            (name) => !scriptOnly.has(name),
+                        ),
+                    );
                 });
                 pi.on("tool_call", (event) => {
                     if (

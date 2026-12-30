@@ -6,7 +6,9 @@ import {
 } from "@runwield/pi-ai/settings";
 import { processOutput, spawnForegroundShell } from "@runwield/resources/process";
 import { projects } from "@runwield/projects";
-import type { ValidationLocalCIResult } from "./host-contract.ts";
+import type { ValidationCheck, ValidationLocalCIOptions, ValidationLocalCIResult } from "./host-contract.ts";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
+import { selectAffectedTests } from "./affected-tests.ts";
 import { validationRecovery } from "./validation-recovery.ts";
 import { openValidationLog, formatValidationOutput, VALIDATION_OUTPUT_LIMIT_BYTES } from "./validation-log.ts";
 
@@ -16,11 +18,12 @@ export type ValidationCommandSettingsPolicy = "ordinary-project" | "exact-projec
 function resolveValidationCommand(
     projectRoot: string,
     settingsPolicy: ValidationCommandSettingsPolicy = "ordinary-project",
+    key = "verification_command",
 ): string {
     const existingCommand =
         settingsPolicy === "exact-project"
-            ? getExactProjectCustomSetting("verification_command", projectRoot)
-            : getCustomSetting("verification_command", "project", projectRoot);
+            ? getExactProjectCustomSetting(key, projectRoot)
+            : getCustomSetting(key, "project", projectRoot);
     if (typeof existingCommand === "string" && existingCommand.trim()) {
         return existingCommand;
     }
@@ -29,7 +32,7 @@ function resolveValidationCommand(
     // execution worktree may predate that write (or the settings are uncommitted).
     // Seed only the command, keeping checkout-local repairs authoritative.
     if (settingsPolicy === "exact-project") {
-        const projectCommand = getCustomSetting("verification_command", "project", projects.primaryRoot(projectRoot));
+        const projectCommand = getCustomSetting(key, "project", projects.primaryRoot(projectRoot));
         if (typeof projectCommand === "string" && projectCommand.trim()) {
             return projectCommand;
         }
@@ -58,12 +61,12 @@ async function saveValidationCommand(
 
 export type ValidationCommandResult = ValidationLocalCIResult | { kind: "command_missing" };
 
-export interface ValidationCommandOptions {
-    cwd: string;
+export interface ValidationCommandOptions extends Pick<
+    ValidationLocalCIOptions,
+    "cwd" | "affectedSince" | "scenarioTests" | "onCommandStart"
+> {
     settingsPolicy?: ValidationCommandSettingsPolicy;
     signal?: AbortSignal;
-    /** Observe the selected command before it starts; this does not replace execution. */
-    onCommandStart?: (command: string) => void | Promise<void>;
 }
 
 /** Run configured validation without a Session, prompt, or runtime events. */
@@ -72,13 +75,35 @@ async function runValidationCommand({
     settingsPolicy = "ordinary-project",
     signal,
     onCommandStart,
+    affectedSince,
+    scenarioTests,
 }: ValidationCommandOptions): Promise<ValidationCommandResult> {
     if (!cwd) throw new Error("runValidationCommand: cwd is required");
-    const command = resolveValidationCommand(cwd, settingsPolicy);
     if (signal?.aborted) return { kind: "canceled", output: "Validation canceled." };
+    const { mechanicalValidation } = workflowExecutionPreferences.read(projects.primaryRoot(cwd));
+    if (mechanicalValidation === "off") return { kind: "skipped" };
+    let command = resolveValidationCommand(cwd, settingsPolicy);
     if (!command) return { kind: "command_missing" };
 
-    await onCommandStart?.(command);
+    let check: ValidationCheck = { coverage: "full" };
+    if (mechanicalValidation === "auto" && affectedSince) {
+        const selection = await selectAffectedTests({
+            cwd,
+            base: affectedSince,
+            template: resolveValidationCommand(cwd, settingsPolicy, "affected_tests_command"),
+            scenarioTests,
+            signal,
+        });
+        if (selection.kind === "canceled") return { kind: "canceled", output: "Validation canceled." };
+        if (selection.kind === "selected") {
+            command = selection.command;
+            check = { coverage: "affected", tests: selection.tests };
+        } else {
+            check = { coverage: "full", fallbackReason: selection.reason };
+        }
+    }
+    if (signal?.aborted) return { kind: "canceled", output: "Validation canceled." };
+    await onCommandStart?.(command, check);
     if (signal?.aborted) return { kind: "canceled", output: "Validation canceled." };
     try {
         // The foreground-process module owns the wrapper shell's process group,
@@ -87,6 +112,7 @@ async function runValidationCommand({
         const shell = spawnForegroundShell({ command, cwd, signal });
         // Open only after spawning succeeds: a process-start failure has no log.
         const log = await openValidationLog(cwd);
+        await log.append(new TextEncoder().encode(`$ ${command}\n`));
         const [outcome, captured] = await Promise.all([
             shell.done,
             processOutput.capture(shell.stdout, shell.stderr, {
@@ -100,6 +126,7 @@ async function runValidationCommand({
         if (canceled) return { kind: "canceled", output };
         return {
             kind: "completed",
+            check,
             exitCode: outcome.exitCode ?? 1,
             output,
             logPath: log.failureReason ? undefined : log.path,

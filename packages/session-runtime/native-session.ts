@@ -90,7 +90,7 @@ import {
 } from "@runwield/pi-ai/package-resources";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { sessionExecutionRecording, type ExecutionOutcome } from "@runwield/session-runtime/execution-recording";
-import { toolRegistry } from "@runwield/tools";
+import { resolveToolExposure, toolRegistry } from "@runwield/tools";
 import {
     nativePiRequestGuards,
     RunawayLoopGuardStoppedError,
@@ -267,6 +267,9 @@ interface RunRootTurnOptions {
     resumePreviousRequest?: boolean;
     /** Stable identity for the controller-owned task being continued. */
     taskId?: string;
+    prepareDispatch?: () => Promise<void>;
+    recordDispatch?: () => Promise<void>;
+    onDispatch?: () => void;
     disableAutoCompaction?: boolean;
     managedOperationCapability?: ManagedOperationCapability;
 }
@@ -399,8 +402,11 @@ export async function buildAgentSession({
 
     const allowedCommands = intersectBashAllowedCommands(inheritedBashAllowedCommands, agentDef.bashAllowedCommands);
     const customToolNames = (customTools || []).map((t) => t.name);
-    const parentDelegableTools = resolveEffectiveSessionToolNames(agentDef.tools, toolNames, []);
-    let tools = resolveEffectiveSessionToolNames(agentDef.tools, toolNames, customToolNames);
+    const codemodeOptions = modelPreferences.codemode(sessionCwd, agentName);
+    const isEnabled = (name: string) => name !== "codemode" || codemodeOptions.mode !== "off";
+    const parentDelegableTools = resolveEffectiveSessionToolNames(agentDef.tools, toolNames, []).filter(isEnabled);
+    let tools = resolveEffectiveSessionToolNames(agentDef.tools, toolNames, customToolNames).filter(isEnabled);
+    const codemodeActive = tools.includes("codemode");
 
     const finalCustomTools = [...(customTools || [])];
     const settingsManager = getSettingsManager(sessionCwd);
@@ -474,7 +480,7 @@ export async function buildAgentSession({
         !finalCustomTools.find((tool) => tool.name === "record_plan_deviation")
     ) {
         const { createPlanDeviationTool } = await import("./native-tools/plan-deviation.ts");
-        finalCustomTools.push(createPlanDeviationTool({ hostedSession: targetHostedSession }));
+        finalCustomTools.push(createPlanDeviationTool({ hostedSession: targetHostedSession, triageMeta }));
     }
 
     if (
@@ -536,11 +542,21 @@ export async function buildAgentSession({
     }
     if (tools.includes("git_status") && !finalCustomTools.find((t) => t.name === "git_status")) {
         const { createGitStatusTool } = await import("./native-tools/git-status.ts");
-        finalCustomTools.push(createGitStatusTool({ cwd: sessionCwd }));
+        finalCustomTools.push(
+            createGitStatusTool({
+                cwd: sessionCwd,
+                exposure: resolveToolExposure(toolRegistry.get("git_status").definition, codemodeActive),
+            }),
+        );
     }
     if (tools.includes("git_diff") && !finalCustomTools.find((t) => t.name === "git_diff")) {
         const { createGitDiffTool } = await import("./native-tools/git-diff.ts");
-        finalCustomTools.push(createGitDiffTool({ cwd: sessionCwd }));
+        finalCustomTools.push(
+            createGitDiffTool({
+                cwd: sessionCwd,
+                exposure: resolveToolExposure(toolRegistry.get("git_diff").definition, codemodeActive),
+            }),
+        );
     }
 
     if (
@@ -658,6 +674,23 @@ export async function buildAgentSession({
         );
     }
 
+    const customDefinitions = new Map(finalCustomTools.map((tool) => [tool.name, tool]));
+    const codemodeOnlyToolNames = tools.filter((name) => {
+        if (!codemodeActive || name === "codemode") return false;
+        const custom = customDefinitions.get(name);
+        const entry = toolRegistry.has(name) ? toolRegistry.get(name) : undefined;
+        const definition = entry && "definition" in entry ? entry.definition : undefined;
+        const exposure = custom
+            ? (custom.exposure ?? "direct")
+            : definition && "exposure" in definition
+              ? definition.exposure
+              : definition
+                ? resolveToolExposure(definition, codemodeActive)
+                : "direct";
+        return exposure === "codemode" || (exposure === "direct" && codemodeOptions.mode === "only");
+    });
+    const directToolNames = tools.filter((name) => !codemodeOnlyToolNames.includes(name));
+
     // Resolve system prompt placeholders
     const {
         prompt: finalSystemPrompt,
@@ -665,7 +698,8 @@ export async function buildAgentSession({
         effectiveToolDefinitions,
     } = await assembleNativeSystemPrompt({
         agent: agentDef,
-        toolNames: tools,
+        toolNames: directToolNames,
+        codemodeOnlyToolNames,
         customTools: finalCustomTools,
         cwd: sessionCwd,
         projectStateContext: projectStateContext,
@@ -687,6 +721,8 @@ export async function buildAgentSession({
         cwd: sessionCwd,
         hostedSession: targetHostedSession,
         mcpExtension: mcpRootBinding?.extensionFactory,
+        codemodeOptions,
+        codemodeActive,
         snipEnabled: allowedCommands === undefined && (await hasSnipBinary()),
     });
 
@@ -775,8 +811,10 @@ export async function buildAgentSession({
     const resolvedTemperature = temperatureOverride ?? configuredTemperature ?? agentDef.temperature;
     codingAgent.configureProvider(session, {
         temperature: resolvedTemperature,
+        openaiSpeed: () => modelPreferences.openaiSpeed(sessionCwd, agentName),
         projectSystemPrompt: true,
     });
+    if (targetHostedSession) nativePiSessionEvents.observeOpenAISpeed(session, targetHostedSession);
 
     if (extensionsResult?.errors?.length) {
         for (const err of extensionsResult.errors) {
@@ -806,7 +844,15 @@ export async function buildAgentSession({
 
     // Ensure extension lifecycle hooks (e.g. session_start) are activated for this agent invocation.
     await session.bindExtensions({});
-    session.setActiveToolsByName([...new Set([...tools, ...session.getActiveToolNames()])]);
+    const scriptOnlyNames = new Set(
+        session
+            .getAllTools()
+            .filter((tool) => tool.exposure === "codemode")
+            .map((tool) => tool.name),
+    );
+    session.setActiveToolsByName(
+        [...new Set([...tools, ...session.getActiveToolNames()])].filter((name) => !scriptOnlyNames.has(name)),
+    );
 
     const imageMode = activeModelSupportsImages ? "direct" : visionFallbackModelRef ? "fallback" : "blocked";
     await workflowMetrics.recording.record(
@@ -908,7 +954,7 @@ export async function composeClaudeCliBridgedTools({
     }
     if (declared.has("record_plan_deviation") && hostedSession && !hasTool("record_plan_deviation")) {
         const { createPlanDeviationTool } = await import("./native-tools/plan-deviation.ts");
-        finalCustomTools.push(createPlanDeviationTool({ hostedSession }));
+        finalCustomTools.push(createPlanDeviationTool({ hostedSession, triageMeta }));
     }
     if (declared.has("artifact_written") && hostedSession && !hasTool("artifact_written")) {
         const { createArtifactWrittenTool } = await import("./native-tools/artifact-written.ts");
@@ -1298,6 +1344,9 @@ export async function runRootTurn({
     dispatchKind = "interactive",
     resumePreviousRequest = false,
     taskId,
+    prepareDispatch,
+    recordDispatch,
+    onDispatch,
     disableAutoCompaction = false,
 }: RunRootTurnOptions): Promise<AgentMessage[]> {
     const targetHostedSession = requireHostedSession(hostedSession, "runRootTurn");
@@ -1379,16 +1428,28 @@ export async function runRootTurn({
         targetHostedSession.metricsHumanInputPending = false;
         const finalRequest = dispatch.userRequest;
         let messages;
+        const trackDispatch = prepareDispatch || recordDispatch || onDispatch;
         if (isExecutionSession(session) && session.kind === "claude-cli") {
-            targetHostedSession.claimGeneratedTaskDispatch();
-            publishTransitionSteeringConsumption(targetHostedSession, transitionSteering);
-            transitionSteeringConsumed = true;
-            const transitionId = targetHostedSession.getAgentTransitionId?.();
-            if (transitionId) targetHostedSession.completeAgentTransition(transitionId);
+            const consumeSteering = () => {
+                targetHostedSession.claimGeneratedTaskDispatch();
+                publishTransitionSteeringConsumption(targetHostedSession, transitionSteering);
+                transitionSteeringConsumed = true;
+                const transitionId = targetHostedSession.getAgentTransitionId?.();
+                if (transitionId) targetHostedSession.completeAgentTransition(transitionId);
+            };
+            if (!trackDispatch) consumeSteering();
             messages = await session.session.runTurn({
                 userRequest: finalRequest,
                 images: effectiveImages,
                 signal,
+                prepareDispatch,
+                ...(trackDispatch && {
+                    recordDispatch: async () => {
+                        onDispatch?.();
+                        consumeSteering();
+                        await recordDispatch?.();
+                    },
+                }),
                 requestId: dispatch.requestId,
                 attemptId: dispatch.attemptId,
                 dispatchKind: generatedTask ? "background_task_result" : dispatchKind,
@@ -1426,7 +1487,6 @@ export async function runRootTurn({
             const recording = await sessionExecutionRecording.pi.begin(
                 piSession,
                 recorder,
-                configuration.toolNames,
                 meta.effectiveToolDefinitions,
                 configuration.contextProjection,
             );
@@ -1446,6 +1506,13 @@ export async function runRootTurn({
                     hostedSession: targetHostedSession,
                     transitionSteering,
                     requestId: dispatch.requestId,
+                    beforeDispatch:
+                        trackDispatch &&
+                        (async () => {
+                            await prepareDispatch?.();
+                            await recordDispatch?.();
+                            onDispatch?.();
+                        }),
                     onTransitionSteeringConsumed: () => {
                         transitionSteeringConsumed = true;
                     },
@@ -1579,7 +1646,6 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
         session,
         agentDef,
         promptState,
-        tools,
         effectiveToolDefinitions,
         contextProjection,
         resolvedModel,
@@ -1688,7 +1754,6 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
                 const recording = await sessionExecutionRecording.pi.begin(
                     session as AgentSession,
                     recorder,
-                    tools,
                     effectiveToolDefinitions,
                     contextProjection,
                 );

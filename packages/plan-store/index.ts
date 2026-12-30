@@ -8,9 +8,11 @@ import {
     extractProductAgreement,
     initialState,
     isRunningPlanStatus,
+    isUserVerifiedWithoutChanges,
     productAgreementHash,
     transition,
     validateProductHistory,
+    type EpicFindingDecision,
     type PlanEvent,
     type PlanExecution,
     type PlanDependency,
@@ -58,6 +60,7 @@ import {
     planRevision,
     planBodyHash,
 } from "./adapter.ts";
+import { epicReplacementLocations } from "./epic-replacements.ts";
 import { filesystemStorage } from "./filesystem.ts";
 import { management } from "./management.ts";
 
@@ -88,6 +91,8 @@ export type {
     WorkRecord,
 } from "./adapter.ts";
 export { activePrototypeRefs, planRevision, planBodyHash, planTitle } from "./adapter.ts";
+export { effectiveEpicReplacementOffsets } from "./epic-replacements.ts";
+export { findRequirement } from "./requirement-quote.ts";
 export { readWorkRecordSources } from "./filesystem.ts";
 export {
     approvalHash,
@@ -97,6 +102,7 @@ export {
     validateProductHistory,
 } from "@runwield/plan-lifecycle";
 export type {
+    EpicFindingDecision,
     PlanEvent,
     PlanExecution,
     PlanProductHistory,
@@ -272,7 +278,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
     const get = async (ref: string, options?: ReadPlanOptions) =>
         reconcileSequence(await readPlan(await find(ref), options?.refreshTitle));
-    const getById = async (id: string) => reconcileSequence(await readPlan(await find(id, true)));
+    const readSavedById = async (id: string) => readPlan(await find(id, true));
+    const getById = async (id: string) => reconcileSequence(await readSavedById(id));
     async function assertWriter(id: string, writer?: PlanWriter) {
         const held = await storage.writer(id);
         if (writer && (writer.id !== id || held?.token !== writer.token)) throw new Error("Plan lock lost");
@@ -292,13 +299,19 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return fn(plan);
         });
     }
-    async function lock(ref: string, owner: string, confirm?: (owner: string) => Promise<boolean>) {
+    async function lock(
+        ref: string,
+        owner: string,
+        confirm?: (owner: string) => Promise<boolean>,
+        options?: { allowArchived: true },
+    ) {
         const { id } = await find(ref);
         const previous = await storage.writer(id);
         // Never hold a filesystem lock while the user decides.
         if (previous && !(await confirm?.(previous.owner))) throw new PlanInUse(id, previous.owner);
         return storage.runExclusive(id, async () => {
-            if ((await find(id, true)).archived) throw new Error("Cannot lock an archived Plan.");
+            if (!options?.allowArchived && (await find(id, true)).archived)
+                throw new Error("Cannot lock an archived Plan.");
             await assertWriter(id, previous);
             const writer: PlanWriter = { id, owner, token: randomUUID() };
             await storage.setWriter(id, writer);
@@ -743,6 +756,15 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     if (edited) {
                         next = maybeReopenProductOnChange(next, "Product Agreement changed during edit.");
                         next = maybeClearSubmittedOnTechnicalEdit(next, approvalHash(plan.body));
+                        if (next.type === "epic" && plan.epicReplacementLocations)
+                            next.epicReplacementLocations = epicReplacementLocations(
+                                plan,
+                                await replacementBase(plan),
+                                nextBody,
+                                {
+                                    reviewedHash: approvalHash(nextBody),
+                                },
+                            );
                         await storage.setPreviousBody(
                             id,
                             JSON.stringify({ body: plan.body, hash: planBodyHash(nextBody) }),
@@ -852,31 +874,84 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         );
     }
     async function readContext(plan: Plan) {
+        const type = plan.type === "change" ? "plan" : plan.type;
+        const active =
+            plan.parentId || plan.dependencies.length || type !== "plan" ? await storage.listPlanSummaries(false) : [];
+        const byId = new Map(active.map((entry) => [entry.id, entry]));
+        if ((plan.parentId && !byId.has(plan.parentId)) || plan.dependencies.some((id) => !byId.has(id))) {
+            for (const entry of await storage.listPlanSummaries(true)) {
+                if (!byId.has(entry.id)) byId.set(entry.id, entry);
+            }
+        }
+        let parent = plan.parentId ? byId.get(plan.parentId) : undefined;
+        // A valid summary does not guarantee the parent body can be opened.
+        if (parent && (parent.status === null || !(await readPlan(parent).catch(() => null)))) parent = undefined;
+        const children =
+            type === "plan"
+                ? []
+                : active
+                      .filter(({ parentId }) => parentId === plan.id)
+                      .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name))
+                      .map(({ id, name, title, status, order }) => ({ id, name, title, status, order }));
         return {
             id: plan.id,
             name: plan.name,
             hash: planBodyHash(plan.body),
             status: plan.state.status,
             parentId: plan.parentId ?? null,
-            dependencies: await dependencyStates(plan),
+            type,
+            parent: parent ? { id: parent.id, title: parent.title } : null,
+            children,
+            dependencies: plan.dependencies.map((id) => {
+                const entry = byId.get(id);
+                return { id, name: entry?.name, status: entry?.status ?? null };
+            }),
         };
     }
-    function transitionPlan(plan: Plan, event: PlanEvent) {
-        const state = transition(plan.state, event);
+    function transitionPlan(plan: Plan, event: PlanEvent, previousBody = plan.body) {
+        const state = transition(
+            plan.state,
+            plan.type === "epic" && event.type === "accept_deviation"
+                ? { ...event, requiresIntegrationReview: true }
+                : event,
+        );
         const next = { ...plan, state };
+        if (plan.type === "epic" && event.type === "accept_deviation" && state !== plan.state)
+            next.epicReplacementLocations = epicReplacementLocations(plan, previousBody, event.body, event);
         if (
             state.status === PlanStatuses.DRAFT ||
-            state.status === PlanStatuses.USER_VERIFIED ||
+            (state.status === PlanStatuses.USER_VERIFIED && !isUserVerifiedWithoutChanges(state)) ||
             state.status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
-            event.type === "begin_execution_reset"
+            event.type === "begin_execution_reset" ||
+            event.type === "restart_execution"
         )
             delete next.validationCheckpoint;
         if (event.type === "finish_execution_reset" && state.status === PlanStatuses.DRAFT)
             delete next.validationCounts;
         return next;
     }
+    async function readPreviousBody(plan: Plan) {
+        const raw = await storage.previousBody(plan.id);
+        const previous: PreviousBody | undefined = raw ? JSON.parse(raw) : undefined;
+        if (previous?.hash === planBodyHash(plan.body)) return previous.body;
+    }
+    async function replacementBase(plan: Plan) {
+        const locations = plan.epicReplacementLocations;
+        if (locations && locations.bodyHash !== planBodyHash(plan.body))
+            return (await readPreviousBody(plan)) ?? plan.body;
+        return plan.body;
+    }
     async function apply(plan: Plan, event: PlanEvent) {
-        const next = transitionPlan(plan, event);
+        if (event.type === "decide_findings")
+            throw new Error("Use saveFindingDecisions to record Epic finding decisions.");
+        const next =
+            event.type === "accept_deviation"
+                ? transitionPlan(
+                      { ...plan, body: event.body },
+                      event,
+                      event.supersededRequirement ? plan.body : await replacementBase(plan),
+                  )
+                : transitionPlan(plan, event);
         await storage.save(next, plan);
         if (event.type === "approve" || event.type === "accept_deviation") await storage.setPreviousBody(plan.id);
         return next;
@@ -898,16 +973,37 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             );
         });
     }
-    function saveConfirmedDeviation(writer: PlanWriter, expectedRevision: string, body: string, reason: string) {
+    function saveConfirmedDeviation(
+        writer: PlanWriter,
+        expectedRevision: string,
+        body: string,
+        reason: string,
+        replacement?: { supersededRequirement: string; replacementRequirement: string },
+    ) {
         return mutate(writer.id, writer, async (plan) => {
             if (planRevision(plan) !== expectedRevision) throw new PlanReviewConflict();
             await assertProductEligibility({ ...plan, body }, "technical_review");
-            const next = transitionPlan(
-                { ...plan, body },
-                { type: "accept_deviation", body, reviewedHash: approvalHash(body), reason },
-            );
+            return apply(plan, {
+                type: "accept_deviation",
+                body,
+                reviewedHash: approvalHash(body),
+                reason,
+                supersededRequirement: replacement?.supersededRequirement,
+                replacementRequirement: replacement?.replacementRequirement,
+            });
+        });
+    }
+    function saveFindingDecisions(
+        writer: PlanWriter,
+        expectedRevision: string,
+        decisions: readonly EpicFindingDecision[],
+    ) {
+        return mutate(writer.id, writer, async (plan) => {
+            if (planRevision(plan) !== expectedRevision)
+                throw new PlanReviewConflict("Plan changed. Refresh the Plan before continuing.");
+            if (plan.type !== "epic") throw new Error("Only an Epic can record finding decisions.");
+            const next = { ...plan, state: transition(plan.state, { type: "decide_findings", decisions }) };
             await storage.save(next, plan);
-            await storage.setPreviousBody(plan.id);
             return next;
         });
     }
@@ -932,6 +1028,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 if (children.length !== ids.length - 1 || children.some(({ id }) => !ids.includes(id)))
                     throw new PlanReviewConflict();
 
+                const previousEpicBody = current[0].type === "epic" ? await replacementBase(current[0]) : undefined;
                 const updates = current.map((plan, index) => {
                     const body = documents[index].body ?? plan.body;
                     const edited = body !== plan.body;
@@ -942,6 +1039,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     if (edited) {
                         next = maybeReopenProductOnChange(next, "Product Agreement changed during review.");
                         next = maybeClearSubmittedOnTechnicalEdit(next, approvalHash(plan.body));
+                        if (previousEpicBody !== undefined && plan.epicReplacementLocations && !(changed && approved))
+                            next.epicReplacementLocations = epicReplacementLocations(plan, previousEpicBody, body, {
+                                reviewedHash,
+                            });
                     }
                     if (changed && approved !== undefined) {
                         next = transitionPlan(
@@ -955,6 +1056,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                                           deviationReason?.trim() || "User accepted the changed Plan during review.",
                                   }
                                 : { type: "decline_deviation", body, reviewedHash },
+                            previousEpicBody,
                         );
                     } else if (approved) {
                         next = transitionPlan(next, { type: "approve", body, reviewedHash });
@@ -1014,14 +1116,12 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     async function review(ref: string) {
         const plan = await get(ref);
         const hash = approvalHash(plan.body);
-        const raw = await storage.previousBody(plan.id);
-        const previous: PreviousBody | undefined = raw ? JSON.parse(raw) : undefined;
         const approved = plan.state.approvedHash;
         return {
             plan,
             hash,
             changed: approved !== null && approved !== hash,
-            previousBody: approved !== hash && previous?.hash === planBodyHash(plan.body) ? previous.body : undefined,
+            previousBody: approved !== hash ? await readPreviousBody(plan) : undefined,
         };
     }
     function checkRevision(plan: Plan, expected?: string) {
@@ -1054,6 +1154,14 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return mutate(writer.id, writer, async (plan) =>
             apply(plan, await startEvent(plan, expectedRevision, execution)),
         );
+    }
+    function restartExecution(writer: PlanWriter, expectedRevision: string, startCommit: string) {
+        return mutate(writer.id, writer, (plan) => {
+            checkRevision(plan, expectedRevision);
+            if (approvalHash(plan.body) !== plan.state.approvedHash)
+                throw new Error("Confirm the changed Plan before restarting execution.");
+            return apply(plan, { type: "restart_execution", executionId: randomUUID(), startCommit });
+        });
     }
     function resetExecution(
         writer: PlanWriter,
@@ -1397,6 +1505,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         summaries,
         get,
         getById,
+        readSavedById,
+        async *readSavedPlans() {
+            for (const entry of await allPlans()) yield await readPlan(entry);
+        },
         readContext,
         write,
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),
@@ -1427,7 +1539,14 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         review,
         saveReview,
         saveConfirmedDeviation,
+        saveFindingDecisions,
         decideDeviation,
+        /** Protect maintenance of external resources without editing an active or archived Plan. */
+        withMaintenanceWriter: <T>(writer: PlanWriter, operation: (plan: Plan) => Promise<T>) =>
+            storage.runExclusive(writer.id, async () => {
+                await assertWriter(writer.id, writer);
+                return await operation(await readSavedById(writer.id));
+            }),
         checkWriter: (writer: PlanWriter, expectedHash?: string) =>
             mutate(writer.id, writer, (plan) => {
                 if (expectedHash !== undefined) checkBodyHash(plan.body, expectedHash);
@@ -1437,6 +1556,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         dependencyStates,
         checkStart,
         start,
+        restartExecution,
         resetExecution,
         advance,
         ...management(project, storage, find, readPlan, assertWriter, availableName),
@@ -1456,7 +1576,7 @@ export interface ImportPlan extends NewPlan {
 }
 export type ProgressEvent = Exclude<
     PlanEvent,
-    | { type: "start" | "approve" | "accept_deviation" | "decline_deviation" }
-    | { type: "begin_execution_reset" | "finish_execution_reset" }
+    | { type: "start" | "approve" | "accept_deviation" | "decline_deviation" | "decide_findings" }
+    | { type: "restart_execution" | "begin_execution_reset" | "finish_execution_reset" }
 >;
 export type PlanStore = ReturnType<typeof openPlanStore>;

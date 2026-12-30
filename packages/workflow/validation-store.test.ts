@@ -1,26 +1,59 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
-import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
-import { projectGit, projects } from "@runwield/projects";
+import { approvalHash, openPlanStore, planRevision, type Plan, type PlanSettings } from "@runwield/plan-store";
+import { openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction, loadPlanActionEvidence, preparePlanWorktreeReset } from "./plan-actions.ts";
 import { parseDeliveryReport } from "./delivery-report.ts";
+import { inspectDeliveredPlanCleanup } from "./delivered-cleanup.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
+import { startActiveExecutionWorkflow } from "./execution-start.ts";
+import { ensurePlanBranch } from "./plan-branch.ts";
 import {
+    ValidationHostRejected,
     ValidationHostShutdown,
+    type IsolatedAgentSessionOutcome,
+    type IsolatedAgentSessionRequest,
     type ValidationHostRequest,
     type ValidationHostResume,
-    type WorkflowValidationResult,
 } from "./host-contract.ts";
 import { workflowMetrics } from "./metrics.ts";
-import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
-import { readValidationHostRequest, runValidationAttempt } from "./validation-supervisor.ts";
+import { readValidationCheckpoint, type ValidationAttemptCheckpoint } from "./validation-attempt.ts";
+import {
+    preflightValidationHostResponse,
+    readValidationHostRepairDiff,
+    readValidationHostRequest,
+    runValidationAttempt,
+} from "./validation-supervisor.ts";
+import { CI_REPAIR_CYCLES } from "./validation-policy.ts";
+import type { ActiveExecutionWorkflow } from "./state.ts";
+import type { ValidationLoopPorts } from "./validation-types.ts";
+import { createReviewDiffReader } from "./review-diff.ts";
+import {
+    inheritedReviewComparison,
+    inheritedReviewFixture,
+    inheritedReviewPath,
+    inheritedReviewRename,
+    requiredReviewPaths,
+} from "../../test-support/fixtures/inherited-review.ts";
+import { git } from "../../test-support/git-test-fixture.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
+import {
+    choose,
+    conflictRepairWithHook,
+    directDelivery,
+    finishRepair,
+    gitValidationFixture,
+    publicationHooks,
+    request,
+    reviewedPublication,
+    verdict,
+} from "../../test-support/fixtures/workflow-validation.ts";
 
 async function fixture(t: TestContext, command: string) {
     const root = await mkdtemp(join(tmpdir(), "runwield-store-validation-"));
@@ -43,12 +76,6 @@ async function fixture(t: TestContext, command: string) {
     const advance = (hostResume?: ValidationHostResume, currentWriter = writer) =>
         runValidationAttempt({ ...ref, writer: currentWriter, hostResume, runtime: { kind: "host" } });
     return { root, project, store, plan, writer, ref, advance };
-}
-
-function request<K extends ValidationHostRequest["kind"]>(result: WorkflowValidationResult, kind: K) {
-    assert.equal(result.kind, "host_request", result.reason ?? "Expected a pending request.");
-    assert.equal(result.hostRequest?.kind, kind);
-    return result.hostRequest as Extract<ValidationHostRequest, { kind: K }>;
 }
 
 function stopAfterRecorderRequest(metadataPath: string): AbortSignal {
@@ -165,46 +192,249 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
     assert.equal((await store.workRecords.list()).length, 0);
 });
 
-async function gitValidationFixture(t: TestContext, body = "# Plan\n\nUpdate source.txt.", implementation = "after\n") {
-    const root = await mkdtemp(join(tmpdir(), "runwield-validation-worktree-"));
+interface DeliveryFixtureOptions {
+    autoMerge: boolean;
+    epic?: boolean;
+    cleanup?: boolean;
+    record?: boolean;
+    executionOnly?: boolean;
+}
+
+async function reviewedDeliveryFixture(
+    t: TestContext,
+    { autoMerge, epic, cleanup = true, record = false, executionOnly = false }: DeliveryFixtureOptions,
+) {
+    const root = await mkdtemp(join(tmpdir(), "runwield-delivered-validation-"));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const git = (cwd: string, ...args: string[]) =>
-        execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
-    git(root, "init", "-q", "-b", "main");
-    git(root, "config", "user.email", "test@example.com");
-    git(root, "config", "user.name", "Validation test");
-    await writeFile(join(root, "source.txt"), "before\n");
-    await writeFile(join(root, ".gitignore"), ".ci-cache/\n.wld/\n");
-    git(root, "add", "source.txt", ".gitignore");
-    git(root, "commit", "-qm", "Base");
+    await git(root, ["init", "-q", "-b", "main"]);
+    await git(root, ["config", "user.email", "test@example.com"]);
+    await git(root, ["config", "user.name", "Validation test"]);
+    await writeFile(join(root, ".gitignore"), ".wld/\n");
+    await git(root, ["add", ".gitignore"]);
+    await git(root, ["commit", "-qm", "Base"]);
     const project = await projects.open(root);
     const { plans } = openPlanStore(project);
-    const plan = await plans.write({ name: "changes", body });
-    const writer = await plans.lock(plan.id, "test");
-    const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
-    const workspace = await projectGit.prepareWorktree(project, plan.id, "main");
-    await plans.start(writer, planRevision(approved), {
-        mode: "worktree",
-        baseBranch: "main",
-        baseCommit: git(root, "rev-parse", "HEAD"),
-        baselineTree: git(root, "rev-parse", "HEAD^{tree}"),
+    const registry = openRegistry(project);
+    const base = await git(root, ["rev-parse", "HEAD"]);
+    const parent = epic ? await plans.write({ name: "parent", type: "epic", body: "# Epic" }) : undefined;
+    const epicBranch = "epic/parent";
+    let epicPath;
+    if (parent) {
+        await projectGit.prepareWorktree(project, parent.id, "main");
+        epicPath = (await projectGit.useWorktreeBranch(project, parent.id, epicBranch)).path;
+    }
+    const target = parent ? epicBranch : "main";
+    const landing = parent || autoMerge ? target : "plan/child";
+    const plan = await plans.write({
+        name: "child",
+        parentId: parent?.id,
+        body: "# Change",
+        settings: { classification: "PLANNED_CHANGE", targetBranch: target },
     });
-    await writeFile(join(workspace.path, "source.txt"), implementation);
-    git(workspace.path, "commit", "-qam", "Implementation");
-    const implemented = await plans.advance(writer, {
-        type: "implement",
-        commit: git(workspace.path, "rev-parse", "HEAD"),
+    if (parent) await plans.approve(parent.id, approvalHash(parent.body));
+    const sessionId = "planning-session";
+    const planning = executionOnly
+        ? undefined
+        : await projectGit.createPlanningCheckout(project, {
+              sessionId,
+              targetBranch: target,
+              startCommit: base,
+              planId: plan.id,
+          });
+    await registry.linkSession(plan.id, sessionId);
+    const workspace = planning
+        ? await projectGit.useWorktreeBranch(
+              project,
+              plan.id,
+              (
+                  await ensurePlanBranch({
+                      projectRoot: root,
+                      planId: plan.id,
+                      planName: plan.name,
+                      sourceBranch: target,
+                  })
+              ).branch,
+          )
+        : await projectGit.prepareWorktree(project, plan.id, target);
+    const { path, branch } = workspace;
+    await plans.approve(plan.id, approvalHash(plan.body));
+    await workflowExecutionPreferences.update(root, "project", {
+        key: "autoMergePlansIntoTargetBranch",
+        enabled: autoMerge,
     });
+    await workflowExecutionPreferences.update(root, "project", { key: "cleanupMergedWorktrees", enabled: cleanup });
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: record });
     setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "test -f delivered.txt");
+    const { writer, executionId } = await startActiveExecutionWorkflow({ project, planId: plan.id });
+    assert.ok(writer && executionId);
+    await writeFile(join(path, "delivered.txt"), "delivered change\n");
+    await git(path, ["add", "delivered.txt"]);
+    await git(path, ["commit", "-qm", "Implementation"]);
+    await plans.advance(writer, { type: "implement", commit: await git(path, ["rev-parse", "HEAD"]) });
     const args = {
         projectRoot: root,
         planName: plan.name,
         writer,
-        expectedExecutionId: implemented.state.executionId,
+        expectedExecutionId: executionId,
         runtime: { kind: "host" as const },
     };
-    return { root, git, project, plans, plan, workspace, args };
+    const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    const reviewer = request(await advance(), "reviewer");
+    const complete = (options?: { singleStep: boolean }) =>
+        runValidationAttempt({
+            ...args,
+            ...options,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: true },
+                coverage: [
+                    { scope: "full", path: "delivered.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) },
+                ],
+            },
+        });
+    return {
+        root,
+        project,
+        plans,
+        plan,
+        registry,
+        sessionId,
+        planning,
+        path,
+        branch,
+        landing,
+        epicPath,
+        args,
+        advance,
+        complete,
+    };
 }
+
+for (const [epic, autoMerge] of [
+    [true, false],
+    [true, true],
+    [false, true],
+]) {
+    test(`CORE-PUB-15: confirmed delivery removes the Plan worktree and merged branches (${epic ? "Epic child" : "standalone"}, auto-merge ${autoMerge})`, async (t) => {
+        const { root, plans, plan, registry, sessionId, planning, path, branch, landing, epicPath, complete } =
+            await reviewedDeliveryFixture(t, { autoMerge, epic });
+        assert.ok(planning);
+        const result = await complete();
+        assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+        assert.equal(result.reason, undefined);
+        const publication = (await plans.get(plan.id)).state.publication;
+        assert.ok(publication.status === "published");
+        assert.equal(publication.landingBranch, landing);
+        assert.equal(await git(root, ["show", `${landing}:delivered.txt`]), "delivered change");
+        await assert.rejects(lstat(path), { code: "ENOENT" });
+        const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
+        assert.ok(!worktrees.includes(path));
+        if (epicPath) assert.ok(worktrees.includes(epicPath));
+        assert.equal(await git(root, ["branch", "--list", branch, planning.branch]), "");
+        assert.equal(await git(root, ["for-each-ref", `refs/runwield/plan-branches/${branch}`]), "");
+        assert.deepEqual(await registry.get(plan.id), { sessions: [sessionId] });
+        assert.ok(!(await registry.checkouts()).some(({ id }) => id === planning.checkout.id));
+    });
+}
+
+test("CORE-PUB-16: an unmerged Plan Branch survives worktree cleanup", async (t) => {
+    const { root, planning, path, complete, branch, landing } = await reviewedDeliveryFixture(t, { autoMerge: false });
+    assert.ok(planning);
+    assert.equal(landing, branch);
+    const result = await complete();
+    assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal(result.reason, undefined);
+    await assert.rejects(lstat(path), { code: "ENOENT" });
+    assert.equal(await git(root, ["branch", "--list", planning.branch]), "");
+    await git(root, ["switch", branch]);
+    assert.equal(await readFile(join(root, "delivered.txt"), "utf8"), "delivered change\n");
+});
+
+test("CORE-PUB-17: cleanupMergedWorktrees false keeps merged work", async (t) => {
+    const { root, plan, registry, sessionId, planning, path, branch, complete } = await reviewedDeliveryFixture(t, {
+        autoMerge: true,
+        cleanup: false,
+    });
+    assert.ok(planning);
+    const result = await complete();
+    assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal(result.reason, undefined);
+    assert.equal(await readFile(join(path, "delivered.txt"), "utf8"), "delivered change\n");
+    assert.equal(
+        (
+            await git(root, [
+                "for-each-ref",
+                `refs/heads/${branch}`,
+                `refs/heads/${planning.branch}`,
+                `refs/runwield/plan-branches/${branch}`,
+            ])
+        ).split("\n").length,
+        3,
+    );
+    assert.deepEqual(await registry.get(plan.id), {
+        worktree: `worktrees/${planning.checkout.id}`,
+        branch,
+        sessions: [sessionId],
+    });
+});
+
+for (const failure of ["malformed settings", "invalid worktree path"]) {
+    test(`CORE-PUB-18: cleanup warnings on Recorder resume name the worktree and branch (${failure})`, async (t) => {
+        const { root, project, plans, registry, plan, path, branch, complete, advance } = await reviewedDeliveryFixture(
+            t,
+            { autoMerge: true, record: true, executionOnly: failure === "malformed settings" },
+        );
+        const recorder = request(await complete(), "recorder");
+        const waiting = await inspectDeliveredPlanCleanup(project, await plans.get(plan.id));
+        assert.equal(waiting.kind, "kept");
+        assert.match(waiting.leftovers[0]?.reason ?? "", /pending validation or recording/);
+        await writeFile(join(path, "local.txt"), "unpublished work\n");
+        let preserved = path;
+        if (failure === "malformed settings") {
+            assert.equal((await registry.get(plan.id))?.branch, undefined);
+            assert.equal(branch, `wld/${plan.id}`);
+            await writeFile(join(root, ".wld", "settings.json"), "{");
+        } else {
+            preserved = `${path}-moved`;
+            await rename(path, preserved);
+            await symlink(preserved, path, "junction");
+        }
+        const result = await advance({
+            kind: "recorder",
+            identity: recorder.identity,
+            sections: JSON.stringify({ title: "Change", summary: "Delivered the change." }),
+        });
+        assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery.");
+        const reason = result.reason ?? "";
+        assert.ok(reason.includes(`${path} (${branch}):`), reason);
+        assert.match(reason, failure === "malformed settings" ? /Cannot parse JSONC/ : /Symbolic link/);
+        assert.equal(await readFile(join(preserved, "delivered.txt"), "utf8"), "delivered change\n");
+        assert.equal(await readFile(join(preserved, "local.txt"), "utf8"), "unpublished work\n");
+    });
+}
+
+test("CORE-PUB-18: an Epic child with local work stays Verified and continues the Epic", async (t) => {
+    const { plans, plan, path, complete, advance, args } = await reviewedDeliveryFixture(t, {
+        epic: true,
+        autoMerge: false,
+        record: true,
+    });
+    assert.equal((await complete({ singleStep: true })).continueValidation, true);
+    // Epic children skip Recorder. Pause after publication to leave local work before cleanup.
+    assert.equal((await runValidationAttempt({ ...args, singleStep: true })).continueValidation, true);
+    assert.equal((await plans.get(plan.id)).state.publication.status, "published");
+    assert.equal(await readFile(join(path, "delivered.txt"), "utf8"), "delivered change\n");
+    const leftover = join(path, "local.txt");
+    await writeFile(leftover, "local work\n");
+    const result = await advance();
+    assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal((await plans.get(plan.id)).state.status, "verified");
+    assert.equal(result.epicContinuation?.completedPlanId, plan.id);
+    assert.ok(result.reason?.includes(path), result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal(await readFile(leftover, "utf8"), "local work\n");
+});
 
 test("CORE-VAL-8: validation resumes a saved CI repair when the target branch exists only on its remote", async (t) => {
     const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
@@ -420,6 +650,7 @@ test("CORE-REV-9: validation and review recover when local target diverges from 
     assert.equal(git(root, "rev-parse", "main"), localMain);
     assert.equal(git(remote, "show", "refs/heads/main:source.txt"), "fixed");
     assert.equal(git(remote, "show", "refs/heads/main:upstream.txt"), "Upstream only");
+    await assert.rejects(lstat(workspace.path), { code: "ENOENT" });
 });
 
 test("CORE-VAL-1 and CORE-VAL-3: publication reports fresh per-test results and a missing tag after resume", async (t) => {
@@ -662,7 +893,7 @@ test("CORE-VAL-6: a report storage failure leaves confirmed delivery and counts 
     assert.equal(git(root, "show", "main:source.txt"), "after");
 });
 
-test("Git validation checks the execution worktree and rejects incomplete or stale reviews", async (t) => {
+test("CORE-VAL-24: Git validation rejects incomplete reviews and restarts after execution changes", async (t) => {
     const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);
     await workflowValidationCommand.save(root, "grep -qxE 'after|edited after review' source.txt");
     const reviewer = request(await runValidationAttempt(args), "reviewer");
@@ -685,9 +916,8 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
         ...args,
         hostResume: { ...approval, coverage: [span(Buffer.byteLength(reviewer.fullDiff))] },
     });
-    assert.equal(outdated.kind, "failed");
     assert.equal((await plans.get(plan.id)).state.publication.status, "pending");
-    const afterCommit = request(await runValidationAttempt(args), "reviewer");
+    const afterCommit = request(outdated, "reviewer");
     assert.equal(afterCommit.fullDiff, reviewer.fullDiff);
     assert.notEqual(afterCommit.identity.generation, reviewer.identity.generation);
 
@@ -700,9 +930,8 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
             coverage: [span(Buffer.byteLength(afterCommit.fullDiff))],
         },
     });
-    assert.equal(stale.kind, "failed");
     assert.equal((await plans.get(plan.id)).state.publication.status, "pending");
-    const updated = request(await runValidationAttempt(args), "reviewer");
+    const updated = request(stale, "reviewer");
     assert.notEqual(updated.identity.generation, afterCommit.identity.generation);
     const signal = stopAfterRecorderRequest(join(project.path, "plans", plan.name, plan.id + ".json"));
     const firstRecorderWait = await runValidationAttempt({
@@ -727,52 +956,73 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
     assert.equal((await plans.get(plan.id)).state.status, "verified");
 });
 
-test("validation checks and reviews the files again when a publication commit hook changes them", async (t) => {
-    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
-    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
-    setExactProjectCustomSetting("codereview", "always", root);
-    const gitDir = git(workspace.path, "rev-parse", "--absolute-git-dir");
-    await workflowValidationCommand.save(root, 'cat source.txt >> "$(git rev-parse --absolute-git-dir)/checked"');
-    const hooks = join(root, ".git", "hooks");
-    git(root, "config", "core.hooksPath", hooks);
-    await writeFile(
-        join(hooks, "pre-commit"),
-        "#!/bin/sh\nset -e\nprintf 'formatted\\n' > source.txt\ngit add source.txt\n",
-        {
-            mode: 0o755,
-        },
+test("CORE-REV-11: host reviewer resume rejects merge coverage that misses the conflict resolution", async (t) => {
+    const root = await inheritedReviewFixture.checkout();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({ name: "merge-review", body: "# Plan\n\nMerge main and resolve conflicts." });
+    const writer = await plans.lock(plan.id, "test");
+    const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+    const workspace = await projectGit.prepareWorktree(project, plan.id, "feature-base");
+    const base = inheritedReviewComparison.baseRef;
+    await plans.start(writer, planRevision(approved), {
+        mode: "worktree",
+        baseBranch: "feature-base",
+        baseCommit: await git(root, ["rev-parse", base]),
+        baselineTree: await git(root, ["rev-parse", `${base}^{tree}`]),
+    });
+    await git(workspace.path, ["merge", "--ff-only", "feature"]);
+    await writeFile(join(workspace.path, "main-only.ts"), await readFile(join(root, "main-only.ts")));
+    const implemented = await plans.advance(writer, {
+        type: "implement",
+        commit: await git(workspace.path, ["rev-parse", "HEAD"]),
+    });
+    await workflowValidationCommand.save(root, "true");
+    const args = {
+        projectRoot: root,
+        planName: plan.name,
+        writer,
+        expectedExecutionId: implemented.state.executionId,
+        runtime: { kind: "host" as const },
+    };
+    const review = request(await runValidationAttempt(args), "reviewer");
+    assert.deepEqual(
+        review.inherited.map(({ path }) => path),
+        [inheritedReviewRename.path, inheritedReviewPath],
     );
-    await writeFile(join(workspace.path, "source.txt"), "unformatted\n");
-    const first = request(await runValidationAttempt(args), "reviewer");
-    const approve = (review: typeof first) =>
-        runValidationAttempt({
+    const read = createReviewDiffReader({ full: review.fullDiff, inherited: review.inherited });
+    const span = (path: string) => {
+        const { coverage } = read({ command: "show", path });
+        assert.ok(coverage, `Expected read coverage for ${path}`);
+        return coverage;
+    };
+    const preflight = (paths: string[]) =>
+        preflightValidationHostResponse({
             ...args,
             hostResume: {
                 kind: "reviewer",
                 identity: review.identity,
                 outcome: { approved: true },
-                coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(review.fullDiff) }],
+                coverage: paths.map(span),
             },
         });
-    const approveCodeReview = async (review: typeof first) => {
-        const decision = request(await approve(review), "decision");
-        assert.equal(decision.interaction.type, "code_review");
-        return runValidationAttempt({
-            ...args,
-            hostResume: { kind: "decision", identity: decision.identity, answer: { outcome: "approved" } },
-        });
-    };
-    assert.match(first.fullDiff, /\+unformatted/);
-    const second = request(await approveCodeReview(first), "reviewer");
-    assert.match(second.fullDiff, /\+formatted/);
-    assert.equal(readFileSync(join(gitDir, "checked"), "utf8"), "unformatted\nformatted\n");
-    assert.equal((await plans.get(plan.id)).state.publication.status, "pending");
-    assert.equal(git(root, "show", "main:source.txt"), "before");
-    const published = await approveCodeReview(second);
-    assert.equal(published.kind, "verified", published.reason ?? "Expected verified delivery.");
-    const delivery = (await plans.get(plan.id)).state.publication;
-    assert.ok(delivery.status === "published");
-    assert.equal(git(root, "show", `${delivery.commit}:source.txt`), "formatted");
+    await assert.rejects(preflight(["feature.ts", "main-only.ts"]), /shared\.ts \(full\), unread bytes.*review_diff/);
+    await preflight(requiredReviewPaths);
+    await preflight([...requiredReviewPaths, inheritedReviewPath]);
+
+    // The tracking ref takes precedence over local main. Moving it changes the required reads, not the patch or the round.
+    const tracking = inheritedReviewComparison.landedRef;
+    await git(root, ["update-ref", tracking, base]);
+    const moved = await readValidationHostRequest(args);
+    assert.equal(moved?.kind, "reviewer");
+    assert.deepEqual(moved.identity, review.identity);
+    assert.ok(moved.fullDiff === review.fullDiff, "The full patch changed with the tracking ref");
+    assert.deepEqual(moved.inherited, []);
+    await assert.rejects(preflight(requiredReviewPaths), /snapshots\/big\.snap \(full\), unread bytes/);
+
+    await git(root, ["update-ref", "-d", tracking]);
+    await preflight(requiredReviewPaths); // Local main supplies the proof when the tracking ref is absent.
 });
 
 test("ordinary validation cannot publish a reviewed Epic", async (t) => {
@@ -804,29 +1054,6 @@ test("ordinary validation cannot publish a reviewed Epic", async (t) => {
     assert.match(result.reason ?? "", /Epic integration review/);
     assert.deepEqual(await plans.checkWriter(writer), reviewed);
 });
-
-function finishRepair(repair: Extract<ValidationHostRequest, { kind: "repair" }>): ValidationHostResume {
-    return { kind: "task_completed", identity: repair.identity, report: "Updated the implementation." };
-}
-
-function choose(decision: Extract<ValidationHostRequest, { kind: "decision" }>, value: string): ValidationHostResume {
-    return { kind: "decision", identity: decision.identity, answer: { outcome: "selected", value } };
-}
-
-function verdict(
-    review: Extract<ValidationHostRequest, { kind: "reviewer" }>,
-    outcome: NonNullable<Extract<ValidationHostResume, { kind: "reviewer" }>["outcome"]>,
-): ValidationHostResume {
-    const diff = review.requiredScope === "full" ? review.fullDiff : review.repairDiff;
-    return {
-        kind: "reviewer",
-        identity: review.identity,
-        outcome,
-        coverage: diff
-            ? [{ scope: review.requiredScope, path: "source.txt", start: 0, end: Buffer.byteLength(diff) }]
-            : [],
-    };
-}
 
 async function countCheckRuns(project: { path: string; root: string }) {
     const path = join(project.path, "runs.txt");
@@ -916,9 +1143,10 @@ test("CORE-VAL-5: one selection authorizes one extra repair and its check", asyn
     assert.equal((await advance(continueValidation)).kind, "failed");
 
     await writeFile(join(workspace.path, "source.txt"), "edited while waiting\n");
-    assert.equal((await advance(choose(second, "continue"))).kind, "failed");
-    assert.equal(await checks(), 5);
-    const updated = request(await advance(), "decision");
+    const outdated = choose(second, "continue");
+    const updated = request(await advance(outdated), "decision");
+    assert.notEqual(updated.identity.generation, second.identity.generation);
+    assert.deepEqual(request(await advance(outdated), "decision"), updated);
     assert.equal(await checks(), 6);
     assert.equal((await plans.get(plan.id)).validationCounts?.ciRepairs, 4);
     const textStep = request(await advance(choose(updated, "engineer_follow_up")), "decision");
@@ -1092,6 +1320,50 @@ test("CORE-REV-7: CI and AI keep independent allowances across extra cycles", as
     assert.equal(counts?.aiRepairs, 5);
 });
 
+test("CORE-VAL-19: turning checks off retains permission for the next AI review", async (t) => {
+    const { root, project, advance } = await fixture(t, "false");
+    const { pass, fail, checks } = await countCheckRuns(project);
+    let result = await advance();
+    for (let round = 0; round < 3; round++) result = await advance(finishRepair(request(result, "repair")));
+    const firstExtra = request(await advance(choose(request(result, "decision"), "continue")), "repair");
+    await pass();
+    result = await advance(finishRepair(firstExtra));
+    for (let round = 1; round <= 4; round++) {
+        const review = request(result, "reviewer");
+        assert.equal(review.identity.semanticRound, round);
+        const repair = request(
+            await advance(
+                verdict(review, {
+                    approved: false,
+                    findings:
+                        round === 1
+                            ? [{ title: "Fix the missing behavior" }]
+                            : [
+                                  {
+                                      id: "R1-1",
+                                      title: "Fix the missing behavior",
+                                      status: "fix_rejected",
+                                      rejectionReason: "Still missing",
+                                  },
+                              ],
+                }),
+            ),
+            "repair",
+        );
+        if (round === 4) await fail();
+        result = await advance(finishRepair(repair));
+    }
+    const limit = request(result, "decision");
+    assert.equal(limit.identity.key, "ci_limit");
+    const extraCI = request(await advance(choose(limit, "continue")), "repair");
+    const failed = request(await advance(finishRepair(extraCI)), "decision");
+    assert.equal(failed.identity.key, "ci_limit");
+    const count = await checks();
+    setExactProjectCustomSetting("mechanicalValidation", "off", root);
+    assert.equal(request(await advance(), "reviewer").identity.semanticRound, 5);
+    assert.equal(await checks(), count);
+});
+
 test("CORE-REV-7: exhausting AI review leaves three automatic CI repairs", async (t) => {
     const { project, plan, store, advance } = await fixture(t, "true");
     const command = await countCheckRuns(project);
@@ -1171,8 +1443,8 @@ test("CORE-REV-8: review scope and recurring issues follow accepted evidence", a
     const limit = request(await advance(finishRepair(thirdRepair)), "decision");
     assert.equal(limit.identity.key, "semantic_limit");
     await writeFile(join(workspace.path, "source.txt"), "both issues fixed\n");
-    assert.equal((await advance(choose(limit, "continue"))).kind, "failed");
-    const currentLimit = request(await advance(), "decision");
+    const currentLimit = request(await advance(choose(limit, "continue")), "decision");
+    assert.notEqual(currentLimit.identity.generation, limit.identity.generation);
     const finalReview = request(await advance(choose(currentLimit, "continue")), "reviewer");
     assert.equal(finalReview.requiredScope, "full");
     assert.equal(finalReview.reviewMode, "discovery");
@@ -1271,3 +1543,760 @@ for (const interrupted of [false, true]) {
         }
     });
 }
+
+function coreValidation(cwd: string) {
+    const statuses: string[] = [];
+    const reviewed: string[] = [];
+    let active: ActiveExecutionWorkflow | null = null;
+    const onReview = { run: () => {} };
+    function runReviewer<K extends IsolatedAgentSessionRequest["kind"]>(
+        request: Extract<IsolatedAgentSessionRequest, { kind: K }>,
+    ): Promise<Extract<IsolatedAgentSessionOutcome, { kind: K }>>;
+    function runReviewer(request: IsolatedAgentSessionRequest): Promise<IsolatedAgentSessionOutcome> {
+        assert.equal(request.kind, "reviewer");
+        reviewed.push(request.review.fullDiff);
+        onReview.run();
+        return Promise.resolve({
+            kind: "reviewer",
+            outcome: "completed",
+            usedDiffTool: false,
+            trustedOpaqueMcpReview: true,
+            reviewOutcome: { outcome: "approved", approved: true, feedback: "", findings: [], advisories: [] },
+        });
+    }
+    const ports: ValidationLoopPorts = {
+        git: projectGit,
+        localCI: {
+            run: () => Promise.resolve({ kind: "completed", exitCode: 0, check: { coverage: "full" }, output: "" }),
+        },
+        session: {
+            cwd,
+            assertLive() {},
+            getActiveWorkflow: () => active,
+            setActiveWorkflow(next) {
+                active = next;
+            },
+            releaseActiveAgent() {},
+            rememberPosition() {},
+            clearPosition() {},
+            getCurrentProgress: () => undefined,
+            setCurrentProgress() {},
+            emitStatus(message) {
+                statuses.push(message);
+            },
+            emitAssistantMessage() {},
+            requestInteraction: () => Promise.resolve({ outcome: "approved" }),
+            registerActiveInteraction() {},
+            unregisterActiveInteraction() {},
+            runIndependentRepairTurn: () => assert.fail("Unexpected repair"),
+            continueLastRepairTurn: () => assert.fail("Unexpected repair continuation"),
+            runIsolatedAgentSession: runReviewer,
+            getAgentDisplayName: (name) => name,
+            handoffVerifiedPublication: async () => {},
+            runPostVerificationHandoffs: async () => {},
+        },
+    };
+    const runtime = { kind: "core" as const, session: ports.session, bindPorts: () => ports };
+    return { ports, runtime, statuses, reviewed, onReview };
+}
+
+test("CORE-PUB-25: Core independent repair retries a rejected seal without a pause", async (t) => {
+    const { root, git, args } = await gitValidationFixture(t);
+    await directDelivery(root);
+    await writeFile(join(root, "source.txt"), "landing\n");
+    git(root, "commit", "-qam", "Advance landing");
+    setExactProjectCustomSetting("worktree_setup_command", "true", root);
+    await publicationHooks(root, git)(
+        "pre-commit",
+        "grep -qx fixed source.txt || { echo formatter-out; echo formatter-err >&2; exit 1; }",
+    );
+    const { runtime, ports } = coreValidation(root);
+    const prompts: string[] = [];
+    ports.session.runIndependentRepairTurn = async ({ cwd, kind, userRequest }) => {
+        assert.equal(kind, "publication");
+        const text = prompts.length === 0 ? "resolved" : "fixed";
+        prompts.push(userRequest);
+        await writeFile(join(cwd, "source.txt"), `${text}\n`);
+        git(cwd, "add", "source.txt");
+        return { completed: true, report: "Staged the fix." };
+    };
+    const result = await runValidationAttempt({ ...args, runtime });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1]!, /formatter-out[\s\S]*formatter-err/);
+    assert.equal(git(root, "show", "main:source.txt"), "fixed");
+});
+
+test("CORE-PUB-28: a fast-forward post-merge stray is saved and staging is removed", async (t) => {
+    const { root, project, git, plan, args } = await gitValidationFixture(t);
+    await directDelivery(root);
+    await publicationHooks(root, git)(
+        "post-merge",
+        'if test "$(git rev-parse --abbrev-ref HEAD)" = HEAD; then printf "stray\\n" > stray.txt; fi',
+    );
+    const { runtime, statuses } = coreValidation(root);
+    const result = await runValidationAttempt({ ...args, runtime });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(result.preservedFiles?.length, 1);
+    const path = result.preservedFiles![0]!;
+    assert.ok(statuses.includes(`Leftover files were saved at ${path}.`));
+    assert.equal(await readFile(join(path, "stray.txt"), "utf8"), "stray\n");
+    assert.equal(git(root, "ls-tree", "main", "stray.txt"), "");
+    await assert.rejects(readdir(join(project.path, "staging", plan.id)), { code: "ENOENT" });
+});
+
+test("CORE-PUB-26: Staging preserves hook strays and proceeds on the same attempt", async (t) => {
+    const { root, project, git, plans, plan, args } = await gitValidationFixture(t);
+    await directDelivery(root);
+    const { runtime, statuses } = coreValidation(root);
+    await publicationHooks(root, git)(
+        "post-checkout",
+        `printf 'stray tracked\n' > source.txt
+printf 'stray untracked\n' > stray.txt`,
+    );
+    const result = await runValidationAttempt({ ...args, runtime });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(result.preservedFiles?.length, 1);
+    const path = result.preservedFiles![0]!;
+    assert.ok(path.startsWith(join(project.path, "staging-preserved", plan.id) + "/"));
+    assert.ok(statuses.includes(`Leftover files were saved at ${path}.`));
+    const saved = await plans.get(plan.id);
+    const json = await plans.deliveryReport(plan.id);
+    assert.ok(json);
+    const report = parseDeliveryReport(json);
+    assert.ok(report?.rows.find(({ label }) => label === "Merge")?.detail.includes(path));
+    assert.equal(await readFile(join(path, "source.txt"), "utf8"), "stray tracked\n");
+    assert.equal(await readFile(join(path, "stray.txt"), "utf8"), "stray untracked\n");
+    assert.equal(git(root, "show", "main:source.txt"), "after");
+    assert.equal(git(root, "ls-tree", "main", "stray.txt"), "");
+    assert.equal(saved.validationCounts?.ciRuns, 1);
+});
+
+for (const driftAt of [
+    "code review",
+    "offer",
+    "CI limit",
+    "reviewer",
+    "repair dispatch",
+    "CI",
+    "repeated CI",
+    "publish",
+    "publish HEAD",
+] as const) {
+    test(`An edit after Code Review re-enters validation in the same run: ${driftAt}`, async (t) => {
+        const { root, git, plans, workspace, plan, args } = await gitValidationFixture(t);
+        await directDelivery(root);
+        setExactProjectCustomSetting("codereview", driftAt === "offer" ? "ask" : "always", root);
+        const { ports, runtime, reviewed, onReview } = coreValidation(root);
+        const before = git(root, "rev-parse", "main");
+        const codeReviews: string[] = [];
+        let ciRuns = 0;
+        let changed = false;
+        let staleOffer = false;
+        function drift() {
+            assert.equal(git(root, "rev-parse", "main"), before);
+            if (driftAt === "publish HEAD") git(workspace.path, "commit", "--allow-empty", "-qm", "Concurrent commit");
+            else writeFileSync(join(workspace.path, "source.txt"), `new candidate ${ciRuns}\n`);
+            changed = true;
+        }
+        if (driftAt === "repeated CI") await workflowValidationCommand.save(root, "printf 'again\\n' >> source.txt");
+        ports.localCI.run = async () => {
+            ciRuns++;
+            if (driftAt === "repeated CI") {
+                const checked = await workflowValidationCommand.run({
+                    cwd: workspace.path,
+                    settingsPolicy: "exact-project",
+                });
+                assert.notEqual(checked.kind, "command_missing");
+                if (checked.kind === "command_missing") throw new Error("Missing test verification command.");
+                changed = true;
+                return checked;
+            }
+            if (driftAt === "CI" && !changed) drift();
+            return {
+                kind: "completed",
+                check: { coverage: "full" },
+                output: "",
+                exitCode: !changed && (driftAt === "CI limit" || driftAt === "repair dispatch") ? 1 : 0,
+            };
+        };
+        onReview.run = () => {
+            if (driftAt === "reviewer" && !changed) drift();
+        };
+        ports.session.requestInteraction = (interaction) => {
+            if (interaction.type === "code_review") {
+                codeReviews.push(interaction._meta?.diffText ?? "");
+                if (driftAt === "code review" && !changed) drift();
+                return Promise.resolve({ outcome: "approved" });
+            }
+            if (driftAt === "CI limit" && !changed) {
+                drift();
+                return Promise.resolve({ outcome: "selected", value: "stop" });
+            }
+            assert.equal(driftAt, "offer");
+            if (!changed) {
+                drift();
+                staleOffer = true;
+                return Promise.resolve({ outcome: "selected", value: "skip" });
+            }
+            return Promise.resolve({ outcome: "selected", value: "open" });
+        };
+        ports.session.runSavedRepairTurn = async (request) => {
+            if (driftAt === "repair dispatch") drift();
+            await request.prepareDispatch?.();
+            await request.recordDispatch?.();
+            assert.notEqual(driftAt, "repair dispatch", "Stale repair dispatched");
+            return { completed: true, report: "Attempted the CI repair." };
+        };
+        ports.session.emitStatus = (message) => {
+            if (
+                (driftAt === "publish" || driftAt === "publish HEAD") &&
+                !changed &&
+                message.startsWith("Publishing the validated")
+            )
+                drift();
+        };
+        const result = await runValidationAttempt({ ...args, runtime });
+        assert.ok(changed);
+        const saved = await plans.get(plan.id);
+        assert.equal(saved.validationCounts?.ciRuns, driftAt === "CI limit" ? CI_REPAIR_CYCLES + 2 : 2);
+        if (driftAt === "repeated CI") {
+            assert.equal(result.kind, "paused");
+            assert.match(result.reason ?? "", /changed while the validation command ran/);
+            assert.equal(reviewed.length, 0);
+            assert.equal(git(root, "rev-parse", "main"), before);
+        } else {
+            assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+            assert.equal(codeReviews.length, ["code review", "publish", "publish HEAD"].includes(driftAt) ? 2 : 1);
+            assert.equal(
+                reviewed.length,
+                ["offer", "code review", "publish", "publish HEAD", "reviewer"].includes(driftAt) ? 2 : 1,
+            );
+            assert.equal(staleOffer, driftAt === "offer");
+            const landed = git(root, "show", "main:source.txt");
+            assert.equal(landed, driftAt === "publish HEAD" ? "after" : `new candidate ${ciRuns - 1}`);
+            assert.ok(reviewed.at(-1)?.includes(`+${landed}`));
+            assert.ok(codeReviews.at(-1)?.includes(`+${landed}`));
+        }
+        if (driftAt === "repair dispatch") assert.equal(saved.validationCounts?.ciRepairs ?? 0, 0);
+    });
+}
+
+test("CORE-VAL-24: a repair report after drift starts review of the new candidate", async (t) => {
+    const { repair, complete, git, root, workspace, args, project, plan, target, source } =
+        await conflictRepairWithHook(t, "true");
+    await writeFile(join(workspace.path, "source.txt"), "landing\n");
+    await assert.rejects(readValidationHostRepairDiff({ ...args, identity: repair.identity }), ValidationHostRejected);
+    const reviewer = request(await complete(repair), "reviewer");
+    assert.match(reviewer.fullDiff, /\+landing/);
+    assert.deepEqual(request(await complete(repair), "reviewer").identity, reviewer.identity);
+    assert.equal(git(root, "rev-parse", "main"), target);
+    const parent = join(project.path, "staging-preserved", plan.id);
+    const [saved] = await readdir(parent);
+    assert.ok(saved);
+    const preserved = join(parent, saved, "checkout");
+    assert.equal(git(preserved, "rev-parse", "MERGE_HEAD"), source);
+    assert.equal(git(preserved, "show", ":source.txt"), "resolved");
+});
+
+for (const mode of ["before checkpoint on restart", "after checkpoint on restart", "during publication"] as const) {
+    const sameCall = mode === "during publication";
+    const checkpointSaved = mode !== "before checkpoint on restart";
+    test(`${sameCall ? "R3-9" : "CORE-VAL-24"}: source drift ${mode} revalidates and publishes`, async (t) => {
+        const { root, git, target, source, workspace, project, plan, args, advance, approve, review, saved } =
+            await reviewedPublication(t, "staging_merge");
+        const decision = request(await advance(verdict(review, { approved: true })), "decision");
+        const stage = join(project.path, "staging", plan.id);
+        const metadata = join(project.path, "plans", plan.name, plan.id + ".json");
+        const cancellation = new AbortController();
+        let reachedMerge = false;
+        Object.defineProperty(cancellation.signal, "throwIfAborted", {
+            value() {
+                if (reachedMerge) return;
+                const current: Plan = JSON.parse(readFileSync(metadata, "utf8"));
+                const checkpoint = readValidationCheckpoint(current);
+                if (
+                    Boolean(checkpoint?.stagingMerge) !== checkpointSaved ||
+                    !existsSync(join(stage, ".git")) ||
+                    !existsSync(join(git(stage, "rev-parse", "--absolute-git-dir"), "MERGE_HEAD"))
+                )
+                    return;
+
+                assert.equal(checkpoint?.sealedSource?.commit, source);
+                assert.equal(checkpoint?.stagingMerge?.commit, undefined);
+                assert.equal(git(stage, "rev-parse", "MERGE_HEAD"), source);
+                reachedMerge = true;
+                if (sameCall) {
+                    writeFileSync(join(workspace.path, "source.txt"), "updated during staging\n");
+                } else {
+                    cancellation.abort();
+                    throw cancellation.signal.reason;
+                }
+            },
+        });
+        const publication = runValidationAttempt({
+            ...args,
+            runtime: { kind: "host", signal: cancellation.signal },
+            hostResume: {
+                kind: "decision",
+                identity: decision.identity,
+                answer: { outcome: "approved" },
+            },
+        });
+        if (!sameCall) {
+            await assert.rejects(publication, ValidationHostShutdown);
+            const oldCheckpoint = readValidationCheckpoint(await saved());
+            assert.equal(oldCheckpoint?.sealedSource?.commit, source);
+            assert.equal(Boolean(oldCheckpoint?.stagingMerge), checkpointSaved);
+            assert.equal(oldCheckpoint?.stagingMerge?.commit, undefined);
+            assert.equal(git(stage, "rev-parse", "MERGE_HEAD"), source);
+            await writeFile(join(workspace.path, "source.txt"), "updated during staging\n");
+        }
+        const next = request(await (sameCall ? publication : advance()), "reviewer");
+        assert.equal(reachedMerge, true);
+        assert.match(next.fullDiff, /\+updated during staging/);
+        assert.equal(git(root, "rev-parse", "main"), target);
+        request(await approve(next), "recorder");
+        assert.equal(git(root, "show", "main:source.txt"), "updated during staging");
+        assert.equal((await saved()).validationCounts?.ciRuns, 2);
+        const preserved = join(project.path, "staging-preserved", plan.id);
+        const [old] = await readdir(preserved);
+        assert.ok(old);
+        assert.equal(git(join(preserved, old, "checkout"), "rev-parse", "MERGE_HEAD"), source);
+    });
+}
+
+test("CORE-VAL-24: a reviewer response for a changed candidate starts validation again", async (t) => {
+    const { workspace, advance, review, saved } = await reviewedPublication(t, "source_seal");
+    await writeFile(join(workspace.path, "source.txt"), "changed candidate\n");
+    const next = request(await advance(verdict(review, { approved: true })), "reviewer");
+    assert.notDeepEqual(next.identity, review.identity);
+    assert.match(next.fullDiff, /\+changed candidate/);
+    assert.equal((await saved()).validationCounts?.ciRuns, 2);
+});
+
+test("CORE-VAL-24: a Code Review answer for a changed candidate cannot approve publication", async (t) => {
+    const { root, git, target, workspace, approveCode, advance, review, saved } = await reviewedPublication(
+        t,
+        "staging_merge",
+    );
+    const decision = request(await advance(verdict(review, { approved: true })), "decision");
+    await writeFile(join(workspace.path, "source.txt"), "unreviewed change\n");
+    const next = request(await approveCode(decision), "reviewer");
+    assert.match(next.fullDiff, /\+unreviewed change/);
+    assert.equal(git(root, "rev-parse", "main"), target);
+    assert.equal((await saved()).validationCounts?.ciRuns, 2);
+});
+
+test("live publication repair settles completion and revalidates before publishing a new candidate", async (t) => {
+    const { git, root, workspace, args, source, plans, plan } = await conflictRepairWithHook(t, "true");
+    await directDelivery(root);
+    const { runtime, ports, reviewed } = coreValidation(root);
+    const operations: string[] = [];
+    ports.session.restoreExecutionAgentAfterRepair = () => {
+        operations.push("restore");
+        return Promise.resolve();
+    };
+    ports.session.runIndependentRepairTurn = async () => {
+        await writeFile(join(workspace.path, "source.txt"), "landing\n");
+        return {
+            completed: true,
+            report: "Staged the resolution.",
+            completionClaim: { settle: () => operations.push("settle"), release: () => operations.push("release") },
+        };
+    };
+    const result = await runValidationAttempt({ ...args, runtime });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.deepEqual(operations, ["settle", "restore"]);
+    assert.equal(ports.session.getActiveWorkflow()?.validationRepairGeneration, undefined);
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRuns, 2);
+    assert.match(reviewed[0] ?? "", /\+landing/);
+    const preserved = result.preservedFiles?.[0];
+    assert.ok(preserved);
+    assert.equal(git(preserved, "rev-parse", "MERGE_HEAD"), source);
+    assert.equal(git(preserved, "show", ":source.txt"), "resolved");
+    assert.equal(git(root, "show", "main:source.txt"), "landing");
+});
+
+test("CORE-PUB-26: a push retry preserves staging strays and delivers the accepted resolution", async (t) => {
+    const remote = await mkdtemp(join(tmpdir(), "runwield-staging-remote-"));
+    t.after(() => rm(remote, { recursive: true, force: true }));
+    const bare = join(remote, "origin.git");
+    const { git, repair, complete, advance, target, source, saved } = await conflictRepairWithHook(
+        t,
+        "true",
+        undefined,
+        bare,
+    );
+    const hook = join(bare, "hooks", "pre-receive");
+    await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    assert.equal(git(repair.cwd, "rev-parse", "MERGE_HEAD"), source);
+    assert.equal(git(repair.cwd, "show", ":source.txt"), "resolved");
+    const failed = await complete(repair);
+    assert.equal(failed.kind, "paused");
+    assert.match(failed.reason ?? "", /pre-receive hook declined/);
+    const accepted = git(repair.cwd, "rev-parse", "HEAD");
+    await mkdir(join(repair.cwd, ".wld"), { recursive: true });
+    await writeFile(join(repair.cwd, ".wld", "dependency"), "installed\n");
+    await writeFile(join(repair.cwd, "source.txt"), "stray after rejection\n");
+    await rm(hook);
+    const retried = await advance();
+    assert.equal(retried.kind, "verified", retried.reason ?? "Expected verified delivery.");
+    const preserved = retried.preservedFiles?.[0];
+    assert.ok(preserved);
+    assert.equal(await readFile(join(preserved, "source.txt"), "utf8"), "stray after rejection\n");
+    assert.equal(existsSync(repair.cwd), false);
+    assert.equal(git(bare, "rev-parse", "main"), accepted);
+    assert.equal(git(bare, "show", "-s", "--format=%P", "main"), `${target} ${source}`);
+    assert.equal(git(bare, "show", "main:source.txt"), "resolved");
+    assert.equal((await saved()).validationCounts?.ciRuns, 1);
+});
+
+test("CORE-PUB-26: an unavailable preservation path leaves staging unchanged", async (t) => {
+    const { root, project, git, plan, args } = await gitValidationFixture(t);
+    await directDelivery(root);
+    const { runtime, statuses } = coreValidation(root);
+    const target = git(root, "rev-parse", "main");
+    const stage = join(project.path, "staging", plan.id);
+    const parent = join(project.path, "staging-preserved");
+    await mkdir(parent);
+    await writeFile(join(parent, plan.id), "cannot create directory\n");
+    await publicationHooks(root, git)(
+        "post-checkout",
+        `printf 'stray tracked\n' > source.txt
+printf 'stray untracked\n' > stray.txt`,
+    );
+    const paused = await runValidationAttempt({ ...args, runtime });
+    assert.equal(paused.kind, "paused");
+    assert.ok(!statuses.some((message) => message.startsWith("Leftover files were saved")));
+    assert.equal(git(root, "rev-parse", "main"), target);
+    assert.equal(git(stage, "rev-parse", "HEAD"), target);
+    assert.equal(await readFile(join(stage, "source.txt"), "utf8"), "stray tracked\n");
+    assert.equal(await readFile(join(stage, "stray.txt"), "utf8"), "stray untracked\n");
+});
+
+const reviewTestFiles = ["alpha.test.ts", "beta.test.ts", "claimed.test.ts", "detached.test.ts"];
+
+async function affectedPlanFixture(t: TestContext, settings?: PlanSettings) {
+    const repo = await gitValidationFixture(
+        t,
+        "# Plan\n\n## Verification Plan\n### Scenarios\n- **CLAIM-1** Verify the recorded outcome.\n",
+        undefined,
+        settings,
+    );
+    const { root, project, workspace, git, args } = repo;
+    const log = join(project.path, "arguments.log");
+    const failFull = join(project.path, "fail-full");
+    const failAffected = join(project.path, "fail-affected");
+    const script = `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+for test in "$@"; do
+  if [ "$test" = detached.test.ts ] && [ -e '${failFull}' ]; then exit 1; fi
+  if [ "$test" = alpha.test.ts ] && [ -e '${failAffected}' ]; then exit 1; fi
+done
+`;
+    await Promise.all([
+        writeFile(join(workspace.path, "check.sh"), script),
+        writeFile(join(workspace.path, "alpha.ts"), "export function onlyAlphaAffected() { return 1; }\n"),
+        writeFile(join(workspace.path, "beta.ts"), "export function onlyBetaAffected() { return 1; }\n"),
+        writeFile(
+            join(workspace.path, "alpha.test.ts"),
+            'import { onlyAlphaAffected } from "./alpha";\ntest("alpha", () => onlyAlphaAffected());\n',
+        ),
+        writeFile(
+            join(workspace.path, "beta.test.ts"),
+            'import { onlyBetaAffected } from "./beta";\ntest("beta", () => onlyBetaAffected());\n',
+        ),
+        writeFile(join(workspace.path, "claimed.test.ts"), 'test("CLAIM-1: check the outcome", () => true);\n'),
+        writeFile(join(workspace.path, "detached.test.ts"), 'test("detached", () => true);\n'),
+    ]);
+    git(workspace.path, "add", ".");
+    git(workspace.path, "commit", "-qm", "Add tests and implementation");
+    await workflowValidationCommand.save(root, `sh check.sh ${reviewTestFiles.join(" ")}`);
+    setExactProjectCustomSetting("affected_tests_command", "sh check.sh {tests}", root);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    return {
+        ...repo,
+        failFull,
+        failAffected,
+        advance: (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume }),
+        readRuns: async () =>
+            (await readFile(log, "utf8"))
+                .trim()
+                .split("\n")
+                .map((line) => line.split(" ").sort()),
+        change: (name: "alpha" | "beta", value: number) =>
+            writeFile(
+                join(workspace.path, `${name}.ts`),
+                `export function only${name === "alpha" ? "Alpha" : "Beta"}Affected() { return ${value}; }\n`,
+            ),
+    };
+}
+
+function affectedReviewVerdict(
+    review: Extract<ValidationHostRequest, { kind: "reviewer" }>,
+    outcome: NonNullable<Extract<ValidationHostResume, { kind: "reviewer" }>["outcome"]>,
+): ValidationHostResume {
+    const read = createReviewDiffReader({
+        full: review.fullDiff,
+        repair: review.repairDiff,
+        inherited: review.inherited,
+    });
+    const diff = review.requiredScope === "full" ? review.fullDiff : review.repairDiff;
+    const paths = [...diff.matchAll(/^diff --git a\/\S+ b\/(\S+)$/gm)].map(([, path]) => path);
+    return {
+        kind: "reviewer",
+        identity: review.identity,
+        outcome,
+        coverage: paths.map((path) => {
+            const { coverage } = read({ command: "show", path, scope: review.requiredScope });
+            assert.ok(coverage, `No review coverage for ${path}`);
+            return coverage;
+        }),
+    };
+}
+
+test("a source-seal hook repair reruns the full Verification Command", async (t) => {
+    const repo = await affectedPlanFixture(t);
+    await workflowExecutionPreferences.update(repo.root, "project", {
+        key: "autoMergePlansIntoTargetBranch",
+        enabled: true,
+    });
+    await repo.change("alpha", 2);
+    const first = request(await repo.advance(), "reviewer");
+    const install = publicationHooks(repo.root, repo.git);
+    await install("pre-commit", "echo 'Fix alpha before sealing' >&2; exit 1");
+    const repair = request(await repo.advance(affectedReviewVerdict(first, { approved: true })), "repair");
+    assert.match(repair.prompt, /Fix alpha before sealing/);
+    await repo.change("alpha", 3);
+    await install("pre-commit", "true");
+    request(await repo.advance(finishRepair(repair)), "reviewer");
+    assert.deepEqual(await repo.readRuns(), [reviewTestFiles, reviewTestFiles]);
+});
+
+test("CORE-VAL-12: a review repair runs affected tests", async (t) => {
+    const repo = await affectedPlanFixture(t);
+    setExactProjectCustomSetting("codereview", "always", repo.root);
+    const first = request(await repo.advance(), "reviewer");
+    assert.match(first.prompt, /tagged; suite passed/);
+    const repair1 = request(
+        await repo.advance(affectedReviewVerdict(first, { approved: false, findings: [{ title: "Fix alpha" }] })),
+        "repair",
+    );
+    await repo.change("alpha", 2);
+    const second = request(await repo.advance(finishRepair(repair1)), "reviewer");
+    assert.match(second.prompt, /tagged; no test result/);
+    assert.doesNotMatch(second.prompt, /tagged; suite passed/);
+    const repair2 = request(
+        await repo.advance(
+            affectedReviewVerdict(second, {
+                approved: false,
+                findings: [
+                    {
+                        id: "R1-1",
+                        title: "Still fix alpha",
+                        status: "fix_rejected",
+                        rejectionReason: "Regression remains.",
+                    },
+                ],
+            }),
+        ),
+        "repair",
+    );
+    await repo.change("beta", 2);
+    const third = request(await repo.advance(finishRepair(repair2)), "reviewer");
+    const owner = request(
+        await repo.advance(
+            affectedReviewVerdict(third, {
+                approved: true,
+                findings: [{ id: "R1-1", title: "Fixed", status: "fix_confirmed" }],
+            }),
+        ),
+        "decision",
+    );
+    const ownerRepair = request(
+        await repo.advance({
+            kind: "decision",
+            identity: owner.identity,
+            answer: { outcome: "feedback", message: "Make the final adjustment." },
+        }),
+        "repair",
+    );
+    await repo.change("beta", 3);
+    const nextOwner = request(await repo.advance(finishRepair(ownerRepair)), "decision");
+    assert.equal(
+        (await repo.advance({ kind: "decision", identity: nextOwner.identity, answer: { outcome: "approved" } })).kind,
+        "verified",
+    );
+    assert.deepEqual(await repo.readRuns(), [
+        reviewTestFiles,
+        ["alpha.test.ts", "claimed.test.ts"],
+        ["alpha.test.ts", "beta.test.ts", "claimed.test.ts"],
+        ["alpha.test.ts", "beta.test.ts", "claimed.test.ts"],
+    ]);
+    const report = parseDeliveryReport((await repo.plans.deliveryReport(repo.plan.id))!);
+    const row = report.rows.find(({ label }) => label === "Mechanical tests / CI");
+    assert.equal(row?.outcome, "Passed (affected tests)");
+    assert.match(row.detail, /3 affected test files.*An earlier full run passed/);
+    assert.equal(report.validationCounts?.ciRuns, 4);
+});
+
+for (const firstFailure of ["full", "affected"] as const) {
+    test(`CORE-VAL-13: a failed check requires a full run (${firstFailure} failure)`, async (t) => {
+        const repo = await affectedPlanFixture(t);
+        await writeFile(repo.failFull, "The suite-only test must fail.");
+        let firstRepair;
+        if (firstFailure === "affected") {
+            await rm(repo.failFull);
+            const reviewer = request(await repo.advance(), "reviewer");
+            const reviewRepair = request(
+                await repo.advance(
+                    affectedReviewVerdict(reviewer, { approved: false, findings: [{ title: "Fix alpha" }] }),
+                ),
+                "repair",
+            );
+            await repo.change("alpha", 2);
+            await writeFile(repo.failAffected, "Only the affected run should see this.");
+            firstRepair = request(await repo.advance(finishRepair(reviewRepair)), "repair");
+            await rm(repo.failAffected);
+            await writeFile(repo.failFull, "The suite-only test must fail.");
+        } else {
+            firstRepair = request(await repo.advance(), "repair");
+        }
+        await repo.change("beta", 3);
+        const due = await runValidationAttempt({
+            ...repo.args,
+            hostResume: finishRepair(firstRepair),
+            singleStep: true,
+        });
+        assert.equal(due.continueValidation, true);
+        await repo.plans.unlock(repo.args.writer);
+        const writer = await openPlanStore(repo.project).plans.lock(repo.plan.id, "restart for full check");
+        const repair = request(await runValidationAttempt({ ...repo.args, writer }), "repair");
+        assert.notEqual(repair.identity.repairGeneration, firstRepair.identity.repairGeneration);
+        assert.deepEqual(
+            await repo.readRuns(),
+            firstFailure === "affected"
+                ? [reviewTestFiles, ["alpha.test.ts", "claimed.test.ts"], reviewTestFiles]
+                : [reviewTestFiles, reviewTestFiles],
+        );
+    });
+}
+
+for (const legacyStep of ["repair", "ci"] as const) {
+    test(`CORE-VAL-13: a saved legacy Quick Fix at ${legacyStep} reruns the failed full check`, async (t) => {
+        const repo = await affectedPlanFixture(t, { classification: "QUICK_FIX" });
+        repo.git(repo.root, "merge", "--ff-only", repo.git(repo.workspace.path, "rev-parse", "HEAD"));
+        await repo.change("alpha", 2);
+        setExactProjectCustomSetting("mechanicalValidation", "full", repo.root);
+        await writeFile(repo.failFull, "Only the full check can catch the failure.");
+        const firstRepair = request(await repo.advance(), "repair");
+        await repo.change("beta", 3);
+        if (legacyStep === "ci") {
+            const due = await runValidationAttempt({
+                ...repo.args,
+                hostResume: finishRepair(firstRepair),
+                singleStep: true,
+            });
+            assert.equal(due.continueValidation, true);
+        }
+        const plan = await repo.plans.get(repo.plan.id);
+        const checkpoint = readValidationCheckpoint(plan);
+        assert.equal(checkpoint?.step, legacyStep);
+        assert.equal(checkpoint.ciFailure, undefined);
+        checkpoint.quickFixRequiresFull = undefined;
+        for (const entry of checkpoint.deliveryEvidence) entry.coverage = undefined;
+        await repo.plans.saveValidationCheckpoint(repo.args.writer, JSON.stringify(checkpoint), planRevision(plan));
+        setExactProjectCustomSetting("mechanicalValidation", "auto", repo.root);
+        await repo.plans.unlock(repo.args.writer);
+        const writer = await openPlanStore(repo.project).plans.lock(repo.plan.id, "resume legacy Quick Fix");
+        const next = await runValidationAttempt({
+            ...repo.args,
+            writer,
+            hostResume: legacyStep === "repair" ? finishRepair(firstRepair) : undefined,
+        });
+        request(next, "repair");
+        assert.deepEqual(await repo.readRuns(), [reviewTestFiles, reviewTestFiles]);
+    });
+}
+
+test("the CI limit names the affected failure after a passing full check", async (t) => {
+    const repo = await affectedPlanFixture(t);
+    await writeFile(repo.failFull, "Fail the first full checks.");
+    let result = await repo.advance();
+    for (let round = 1; round <= 3; round++) {
+        if (round === 3) await rm(repo.failFull);
+        result = await repo.advance(finishRepair(request(result, "repair")));
+    }
+    const review = request(result, "reviewer");
+    const repair = request(
+        await repo.advance(affectedReviewVerdict(review, { approved: false, findings: [{ title: "Fix alpha" }] })),
+        "repair",
+    );
+    await repo.change("alpha", 2);
+    await writeFile(repo.failAffected, "Fail the affected check.");
+    const limit = request(await repo.advance(finishRepair(repair)), "decision");
+    assert.equal(limit.identity.key, "ci_limit");
+    const prompt = limit.interaction.prompt;
+    assert.ok(prompt);
+    assert.match(prompt, /affected tests failed/i);
+    assert.doesNotMatch(prompt, /Verification Command/);
+    assert.deepEqual((await repo.readRuns()).slice(-2), [reviewTestFiles, ["alpha.test.ts", "claimed.test.ts"]]);
+});
+
+test("CORE-VAL-16: a Plan is delivered with checks off", async (t) => {
+    const { root, project, plans, plan, args } = await gitValidationFixture(t);
+    setExactProjectCustomSetting("mechanicalValidation", "off", root);
+    setExactProjectCustomSetting("workflowMetrics", true, root);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    const reviewer = request(await runValidationAttempt(args), "reviewer");
+    assert.equal((await plans.get(plan.id)).validationCounts?.ciRuns ?? 0, 0);
+    const delivered = await runValidationAttempt({ ...args, hostResume: verdict(reviewer, { approved: true }) });
+    assert.equal(delivered.kind, "verified", delivered.reason ?? "Expected delivery.");
+    const report = parseDeliveryReport((await plans.deliveryReport(plan.id))!);
+    const row = report.rows.find(({ label }) => label === "Mechanical tests / CI");
+    assert.equal(row?.outcome, "Skipped");
+    assert.equal(row.tone, "neutral");
+    assert.equal(report.validationCounts?.ciRuns ?? 0, 0);
+    assert.ok(!report.validationEvidence?.some(({ kind }) => kind === "ci"));
+    const journal = await readFile(workflowMetrics.projects.journalPath(project.root), "utf8");
+    assert.doesNotMatch(journal, /"event":"verification_command_completed"/);
+});
+
+test("CORE-VAL-19: turning checks off releases a failed check", async (t) => {
+    const { root, project, workspace, plans, plan, args } = await gitValidationFixture(t);
+    const { checks } = await countCheckRuns(project);
+    setExactProjectCustomSetting("mechanicalValidation", "off", workspace.path);
+    const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
+    let result = await advance();
+    for (let n = 0; n < 3; n++) result = await advance(finishRepair(request(result, "repair")));
+    assert.equal(request(result, "decision").identity.key, "ci_limit");
+    assert.equal(await checks(), 4);
+    const previous = (await plans.get(plan.id)).validationCounts;
+    setExactProjectCustomSetting("mechanicalValidation", "off", root);
+    await plans.unlock(args.writer);
+    const reopened = openPlanStore(project).plans;
+    const writer = await reopened.lock(plan.id, "resume with checks off");
+    request(await runValidationAttempt({ ...args, writer }), "reviewer");
+    assert.equal(await checks(), 4);
+    const saved = await reopened.get(plan.id);
+    assert.deepEqual(saved.validationCounts, previous);
+    const checkpoint = readValidationCheckpoint(saved);
+    assert.equal(checkpoint?.deliveryEvidence.at(-1)?.kind, "ci-skip");
+    assert.equal(checkpoint?.ciFailure, undefined);
+});
+
+test("an independent edit after a review repair forces a full Plan check", async (t) => {
+    const repo = await affectedPlanFixture(t);
+    const review = request(await repo.advance(), "reviewer");
+    const repair = request(
+        await repo.advance(affectedReviewVerdict(review, { approved: false, findings: [{ title: "Fix alpha" }] })),
+        "repair",
+    );
+    await repo.change("alpha", 2);
+    const due = await runValidationAttempt({ ...repo.args, hostResume: finishRepair(repair), singleStep: true });
+    assert.equal(due.continueValidation, true);
+    await repo.change("beta", 3);
+    request(await repo.advance(), "reviewer");
+    assert.deepEqual(await repo.readRuns(), [reviewTestFiles, reviewTestFiles]);
+});

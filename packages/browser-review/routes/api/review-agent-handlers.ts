@@ -254,7 +254,10 @@ export async function reviewAgentApi(request: Request, url: URL, state: ReviewAg
 
     if (request.method === "POST" && url.pathname === "/api/agents/jobs") {
         if (state.reviewPayload.agentTurnOwner === "host") {
-            return Response.json({ error: "Claude Code owns agent turns for this review." }, { status: 403 });
+            return Response.json(
+                { error: "Your coding agent runs the turns for this review. Continue in its conversation." },
+                { status: 403 },
+            );
         }
         // Preserve the wire payload for the existing provider check below.
         const body: StartReviewJobBody | null = await request.json().catch(() => ({}));

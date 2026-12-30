@@ -95,11 +95,12 @@ export function claimedScenarios(planBody: string, source: string): ScenarioClai
     return claims;
 }
 
+const TOP_LITERAL_PATHSPEC = ":(top,literal)";
+
 async function searchCommit(cwd: string, commit: string, patterns: readonly string[], paths: readonly string[] = []) {
     const git = Bun.spawn(
         [
             "git",
-            "--literal-pathspecs",
             "grep",
             "--null",
             "--no-line-number",
@@ -107,11 +108,12 @@ async function searchCommit(cwd: string, commit: string, patterns: readonly stri
             "--no-heading",
             "--no-color",
             "--fixed-strings",
+            "--full-name",
             "--text",
             ...patterns.flatMap((pattern) => ["-e", pattern]),
             commit,
             "--",
-            ...paths,
+            ...paths.map((path) => `${TOP_LITERAL_PATHSPEC}${path}`),
         ],
         {
             cwd,
@@ -144,7 +146,7 @@ async function searchCommit(cwd: string, commit: string, patterns: readonly stri
 async function readMarkdownBlob(cwd: string, commit: string, path: string): Promise<string[]> {
     const git = Bun.spawn(["git", "cat-file", "-z", "--batch=%(objecttype)"], {
         cwd,
-        stdin: new TextEncoder().encode(`${commit}:./${path}\0`),
+        stdin: new TextEncoder().encode(`${commit}:${path}\0`),
         stdout: "pipe",
         stderr: "pipe",
     });
@@ -172,9 +174,9 @@ async function* readMarkdown(cwd: string, commit: string, paths: Iterable<string
     let batch: string[] = [];
     let used = 0;
     for (const path of paths) {
-        const windowsSize = 2 * path.length + 3; // Allow for escaping, surrounding quotes, and a space.
+        const windowsSize = 2 * (TOP_LITERAL_PATHSPEC.length + path.length) + 3; // Allow for escaping, surrounding quotes, and a space.
         const oversized = windowsSize > windowsPathBudget;
-        const argumentSize = windows ? windowsSize : Buffer.byteLength(path) + 1 + 8; // NUL terminator and argv pointer.
+        const argumentSize = windows ? windowsSize : TOP_LITERAL_PATHSPEC.length + Buffer.byteLength(path) + 1 + 8; // NUL terminator and argv pointer.
         if ((oversized || used + argumentSize > pathBudget) && batch.length) {
             yield* await searchCommit(cwd, commit, [""], batch);
             batch = [];
@@ -209,6 +211,26 @@ async function readCurrentResults({ cwd, resultsPath, runStartedAt }: CollectSce
     return await readJUnitResults([path], runStartedAt);
 }
 
+function scenarioPattern(id: string) {
+    const literal = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}-])${literal}(?![\\p{L}\\p{N}]|-[A-Z\\p{N}])`, "u");
+}
+
+/** Find repository-relative paths carrying an exact claimed ID at the candidate commit. */
+export async function findClaimedScenarioFiles(
+    cwd: string,
+    commit: string,
+    claimed: readonly ScenarioClaim[],
+): Promise<string[]> {
+    if (!claimed.length) return [];
+    const ids = [...new Set(claimed.map(({ id }) => id))];
+    const patterns = ids.map(scenarioPattern);
+    const files = await searchCommit(cwd, commit, ids);
+    return [...files]
+        .filter(([, lines]) => lines.some((line) => patterns.some((pattern) => pattern.test(line))))
+        .map(([path]) => path);
+}
+
 export async function collectScenarioEvidence(input: CollectScenarioEvidenceInput): Promise<ScenarioEvidence> {
     const { cwd, commit, claimed } = input;
     if (!claimed.length) return { rows: [], duplicateDeclarations: [], resultsSource: "none" };
@@ -238,8 +260,7 @@ export async function collectScenarioEvidence(input: CollectScenarioEvidenceInpu
     const duplicateDeclarations: DuplicateDeclaration[] = [];
     for (const [id, claimedBy] of sourcesById) {
         const sources = [...claimedBy];
-        const literal = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const matches = new RegExp(`(?<![\\p{L}\\p{N}-])${literal}(?![\\p{L}\\p{N}]|-[A-Z\\p{N}])`, "u");
+        const matches = scenarioPattern(id);
         const cases = testCases.filter((test) => matches.test(test.name) || matches.test(test.className));
         const paths = declarations.get(id);
         if (paths && paths.length > 1) duplicateDeclarations.push({ id, paths });

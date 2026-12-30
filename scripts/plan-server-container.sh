@@ -16,6 +16,6 @@ BUN_VERSION=$(sh "$root/scripts/read-bun-version.sh")
 export BUN_VERSION
 cd "$root"
 case "$mode" in
-    build) exec "$engine" build -f Containerfile "$@" --build-arg "BUN_VERSION=$BUN_VERSION" . ;;
-    compose) exec "$engine" compose -f compose.yml "$@" ;;
+    build) exec "$engine" build -f apps/plan-server/deploy/container/Containerfile "$@" --build-arg "BUN_VERSION=$BUN_VERSION" . ;;
+    compose) exec "$engine" compose -f apps/plan-server/deploy/container/compose.yml "$@" ;;
 esac

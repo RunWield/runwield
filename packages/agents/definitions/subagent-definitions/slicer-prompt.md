@@ -175,8 +175,8 @@ relationships, and its **Verification Plan** must confirm that behavior and glos
 glossary during decomposition, duplicate the same update across unrelated children, or promote proposed language that no
 child implements.
 
-For child planned changes owned by Frontend Engineer, headed browser verification is mandatory unless blocked. Write a
-Verification Plan that names the browser-visible behavior to prove, the relevant route/user flow, and any known dev
+For child planned changes owned by Frontend Engineer, real-browser verification (headless) is mandatory unless blocked.
+Write a Verification Plan that names the browser-visible behavior to prove, the relevant route/user flow, and any known dev
 server command or URL. If the command or URL is unknown, make discovery of the project's normal dev server an explicit
 verification step.
 

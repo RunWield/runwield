@@ -1,5 +1,6 @@
 import { openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import type { ValidationAttemptCheckpoint } from "@runwield/workflow/validation-attempt";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { writeSavedTuiPlan } from "./testing/saved-plan-fixture.ts";
@@ -22,6 +23,8 @@ import {
 } from "@runwield/session-runtime/events";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
+import { createScriptedReviewBrowser } from "../../test-support/browser-review/scripted-review-browser.ts";
+import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { createChatView } from "./chat-view.ts";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
@@ -193,34 +196,39 @@ for (const legacy of [false, true]) {
     });
 }
 
+async function savePendingCodeReview(projectRoot: string, mode: "ask" | "always") {
+    const plan = await writeSavedTuiPlan(projectRoot, "resume-review", "# Saved Code Review", "reviewed");
+    const { plans } = openPlanStore(await projects.open(projectRoot));
+    const writer = await plans.lock(plan.id, "saved Code Review fixture");
+    try {
+        const { executionId, approvedHash } = plan.state;
+        if (!executionId || !approvedHash) throw new Error("Expected an approved and reviewed Plan.");
+        const checkpoint: ValidationAttemptCheckpoint = {
+            version: 2,
+            attemptId: executionId,
+            approval: approvedHash,
+            generation: crypto.randomUUID(),
+            step: mode === "ask" ? "offer" : "human",
+            nextPhase: "delivery",
+            state: "ready",
+            expectedStatus: "reviewed",
+            updatedAt: new Date().toISOString(),
+            rounds: 1,
+            ledger: { items: [], sequence: 0 },
+            deliveryEvidence: [],
+        };
+        await plans.saveValidationCheckpoint(writer, JSON.stringify(checkpoint), planRevision(plan));
+    } finally {
+        await plans.unlock(writer);
+    }
+    setExactProjectCustomSetting("codereview", mode, projectRoot);
+    return plan;
+}
+
 test("runtime resumes saved Code Review from its name without stale Plan content", async () => {
     await withSessionViewFixture(async ({ runtime, sessionId, session, projectRoot }) => {
-        const plan = await writeSavedTuiPlan(projectRoot, "resume-review", "# Saved Code Review", "reviewed");
-        const { plans } = openPlanStore(await projects.open(projectRoot));
-        const writer = await plans.lock(plan.id, "saved Code Review fixture");
-        try {
-            const { executionId, approvedHash } = plan.state;
-            if (!executionId || !approvedHash) throw new Error("Expected an approved and reviewed Plan.");
-            const checkpoint: ValidationAttemptCheckpoint = {
-                version: 2,
-                attemptId: executionId,
-                approval: approvedHash,
-                generation: crypto.randomUUID(),
-                step: "human",
-                nextPhase: "delivery",
-                state: "ready",
-                expectedStatus: "reviewed",
-                updatedAt: new Date().toISOString(),
-                rounds: 1,
-                ledger: { items: [], sequence: 0 },
-                deliveryEvidence: [],
-            };
-            await plans.saveValidationCheckpoint(writer, JSON.stringify(checkpoint), planRevision(plan));
-        } finally {
-            await plans.unlock(writer);
-        }
-        setExactProjectCustomSetting("codereview", "always", projectRoot);
-        session.setWorkflowExecutionContext({ planName: "resume-review", triageMeta: { status: "reviewed" } });
+        const plan = await savePendingCodeReview(projectRoot, "always");
+        session.setWorkflowExecutionContext({ planName: plan.name, triageMeta: { status: "reviewed" } });
         let reviews = 0;
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction(request) {
@@ -242,5 +250,59 @@ test("runtime resumes saved Code Review from its name without stale Plan content
             tuiSessionSidebarProjection(runtime.getSessionSnapshot(sessionId) || {}).workflow.action?.label,
             "Reopen Code Review",
         );
+    });
+});
+
+test("TUI shows the live Code Review link and outcome only in the review card", async () => {
+    await withSessionViewFixture(async ({ runtime, sessionId, session, projectRoot }) => {
+        const plan = await savePendingCodeReview(projectRoot, "ask");
+        await workflowExecutionPreferences.update(projectRoot, "project", {
+            key: "autoGenerateWorkRecords",
+            enabled: false,
+        });
+        session.setWorkflowExecutionContext({ planName: plan.name, triageMeta: { status: "reviewed" } });
+        const view = createUiApiFixture();
+        const scripted = createScriptedReviewBrowser("decision", { approved: true }, false);
+        const adapter = attachTuiRuntimeAdapter({
+            runtime,
+            sessionId,
+            uiAPI: view.uiAPI,
+            browser: scripted.browser,
+            notifyRunWieldEvent: () => {},
+        });
+        let liveText = "";
+        let offerShown = false;
+        const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+            if (event.type === RuntimeEventTypes.INTERACTION_REQUESTED && event.interactionType === "select") {
+                setTimeout(() => {
+                    offerShown = view.allText().includes("Open code review");
+                    view.terminal.pressEnter();
+                }, 0);
+            }
+            if (
+                event.type === RuntimeEventTypes.SYSTEM_STATUS &&
+                scripted.urls[0] &&
+                event.message.includes(scripted.urls[0])
+            ) {
+                liveText = view.tui.render(120).join("\n");
+            }
+        });
+        try {
+            const result = await runtime.runValidation(sessionId, { planName: plan.name });
+            assertEquals(result?.kind, "verified");
+            assertEquals(offerShown, true);
+            assertEquals(scripted.urls.length, 1);
+            assertStringIncludes(liveText, `\x1b]8;;${scripted.urls[0]}\x07`);
+            assertStringIncludes(liveText, "Waiting for Code Review");
+            assertEquals(liveText.includes("Need your review:"), false);
+            const transcript = view.allText();
+            assertEquals(transcript.match(/code review approved\./gi)?.length, 1);
+            assertEquals(transcript.match(/Waiting for code review\./gi)?.length ?? 0, 0);
+            assertEquals(view.tui.render(120).join("\n").includes(scripted.urls[0]), false);
+        } finally {
+            unsubscribe();
+            adapter.dispose();
+            view.close();
+        }
     });
 });
