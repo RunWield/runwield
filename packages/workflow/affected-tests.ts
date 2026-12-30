@@ -17,9 +17,7 @@ interface AffectedTestsOptions {
 }
 
 type AffectedTestsSelection =
-    | { kind: "selected"; command: string; tests: number }
-    | { kind: "fallback"; reason: string }
-    | { kind: "canceled" };
+    { kind: "selected"; command: string; tests: number } | { kind: "fallback"; reason: string } | { kind: "canceled" };
 
 function record(value: JsonValue | undefined) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
@@ -50,7 +48,9 @@ function hasLiteralTestArguments(template: string): boolean {
     let found = false;
     for (const part of template.split(windows ? /&&/ : /&&|;/)) {
         const segment = part.trim();
-        const assignments = windows ? undefined : /^(?:[a-zA-Z_]\w*=(?:[\w./:=,+@-]*|"[^"$`\\%!\r\n]*"|'[^'\r\n]*')[ \t]+)+/.exec(segment)?.[0];
+        const assignments = windows
+            ? undefined
+            : /^(?:[a-zA-Z_]\w*=(?:[\w./:=,+@-]*|"[^"$`\\%!\r\n]*"|'[^'\r\n]*')[ \t]+)+/.exec(segment)?.[0];
         if (assignments?.includes("{tests}")) return false;
         const command = segment.slice(assignments?.length ?? 0);
         const name = /^[\w./+-]+(?=[ \t]|$)/.exec(command);
@@ -66,57 +66,79 @@ function hasLiteralTestArguments(template: string): boolean {
     return found;
 }
 
-export async function selectAffectedTests({ cwd, base, template, scenarioTests = [], signal }: AffectedTestsOptions): Promise<AffectedTestsSelection> {
+export async function selectAffectedTests({
+    cwd,
+    base,
+    template,
+    scenarioTests = [],
+    signal,
+}: AffectedTestsOptions): Promise<AffectedTestsSelection> {
     if (signal?.aborted) return { kind: "canceled" };
-    if (!hasLiteralTestArguments(template)) return fallback("The affected_tests_command setting is missing or invalid.");
+    if (!hasLiteralTestArguments(template))
+        return fallback("The affected_tests_command setting is missing or invalid.");
     try {
-        return await withWorktreeIndex(cwd, async (root, env) => {
-            const result = await captureForegroundProcess("cymbal", {
-                cwd: root,
-                args: ["--no-federate", "affected-tests", "--base", base, "--json", "--limit", "100000"],
-                env,
-                signal,
-            });
-            if (!result.success) return fallback(SELECTION_FAILED);
-            const json = record(record(parse(new TextDecoder().decode(result.stdout)))?.results);
-            if (
-                json?.schema_version !== 1 ||
-                (json.status !== "partial" && json.status !== "complete") ||
-                !Array.isArray(json.tests) ||
-                !Array.isArray(json.limitations)
-            ) return fallback(SELECTION_FAILED);
-            const limitations = json.limitations.map((entry) => record(entry)?.code);
-            if (limitations.some((code) => typeof code !== "string")) return fallback(SELECTION_FAILED);
-            if (limitations.includes("seed_limit")) return fallback("The change is too large to analyze.");
+        return await withWorktreeIndex(
+            cwd,
+            async (root, env) => {
+                const result = await captureForegroundProcess("cymbal", {
+                    cwd: root,
+                    args: ["--no-federate", "affected-tests", "--base", base, "--json", "--limit", "100000"],
+                    env,
+                    signal,
+                });
+                if (!result.success) return fallback(SELECTION_FAILED);
+                const json = record(record(parse(new TextDecoder().decode(result.stdout)))?.results);
+                if (
+                    json?.schema_version !== 1 ||
+                    (json.status !== "partial" && json.status !== "complete") ||
+                    !Array.isArray(json.tests) ||
+                    !Array.isArray(json.limitations)
+                )
+                    return fallback(SELECTION_FAILED);
+                const limitations = json.limitations.map((entry) => record(entry)?.code);
+                if (limitations.some((code) => typeof code !== "string")) return fallback(SELECTION_FAILED);
+                if (limitations.includes("seed_limit")) return fallback("The change is too large to analyze.");
 
-            const paths = json.tests.map((entry) => record(entry)?.path);
-            if (!paths.every((path): path is string => typeof path === "string" && path.length > 0)) return fallback(SELECTION_FAILED);
-            const checkout = await realpath(cwd);
-            const args = new Set<string>();
-            for (const path of new Set([...paths, ...scenarioTests])) {
-                signal?.throwIfAborted();
-                const file = resolve(root, path);
-                if (isAbsolute(path) || !isWithin(checkout, file)) return fallback(UNSAFE_PATH);
-                if (!/(?:\.(?:test|spec)\.|_test\.).+$|^test_.*\.py$/.test(basename(file))) continue;
-                const quoted = quoteTestPath(relative(checkout, file));
-                if (!quoted) return fallback(UNSAFE_PATH);
-                try {
-                    if (!isWithin(checkout, await realpath(file))) return fallback(UNSAFE_PATH);
-                    if (!(await stat(file)).isFile()) continue;
-                } catch (error) {
-                    if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
-                    throw error;
+                const paths = json.tests.map((entry) => record(entry)?.path);
+                if (!paths.every((path): path is string => typeof path === "string" && path.length > 0))
+                    return fallback(SELECTION_FAILED);
+                // The temporary index includes new Project files, but not files owned by submodules.
+                const index = await captureForegroundProcess("git", {
+                    cwd: root,
+                    args: ["ls-files", "-z"],
+                    env,
+                    signal,
+                });
+                if (!index.success) return fallback(SELECTION_FAILED);
+                const projectFiles = new Set(new TextDecoder().decode(index.stdout).split("\0"));
+                const checkout = await realpath(cwd);
+                const args = new Set<string>();
+                for (const path of new Set([...paths, ...scenarioTests])) {
+                    signal?.throwIfAborted();
+                    const file = resolve(root, path);
+                    if (isAbsolute(path) || !isWithin(checkout, file)) return fallback(UNSAFE_PATH);
+                    if (!/(?:\.(?:test|spec)\.|_test\.).+$|^test_.*\.py$/.test(basename(file))) continue;
+                    const quoted = quoteTestPath(relative(checkout, file));
+                    if (!quoted) return fallback(UNSAFE_PATH);
+                    try {
+                        if (!isWithin(checkout, await realpath(file))) return fallback(UNSAFE_PATH);
+                        if (!(await stat(file)).isFile()) continue;
+                    } catch (error) {
+                        if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+                        throw error;
+                    }
+                    if (projectFiles.has(relative(root, file).split(sep).join("/"))) args.add(quoted);
                 }
-                args.add(quoted);
-            }
-            if (!args.size) return fallback("No affected tests were found.");
-            const fileArguments = [...args].join(" ");
-            const command = template.replaceAll("{tests}", () => fileArguments);
-            if (process.platform === "win32" ? command.length > 8_000 : Buffer.byteLength(command) > 100_000) {
-                return fallback("Too many tests were selected.");
-            }
-            return { kind: "selected", command, tests: args.size };
-        }, signal);
+                if (!args.size) return fallback("No affected tests were found.");
+                const fileArguments = [...args].join(" ");
+                const command = template.replaceAll("{tests}", () => fileArguments);
+                if (process.platform === "win32" ? command.length > 8_000 : Buffer.byteLength(command) > 100_000) {
+                    return fallback("Too many tests were selected.");
+                }
+                return { kind: "selected", command, tests: args.size };
+            },
+            signal,
+        );
     } catch {
         return signal?.aborted ? { kind: "canceled" } : fallback(SELECTION_FAILED);
     }

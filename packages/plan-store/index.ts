@@ -1089,12 +1089,12 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             apply(plan, await startEvent(plan, expectedRevision, execution)),
         );
     }
-    function restartExecution(writer: PlanWriter, expectedRevision: string) {
+    function restartExecution(writer: PlanWriter, expectedRevision: string, startCommit: string) {
         return mutate(writer.id, writer, (plan) => {
             checkRevision(plan, expectedRevision);
             if (approvalHash(plan.body) !== plan.state.approvedHash)
                 throw new Error("Confirm the changed Plan before restarting execution.");
-            return apply(plan, { type: "restart_execution", executionId: randomUUID() });
+            return apply(plan, { type: "restart_execution", executionId: randomUUID(), startCommit });
         });
     }
     function resetExecution(

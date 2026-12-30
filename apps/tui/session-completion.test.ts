@@ -253,8 +253,9 @@ for (const columns of [60, 140]) {
                             assertEquals(state.validation.status, "pending");
                             assertEquals(state.publication.status, "pending");
                         } catch (error) {
-                            terminal.pressEscape();
-                            await validation;
+                            // The prompt may not exist yet, so Escape would miss it.
+                            runtime.cancelSession(sessionId, "stop");
+                            await Promise.allSettled([validation]);
                             throw error;
                         }
                     } else {

@@ -11,7 +11,14 @@ import {
     resolveWorktreeRegistration,
     type PlanningCheckout,
 } from "./registry.ts";
-import { branchHead, folderState, git, inspectWorktree, isSameFilesystemPath } from "./worktree-git.ts";
+import {
+    assertCompleteWorktree,
+    branchHead,
+    folderState,
+    git,
+    inspectWorktree,
+    isSameFilesystemPath,
+} from "./worktree-git.ts";
 
 export { isSameFilesystemPath } from "./worktree-git.ts";
 
@@ -201,8 +208,14 @@ async function recreateWorktree(
                 `The worktree at ${confirmed.path} changed after confirmation. Resume execution to check it again.`,
             );
         const { path, worktree, branch, startCommit, present, listedPath, branchExists, planning } = current;
-        const pendingSetup = await capturePlanningSetup(project.root, startCommit);
         const registry = openRegistry(project);
+        const setup = (await registry.get(planId))?.pendingRecreationSetup;
+        const files =
+            setup?.startCommit === startCommit
+                ? setup.files
+                : await capturePlanningSetup(project.root, startCommit, ["--no-replace-objects"]);
+        // A surviving checkout can already contain user edits. A new checkout needs its own proof of completion.
+        await registry.setRecreationSetup(planId, { startCommit, files, checkoutComplete: present });
         if (planning) {
             if (!(await registry.bindCheckout(planning.id, planId)))
                 throw new Error(`Could not bind planning checkout ${planning.id} at ${path} to Plan ${planId}.`);
@@ -212,11 +225,41 @@ async function recreateWorktree(
         if (!present) {
             if (await folderState(path)) throw new Error(`The destination ${path} appeared after confirmation.`);
             if (listedPath) await git(project.root, "worktree", "remove", "--", listedPath);
-            if (branchExists) await git(project.root, "worktree", "add", "--", path, branch);
-            else await git(project.root, "worktree", "add", "-b", branch, "--", path, startCommit);
+            const args = branchExists ? ["--", path, branch] : ["-b", branch, "--", path, startCommit];
+            await git(project.root, "--no-replace-objects", "worktree", "add", ...args);
         }
-        await applyPlanningSetup(path, pendingSetup);
+        await finishRecreationSetup(project, planId, path, branch, startCommit);
     });
+}
+
+async function verifyRecreatedWorktreeHead(project: Project, path: string, branch: string, startCommit: string) {
+    const checkout = await inspectWorktree(project, path);
+    if (checkout.branch !== branch)
+        throw new Error(`The worktree at ${path} is on ${checkout.branch}. Restore ${branch} to continue.`);
+    if ((await git(path, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}")) !== startCommit)
+        throw new Error(`The worktree at ${path} changed after confirmation. Its files were preserved.`);
+}
+
+/** Verify the confirmed checkout and finish copying the captured Project files. */
+async function finishRecreationSetup(
+    project: Project,
+    planId: string,
+    path: string,
+    branch: string,
+    startCommit: string,
+) {
+    await verifyRecreatedWorktreeHead(project, path, branch, startCommit);
+    const registry = openRegistry(project);
+    const setup = (await registry.get(planId))?.pendingRecreationSetup;
+    if (!setup) return;
+    if (setup.startCommit !== startCommit) throw new Error(`Project setup at ${path} belongs to a different commit.`);
+    if (!setup.checkoutComplete) {
+        await assertCompleteWorktree(path, startCommit);
+        // Record completion before applying setup, which can itself delete a tracked setup file.
+        await registry.setRecreationSetup(planId, { ...setup, checkoutComplete: true });
+    }
+    await applyPlanningSetup(path, setup.files);
+    await registry.finishRecreationSetup(planId);
 }
 
 async function registeredWorktreeBranch(project: Project, planId: string) {
@@ -439,6 +482,8 @@ export const projectGit = {
     prepareWorktree,
     inspectMissingWorktree,
     recreateWorktree,
+    finishRecreationSetup,
+    verifyRecreatedWorktreeHead,
     useWorktreeBranch,
     createPlanningCheckout,
     planningCheckoutPath,

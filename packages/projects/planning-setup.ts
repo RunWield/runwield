@@ -43,17 +43,22 @@ async function checkedOutFile(root: string, path: string): Promise<string | null
     }
 }
 
-async function committedFile(root: string, ref: string, path: string): Promise<string | null> {
+async function committedFile(
+    root: string,
+    ref: string,
+    path: string,
+    gitOptions: string[] = [],
+): Promise<string | null> {
     const parent = dirname(path);
     if (parent !== ".") {
-        const entry = (await git(root, "ls-tree", ref, "--", parent)).stdout;
+        const entry = (await git(root, ...gitOptions, "ls-tree", ref, "--", parent)).stdout;
         if (entry && !entry.startsWith("040000 tree "))
             throw new Error(`Project setup requires a directory at ${ref}:${parent}.`);
     }
-    const entry = (await git(root, "ls-tree", ref, "--", path)).stdout;
+    const entry = (await git(root, ...gitOptions, "ls-tree", ref, "--", path)).stdout;
     if (!entry) return null;
     if (!/^100[0-7]{3} blob /.test(entry)) throw new Error(`Project setup must be a regular file: ${ref}:${path}`);
-    return (await git(root, "show", `${ref}:${path}`)).stdout;
+    return (await git(root, ...gitOptions, "show", `${ref}:${path}`)).stdout;
 }
 
 async function mergeSetup(
@@ -87,7 +92,7 @@ async function mergeSetup(
     }
 }
 
-export async function capturePlanningSetup(root: string, startCommit: string) {
+export async function capturePlanningSetup(root: string, startCommit: string, targetGitOptions?: string[]) {
     const files: PlanningSetupFile[] = [];
     const baseCommit = (await git(root, "rev-parse", "HEAD^{commit}")).stdout.trim();
     for (const path of setupPaths) {
@@ -96,7 +101,7 @@ export async function capturePlanningSetup(root: string, startCommit: string) {
         const primary = path === ".gitignore" ? ignoreBlock(pending) : pending;
         const previous = path === ".gitignore" ? ignoreBlock(base) : base;
         if (primary === previous) continue;
-        const target = await committedFile(root, startCommit, path);
+        const target = await committedFile(root, startCommit, path, targetGitOptions);
         let after: string | null;
         if (path === ".gitignore") {
             const before = ignoreBlock(target);

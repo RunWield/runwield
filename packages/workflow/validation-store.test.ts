@@ -316,12 +316,18 @@ async function reviewedDeliveryFixture(
     };
     const advance = (hostResume?: ValidationHostResume) => runValidationAttempt({ ...args, hostResume });
     const reviewer = request(await advance(), "reviewer");
-    const complete = () =>
-        advance({
-            kind: "reviewer",
-            identity: reviewer.identity,
-            outcome: { approved: true },
-            coverage: [{ scope: "full", path: "delivered.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+    const complete = (options: Pick<Parameters<typeof runValidationAttempt>[0], "singleStep"> = {}) =>
+        runValidationAttempt({
+            ...args,
+            ...options,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: true },
+                coverage: [
+                    { scope: "full", path: "delivered.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) },
+                ],
+            },
         });
     return {
         root,
@@ -335,6 +341,7 @@ async function reviewedDeliveryFixture(
         branch,
         landing,
         epicPath,
+        args,
         advance,
         complete,
     };
@@ -410,12 +417,18 @@ test("CORE-PUB-17: cleanupMergedWorktrees false keeps merged work", async (t) =>
 
 for (const failure of ["malformed settings", "invalid worktree path"]) {
     test(`CORE-PUB-18: cleanup warnings on Recorder resume name the worktree and branch (${failure})`, async (t) => {
-        const { root, registry, plan, path, branch, complete, advance } = await reviewedDeliveryFixture(t, {
-            autoMerge: true,
-            record: true,
-            executionOnly: failure === "malformed settings",
-        });
+        const { root, project, plans, registry, plan, path, branch, complete, advance } = await reviewedDeliveryFixture(
+            t,
+            {
+                autoMerge: true,
+                record: true,
+                executionOnly: failure === "malformed settings",
+            },
+        );
         const recorder = request(await complete(), "recorder");
+        const waiting = await inspectDeliveredPlanCleanup(project, await plans.get(plan.id));
+        assert.equal(waiting.kind, "kept");
+        assert.match(waiting.leftovers[0]?.reason ?? "", /pending validation or recording/);
         await writeFile(join(path, "local.txt"), "unpublished work\n");
         let preserved = path;
         if (failure === "malformed settings") {
@@ -442,24 +455,21 @@ for (const failure of ["malformed settings", "invalid worktree path"]) {
 }
 
 test("CORE-PUB-18: an Epic child with local work stays Verified and continues the Epic", async (t) => {
-    const { project, plans, plan, path, complete, advance } = await reviewedDeliveryFixture(t, {
+    const { plans, plan, path, args, complete, advance } = await reviewedDeliveryFixture(t, {
         epic: true,
         autoMerge: false,
         record: true,
     });
-    const recorder = request(await complete(), "recorder");
-    const waiting = await inspectDeliveredPlanCleanup(project, await plans.get(plan.id));
-    assert.equal(waiting.kind, "kept");
-    assert.match(waiting.leftovers[0]?.reason ?? "", /pending validation or recording/);
+    assert.equal((await complete({ singleStep: true })).continueValidation, true);
+    // Epic children skip Recorder. Pause after publication to leave local work before cleanup.
+    assert.equal((await runValidationAttempt({ ...args, singleStep: true })).continueValidation, true);
+    assert.equal((await plans.get(plan.id)).state.publication.status, "published");
     assert.equal(await readFile(join(path, "delivered.txt"), "utf8"), "delivered change\n");
     const leftover = join(path, "local.txt");
     await writeFile(leftover, "local work\n");
-    const result = await advance({
-        kind: "recorder",
-        identity: recorder.identity,
-        sections: JSON.stringify({ title: "Change", summary: "Delivered the change." }),
-    });
+    const result = await advance();
     assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
+    assert.equal((await plans.get(plan.id)).state.status, "verified");
     assert.equal(result.epicContinuation?.completedPlanId, plan.id);
     assert.ok(result.reason?.includes(path), result.reason ?? "Expected Verified delivery and its cleanup result.");
     assert.equal(await readFile(leftover, "utf8"), "local work\n");

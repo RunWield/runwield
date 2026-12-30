@@ -1,3 +1,5 @@
+import { spawnNativeProcess } from "@runwield/resources/process";
+import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
 import { basename } from "node:path";
@@ -10,6 +12,56 @@ export async function git(folder: string, ...args: string[]) {
         windowsHide: true,
     });
     return result.stdout.trim();
+}
+
+export async function assertCompleteWorktree(path: string, commit: string) {
+    // Index flags can hide missing files. The default ls-tree format with -z emits raw path bytes.
+    const abort = new AbortController();
+    const tree = spawnNativeProcess("git", {
+        cwd: path,
+        args: ["--no-replace-objects", "ls-tree", "-rtz", commit],
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+        signal: abort.signal,
+    });
+    const completed = Promise.all([tree.status, new Response(tree.stderr).text()]);
+    const prefix = Buffer.from(`${path}/`);
+    let remainder: Buffer = Buffer.alloc(0);
+    try {
+        for await (const chunk of tree.stdout) {
+            const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+            const entries = remainder.length ? Buffer.concat([remainder, bytes]) : bytes;
+            let offset = 0;
+            for (let end = entries.indexOf(0); end !== -1; end = entries.indexOf(0, offset)) {
+                const entry = entries.subarray(offset, end);
+                offset = end + 1;
+                const mode = entry.toString("ascii", 0, 6);
+                if (mode === "160000") continue; // A checkout does not populate submodules.
+                const file = entry.subarray(entry.indexOf(9) + 1);
+                const stat = await lstat(Buffer.concat([prefix, file]), { throwIfNoEntry: false });
+                // Check parent directories first so a symlink cannot stand in for a committed directory.
+                const present = mode === "040000" ? stat?.isDirectory() : stat?.isFile() || stat?.isSymbolicLink();
+                if (!present) {
+                    const name = isUtf8(file) ? JSON.stringify(file.toString()) : `path bytes ${file.toString("hex")}`;
+                    throw new Error(
+                        `The checkout at ${path} is incomplete at ${name}. Restore the missing committed files before resuming. Local files were preserved.`,
+                    );
+                }
+            }
+            remainder = entries.subarray(offset);
+        }
+        const [status, stderr] = await completed;
+        if (!status.success)
+            throw new Error(
+                `Could not list commit ${commit} at ${path}: git exited with ${status.code}. ${stderr.trim()}`,
+            );
+        if (remainder.length)
+            throw new Error(`Git returned an incomplete tree listing for commit ${commit} at ${path}.`);
+    } finally {
+        abort.abort();
+        await Promise.allSettled([completed]);
+    }
 }
 
 export async function isSameFilesystemPath(left: string, right: string) {

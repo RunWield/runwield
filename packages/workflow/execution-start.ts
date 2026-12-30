@@ -1,5 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore, planRevision, type PlanWriter } from "@runwield/plan-store";
 import { projectGit, projects, type Project } from "@runwield/projects";
 import { captureForegroundProcess, isMissingExecutableError } from "@runwield/resources/process";
@@ -178,6 +179,12 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
         if (current.id !== selected.id) throw new Error("The Plan writer belongs to a different Plan.");
         if (options.expectedRevision && planRevision(current) !== options.expectedRevision)
             throw new Error("Plan revision changed after review. Open the current Plan before starting execution.");
+        if (
+            current.state.status === PlanStatuses.ON_HOLD &&
+            (current.state.execution?.mode === "worktree" || current.state.heldWorktree) &&
+            !(await projectGit.worktree(project, current.id))
+        )
+            throw new Error("The saved worktree is missing. Recover the worktree before resuming.");
         let plan = await reviewedPlan(plans, writer, host);
         let revision = planRevision(plan);
         await plans.checkStart(writer, revision);
@@ -185,18 +192,28 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
         const recorded = plan.state.execution;
         let location;
         if (recorded?.mode === "worktree") {
-            const missing = await projectGit.inspectMissingWorktree(project, plan.id, recorded);
+            const pending = plan.state.worktreeRecreationPending;
+            const source = pending ? { ...recorded, implementationCommit: pending.startCommit } : recorded;
+            const missing = await projectGit.inspectMissingWorktree(project, plan.id, source);
             if (missing) {
                 await checkPublicationStaging(project, plan.id);
                 await confirmRecreation(host, plan.name, missing);
                 await checkPublicationStaging(project, plan.id);
                 host?.assertLive();
-                plan = await plans.restartExecution(writer, revision);
+                plan = await plans.restartExecution(writer, revision, missing.startCommit);
                 revision = planRevision(plan);
-                await projectGit.recreateWorktree(project, plan.id, recorded, missing);
+                await projectGit.recreateWorktree(project, plan.id, source, missing);
             }
             location = await executionLocation(project, plan);
             if (location.executionMode !== "worktree") throw new Error("The Plan has no worktree execution.");
+            if (pending && !missing)
+                await projectGit.finishRecreationSetup(
+                    project,
+                    plan.id,
+                    location.executionCwd,
+                    location.worktreeBranch,
+                    pending.startCommit,
+                );
             const setup = await workflowExecutionSetup.readStatus(location.executionCwd);
             // Only recreation can leave a started attempt waiting for its first setup receipt.
             if (setup !== "prepared" && (setup !== null || plan.state.worktreeRecreationPending)) {
@@ -210,6 +227,13 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                 await indexWorktree(location.executionCwd, host);
                 await workflowExecutionSetup.complete(location.executionCwd);
             }
+            if (plan.state.worktreeRecreationPending)
+                await projectGit.verifyRecreatedWorktreeHead(
+                    project,
+                    location.executionCwd,
+                    location.worktreeBranch,
+                    plan.state.worktreeRecreationPending.startCommit,
+                );
         } else {
             const delivery = await resolveExecutionDelivery(project, plan);
             if (delivery.kind === "in_place") {

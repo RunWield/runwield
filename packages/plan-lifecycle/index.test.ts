@@ -79,13 +79,13 @@ describe("Plan lifecycle", () => {
             validation: { status: "passed" as const },
             publication: { status: "failed" as const, reason: "Old publication attempt" },
         };
-        const restart = { type: "restart_execution" as const, executionId: "new" };
+        const restart = { type: "restart_execution" as const, executionId: "new", startCommit: "implementation" };
         expect(transition(previous, restart)).toEqual({
             ...previous,
             progress: null,
             executionId: "new",
             execution: baseline,
-            worktreeRecreationPending: true,
+            worktreeRecreationPending: { startCommit: "implementation" },
             validation: { status: "pending" },
             publication: { status: "pending" },
         });

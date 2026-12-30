@@ -83,7 +83,7 @@ export interface PlanState {
     closedAt?: string;
     executionId?: string;
     execution?: PlanExecution;
-    worktreeRecreationPending?: true;
+    worktreeRecreationPending?: { startCommit: string };
     executionResetPending?: true;
 }
 
@@ -96,7 +96,7 @@ export interface HeldWorktree {
 export type PlanEvent =
     | { type: "manual_move"; status: PlanStatus }
     | { type: "reset_to_draft" }
-    | { type: "restart_execution"; executionId: string }
+    | { type: "restart_execution"; executionId: string; startCommit: string }
     | { type: "begin_execution_reset"; executionId: string }
     | { type: "finish_execution_reset" }
     | { type: "return_to_planning" }
@@ -235,7 +235,8 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     if (dependencyBlocker) throw new Error(dependencyBlocker);
     const { worktreeRecreationPending: _pending, ...started } = state;
     return {
-        ...started,
+        // Resuming from hold alone does not finish execution preparation.
+        ...(event.execution ? started : state),
         status: PlanStatuses.IN_PROGRESS,
         heldFromStatus: null,
         holdReason: undefined,
@@ -354,6 +355,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             assertStartableStatus(state);
             const { execution } = state;
             if (
+                state.status === PlanStatuses.ON_HOLD ||
                 execution?.mode !== "worktree" ||
                 !state.executionId ||
                 publicationComplete(state.publication) ||
@@ -366,7 +368,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 ...state,
                 execution: baseline,
                 executionId: event.executionId,
-                worktreeRecreationPending: true,
+                worktreeRecreationPending: { startCommit: event.startCommit },
                 progress: null,
                 validation: { status: "pending" },
                 publication: { status: "pending" },
