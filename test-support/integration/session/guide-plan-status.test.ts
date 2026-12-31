@@ -8,7 +8,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 
-test("CORE-PLAN-10: Guide reads a saved draft despite historical ready metadata", async () => {
+test("CORE-PLAN-12: Guide reads a saved draft despite historical ready metadata", async () => {
     await withRuntimeCommandFixture("guide-plan-status-", async (fixture) => {
         const project = await projects.open(fixture.projectRoot);
         const { plans } = openPlanStore(project);

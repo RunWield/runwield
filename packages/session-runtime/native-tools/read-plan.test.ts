@@ -211,7 +211,7 @@ test("read_plan does not complete a Sequence whose children are already verified
     assert.equal((await plans.getById(parent.id)).state.status, "verified");
 });
 
-test("CORE-PLAN-11: retired evidence cannot supply a missing current Plan", async () => {
+test("CORE-PLAN-13: retired evidence cannot supply a missing current Plan", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "read-plan-retired-"));
     const foreignRoot = await mkdtemp(join(tmpdir(), "read-plan-foreign-"));
     const foreign = openPlanStore(await projects.open(foreignRoot));

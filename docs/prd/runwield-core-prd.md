@@ -327,44 +327,28 @@ the written identity, conversation, and input.
 
 ### Request routing
 
-**Scope and maturity:** Current baseline.
+**Match the work to the request.** Router explains the type of work, its complexity and why it
+chose the Agent who will help. Only a Planned Change or Project requires a Plan.
 
-**Requirement: Match planning and checks to the request.** Router emits one **Routing Intent**:
+| Routing Intent | What the user can do |
+| --- | --- |
+| `INQUIRY` | Ask Guide a question and optionally save the answer as Markdown or a single-page HTML document. |
+| `IDEATION` | Explore ideas and shape product direction with Ideator. |
+| `OPERATION` | Ask Operator to perform a repository or environment task that requires no code changes. |
+| `QUICK_FIX` | Have Engineer make and [check a bounded code change](#execution-validation-and-recovery) without a Plan. |
+| `PLANNED_CHANGE` | Review a Plan with Planner before implementation. |
+| `PROJECT` | Design an Epic with Architect and divide it into independently deliverable Plans with Slicer. |
 
-- `INQUIRY`: Guide answers. Guide saves the answer as Markdown or single-page HTML when the user asks.
-- `IDEATION`: Ideator explores and shapes product direction.
-- `OPERATION`: Operator performs a direct non-code repository or environment task.
-- `QUICK_FIX`: Engineer handles [bounded code changes](#execution-validation-and-recovery) without a Plan.
-  See [checkout selection after planning](#tui-conversation).
-- `PLANNED_CHANGE`: Planner prepares planned executable work. Work Kind (`BUG_FIX`, `FEATURE`, `REFACTOR`,
-  `MAINTENANCE`, `DOCUMENTATION`) records its nature.
-- `PROJECT`: Architect and Slicer shape Epic-scale work.
+A Planned Change keeps its Work Kind so users can distinguish bug fixes, features, refactors,
+maintenance and documentation.
 
-Only `PLANNED_CHANGE` and `PROJECT` produce Plans. After enough discovery, Router explains the chosen type of work, its
-complexity, and its rationale, then hands off once to the responsible specialist.
+**Acceptance scenarios**
 
-**Requirement: Accept only current Routing Intents.** RunWield rejects `FEATURE` in either Triage Report routing field
-and leaves the workflow waiting for a valid report. `FEATURE` remains a Work Kind for `PLANNED_CHANGE`. When the Plan
-store reads or imports older Plan files with `classification: FEATURE`, it interprets the classification as
-`PLANNED_CHANGE` and preserves any separately recorded Work Kind.
-
-**Requirement: Evaluate routing against fixed repository context.** Router benchmark rows can pin a full commit hash.
-Each pinned row sees that commit's files in a temporary worktree that the run removes at the end; the owner's checkout
-stays as it is. Rows without a pin use the current checkout. An invalid pin records a row error, and later valid rows
-still run. Result files keep the pin, and resume evaluates a row again when its pin changes. A pin fixes tracked files;
-conversation history, global settings, memory, and external sources are separate evaluation inputs.
-
-**Acceptance scenarios:**
-
-- When the user asks how code works, Guide answers; when they ask for bounded code work, Engineer implements it with
-  Mechanical Validation.
-- When a request needs planned implementation, Planner prepares a Planned Change; when it needs coordinated independent
-  deliveries, Architect and Slicer shape an Epic. A planned bug keeps the `BUG_FIX` Work Kind.
-- A Triage Report with `FEATURE` in either routing field triggers no handoff. A new report with
-  `routingIntent: PLANNED_CHANGE` and `workKind: FEATURE` hands off to Planner. An older Plan file with
-  `classification: FEATURE` still loads as a Planned Change.
-- Given rows pinned to different commits, Router sees each row's committed files, and the dirty checkout stays
-  unchanged, including after row failures or timeouts.
+- I ask why a test fails. Guide explains the failure. When I ask for a small fix, Engineer makes
+  the change and follows the Project's validation policy.
+- A bug fix needs a Plan. Planner prepares a Planned Change and identifies the work as a bug fix.
+- A migration needs several independent deliveries. Architect and Slicer help me plan the Epic
+  and review the proposed children.
 
 ### Projects, Plans, and Work Records
 
@@ -409,6 +393,11 @@ in control. Confirming lets the second client continue from the last save and pr
 overwriting it. A user can take over immediately after a crash.
 
 #### Plan identity and contents
+
+The Project's Plan Store keeps one current version of each Plan outside the repository, with its
+approval and [delivery evidence](#delivery-and-publication). Users see the same saved text and status
+across Sessions, interfaces, branches and worktrees. An older edit cannot overwrite newer work.
+Archived Plans are read-only.
 
 Each new or imported Plan gets a stable ID. Users can find a Plan by name or ID and edit the Markdown
 in their preferred editor. If a sibling already has the same name, RunWield keeps both Plans and adds
@@ -546,8 +535,7 @@ Approval covers the meaning of the Plan text the user reviewed. Changes to forma
 attachments, or run settings alone leave approval intact. RunWield uses the current run settings.
 
 During review, users can compare an Agent’s latest revision with the immediately preceding draft.
-Approval ends that comparison. Users review external edits directly. The Plan Store keeps one current
-Plan with its approval and [delivery evidence](#delivery-and-publication). Users cannot restore earlier drafts.
+Approval ends that comparison. Users review external edits directly. They cannot restore earlier drafts.
 
 If approved work changes materially, RunWield pauses for confirmation. `/load-plan` and execution ask the same question.
 Accepting records a [Plan Deviation](#plan-deviations) and makes the revised requirement the basis for future work. Declining stops work and
@@ -562,132 +550,51 @@ asks about the latest text before continuing.
 
 **Scenario ID prefix:** `CORE-PLAN`.
 
-**Scope and maturity:** Current. Users can write and edit Plans without a Git repository.
+**Plan from the starting branch.** In a Git Project, Planner and Architect use the committed
+code on the branch where planning began. Uncommitted application edits in the user's checkout
+stay separate. Planning work survives a branch switch, a restart and the move from draft to
+[review](#plan-review). In a Project without Git, users can write and edit Plans against the
+current Project files.
 
-**Scenario ID prefix:** `CORE-PLAN`.
+With [`wld remote`](#remote-connection), users can plan and review on their laptop without a local
+clone. Execution and publication happen on the remote Project. Saved Plans and searchable Work
+Records remain on the laptop, where users can read them while the remote host is offline.
 
-**Requirement: One current version of each Plan.** The Project’s Plan Store keeps Plans outside the repository.
-Users see the same Plans, edits, and status in every Session and interface, regardless of branch or worktree.
-The store keeps the saved ID and lifecycle status separate from the Markdown body. Agents can read a Plan
-without opening review.
+**Review a practical Plan.** Generated Plans make the main risks, implementation steps and
+verification steps easy to find. They use the Project's language to explain affected domain rules,
+who owns them and how to verify them. For consequential architectural decisions, Architect explains
+the evidence, trade-offs, assumptions and cost of changing direction.
 
-**Requirement: Plan from committed code.** Before the first Planner or Architect turn in a Git Project, RunWield
-opens a separate planning checkout at the committed tip of the branch where the user started. This includes starting
-in a linked worktree. Staged, unstaged, and untracked application changes in the starting checkout do not enter
-planning. The first draft save links the checkout to the saved Plan. When the Agent submits a change or Epic with
-`write_plan` for review, RunWield assigns its branch without moving the checkout or losing changes. Non-Git planning
-uses the current Project files.
+**Import Markdown as a draft.** Users can [import a file](../user-documentation/workflows.md#import-one-markdown-file)
+or a folder into the current Project, optionally including archived Plans. No RunWield metadata is
+required. Imported Plans start as drafts and need fresh approval. The original files stay intact.
+Users can move or delete them without losing their saved Plans. Reimporting the same path preserves
+saved edits and decisions. An Epic imported with its children stays together.
 
-**Acceptance (CORE-PLAN-10):** `wld agent planner`, `wld agent architect`, and selecting either Agent with `/agent`
-open the planning checkout before the first planning file tool runs. From a linked checkout, the tool reads its
-committed branch files without the launch checkout's staged, unstaged, or untracked edits. `/agent` keeps the history.
+**Browse without starting work.** Users and Agents can read a saved Plan or check its progress
+without editing the Plan, opening review or starting execution. An unreadable Plan leaves other Plans
+available. RunWield explains when it cannot access the [Plan Store](#plan-identity-and-contents).
 
-**Acceptance (CORE-PLAN-11):** The review opens with the same planning checkout on `plan/<plan-name>` for a change
-or `epic/<epic-name>` for an Epic. The checkout keeps its committed, staged, and unstaged planning work. The launch
-checkout stays unchanged.
+In `/load-plan`, users see each Plan's title, kind, status and next useful action for the current
+Project. They can inspect an Epic or Sequence, choose a child and see which dependencies prevent
+execution. Reordering children preserves their dependencies. Canceling a selection changes nothing.
 
-**Acceptance: Keep reading the same code after a branch switch.** A user starts planning on `feature/login` and switches
-their checkout to `main`. After RunWield restarts, Planner still reads the committed login code and any edits made in
-the planning checkout. The user can save the draft and approve it for later without losing that checkout.
+**Ask Guide about status.** Guide reports the saved Plan's ID and current status, including whether
+it is archived. If the request is ambiguous, Guide asks for the ID or points to `wld plans list`.
+If Guide cannot verify the status in the current Project, it says so.
 
-**Acceptance: See saved edits across Sessions.** A user saves an edit in Workspace and opens the Plan from
-another worktree on a different branch. They see the latest text and status without a Git commit or merge.
+**Acceptance scenarios**
 
-**Acceptance: Protect a changed Plan.** If a Plan changes after a user opens it in Workspace or an Agent reads it,
-a stale edit cannot overwrite it. The user or Agent must read the latest text first. Archived Plans reject edits.
-After a rename or archive, users must reopen the Plan before acting on it.
-
-**Requirement: Keep other Plans available.** If one Plan is damaged, users can still open the others.
-If personal Plans are unavailable, RunWield explains the problem without opening a repository copy.
-
-**Requirement: Use personal Plans with a remote Project.** A developer connects through `wld remote` to a Project
-they’ve never cloned onto their laptop. They can write and review a Plan from the laptop, execute it against the
-remote Project, and publish to the chosen target there. Their Plan and searchable Work Record stay with their
-laptop account. Users can read their saved Plans on the laptop while the remote host is offline.
-
-**Acceptance: Resume remote execution after a disconnect.** After a disconnect, the user can resume the same execution
-when RunWield confirms the account, Project, repository, and execution attempt match. If any differ, RunWield leaves
-the saved work on both machines untouched.
-
-**Acceptance: A connection drops during a save.** Users can check which changes were saved before
-trying again. If the edit also affects source files, RunWield preserves independent changes and
-reports conflicts. A different checkout cannot silently take over unfinished work.
-
-**Requirement: Import selected Plans.** Users can import one Markdown file they wrote or received.
-No RunWield metadata is required. Only that file becomes a draft in the selected Project, with a new saved ID.
-The original stays intact. Old IDs and statuses in the Markdown remain part of the body and do not set the
-saved ID or status. The saved Plan remains available after the original is moved or deleted. Importing the
-same path again keeps the existing Plan, edits and decisions.
-
-Users can also import a folder, optionally including archived Plans. Importing an Epic and its children
-together keeps them together. A previously imported Plan keeps its location. Selecting an archived file
-within the Project keeps it archived. After a single-file import, users can open the saved Plan directly.
-
-**Upgrading from 0.15.0.** Finish pending work before upgrading. Users
-[run `wld import` once per Project](../user-documentation/workflows.md#upgrading-from-0150) to copy repository
-Plans and Work Records and bring folder-based memories into the Project ID collection. Users can preview
-the import and retry without duplicating unchanged data. The originals stay in place. Plans start as drafts.
-Approval, execution progress and publication status do not transfer. On interactive startup, a Project with
-no active or archived Plans shows the import reminder once. New Projects can skip the import.
-
-**Requirement: Browse Plans without changing them.** Users can list Plans, read a Plan, or check its progress
-without changing the Plan or Project, importing files, or starting work. A new Project shows an empty list.
-If RunWield can’t read the saved Plans, it explains why. For [Guide inquiries](#request-routing) about Plan
-status, Guide reads the current Project’s Plan Store by stable saved ID and cites the saved ID and status.
-Guide identifies archived Plans as archived. If the saved ID is unclear, Guide asks for it or points the user
-to `wld plans list`. If Guide cannot read the saved Plan, it says it cannot verify the status.
-
-**Acceptance (CORE-PLAN-10):** After importing an Epic whose Markdown says `ready_for_work`, a user asks Guide
-about the new saved ID. Guide reports that ID and `draft` without changing the Plan or opening review.
-The import preserves the original Markdown.
-
-**Acceptance (CORE-PLAN-11):** When a user gives only a retired ID with no matching saved Plan in the current
-Project, Guide says it cannot verify the status. Guide does not report a status from the repository, imported
-front matter, or retired workflow records. The lookup creates no Plan or Project.
-
-**Requirement: Generated Plans are easy to read.** Generated Plans are easy to scan, explain important risks,
-and provide precise implementation and verification steps. Users can reorder child Plans without breaking their
-relationships.
-
-**Requirement: Domain reasoning fits the user's project.** For changes that affect domain behavior, Architect and
-Planner identify the relevant concepts, identities, rules, owners, consistency needs, and external translations in the
-project's own language and conventions. Architect sets the relationships and trade-offs; Planner carries the affected
-rules into implementation and verification. The depth follows the change's needs and risk. This works for any
-software type and language with the project's existing artifacts and architecture.
-
-**Requirement: Architectural commitments are supported by evidence.** During Epic design, Architect explains each
-consequential commitment, the cost of changing direction later, and the assumptions that could invalidate it. It
-recommends a path from available evidence and focused experiments, justifies added flexibility, and records the
-conditions for reconsideration. Routine choices receive brief treatment; individual ADRs follow the project's policy.
-
-**Acceptance scenarios:**
-
-- When a user opens `/load-plan`, the picker lists the current Project’s top-level Plans. Each row shows the
-  first level-one heading (or Plan name), the kind (Epic, Sequence, or Planned Change), and the status in
-  plain language. The title fills the available space and ends with `...` when shortened.
-- The picker and command suggestions show failed, implemented, and reviewed Plans first. Ready Plans come
-  next, followed by drafts, approved work, work in progress, verified work, closed work, and Plans on hold.
-  Within each status, Epics and Sequences come before Planned Changes. Each group sorts by title.
-- Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
-  Project as it was.
-- The Plan menu lists the next useful step first, so Enter continues the Plan. Ways to review and inspect it come
-  next, then **Return to planning** and resetting the worktree. **Stop or finish this Plan** comes last and holds Hold,
-  User Verified, Close, and Archive. A lone choice appears directly in the menu. Drafts do not offer User Verified. An
-  unfinished worktree reset comes first because the user must confirm it before work can continue.
-- Inspecting a worktree, or canceling the child picker, the stop choices, or a question the menu asks, returns to the
-  Plan's menu with nothing changed. Resuming a held Plan asks first only when RunWield has a warning to show.
-- An Epic in progress lists its children before integration review until every child is complete or closed.
-- When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
-  previous Project, even if the names match.
-- Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and
-  verification item is exact.
-- When a user reorders an Epic’s children, the Plan picker reflects the new order and existing dependencies
-  remain intact.
-- Given a change to domain rules, the Epic or Plan names their owners and consistency needs and carries them into
-  verification in the project's conventions.
-- Given a consequential architectural choice, the Epic names affected dependencies, lasting effects, and what changing
-  direction would involve. A proposed experiment states its observable result, its effect on the recommendation, and
-  whether its code is disposable.
+- **CORE-PLAN-10** I start planning from a linked worktree with uncommitted edits. Planner or
+  Architect sees the committed code on my starting branch. My edits stay untouched.
+- **CORE-PLAN-11** I switch branches and later open the Plan for review. I can continue with the
+  original code and the work I saved during planning.
+- **CORE-PLAN-12** I import an Epic whose text says it is ready for work. Guide reports its new
+  saved ID and draft status without changing the Epic.
+- **CORE-PLAN-13** I give Guide an old ID with no matching Plan in this Project. Guide explains
+  that it cannot verify the status. No Plan or Project is created.
+- I ask for a change to a business rule. The Plan explains who owns the rule, what changes
+  for users and how to verify the new behavior.
 
 ### Canonical document delivery to external hosts
 
