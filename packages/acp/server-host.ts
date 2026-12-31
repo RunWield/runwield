@@ -79,6 +79,8 @@ export interface AcpServerOptions {
     commands?: AcpServerCommandHost;
     models?: AcpServerModelHost;
     review?: AcpReviewServices;
+    /** Enable the Factory Router extension for a Project-bound worker. */
+    enableFactoryRouter?: boolean;
     /** Provide structured ACP error data when the host declines to enter a project. */
     describeProjectRefusal?(error: Error): JsonRecord | undefined;
 }

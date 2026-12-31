@@ -160,6 +160,7 @@ export interface AcpTestResult
 export type AcpTestAuthMethod = NonNullable<InitializeResponse["authMethods"]>[number] & JsonRecord;
 
 export interface AcpTestCapabilities {
+    _meta?: JsonRecord;
     loadSession?: boolean;
     promptCapabilities?: AcpTestPromptCapabilities;
     sessionCapabilities?: AcpTestSessionCapabilities;

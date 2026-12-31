@@ -19,6 +19,11 @@ import { agent, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@a
 import { methods as nesMethods } from "@agentclientprotocol/sdk/experimental/nes";
 import { isAbsolute } from "node:path";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
+import {
+    bindFactoryRouter,
+    FactoryRouterRequestError,
+    type FactoryRouterExecutor,
+} from "@runwield/session-runtime/factory";
 import type { UserPromptResult } from "@runwield/session-runtime";
 import { SessionTurnInProgressError } from "@runwield/session-runtime/errors";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
@@ -49,6 +54,8 @@ import type {
     AcpServerOptions,
     AcpServerRuntime,
 } from "./server-host.ts";
+
+const FACTORY_EXECUTE_METHOD = "_dev.runwield/factory/execute";
 
 interface AcpBuiltinCommand {
     name: string;
@@ -158,6 +165,7 @@ type AcpStream = Stream;
 type AcpNotificationContext = AcpInteractionContext;
 
 interface AcpServerContext extends AcpServerOptions {
+    executeFactoryRouter?: FactoryRouterExecutor;
     sessionMap: AcpSessionMap;
     releasePromptAfterResponse: ReleasePrompt;
     operations: Map<string, ReturnType<typeof createLiveOperation>>;
@@ -178,7 +186,10 @@ interface AcpServerContext extends AcpServerOptions {
  */
 function createInitializeResponse(
     request: InitializeRequest | undefined,
-    options: Pick<AcpServerOptions, "agentInfo" | "models" | "runtime" | "terminalAuth" | "listSavedSessions">,
+    options: Pick<
+        AcpServerContext,
+        "agentInfo" | "models" | "runtime" | "terminalAuth" | "listSavedSessions" | "executeFactoryRouter"
+    >,
 ): InitializeResponse {
     const { agentInfo, models, runtime, terminalAuth, listSavedSessions } = options;
     const supportsDelete = runtime.canArchiveSavedSessions();
@@ -186,6 +197,9 @@ function createInitializeResponse(
     return {
         protocolVersion: PROTOCOL_VERSION,
         agentCapabilities: {
+            ...(options.executeFactoryRouter
+                ? { _meta: { "dev.runwield/factory": { version: 1, loops: ["router"] } } }
+                : {}),
             loadSession: true,
             promptCapabilities: {
                 image: true,
@@ -1125,6 +1139,23 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         return createInitializeResponse(context.params, server);
     });
 
+    const executeFactoryRouter = server.executeFactoryRouter;
+    if (executeFactoryRouter) {
+        app.onRequest(
+            FACTORY_EXECUTE_METHOD,
+            (params) => params as JsonValue,
+            ({ params }) =>
+                trackWork(async () => {
+                    try {
+                        return await executeFactoryRouter(params);
+                    } catch (error) {
+                        if (error instanceof FactoryRouterRequestError) throwInvalidParams(error.message);
+                        throw error;
+                    }
+                }),
+        );
+    }
+
     // The SDK's default parser silently drops malformed MCP definitions. Validate
     // the original request so a client never receives a Session missing its tools.
     app.onRequest(methods.agent.session.new, validateNewSessionParams, async (context) => {
@@ -1703,6 +1734,7 @@ export function connectAcpServer(options: AcpServerOptions): AcpServerConnection
     }
     const app = createRunWieldAcpServer({
         ...options,
+        executeFactoryRouter: options.enableFactoryRouter ? bindFactoryRouter() : undefined,
         sessionMap,
         operations,
         liveBindings,

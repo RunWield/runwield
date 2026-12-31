@@ -19,6 +19,7 @@
         "./host/qa-checklist": "./qa-checklist-tools.ts",
         "./agent-workflow-step": "./agent-workflow-step.ts",
         "./background-tasks": "./background-task-api.ts",
+        "./factory": "./factory.ts",
         "./errors": "./turn-in-progress.ts",
         "./events": "./events.ts",
         "./execution-recording": "./execution-recording.ts",

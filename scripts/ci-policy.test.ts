@@ -185,7 +185,7 @@ test("release and PR require static checks and all source shards without cancell
             const aggregate =
                 workflowName === "release"
                     ? `    ${gate}:\n        if: \${{ always() && needs.metadata.outputs.qualification_only != 'true' }}\n        needs: [metadata, static-checks, ${job}]`
-                    : `    ${gate}:\n        if: always()\n        needs: [static-checks, ${job}]`;
+                    : `    ${gate}:\n        if: always()\n        needs: [static-checks, ${job}, factory]`;
             assertStringIncludes(workflow, aggregate);
             assertStringIncludes(
                 workflow,
@@ -311,10 +311,10 @@ async function readGate(name: string): Promise<GateWorkflow> {
     return load(await fsReadFile(`.github/workflows/${name}.yml`, "utf8")) as GateWorkflow;
 }
 
-test("ordinary PRs keep only the Ubuntu static checks and source portfolio", async () => {
+test("ordinary PRs require Ubuntu static checks, source shards, and the Factory controller and worker", async () => {
     const pr = await readGate("pr");
     assertEquals(pr.name, "pr-gate");
-    assertEquals(Object.keys(pr.jobs).sort(), ["ci", "ci-shards", "static-checks"]);
+    assertEquals(Object.keys(pr.jobs).sort(), ["ci", "ci-shards", "factory", "static-checks"]);
     assertEquals(pr.jobs["static-checks"]["runs-on"], "ubuntu-latest");
     assertEquals(
         pr.jobs["static-checks"].steps?.some((step) => step.run === "bun run ci --static-only"),
@@ -324,7 +324,16 @@ test("ordinary PRs keep only the Ubuntu static checks and source portfolio", asy
     assertEquals(pr.jobs["ci-shards"].strategy?.matrix.shard, [1, 2, 3, 4]);
     assertEquals(pr.jobs["ci-shards"].strategy?.["fail-fast"], false);
     assertEquals(pr.jobs.ci.if, "always()");
-    assertEquals(pr.jobs.ci.needs, ["static-checks", "ci-shards"]);
+    assertEquals(pr.jobs.ci.needs, ["static-checks", "ci-shards", "factory"]);
+    assertEquals(pr.jobs.factory["runs-on"], "ubuntu-latest");
+    const go = pr.jobs.factory.steps?.find((step) => step.uses === "actions/setup-go@v6");
+    assertEquals(go?.with?.["go-version-file"], "apps/factory/go.mod");
+    assertEquals(go?.with?.["cache-dependency-path"], "apps/factory/go.sum");
+    assertEquals(
+        pr.jobs.factory.steps?.flatMap((step) => step.run ?? []),
+        ["go test ./...", "go build ./cmd/factory"],
+    );
+    assertEquals(pr.jobs.ci.steps?.[1].run, "test '${{ needs.factory.result }}' = 'success'");
     assertEquals(
         pr.jobs.ci.steps?.[0].run,
         "test '${{ needs.static-checks.result }}' = 'success' && test '${{ needs.ci-shards.result }}' = 'success'",

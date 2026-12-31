@@ -1,6 +1,6 @@
 {
     "extends": "./tsconfig.json",
-    "include": ["apps/cli/**/*.ts", "apps/plan-server/**/*.ts", "apps/tui/**/*.ts"],
+    "include": ["apps/cli/**/*.ts", "apps/factory/**/*.ts", "apps/plan-server/**/*.ts", "apps/tui/**/*.ts"],
     "exclude": [
         "apps/cli/**/*.test.ts",
         "apps/cli/**/*_test.ts",
@@ -8,6 +8,7 @@
         "apps/cli/**/fixtures/**",
         "apps/cli/**/*-fixture.ts",
         "apps/cli/**/*-test-helpers.*",
+        "apps/factory/**/*.test.ts",
         "apps/plan-server/**/*.test.ts",
         "apps/plan-server/react/**",
         "apps/tui/**/*.test.ts",

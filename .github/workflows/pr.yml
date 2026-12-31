@@ -12,6 +12,22 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
+    factory:
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: apps/factory
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/setup-go@v6
+              with:
+                  go-version-file: apps/factory/go.mod
+                  cache-dependency-path: apps/factory/go.sum
+            - name: Test Factory controller and worker
+              run: go test ./...
+            - name: Build Factory runtime
+              run: go build ./cmd/factory
+
     static-checks:
         runs-on: ubuntu-latest
 
@@ -241,8 +257,10 @@ jobs:
 
     ci:
         if: always()
-        needs: [static-checks, ci-shards]
+        needs: [static-checks, ci-shards, factory]
         runs-on: ubuntu-latest
         steps:
             - name: Require static checks and every source shard
               run: test '${{ needs.static-checks.result }}' = 'success' && test '${{ needs.ci-shards.result }}' = 'success'
+            - name: Require Factory checks
+              run: test '${{ needs.factory.result }}' = 'success'

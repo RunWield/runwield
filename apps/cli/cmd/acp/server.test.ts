@@ -72,6 +72,24 @@ test("ACP server handles the registry initialize request with one Terminal Auth 
     }
 });
 
+test("ordinary ACP clients cannot invoke the worker-only Factory operation", async () => {
+    const handle = startTestServer();
+    try {
+        const response = await request(handle, ACP_REGISTRY_INITIALIZE_REQUEST);
+        const capabilities = response.result!.agentCapabilities!;
+        assert(!capabilities._meta?.["dev.runwield/factory"]);
+        const refused = await request(handle, {
+            jsonrpc: "2.0",
+            id: "unbound-factory",
+            method: "_dev.runwield/factory/execute",
+            params: {},
+        });
+        assertEquals(refused.error?.code, -32601);
+    } finally {
+        await closeTestServer(handle);
+    }
+});
+
 test("ACP initialize negotiates Terminal Auth with supported client capabilities", async () => {
     const handle = startTestServer();
     try {

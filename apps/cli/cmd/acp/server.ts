@@ -45,6 +45,7 @@ export function startRunWieldAcpServer(
         connection = connectAcpServer({
             transport,
             runtime,
+            enableFactoryRouter: true,
             async listSavedSessions(cwd) {
                 const requestedCwd = cwd ? resolve(cwd) : undefined;
                 const root = requestedCwd ? projects.primaryRoot(requestedCwd) : undefined;
