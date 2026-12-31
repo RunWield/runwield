@@ -1,123 +1,34 @@
-Feedback from Claude after using the runwield connect plugin:
-
-Findings for improving RunWield
-
-1. Chained work: the new Plan Branch was cut from main, not from the unmerged earlier Plan Branch. I only saw the
-   problem because the Plan flagged it, and I had to merge and re-baseline by hand. A guard or a warning at
-   start_execution would help.
-   I had the information but not the right trigger. The Plan format file does mention
-   targetBranch, in a comment: "source branch and intended onward destination when explicitly requested by the user."
-   The Planner instructions add "Include targetBranch only when the user explicitly specifies a target execution
-   branch."
-
-    That rule hid the option from me. I noticed the dependency while planning. main lacked the files, and I wrote an "Edge
-    Cases" line about it. But I read the rule as "don't set targetBranch unless the user asked," so I recorded an assumption
-    instead of making a decision. Nothing told me that the default base is main, or that the branch with my files was
-    unmerged. I also can't tell from the docs whether setting targetBranch to the old Plan Branch would have based the
-    worktree on it or only changed where the result lands. The comment says "source branch and intended onward destination",
-    which could mean either.
-
-    What I'd want RunWield to do
-
-    1. Show branch facts in the Planner action. Include the current branch and the default base the worktree will use. Also
-       list unmerged plan/* branches, with their Plan names and status, and the paths each one changed. This is all
-       mechanical data Core already has. Here it would have shown that plan/shell-greeting-command changed test-greet.sh and
-       main has no such file.
-    2. Say what targetBranch does, in one sentence in the Planner instructions. For example: it sets the base the worktree
-       starts from, and the branch the Plan Branch merges into afterward. The existing wording doesn't say which.
-    3. Re-check at start_execution. Do the same path check against the real base. I only found the problem by looking at the
-       worktree myself.
-
-2. Status payload: review.outcome: approved and status: applied carried over from the earlier Plan review while a code
-   review was pending. Only chat and nextAction.kind told me the true state. The full status payload is also 56–65K
-   characters and overflows context.
-3. Waiting on the browser: I can't block on a review, so you have to tell me when you've acted.
-
----
-
 # Product Requirements Document: RunWield Connect
 
-**Document role: Living central PRD.** Principles and lasting requirements for using RunWield inside external agent
-hosts.
-
-Keep this document as current product guidance. Fold lasting requirements from completed feature PRDs here;
-implementation steps belong in Plans, architectural choices in ADRs, and delivery evidence in Work Records.
-
-Last updated: 2026-11-12
+**Living central PRD** for using RunWield inside an external coding agent.
 
 ## Objective
 
-Make RunWield's planning, verification, and organizational-memory workflow available inside the coding agent a user
-already prefers, without making RunWield the user's default interface or model execution layer.
+**Keep your agent. Add RunWield planning and verification.**
 
-**RunWield Connect** should let a user keep Claude Code, Codex, OpenCode, or Pi, explicitly invoke RunWield for one User
-Request, and receive the deepest workflow that the External Agent Host can honestly support. Every LLM call remains
-owned and made by the External Agent Host. RunWield Core remains authoritative for durable workflow truth: Plans,
-review, Plan Lifecycle, execution isolation, validation outcomes, recovery evidence, Work Records, and organizational
-memory.
-
-RunWield Connect is the public name for this plugin ecosystem, beginning with first-party plugins. **Attached mode**
-remains the internal architectural term, and an **Attached Workflow** remains the per-request domain object coordinated
-through a Connect plugin. Public installation, distribution, compatibility, and documentation surfaces should say
-RunWield Connect or RunWield Connect for the relevant host.
-
-Connect is both a low-friction acquisition surface and a durable first-class part of RunWield. Users who never adopt
-RunWield Core as their primary interface or RunWield Workspace must still receive a complete, trustworthy product.
-Adoption of other RunWield surfaces should be earned through stronger integration and convenience, not forced through
-deliberate feature withholding.
-
-The product-family promises are:
-
-| Product            | Promise                                                  |
-| ------------------ | -------------------------------------------------------- |
-| RunWield Connect   | Keep your agent. Add RunWield planning and verification. |
-| RunWield Core      | Run the complete local workflow through `wld`.           |
-| RunWield Workspace | Use the personal browser workflow across projects.       |
-
-When Core drives a workflow but delegates agent turns to Pi, Claude through `claude -p`, or another harness, those are
-Execution Backends within Core. They are siblings at the runtime boundary and do not need separate product names.
+Connect is a first-class way to use RunWield. Users can stay in their preferred host for the entire workflow
+without adopting the RunWield TUI or Workspace.
 
 ## Problem Statement
 
-RunWield currently provides an opinionated Plan-by-Default workflow through its own TUI, Workspace, Agent definitions,
-and Pi-backed Session runtime. This delivers strong lifecycle and verification guarantees, but adopting a new harness is
-a meaningful barrier for users and teams already working effectively in Claude Code, Codex, OpenCode, or Pi.
-
-A prompt or Skill alone cannot provide RunWield's value. Instructions may encourage planning, but they do not own Plan
-state, approval, worktree baselines, validation, merge-back, recovery, Work Records, or durable memory. Conversely,
-running a hidden RunWield Agent behind a host slash command would preserve the host's interface but not the promise to
-"keep your agent."
-
-RunWield Connect therefore needs a cooperative boundary:
-
-- the External Agent Host owns the conversation, model access, and all Agent reasoning;
-- RunWield supplies role prompts, Skills, deterministic workflow gates, durable artifacts, review surfaces, validation,
-  recovery, and memory;
-- the user explicitly activates this cooperation for one request;
-- ordinary host use remains unchanged when no Attached Workflow is active.
-
-The integration must reuse RunWield's existing domain authorities rather than implement a second host-specific Plan
-Lifecycle. It must also distinguish truthful product parity from enforcement capabilities that a particular host does
-not expose.
+Teams want to keep their coding agent, conversation history, and model access while gaining a reliable record of
+what they approved, what changed, and which checks passed. They need to pick up interrupted work even when the
+original conversation is gone.
 
 ## Target Users
 
-RunWield Connect primarily serves:
+Connect serves individuals and teams who want RunWield for selected requests in their existing coding host.
 
-- existing Claude Code users who want stronger planning, review, verification, recovery, and project memory without
-  replacing Claude Code;
-- existing Codex desktop and CLI users who want the same workflow through their host's native skill and plugin UI;
-- teams evaluating RunWield who want to begin within familiar tools before using Core directly or adopting Workspace;
-- users who prefer to remain permanently on Connect and accept host-specific UX or enforcement limitations while keeping
-  RunWield's verification semantics intact.
-
-Claude Code and Codex are the current first-party Connect hosts. OpenCode and Pi are later adapter targets, in that order.
+- [Claude Code](../user-documentation/connect-claude-code.md) offers a [FEATURE Preview](#preview-acceptance)
+  for Planned Changes.
+- [Codex](../user-documentation/connect-codex.md) targets the desktop app and CLI. Both are available for
+  [FEATURE Preview qualification](#codex-acceptance). Neither has qualified a complete live workflow yet.
+- OpenCode and then Pi are future targets.
 
 ## Capability Requirements
 
-These are agreed Connect product requirements, not evidence that each adapter has shipped. The release strategy below
-sets Preview and stable acceptance. Core owns shared workflow behavior; Connect owns host activation, model ownership,
-compatibility, privacy at the host boundary, and host-specific continuation.
+The host owns the conversation and every model call. RunWield Core keeps Plans, review decisions, verification
+results, recovery information, delivery evidence, Work Records, and Project memory.
 
 - [Shared behavior across hosts](#shared-behavior-across-hosts)
 - [Explicit per-request activation](#explicit-per-request-activation)
@@ -132,17 +43,11 @@ compatibility, privacy at the host boundary, and host-specific continuation.
 
 ### Shared behavior across hosts
 
-**Requirement: Keep shared Connect capabilities available on both hosts.**
+Users get the same Plan, approval, verification, and delivery outcomes for supported work in Claude Code and Codex.
+When a host limits a capability, Connect explains the limitation and what the user can do instead.
 
-Claude Code and Codex use one Connect MCP server and one Core workflow coordinator. Implement shared workflow rules
-there. Keep differences in host entrypoints, worker dispatch, and other host APIs in the adapters. RunWield's Claude
-CLI execution backend runs turns for Core-owned Sessions and is separate from Connect.
-
-**Acceptance scenario: Change a shared Connect capability.**
-
-Given a change to a shared Connect operation, verify the applicable outcome through both host adapters in the same
-change. When a host API prevents the same experience, document the limitation and supported path. Shared automated
-checks do not replace live acceptance for each host and surface.
+Users and Agents can perform the same Connect operations through MCP and the `wld attached` CLI. Both give the
+same results for the same request, including guidance when a request is invalid.
 
 <a id="per-request-opt-in"></a>
 <a id="installation-and-inactive-use"></a>
@@ -150,198 +55,74 @@ checks do not replace live acceptance for each host and surface.
 
 ### Explicit per-request activation
 
-**Scope and maturity:** The Claude Code FEATURE implementation includes a marketplace install, per-request activation,
-Core-owned adapter-contract and host-version preflight, and ordinary Plan submission. Stable packages are distributed
-through `RunWield/plugins`; unpublished source behavior can be tested through a local checkout. The [Claude guide](../user-documentation/connect-claude-code.md) gives the commands
-and tested scope. The [acceptance evidence](#preview-acceptance) identifies the source snapshot and permissions used.
+**Installation and permissions**
 
-The Codex package exposes `$wld:run` for routed requests and delivery continuation, plus explicit Ideator and Guide
-Skills described under [Host-owned role conversations](#host-owned-role-conversations), in the desktop app and CLI.
-Its native repository marketplace bundles the Skills and local MCP configuration, with a one-hour tool timeout and
-installed adapter metadata. It requires compatible Core on `PATH` and the host's own model access. Installing the
-package does not establish complete workflow acceptance; Codex's desktop and CLI evidence must be qualified separately.
+Users install `wld@runwield` from the **RunWield** marketplace (`runwield`) in their host.
 
-`wld attached activate` binds one host request to one Attached Workflow Record. Current Router instructions are
-available explicitly by action ID. `triage_report` hands a `PLANNED_CHANGE` request to the Planner or closes a conversational
-route with a role handoff. A submitted Plan appears as a draft with a stable ID and its work classification.
-Claude and Codex make the RunWield tools available when the plugin loads. Before a tool call, Core inspects no prompt or repository
-and writes no workflow state.
+| Host | Add the marketplace | Install the plugin |
+| --- | --- | --- |
+| Claude Code | `/plugin marketplace add RunWield/plugins` | `/plugin install wld@runwield` |
+| Codex CLI | `codex plugin marketplace add RunWield/plugins` | `codex plugin add wld@runwield` |
+| Codex desktop app | Use the Codex CLI for the app’s configuration | Choose **RunWield Connect** under **Plugins** in the RunWield marketplace |
 
-**Requirement: Keep the marketplace brand and short plugin identity distinct.**
+Connect requires a compatible host and [local RunWield Core](https://runwield.dev/downloads) with `wld` on
+`PATH`. Users keep their host's model access without signing in to another model provider. Users review changes
+in a browser and need Git for isolated publication.
 
-The public marketplace is **RunWield** (`runwield` in install commands), and both distributed host plugins are `wld`.
-Users install `wld@runwield` from `RunWield/plugins`. Codex exposes `$wld:run`, discoverable by typing `$wld`;
-Claude Code exposes `/wld:request` and the `/wld:` continuation commands. Host-native syntax remains authoritative;
-Claude does not use Codex's `$` prefix. Distribution must preserve Core's MCP identity and adapter compatibility metadata.
-The Codex plugin details link to `https://runwield.dev/downloads`, where users can install Core and either host plugin.
+The host discloses access to local tools and Project files. Its permissions still apply. Installing Connect
+adds no hooks or permission changes. Disabling, uninstalling, or upgrading from `connect@runwield` preserves
+saved work.
 
-**Acceptance scenario: Install and invoke the short name.**
+**Starting a request**
 
-Given either distributed package, its marketplace entry and plugin manifest agree on `wld`, the marketplace retains
-its RunWield identity, and packaged instructions refer to the matching host's `wld` commands. Refreshing from an
-upstream release preserves this naming. Migration guidance removes the former `connect@runwield` plugin before
-installing `wld@runwield`, without deleting saved Core workflows.
+Users choose Connect for one request in a trusted Project. The host lists the available commands or Skills.
+Connect never invokes itself. Outside the selected request, Connect leaves ordinary prompts, tools, and other
+conversations alone. Installing Connect does not cause RunWield to read prompts or inspect a repository.
 
-The upstream source-checkout packages retain their `runwield` identity for development and pinned prereleases.
-The release exporter maps that identity to `wld`; public invocation examples below describe the distributed package.
-Historical acceptance evidence retains the package identity actually tested.
+| Host | Start a request | Continue saved work |
+| --- | --- | --- |
+| Claude Code | `/wld:request <request>` | `/wld:plan-review` for planning or review, `/wld:implement` for a ready Plan or ongoing implementation, `/wld:validate` for validation, Code Review, and delivery |
+| Codex | `$wld:run <request>` | `$wld:run resume` for the most recent open work in the repository |
 
-**Requirement: Keep CLI and MCP operations equivalent.**
+**Planned.** Users can optionally add Project context and seed memory from their host before or after the
+first request. Claude Code does not currently offer `/wld:init`.
 
-Every MCP operation is also a `wld attached` CLI operation. Both carriers use the same input checks and return the same
-content, including current-action instructions, bounded artifacts, and pending review chat.
+**Resuming work**
 
-**Acceptance scenario: Read through either carrier.**
+- When the user's intent is unclear, ask whether to start or resume. Resume requires no workflow ID and starts
+  nothing if there is no open work.
+- Show the originating host, current step, and Plan name, or summarize the request if there is no Plan yet.
+  An explicit resume in the same local repository is enough to switch hosts. Keep prior approvals, pending
+  decisions, and work in progress without transferring the original conversation.
+- **Approve for Later** saves the approved Plan and stops. A later explicit resume or implementation request
+  can start the work.
+- A host turn waiting for browser review receives the decision. If the turn has ended, resuming retrieves the
+  saved outcome. Closing the browser leaves an undecided review open.
 
-Given a current action, `get_instructions`, `get_artifact`, and `get_pending_chat` return the same content through CLI
-and MCP. Invalid read arguments return an `invalid_input` rejection through either carrier.
-
-**Requirement: Leave ordinary host work unchanged outside explicit activation.**
-
-- Installing a RunWield Connect plugin must not alter ordinary External Agent Host behavior.
-- A user explicitly starts one Attached Workflow for one User Request, conceptually through
-  `/wld:request <request>` or the closest host-native equivalent.
-- Workflow prompts and lifecycle claims apply only within that Attached Workflow. Explicit conversational entries
-  apply their role instructions only to the selected host discussion; they create no delivery workflow.
-- The host returns to ordinary behavior after the workflow reaches an outcome.
-- Existing RunWield closure and recovery choices govern an active workflow; Connect does not introduce a separate
-  partially governed lifecycle.
-
-**Requirement: Offer one explicit Codex entrypoint for routed requests and delivery continuation.**
-
-`$wld:run <request>` starts a new request; `$wld:run resume` restores the most recent open workflow in the repository.
-The Skill uses the user's intent and asks only when new work versus continuation is ambiguous. Native Skill policy
-disables implicit invocation. Resume uses durable status, does not require an internal workflow ID for ordinary use,
-and never silently activates new work when no workflow is found. Approve for Later stops the current run; a later
-explicit resume or implementation request can start that saved Plan.
-
-**Requirement: Make cross-host continuation recognizable.**
-
-Before continuing in Codex, show the Plan name, current step, and originating host. Before planning, identify the saved
-request instead. A workflow started in Claude Code may continue in Codex using its existing action, revision, Plan,
-and execution directory. The explicit resume authorizes this handoff without a second host-switch confirmation. Fetch
-canonical artifacts and current role instructions; do not import another host's transcript or restart its workflow.
-
-The user installs the first-party RunWield Connect plugin through the External Agent Host's normal extension mechanism.
-Installation must establish or obtain compatible local RunWield Core dependencies without requiring separate model
-authentication. Executable hooks and local Core access must be disclosed through the host's normal trust and permission
-experience.
-
-After installation:
-
-- normal host prompts behave exactly as they did before installation;
-- RunWield does not inspect prompts, inject context, or block tools unless an Attached Workflow is active;
-- RunWield-specific actions are discoverable through the host's normal command or Skill UI;
-- uninstalling or disabling the adapter returns the host to its prior behavior without removing canonical project
-  artifacts.
-
-The primary experience is conceptually:
-
-```text
-/wld:request <request>
-```
-
-The exact spelling may adapt to host command conventions. Activation should:
-
-1. identify the current trusted Project root;
-2. preflight the host and local Core capabilities required for the request;
-3. establish the association between the host request and one Attached Workflow;
-4. supply the appropriate RunWield Triage role and tools to the host model;
-5. leave unrelated host sessions and future ordinary prompts untouched.
-
-A user can explicitly initialize richer project context through a namespaced action such as:
-
-```text
-/wld:init
-```
-
-Initialization is optional and may occur before or after the first Attached Workflow.
-
-**Acceptance scenarios:**
-
-- Given Connect installed but inactive, when the user sends an ordinary host prompt, RunWield does not inspect it,
-  inject instructions, or restrict tools.
-- When the user explicitly invokes RunWield for a trusted Project request, only that Attached Workflow becomes active;
-  unrelated conversations and later ordinary prompts remain unaffected.
-- When the user disables or uninstalls the adapter, ordinary host behavior returns and canonical project artifacts
-  remain intact.
-- Given the Codex plugin installed, ordinary prompts do not implicitly invoke its Skill. Explicit `$wld:run` new-work
-  requests activate only their named request; the package adds no hooks or permission changes.
-- Given an open workflow and a fresh Codex conversation, `$wld:run resume` finds it through repository-scoped status,
-  shows its Plan or request, current step, and originating host, then continues the saved action. Missing conversation
-  context does not create a replacement workflow.
-- Given a workflow originating in Claude Code, an explicit Codex resume preserves the Plan and pending worktree/action
-  identity while Codex performs subsequent model calls. The user sees the handoff before the next worker is dispatched.
-- Given no open workflow, a Codex resume reports that result and does not call `activate`. Given ambiguous start/resume
-  intent, the Skill asks a concise question before changing workflow state.
+For example, a user who approved a Plan for later in Claude Code can open a fresh Codex conversation and
+use `$wld:run resume` to continue that Plan without repeating the approval.
 
 ### Host-owned role conversations
 
-**Scope and maturity:** Current source implements Ideator and Guide in Claude Code and Codex, through both dedicated
-entry and Router handoff. Automated coordinator and MCP tests cover the boundary. Live source-role dialogue is observed
-in both hosts; see [Conversation acceptance](#conversation-acceptance) for scope and remaining checks. This does not extend
-historical FEATURE evidence.
+Current source supports Ideator and Guide in both hosts. See [Conversation acceptance](#conversation-acceptance)
+for the scope verified so far.
 
-**Requirement: Offer direct and routed entry to the same current role.**
+| Role | Claude Code | Codex | What users can do |
+| --- | --- | --- | --- |
+| Ideator | `/wld:ideator` | `$wld:ideator` | Explore an idea through questions and research. Ask Ideator to save a PRD and report its path. |
+| Guide | `/wld:guide` | `$wld:guide` | Get an explanation with sources from the Project. Ask Guide to save it as Markdown or single-page HTML. |
 
-- Dedicated source commands are `/wld:ideator` and `/wld:guide` in Claude Code, and `$wld:ideator` and
-  `$wld:guide` in Codex. They skip activation, status, and Router.
-- Normal `/wld:request` or `$wld:run` requests retain Router. `IDEATION` hands off to Ideator; `INQUIRY` hands off to
-  Guide. The host retains the original request and answers it as the selected role.
-- Both paths fetch `get_role_instructions`. It accepts only `role: ideator | guide` and host evidence; MCP supplies the
-  evidence. It rejects request text, history, and workflow/action identifiers. Success returns current instructions with
-  contract `runwield.attached.conversation/1`, not a workflow. Action-bound `get_instructions` remains unchanged.
-- Each fetch resolves layered Agent Definitions, shared practices, and effective Skills. Packages do not copy roles.
-  Missing tools or unsupported contracts stop with Core/plugin update guidance, not a substitute implementation flow.
+An idea or question sent through the usual request command gets the same interview or answer as direct entry.
+Both roles continue across replies, respect the Project's current Agent and Skill preferences, and save
+documents only on request. Guide leaves code, settings, and workflow documents unchanged. When a role needs
+a missing capability, such as image creation or Memory, explain the limit and any required update.
 
-**Requirement: Keep discussion and continuation in the host.**
+The host keeps and restores the discussion. Core stores no copy of the conversation. Asking Guide a question
+while a Plan awaits review leaves that Plan and its pending decision available through Connect resume.
 
-The host gives a substantive answer or the role's next question, then continues across user replies. Core creates no
-Session, conversation store, conversation-resume operation, or completion report. Direct instruction reads write no
-workflow record or repository setup. Routed entry closes only its routing record with reason `role_handoff`, clears
-`pendingAction`, and exposes compact `nextAction.kind: role_handoff` and `role`. That closure is not a completed answer,
-Verified Plan, publication, or Work Record event. It does not advance a bound Plan. Closed routes are excluded from
-open delivery resume. Handoff receipts save neither role prompts nor dispatch settings; later reads resolve them fresh.
-
-**Requirement: Preserve role meaning without claiming unavailable tools.**
-
-Ideator retains its interview, research, and requested PRD synthesis. Guide remains read-mostly: it answers from
-project evidence and saves explanations as ordinary Markdown or single-page HTML only when asked. Guide does not
-edit source, settings, Plans, PRDs, ADRs, domain glossaries, Work Records, or other workflow artifacts. Its role
-boundaries are instructions, not a host permission sandbox. Connect uses available host file, search, web, and
-delegation tools and asks questions in plain text. Guide can read Work Records as project artifacts with their status
-notices intact.
-
-Already available host/MCP Memory or image capabilities may be used only when they provide the requested function.
-Missing capabilities require an honest limit, not a persistence or image-file claim. This entry adds no tool bridge.
-The conversational addendum overrides Core-only `artifact_written` and `/agent` instructions, including those in loaded
-document formats. A saved PRD is reported by path without claiming Core registration. Offer actual supported Connect
-entrypoints instead of invented Agent switches.
-
-**Requirement: Start planning only on an explicit request.**
-
-A saved document or conversational answer starts no Plan, implementation, commit, or publication. An explicit planning
-request starts a new normal Connect request with the agreed task and relevant artifact references, never the host
-transcript. Preserve Router, `start_planning`, Plan review, and execution gates. Agents use `read_plan` for authorized
-reads and `write_plan` to save a draft. Draft saves keep the pending planning action. Only `write_plan` with
-`mode: "review"` submits a linked Plan or new Plan for review. Inquiry and Ideation do not write Plans.
-
-**Acceptance scenarios: Role conversations.**
-
-- **Direct entry:** In each host, invoke each dedicated role. It fetches current instructions without activation or
-  Router, answers the original request, and gives a relevant answer to a follow-up without Core completion calls.
-- **Routed entry:** In each host, submit an idea and a repository question through the normal request entrypoint.
-  Router hands off to Ideator and Guide respectively. Closing the routing record does not end the discussion.
-- **Fresh definitions:** Change a project Agent or Skill override between reads. The next role response uses the new
-  content and shared practices, not a saved handoff prompt or packaged copy.
-- **Tool limits:** Guide cites project evidence and saves explanations as ordinary Markdown or single-page HTML only
-  when asked. If the host has no image or Memory capability, Guide states the limit.
-- **PRD to Plan:** Ideator interviews across replies and saves a PRD only when asked, without Core registration.
-  Only a later explicit planning request enters normal Router/Planner preparation and review using task and references.
-- **No conversation resume:** Keep an older delivery workflow open, then use both conversational entry paths. Connect
-  resume still selects delivery with unchanged Plan/action identity. Host resume, not Core, restores the discussion.
-- **Privacy and replay:** Direct reads create no record. A routed handoff replay changes no record or revision, stores
-  no prompt, settings, or later dialogue, and leaves an explicitly bound Plan unchanged. Invalid extra fields are inert.
+Only an explicit request to plan starts planning. Carry forward the agreed task and relevant references
+without copying the transcript. Saving a PRD starts no delivery work. Saving a draft Plan leaves it in
+planning until submission for review.
 
 <a id="host-owned-model-execution"></a>
 
@@ -469,12 +250,6 @@ Live Claude Code 2.1.299 confirms fresh Recorder dispatch, section submission, p
 recording; a private conversation sentinel stays out of RunWield artifacts and the memory index. The integrated
 headless result and release evidence boundary are recorded under [Preview Acceptance](#preview-acceptance). Attached
 Plan and Code Review chat uses the coordinating host session. Core owns shared delivery and record requirements.
-
-**Draft follow-up consideration — deliver review decisions to an idle host session:** When the host is actively waiting
-through bounded `status`, a browser decision returns to that turn for the next workflow action. If the host turn has ended,
-the user resumes the workflow to retrieve the saved outcome. A future Connect capability could deliver Plannotator
-Feedback or approval into an idle host session as a host message, without starting a model call in Core or changing Core's
-authority over the decision and workflow state.
 
 **Requirement: Keep host status and artifact handoffs bounded.**
 
@@ -910,7 +685,7 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
 - Attached operations require a home directory for durable records. Without `HOME`, they return `home_unavailable`
   with guidance to set it, and write nothing to the repository. There is no repository or temporary-storage fallback.
 - RunWield creates only the artifacts required by the invoked workflow and clearly previews material repo-local changes.
-- Richer context and memory seeding remain available through a namespaced host action such as `/wld:init`.
+- [Optional host setup](#explicit-per-request-activation) is planned for richer Project context and memory.
 - Supporting actions may be namespaced under RunWield, but internal lifecycle transitions must not become a cluttered
   command suite.
 
@@ -1043,7 +818,7 @@ transports, role dispatch, tool contracts, and host-specific hooks; this PRD def
   development and explain Connect, Core, and Workspace together.
 - RunWield Connect must appear as a distinct plugin ecosystem, with current Preview or stable availability shown per
   External Agent Host.
-- Host-specific guides must cover installation, `/wld:request` activation, optional `/wld:init`, review,
+- Host-specific guides must cover installation, the host's activation and setup options, review,
   permissions, local artifacts, privacy boundaries, recovery, updates, disablement, and uninstall.
 - Documentation must distinguish available adapters from planned targets and must not imply parity based only on a
   host's listed APIs.
@@ -1336,12 +1111,8 @@ evidence under the [compatibility policy](#compatibility-and-honest-availability
 
 ## Open Questions
 
-- **Claude version and limits:** The matrix records the passing headless journey on Claude Code 2.1.303. The guide
-  discloses the Planned Change route for code work, host-instructed role boundaries, no hooks or `/wld:init`, timeout settings, and
-  the exact source and permission mode. Which prompts appear in a complete default-permissions headed journey remains
-  an acceptance question. Other host/version ranges need their own evidence.
-- **Claude installation and update:** Use the `runwield` marketplace and `wld@runwield` plugin, with Core installed
-  separately through its installer or package manager. Core owns compatibility checks and exact update guidance. Stable
-  packages come from `RunWield/plugins`; local source-checkout packages also use `wld@runwield`.
-
-Transport, internal workflow contracts, and worker coordination belong in architecture and implementation planning.
+- How should Connect handle work that depends on an unmerged Plan Branch before implementation starts?
+- How can users and Agents tell which step and decision are current when, for example, the Plan is approved
+  but Code Review is still pending?
+- If the host turn has ended, should Connect automatically continue when the user finishes browser review?
+- Which permission prompts do users see during a complete interactive Claude Code workflow with default permissions?
