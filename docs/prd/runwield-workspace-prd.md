@@ -766,8 +766,9 @@ to the ordinary diff. When a preview or analysis is unavailable, reviewers can s
 or binary summary and give feedback.
 
 **Requirement: Discuss changes in the review.** During Plan review and validation-time Code Review, users can
-ask questions, edit annotations, and choose which notes, answers, attachments, and suggested edits to share.
-Unsent feedback stays available. Users can still submit feedback when chat is unavailable.
+ask questions, suggest changes in comments, edit annotations and choose which notes, answers and
+attachments to share. Unsent feedback stays available. Users can still submit feedback when chat is
+unavailable. [Suggesting code by editing the diff](runwield-core-prd.md#code-review-gate) is unimplemented.
 
 Replies and revisions appear in the same conversation. Users can follow repairs and checks without losing
 their place in Code Review. The updated diff appears in the review, and Workspace identifies any guidance

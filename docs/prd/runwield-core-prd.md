@@ -1130,6 +1130,7 @@ checks.
 
 **Requirement: Apply decisions only to the reviewed code.** If the code changes or RunWield cannot
 verify the checkout, the review stays open. RunWield asks the user to refresh before deciding.
+Closing the review leaves approval pending and sends no draft feedback.
 
 **Acceptance scenarios:**
 
@@ -1138,6 +1139,14 @@ verify the checkout, the review stays open. RunWield asks the user to refresh be
   edit, the user reviews the updated code and checks before approving.
 - A reviewer has two tabs open. After an edit, the older tab cannot approve the previous version
   for publication.
+
+**Suggest code by editing the diff (unimplemented).** Reviewers should be able to edit the diff
+in standalone and Workspace Code Review and send the proposed code as feedback without changing
+Project files. The experimental **Edit code to suggest** option should be off by default and
+unavailable in Guided Review.
+
+**Target scenario.** A reviewer proposes a replacement for a line and adds a comment. They can
+send both together or discard the proposed code and keep the comment.
 
 #### Delivery and publication
 
@@ -1246,231 +1255,67 @@ to retry.
 
 ### Semantic review and repair (ID prefix: CORE-REV)
 
-**Scope and maturity:** Current baseline. The Code Review offer and cancellation rules are in the
-[Code Review gate](#code-review-gate).
+**Scope and maturity:** Available in Core and RunWield Connect. The [Code Review gate](#code-review-gate)
+covers human review before publication.
 
-**Requirement: Resolve concrete findings through independent review.** AI review evaluates the change against the
-approved Plan and finds concrete correctness, regression, and security defects. It inspects the actual change, covers
-the material requirements, and reports every supported blocker. Reasonable interpretations of ambiguous requirements
-pass with an advisory. Maintainability and style observations stay advisory.
+**Check the change against the approved Plan.** An independent Reviewer checks whether the change
+meets the approved requirements and looks for defects, regressions and security issues. Blocking
+findings explain what fails and why. Reviewer treats style, maintainability and reasonable
+interpretations of ambiguous requirements as advisory. Final advisories stay with the
+delivered Plan, separate from approved requirements.
 
-Review also judges whether the change's tests would catch a plausible wrong implementation: whether assertions pin
-behavior, whether the named boundaries are exercised, and whether a fake bypasses the product-owned code path. A
-finding names the concrete wrong implementation that would still pass. Mechanical validation proves that tests ran. A
-repair that weakens a test to resolve a finding is a repair-introduced regression.
+Reviewer also checks whether the tests would catch a concrete defect. A blocking finding about a test
+identifies an incorrect behavior that would still pass. Weakening a test to make a finding disappear
+is a regression.
 
-**Requirement: Keep Reviewer active when AI review pauses.** In a live Session, an interrupted AI review keeps Reviewer
-as the active Agent. The next message resumes the review and supplies any new direction. Reviewer accepts steering
-while it runs. It keeps prior context and diff reads only for the same candidate and review round. An accepted
-review decision returns control to the validation workflow.
+**Review the proposed work.** In Git Projects, AI review, Engineer and Code Review compare the same
+committed and uncommitted work against the intended delivery target. Changes made only on the target
+stay out of the review. If RunWield cannot verify the comparison, it explains why and pauses.
 
-**Requirement: Review one proposed branch patch.** For Git execution, review sees the branch's proposed change relative
-to its recorded target branch: committed, staged, unstaged, and untracked work, with target-only changes excluded. The
-same full patch supplies AI review, repair context, and Code Review, including after reload. Optional reads in AI review
-leave the patch unchanged. Before-file text uses the same comparison base. Review follows the publication target's
-selected remote, not a stale local branch; local-only delivery uses the local target. A recorded remote target cannot
-silently become a local comparison if its remote is unavailable.
-A missing target, missing execution commit, or unrelated history is a recoverable comparison failure.
-Review patches use one fixed format, independent of user Git settings for prefixes, colors, external diff programs, and relative paths.
+Reviewer must examine the complete change under review before approving or rejecting it. During a full
+review, users can inspect files labeled **Inherited change**. Reviewer may skip changes that came
+unchanged from the default branch. Conflict resolutions, subsequent edits and changes of uncertain
+origin still require review.
 
-**Requirement: Read the change before deciding.** The Reviewer receives the approved Plan. Rounds one and two read the
-full diff; round two also verifies earlier findings. A later round reads a repair diff when one is available for the
-candidate; otherwise it reads the full diff. A full review must cover every changed file except those labeled
-**Inherited change**. RunWield adds the label only when Git proves that the file change came unchanged from a merged
-parent already on the Project's default branch. RunWield checks the origin tracking ref if it exists, or the local
-default branch otherwise. If RunWield cannot prove a change is inherited, the change stays required. Reading an
-inherited change is optional, and `review_diff show` still returns its full diff. Repair reviews require every file in
-the repair diff. Each round assesses every open issue. An approval or rejection with unread required parts returns
-those parts and the instructions to read them in the same review. A non-empty patch with no readable file headers stops
-the review with a clear reason before a Reviewer runs; it does not count as an empty change and cannot receive approval.
-Reading new required diff bytes does not spend the repeated protocol-error allowance; the cumulative model-turn limit
-still applies.
-In a live Session, an unchanged candidate keeps its Reviewer conversation and read receipts in the same validation
-generation and round. A changed candidate starts a fresh review context without restoring the automatic allowance.
-An unfinished Engineer repair remains with Engineer.
+**Resume or steer a review.** Users can give Reviewer new instructions while review is running or
+resume an interrupted review in the same Session. If the proposed change stays the same, Reviewer
+keeps its progress. Changes to the code or to what the comparison includes require fresh
+[validation](#validation-id-prefix-core-val). Renaming the Plan leaves the review intact.
 
-**Requirement: Distinguish repair claims from confirmed fixes.** Issue states are `new`, `fix claimed`,
-`fix confirmed`, and `fix rejected`. Each finding keeps its identity across rounds, with open and resolved items
-visible. Repair completion claims a fix for each supplied issue; independent review confirms or rejects each claim
-with a reason. Only confirmed fixes close issues. States and reasons survive recovery in the temporary ledger. In an
-accepted round, each blocking issue counts once: new, still failing, or reopened after a confirmed fix. Still failing
-and reopened findings are recurring. Confirmed fixes and advisories do not add to either count. A full review reads the
-required full diff, regardless of round number. A short review reads the required repair diff.
+**Verify fixes independently.** Users can follow each finding across rounds and see which issues
+remain open. Engineer receives the feedback, comments, images and discussion in the same Session
+and can ask for clarification. Later reviews focus on the repairs, regressions and all open findings.
+A finding closes only after Reviewer confirms the fix. If a fix falls short, Reviewer explains why
+under the original finding.
 
-**Requirement: Focused repair.** Semantic and Code Review repairs run with focused, fresh context in the same Session
-and Plan workflow, including for Frontend Engineer work. Feedback, annotations, images, and prior Code Review
-conversation reach the Agent; unclear references lead to a clarification question. A Git-backed Code Review conversation
-turn can end with a plain-text reply without a repair completion signal. It records no repair-start evidence. The
-[Code Review gate](#code-review-gate) uses patch identity to distinguish a reply from a repair and requires a confirmed
-[Plan Deviation](#plan-deviations) for scope changes; non-Git in-place turns always use repair.
+See [Usage reports](#usage-reports) for how RunWield counts review rounds, repairs and findings.
 
-**Requirement: Hand the decision to the user after automatic rounds.** Each executable Plan gets three automatic
-AI reviews and their repairs, separate from the three automatic CI repairs. Once CI passes and the AI allowance is
-spent, I can choose **Continue validation**, **Send follow-up to Engineer**, **Open code review**, or **Come back later**.
-One Continue permits up to one extra CI repair, one extra AI review, and its repair. RunWield uses each stage's automatic
-allowance first. Remaining permission survives a restart but does not stack with a new choice. A repeated over-limit
-operation requires another choice. Engineer follow-up approves only the requested repair and its check. Code Review
-can take over from AI review only after CI passes. Subsequent Code Review changes go through CI and return to Code
-Review without restarting AI review. The [Code Review gate](#code-review-gate) still applies.
+**Choose what happens after automatic review.** Each executable Plan gets three automatic AI review
+rounds and their repairs, separate from the three automatic CI repairs. When automatic review runs
+out and CI has passed, users can choose among four actions.
 
-**Requirement: Useful advisories.** Final nonblocking advisories go with the delivered Plan as labeled
-post-validation context, once. Review quality is judged by useful convergence and escaped defects.
+- **Continue validation** authorizes up to one more AI review and its repair, plus one additional
+  CI repair if needed. Further rounds beyond those limits require another decision.
+- **Send follow-up to Engineer** authorizes the requested repair and its check.
+- **Open code review** puts the user in charge. After each requested edit, RunWield runs the
+  configured checks and returns to the same Code Review. Users can request further changes
+  without a round limit or another automatic AI review.
+- **Come back later** preserves the work and the pending choice.
 
-**Acceptance scenarios:**
+**Acceptance scenarios**
 
-- **CORE-REV-7** Extra CI permission does not spend automatic AI reviews. Extra AI work does not spend automatic
-  CI repairs. If both allowances are spent, one Continue covers one extra operation of each kind. Restart keeps
-  the unused permission. A repeated extra operation needs a new choice. After passing CI, Code Review can take over.
-- **CORE-REV-8** Accepted full and short rounds save their required scopes. A new issue counts once on entry;
-  subsequent rejections count as still failing or reopened under the same ID. An accepted approval with no blockers
-  records zero findings. Rejected or replayed verdicts, confirmed fixes, and advisories add no blocking findings.
-- **CORE-REV-9** When the local target branch commits and diverges from the recorded upstream execution base while
-  sharing Git history, validation and all review surfaces (including AI review, repair context, Code Review, and
-  before-file reads) compare against the common ancestor closer to execution `HEAD`, excluding both upstream and
-  local-only target commits without pausing or changing local branches. Unrelated target histories still stop review
-  with a recoverable comparison error.
-- **CORE-REV-10** Given a full review of a candidate that merges commits already on the default branch, and a file
-  change that matches the imported parent's change exactly, the Reviewer sees the file labeled as an Inherited change.
-  The Reviewer can read it, and RunWield accepts a verdict without reading it.
-- **CORE-REV-11** Given the same merge with a conflict resolution and edits made after the merge, a verdict with
-  unread bytes in those files returns their read commands, and the review continues until they are read.
-- **CORE-REV-12** Given a merged parent that is not on the default branch, a missing default-branch ref, or a failed
-  inherited-change check, every changed file stays required, and non-merge candidates keep their current coverage.
-- Given a missing Plan requirement, the finding stays visible through repair until the Reviewer confirms the fix.
-- Given user Git settings that change diff prefixes, colors, external diff output, or relative paths, review lists every
-  changed file with its repository path. The same coverage rules apply.
-- Given a non-empty review patch with no readable file headers, the review round stops with a clear reason and no
-  Reviewer approval is recorded.
-- Given an unread diff chunk, a verdict attempt returns its path and read command; the review continues and completes
-  after every required chunk is read.
-- Given a Reviewer that reads new required diff chunks between plain-text replies, review continues past the protocol
-  correction limit without accepting a verdict before coverage is complete.
-- Given a provider disconnect or Stop during AI review, the live Session still shows Reviewer. `continue` or a new
-  instruction resumes review with prior context and diff reads. Steering during the resumed turn reaches Reviewer.
-  A changed candidate does not reuse earlier diff reads.
-- Given a round-one rejection, round two checks the whole implementation and earlier findings; later rounds check open
-  issues and repair regressions, including in a fresh process.
-- Given an incomplete fix, review records `fix rejected` with a reason under the same issue; a later confirmed fix
-  closes it.
-- Given a finding about unchanged target content, repair reports it as already satisfied with evidence, and review can
-  confirm it.
-- Given a test that would pass with a plausible wrong implementation, review reports a blocking finding that names it;
-  weak but honest assertions stay advisory.
-- Given target work imported after execution started, the patch shows only the branch's own changes.
-- Given a retained worktree and a local target behind the selected remote target, all review surfaces exclude work already
-  delivered to that remote and retain every committed and uncommitted proposal. Before-file text matches that patch.
-- Given a missing required remote target, a missing target branch, or unrelated histories, review stops with a recoverable
-  comparison failure instead of substituting a stale local branch.
-- Given a delivery target edit while Attached Semantic Review is pending, the old inspection and report are rejected
-  when their evidence is stale. Restarting review offers the current target's patch, and reading and approving that patch
-  advances to Code Review.
-- After the automatic rounds, when the user chooses Code Review and Engineer completes a requested patch change,
-  checks run and the same Code Review conversation reopens; automatic AI review does not resume.
-- Given a Git-backed Code Review question, a plain-text answer with no patch change reopens review without repair
-  evidence or another CI run, as specified by the [Code Review gate](#code-review-gate).
-- Given an edit that stops on a blocker, the prior approval is invalidated and the repair stays pending with its blocker;
-  review does not reopen over unfinished work.
-
-**Requirement: Suggest code by editing the diff.**
-
-The Reviewer receives the actual approved Plan content. Rounds one and two must read the complete diff for every changed
-file. Round three onward must read the complete repair diff and assess every open issue; those rounds do not rediscover
-unrelated defects in the original change. Both approving and rejecting require complete coverage of the relevant diff.
-An incomplete decision returns the unread file chunks and instructions for reading them, in the same review context.
-Listing files, rereading one chunk, or reading the wrong diff scope cannot satisfy coverage. Coverage proves that the
-code was supplied to the Reviewer, not that the judgment is correct.
-
-**Acceptance: Edits during Semantic Review.** Approval records the candidate supplied to the Reviewer. An edit
-made while the Reviewer is still working requires revalidation before Code Review or publication.
-If the checkout changes after the final review check, publication verifies the new Git checkpoint against the approved
-candidate before it can use that checkpoint.
-If the same worktree checkpoint later records only RunWield's own Git ignore update, the saved review remains valid
-when its original tree and the exact update can be verified.
-
-**Acceptance: Retry an interrupted Git checkpoint.** A pending receipt keeps its original target. On retry,
-RunWield checks the committed files against the accepted review and any recorded Hook Adjustment. If a publication
-hook commits adjusted files, RunWield records the adjustment and keeps the original review approval. If the source
-seal hook rejects the commit, the pending receipt retains its target and RunWield sends the work to CI repair.
-RunWield checks and reviews the repair as a new candidate in the same validation run.
-
-**Requirement: Bind saved human approval to the current candidate.**
-
-Attached Code Review uses the shared page and the project's `codeReview` mode (`none`, `ask`, or `always`). Core saves
-its pending wait with the candidate diff hash. Approval must match the current hash; changed code cannot use stale
-approval. In Core and Attached, a saved reviewed candidate that changes before approval returns to Mechanical
-Validation, configured CI, and Semantic Review before a new Code Review. Revalidation compares the patch against the
-Plan's current delivery target, as Semantic Review and Code Review do. Changing the target triggers revalidation when
-it changes the patch. An edited branch uses its own configured remote or explicit local target. A saved remote ref
-prevents silent fallback to a local checkout when the Plan still targets that branch. Plan-only edits such as a new
-title preserve review. Before a publication reservation exists, the saved checkpoint can identify the candidate only when its Plan and attempt match an attached execution checkout in the
-admitted repository. If RunWield cannot verify that checkout, it keeps Code Review closed. Publication requires its own
-reservation. Older checkpoints without candidate identity keep their existing continuation behavior until the next
-Semantic Review. Submitted Feedback becomes a `human_feedback` repair action for a fresh host worker. Core reruns
-configured re-verification before a new human review round. The host owns repair reasoning, not review gates.
-
-**Acceptance scenarios: Saved Attached Code Review.**
-
-- **Revision-safe conversation:** Given an open Code Review that receives a newer saved diff, the page sends the
-  displayed revision with the next conversation turn or decision. The same token URL stays usable; stale tabs remain
-  rejected.
-- **Diff-bound approval:** Given a saved human review and a changed candidate, Core rejects the old approval and does
-  not publish. A fresh process restores the pending review without inventing a decision.
-- **Changed candidate re-verification:** Given a reviewed candidate that changes before approval, the next validation
-  run reruns Mechanical Validation, configured CI, and Semantic Review before presenting a new Code Review, in Core
-  and Attached. A checkpoint whose attempt cannot be verified keeps Code Review paused.
-- **Feedback re-verification:** Given submitted human Feedback, a fresh host worker repairs it. Core reruns configured
-  re-verification, then presents the repaired diff in a new Code Review round before publication.
-
-**Requirement: Distinguish repair claims from confirmed fixes.**
-
-Issue states are `new`, `fix claimed`, `fix confirmed`, and `fix rejected`. Accepted repair completion claims a fix for
-each supplied open issue. Independent review confirms or rejects each claim; rejection retains the issue identity and
-explains what is still wrong. Only confirmed fixes close issues. These states and rejection reasons survive recovery.
-Metrics separately distinguish first-round findings, defects missed in the original change, repair-introduced defects,
-and existing issues still open. Origin is Reviewer attribution for diagnosis, not a new issue state or proof of cause.
-
-Semantic and human-feedback repairs receive focused, fresh context in the same user-visible Session and Plan workflow.
-Human feedback, annotations, and images must survive the handoff. Unclear references require clarification, not guesses.
-Repair is about correctness; it does not introduce Pair design checkpoints.
-
-After three automatic rounds and their repair/checks, users choose another verification round or Human Code Review.
-Choosing human review transfers the decision to the user: feedback triggers repair and CI, then returns to human review.
-No automatic round limit ends a human-driven review. A stalled Reviewer or repair Agent can be nudged in its existing
-conversation with progress preserved; every pause explains what continuing will do.
-
-When Code Review is offered, users can open it, skip it, or close the prompt to come back later. Closing keeps the
-review pending and preserves the Plan and its implementation without publishing. Loading the Plan again with `load-plan`
-and continuing validation offers the same choice again. If the reviewed code changed, validation runs again first.
-
-Canceling an open Code Review, including Escape in the terminal, leaves approval pending. Cancellation status text and
-unsubmitted draft fields never become revision feedback, approval, or counted review/revision receipts. The UI clearly
-states that review is pending and offers Retry or Plan resume; reopening presents a current working review link.
-Previously completed checks and the implementation remain available. Explicitly submitted feedback still starts repair
-and records the corresponding review decision and revision, followed by checks and another Code Review.
-
-The round limit bounds automatic review effort, not workflow life. The user can continue toward publication or
-deliberately abandon; an exhausted or stalled review cannot become an automatic terminal outcome. Internal dispatch,
-lock, and bookkeeping failures use [automatic workflow recovery](#execution-validation-and-recovery), not another review
-decision for the user.
-
-Final nonblocking advisories may accompany the delivered Plan as clearly labeled post-validation context, never new
-approved requirements or a full review diary. Revalidation must not duplicate them. Review quality is judged by useful
-convergence without more escaped defects, not approval rate alone.
-Code Review settings provide an experimental **Edit code to suggest** switch, off by default. There is no announcement
-or first-run prompt. When enabled, Edit is available in the all-files diff on both standalone and Workspace review
-pages, one file at a time, but not in Guided Review. Finished edits become suggestion annotations in the feedback. The
-browser never writes project files. The before text comes from the shared proposed-branch comparison; Workspace reads
-the execution worktree, not the primary checkout.
-
-**Acceptance scenarios:**
-
-- Given the switch is off, opening Code Review shows no Edit control or announcement dialog.
-- Given the switch is on, editing a modified or added file and clicking Suggest creates an annotation per changed
-  region. Feedback includes the suggested code and the project files remain unchanged.
-- Given a comment made on selected text during editing, discarding the edit keeps the comment and restores the diff.
-- Given a Workspace review whose worktree differs from the primary checkout, the editor shows the worktree text.
-- Given Guided Review, its diffs have no Edit control. Plan Review settings do not show the switch.
-- Given an unavailable review comparison, the diff still renders and Edit shows its unavailable reason.
+- **CORE-REV-7** I use all three automatic AI reviews. My unused CI repairs remain available.
+  If both limits are reached, I can authorize one more round of each or take over after CI passes.
+- **CORE-REV-8** Engineer reports a fix. Reviewer explains why the problem remains. I can follow
+  the same finding until Reviewer confirms the fix and see if it reopens later.
+- **CORE-REV-9** My target branch advances while I work. Reviewers see my committed and uncommitted
+  changes without unrelated changes from the target.
+- **CORE-REV-10** A merge brings in an unchanged file from the default branch. I can inspect it as
+  an **Inherited change** even if Reviewer skips it.
+- **CORE-REV-11**, **CORE-REV-12** I resolve a conflict and edit an imported file. Reviewer must
+  examine those changes and any changes RunWield cannot confirm are inherited.
+- The tests pass even though the implementation accepts an invalid input. Reviewer names the input
+  and explains which expected behavior the tests missed.
 
 ### Standalone code review
 
