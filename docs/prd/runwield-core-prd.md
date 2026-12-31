@@ -89,191 +89,101 @@ behavior.
 
 **Scenario ID prefix:** `CORE-TUI`.
 
-**Scope and maturity:** Current baseline. The TUI is the primary interactive Core client. Core owns command meaning;
-each surface owns which commands it offers and how it presents questions.
+The TUI is Core's primary interactive client. Commands have the same meaning wherever they are available.
 
-**Requirement: Keep follow-ups with the active specialist.** New Sessions start with **Router**. After Router hands off
-to a specialist, that specialist stays the active root Agent for follow-up messages. Accepted task completion settles
-the Agent turn and its transcript writes before Core releases the Session, so the next message is accepted on its first
-submission.
+**Stay with the active Agent.** New Sessions start with Router. After a handoff, follow-ups go to
+the specialist until the user switches Agents or starts another workflow. The conversation shows
+which Agent took over. The selected Agent keeps the conversation history and works in its own role,
+including after resume or [compaction](#compaction-and-image-context).
 
-Users can:
+| Command | What it does |
+| --- | --- |
+| `/new` | Start a fresh Session with Router. |
+| `/agent router` | Route the next request in the current Session. |
+| `/resume` | Reopen a saved conversation. |
+| `/load-plan <plan>` | Continue work on the named Plan. |
 
-- use `/new` to start a fresh routed Session;
-- use `/agent router` to route the next message in the same Session;
-- use `/resume` to resume a chat Session;
-- use `/load-plan <plan>` to resume a Plan workflow.
+Command completion suggests Plans from the current Project. An exact name opens with one Enter,
+even when a longer name shares its prefix. Unavailable or unknown commands show an error.
+[Background Task](#background-tasks) results leave the draft and active Agent intact and never
+run as commands.
 
-**Requirement: Agent selection replaces active instructions.** Switching Agents keeps the conversation history and
-gives the model the selected Agent's system instructions and tools. Earlier Agents' instructions remain history only,
-including after Session resume. A successful change to a different Agent produces one conversation notice.
-Every provider request carries one leading system prompt from the active Agent session, including follow-ups,
-tool continuations, and resumed Sessions. Historical system messages cannot replace it. Agent definitions own role
-instructions; triage handoffs carry the user request and routing facts without assigning a role in conversation text.
-Periodic reminders, workflow handoffs, delegation briefs, tool results, Skills, and prompt templates must not assign
-or reassert an Agent identity. They carry task instructions, facts, and outcomes; Agent definitions own role behavior.
-Agents can define a [Compaction reminder](#compaction-and-image-context) for long conversations.
+**Know where edits go.** In a local Git Session, Engineer works in the checkout where the Session
+started, including a linked worktree. Selecting Engineer alone leaves the branch unchanged and
+starts no work. A routed Quick Fix runs and validates there. Planner and Architect keep their
+[planning edits](#plan-authoring-and-external-adoption) separate. Before an Agent works in a
+different checkout, the TUI names the Agent, the destination and where earlier edits remain.
 
-**Acceptance scenarios:** After an INQUIRY handoff to Guide, selecting Engineer and asking it to act sends Engineer's
-system prompt and tools. After a planning handoff to Planner, selecting Operator sends Operator's system prompt and
-tools. Earlier handoff instructions and replies remain conversation history. These guarantees hold on subsequent
-requests and after resume, including when stale system messages reach the provider dispatch boundary.
-Long-lived conversations preserve the user's request on the sixth and later turns without inserting role reminders.
-Slicer and delegated requests retain their artifact or brief context without duplicating their system role; Plan
-review results report the outcome without declaring the Agent's role finished or forbidding future replies.
+**Steer during a handoff.** The incoming Agent receives each message once, in order, with text
+and images intact. If the switch fails, the previous Agent, checkout, workflow and pending messages
+stay available. Canceling the Session cancels the handoff and clears pending messages.
 
-**Requirement: Keep edits in their checkout when switching Agents.** In a local Git Session, selecting Engineer
-returns to the checkout where the user launched the Session, including a linked worktree. RunWield does not switch
-its branch or start a Quick Fix just because the user selects Engineer. A new routed Quick Fix uses the same launch
-checkout for edits and validation. Planner and Architect use the eligible [planning checkout](#plan-authoring-and-external-adoption)
-for the same work. Before the incoming Agent acts, a checkout change names the Agent, its destination, and where the
-previous edits stay. A failed switch keeps the previous Agent, working directory, and workflow.
+**Resume a conversation.** Users can read the selected Session's complete saved history in order,
+through the last response. Reopening it never repeats earlier requests or tool actions.
 
-**Acceptance scenarios:**
+**Acceptance scenarios**
 
-- **CORE-TUI-11:** After planning from a linked checkout, Engineer reads and edits the launch files through direct
-  selection or Quick Fix routing. Only the routed Quick Fix starts a workflow and validates there. The checkout notice
-  appears before Engineer acts and does not repeat on the next turn.
-- **CORE-TUI-12:** Planner and Architect see the same planning edits before and after a switch to Engineer. Engineer's
-  edits stay in the launch checkout. A role change within the same checkout needs no checkout notice. If the planning
-  checkout is missing, RunWield names the path and does not create a replacement.
+- I switch from Guide to Engineer and resume the Session later. Engineer can act on our earlier
+  discussion and receives my first follow-up after the task finishes.
+- **CORE-TUI-11** I start in a linked worktree and switch from planning to Engineer. I see where
+  Engineer will work before any edits. A Quick Fix uses that worktree for both edits and checks.
+- **CORE-TUI-12** I return to Planner. My planning edits are still there and Engineer's changes
+  remain in the original checkout. If the planning checkout is missing, I see which path is unavailable.
+- I send a correction and an image during a handoff. The new Agent receives both in order.
 
-**Requirement: Preserve steering through an Agent handoff.** When a workflow event starts a handoff, Core settles the
-outgoing Agent turn before the replacement Agent starts provider work. Steering Messages sent from that point go to the
-replacement Agent once, in order, with their text and images intact. Core reports a message as consumed when
-the replacement Agent receives it. If replacement setup fails, the previous Agent stays active and
-keeps the pending messages. Canceling the Session clears pending messages and ends the handoff.
+**Follow work in the sidebar.** Users can see the current stage, pending decisions, checks, repairs
+and delivery result from planning through publication. The sidebar distinguishes AI review from human
+Code Review. During repair, the failed check stays visible. **Answer agent** shows the pending
+question until the user answers or cancels it on any surface. Shortcuts let users reopen reviews
+and resume saved work.
 
-**Requirement: Commands are commands.** A leading slash that resolves to an available command runs that command.
-Disabled or unknown commands fail visibly. A fully typed `/load-plan <plan>` opens that exact Plan with one Enter.
-Completion suggests partial names from the active Session's Project. The Agent receives Background Task results as
-information, preserving the unsent draft and the active specialist. These results never run as commands.
+Closing a panel or reopening the Session preserves progress. Each new workflow starts with its own
+progress. The sidebar shows completion once RunWield confirms delivery to the configured target,
+even when the user still needs to merge the Plan Branch or open a pull request.
 
-**Requirement: Restore complete saved conversation history.** Resuming a Session renders its saved history in
-order through the final saved message, once per event, across any number of replay pages. Replay shows the transcript
-without running saved requests or tools. Each Session's replay delivers only its own history.
+After successful publication in a live Session, the conversation keeps the result. Users can choose
+**Start a new session**, **Load a Plan** in a fresh Session, or **Quit**. Escape keeps the current
+Session open for follow-up.
 
-**Requirement: Show workflow progress in the sidebar through delivery and resume.** The sidebar follows planning,
-clarification, Plan review, implementation, the **Verification Command**, AI review, repair, Code Review, publication,
-and completion. Each stage shows its status once. A running repair stays the current stage, with its failed check
-visible. **Answer agent** and its question detail appear while a question is
-pending and clear as soon as the user answers or cancels it on any surface. TUI shortcuts reopen review or resume saved
-work.
+**Open Project documents.** In terminals that support links, users can open Markdown files mentioned
+by an Agent in a read-only browser reader. It shows the current document, contents, title, type,
+Project-relative path and local images. Users can open and close tabs independently. If a file is
+unavailable or the terminal lacks link support, the reference stays readable as text.
 
-Validation progress and the latest settled checkpoint survive panel dismissal and Session reopening. Newer phases and
-confirmed completion always take precedence over older checkpoints. A new workflow starts with fresh progress. Confirmed
-delivery to the configured target completes the sidebar; the onward merge or PR is the owner's responsibility.
+The reader can only show files from the current Session's Project. Links stop working when the
+Session is replaced or the TUI exits.
 
-Delivery cards label the automatic review **AI Code Review**, the user's review **Code Review**, the configured check
-**Verification Command**, integration **Merge worktree**, and the owner's manual check **User verification**.
+**Name a Session.** Continuing work through `/load-plan` names the Session after the Plan's title
+or saved name. Browsing Plans leaves the name unchanged. An unnamed Session takes the name of the
+Prompt Template or Skill that starts work. The sidebar and terminal title reflect a rename immediately.
+The terminal title shows `W. <session title>` for a named Session and `W.` otherwise.
 
-**Requirement: Offer the next Session action after delivery.** After confirmed Plan publication, the TUI removes the
-review and publishing panel and keeps the outcome in the conversation. When the workflow settles, a focused selection
-offers **Start a new session**, **Load a Plan**, or **Quit**. Load a Plan opens a fresh Session with the Plan picker.
-Escape keeps the current Session for follow-up. The menu appears only for live, successful completion.
+**Report activity to compatible terminals.** Terminals such as Rex can use OSC 7501 to show when
+an Agent is working, needs a decision or has finished. Users can disable these reports.
 
-**Requirement: Open mentioned Project documents.** In hyperlink-capable terminals, Agent messages link existing
-Project-relative Markdown files to a read-only local reader, with their visible labels intact. The reader shows the
-current file with its title, type, and path, supports several tabs, and serves only the current Session's Project.
-Other terminals show the plain paths.
+**Work in a long conversation.** Users can scroll during live updates and press Escape to interrupt
+the Agent. Returning focus or pressing Ctrl+L redraws the screen without losing the draft, reading
+position, pending question or running work. Ctrl+O toggles visible tool groups. Long output shows
+the beginning and end and indicates how much was omitted.
 
-The TUI lazily registers its reader on the process review host for concurrent tabs. Each request checks canonical
-Project containment and reads current content, including local images. Session replacement rotates the token and Project
-together; old links fail closed. TUI disposal revokes the reader registration. The host stops when its last registration
-leaves. Close affects only the linked tab, with manual-close guidance if the browser blocks closure. Known document types
-keep their labels and Work Record notices; other Markdown uses **Document**.
+On macOS, selecting text in the fullscreen TUI or using `/copy` copies to the system clipboard,
+even without OSC 52 support. A failed copy shows an error. Exiting restores the shell and preserves
+its history. Errors remain visible if the TUI fails to start or exits unexpectedly.
 
-**Requirement: Identify the Session in the terminal title.** The sidebar and terminal title show the same current
-Session Name. Named Sessions use `W. <session title>` with no hyphen. Unnamed Sessions use `W.`. RunWield sanitizes
-Session Names before display.
+**Acceptance scenarios**
 
-**Acceptance scenarios:**
-
-- **CORE-TUI-NAME-1** When a named Session starts an execution or repair segment, the sidebar and terminal title keep
-  the same name, including after resume.
-- **CORE-TUI-NAME-2** When I resume a Session whose name is saved only in an earlier segment, the sidebar shows that name.
-- **CORE-TUI-NAME-3** When I rename a live Session, the sidebar and terminal title show the new name without a restart.
-
-**Requirement: Name Sessions when work starts.** When a user chooses to continue work on a saved Plan through
-`/load-plan`, use the Plan's first level-one heading as the Session Name. If there is no level-one heading, use the
-saved Plan name. When a Prompt Template or Skill starts work in an unnamed Session, use the resolved template or Skill name.
-Only Agents available through `/agent` can call `set_session_name`. Workflow-only Agents and isolated Subagents cannot
-call the tool.
-
-**Acceptance scenarios:**
-
-- Given a saved Plan, choosing Resume planning, Execute Plan, or Continue validation and publication sets the Session
-  Name to the Plan title. Browsing or canceling the Plan menu leaves the name unchanged.
-- Given an unnamed Session, invoking a Prompt Template or Skill sets its Session Name. A Skill alias uses the Skill's
-  declared name. An existing Session Name stays unchanged.
-
-**Requirement: Report Agent activity to the terminal.** The TUI reports the current Session's status through OSC 7501.
-Terminals such as Rex can show when the Agent is working, needs input, or has finished. The terminal controls how the
-status appears.
-
-**Acceptance scenarios:**
-
-- CORE-TUI-STATUS-1: When the Agent starts work, the terminal receives `working` with the Agent's display name. A Plan
-  review reports `blocked` with `kind=permission`, and an Agent question reports `blocked` with `kind=question`.
-  The terminal receives `done` after the live turn finishes.
-- CORE-TUI-STATUS-2: Attaching to a resumed idle Session leaves the terminal showing `idle`.
-- CORE-TUI-STATUS-3: With `terminalStatus` set to `false`, the TUI sends no activity reports.
-
-**Requirement: Copy selected TUI text on macOS.** Selecting text in the fullscreen TUI copies it through the native
-clipboard command, shared with `/copy`. RunWield reports copy failure when the command fails. Copying does not depend
-on the terminal accepting OSC 52 clipboard writes.
-
-**Acceptance scenario:** Given selected TUI text on macOS, copying writes that text to the native clipboard. If the
-clipboard command fails, the TUI reports failure instead of “Copied!”.
-
-**Requirement: Keep the terminal responsive.**
-
-- Returning focus to the terminal or pressing Ctrl+L repaints the screen and keeps the draft, scroll position, active
-  interaction, and running turn.
-- Ctrl+O toggles the tool groups in the current viewport. Each expanded block shows up to 500 lines, keeping the start
-  and end and counting the omitted middle lines.
-- Long conversations stay responsive during live updates. Scrolling moves the viewport while the Agent works, and
-  Escape interrupts the turn.
-- After a Session replacement, the view follows the new Session from its next frame.
-- The busy activity string stays stable through one busy period, changes with the Agent, and falls back to
-  `Working...`.
-- Exiting the TUI restores the shell without leaving the input or its borders behind. Existing shell history stays
-  intact.
-
-**Acceptance scenarios:**
-
-- Given an Agent cites `(README.md)`, an exact backticked path, or a relative Markdown link to an existing file,
-  clicking opens that current file with Contents, title, type, and Project-relative path. Two tabs work independently;
-  reload shows edits, and Close does not revoke the reader. Replacing the Session rejects old links; exiting revokes
-  reader access without stopping other reviews on the host.
-- Given a missing file, an escaping symlink, or a terminal without hyperlink support, Agent text stays readable and no
-  local reader URL is printed.
-- Given a new conversation, when the user submits a request, Router triages it; after a handoff, follow-ups stay with
-  the specialist.
-- Given Operator reports accepted task completion, when the user sends a follow-up, Operator receives it once on the
-  first submission.
-- Given a Session handled by Router and Ideator, when the user selects Engineer, the model receives Engineer's
-  instructions and tools with the conversation intact, including after resume.
-- Given Router has emitted a Triage Report, when the user sends messages before the specialist is ready, the specialist
-  receives each message once, in order.
-- Given a fully typed Plan name that is a prefix of a longer Plan name, one Enter opens the typed Plan.
-- Given a Session named `Fix routing`, the terminal title is `W. Fix routing`; an unnamed Session shows `W.`.
-- Given more than 200 saved events, terminal resume shows the final response.
-- Given a pending question, when the user answers it on either surface, **Answer agent** disappears at once; a new
-  question restores it. A running shell command shows progress without **Answer agent**.
-- Given a canceled Code Review, the sidebar shows review as paused and its continuation reopens review without
-  repeating completed checks.
-- Given finished delivery, when the user dismisses the panel and reopens the Session, completion is intact. For older
-  Sessions, the sidebar reads confirmed completion from the current Plan.
-- Given an Agent cites an existing file as a path, inline code, or relative Markdown link, clicking opens the current
-  file; links from a replaced Session stop working.
-- Given erased terminal contents, returning focus or pressing Ctrl+L restores the input and conversation.
-- Given tool groups inside and outside the viewport, Ctrl+O toggles only the visible groups.
-- Given a visible input, quitting or interrupting the TUI restores the shell without copying the input or its borders
-  into terminal history.
-- Given a failing CLI command that never opened the TUI, its error remains visible in the shell and the launcher
-  emits no terminal reset. Given a crash while the TUI is active, the launcher restores the terminal and shows the
-  recent error output on the shell screen.
+- I answer a question in Workspace. The TUI clears **Answer agent** immediately.
+- I close Code Review and return later. The sidebar shows the pending review and I can reopen it
+  without repeating completed checks.
+- I open a document in two tabs, close one and reload the other. I see my latest edits.
+  When I switch Sessions, the old links no longer open the document.
+- **CORE-TUI-NAME-1**, **CORE-TUI-NAME-2** My Session keeps its name through execution, repair and resume.
+- **CORE-TUI-NAME-3** I rename a Session. Both the sidebar and terminal title update immediately.
+- **CORE-TUI-STATUS-1** My terminal receives `working` with the Agent's name, `blocked` with
+  `kind=permission` for Plan review or `kind=question` for a question, and `done` when the turn ends.
+- **CORE-TUI-STATUS-2** Resuming an idle Session reports `idle`.
+- **CORE-TUI-STATUS-3** With `terminalStatus` set to `false`, my terminal receives no activity reports.
+- I press Ctrl+L while the Agent works. The conversation and my unsent draft remain visible.
 
 **Identify Plan activity by title.** The TUI groups routine Plan reads and draft saves. Users can
 expand the group with Ctrl+O to see the Plan name and ID. Review requests stay separate and expanded
@@ -289,37 +199,21 @@ the Plan when possible.
 
 ### Agent mascots
 
-**Scope and maturity:** Current TUI and Workspace baseline.
+**Recognize the active Agent.** The TUI and Workspace use the same [Agent mascots](../design-system.md#agent-mascots).
+The mascot reflects the current Agent and activity. Delegated work keeps the parent Agent's identity.
+Animation pauses while the Agent answers, waits for input or is idle. Mascots respect reduced motion
+and adapt to small screens. The Agent's name and status remain readable without animation.
 
-**Requirement: Recognizable Agent activity across surfaces.** TUI and Workspace show the same monochrome W mascot with
-role animations:
+**Choose whether to show mascots.** Mascots are on by default. Users can toggle them immediately
+in TUI `/settings` or set `mascot` to `false` to hide them in both interfaces. Project preferences
+override personal settings. After a manual edit, use `/reload` in the TUI or reopen Session options
+in Workspace.
 
-- Init and Router use Base. Custom named Agents use Base.
-- Guide carries the direction sign; Operator rocks a lever; Architect builds three blocks; Reviewer reads a scroll.
-- Slicer uses Planner; all Engineer variants use Engineer.
-- Delegated Agents use their parent's mascot, including through nested delegation.
-- Recorder and Tester stay invisible.
+**Acceptance scenarios**
 
-Mascots animate during live busy work, pause for owner input or idle, and hold an answering pose when assistant text
-arrives. Ideator's filled bulb means an observed answer. The written Agent identity and status stay visible. Reduced
-motion, hidden tabs, unmounting, and terminal disposal stop the animation. The TUI centers the mascot in the sidebar
-above the Agent label; short or narrow terminals show a compact still face.
-
-**Requirement: Owner-controlled visibility.** The `mascot` setting is on by default; `mascot: false` hides it in TUI
-and Workspace, with project settings taking precedence. The TUI `/settings` menu toggles the global setting at once;
-manual edits apply in the TUI after `/reload` and in Workspace when Session options are loaded. Hiding the mascot keeps
-the written identity, conversation, and input.
-
-**Acceptance scenarios:**
-
-- Given an Agent change, the mascot changes to that Agent's prop; a delegated invocation keeps its parent's mascot.
-- Given a busy turn, the mascot animates until an answer, an owner wait, or settlement, and restarts when work resumes.
-- Given Code Review approval or skip, publication clears the selected Agent. The TUI shows Base and the default
-  working text, not the previous repair Agent. A real publication repair turn shows its own Agent while it runs.
-- Given a terminal resize, the mascot stays centered and the conversation and composer stay usable.
-- Given `mascot: false`, the rail, compact dock, and Workspace composer show no mascot; toggling back restores it.
-- Given a manual settings edit, reloading an active or deferred TUI Session, or reopening Session options in
-  Workspace, applies the new visibility with the Project override still in effect.
+- I switch Agents. The mascot changes with the Agent and pauses when I need to answer a question.
+- I hide the mascot or narrow the terminal. I can still identify the Agent, read the conversation
+  and type a message.
 
 ### Request routing
 
