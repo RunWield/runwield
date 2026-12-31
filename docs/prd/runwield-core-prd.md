@@ -1256,45 +1256,35 @@ fails, Core shows a warning and keeps the successful result.
 
 #### Code Review gate
 
-**Offer Code Review before publication.** By default, RunWield offers Code Review after automated
-validation. Users can change this preference. When offered a review, I can open it, skip it, or close
-the offer to come back later. Closing or canceling an open review, including with Escape, keeps the implementation,
-checks, and review pending. Retry or `load-plan` reopens the review with a working link.
+**Requirement: Choose whether to review before publication.** By default, RunWield offers Code Review
+after automated validation. Users can open the review, skip it, or return later. In `/settings`,
+users can make review mandatory or choose **Never**. Guided Review supports **Auto**. Project
+preferences override global preferences. Users can also set the default trust level for Projects.
 
-**Keep the conversation with the reviewed change.** I can ask Engineer a question, request an edit, or do both.
-If the Git patch stays the same, Code Review reopens with the same diff, decision status, and CI results. If Engineer
-changes the patch, RunWield shows **Changes requested** and resets approval. After repair completes, RunWield runs
-CI and reopens Code Review with the new diff and the existing conversation. This repair path proceeds from CI to
-Code Review. A blocker keeps repair pending and keeps my changes. The live review URL stays the same through
-these rounds until approval.
+The TUI shows **Waiting for Code Review** with a link to the pending review, including after resume.
+Users can still type messages and run commands such as `/plan-review`. Closing the review leaves the
+work and check results intact. Users can reopen it with Retry or `load-plan`. The TUI shows the
+decision when review ends.
 
-In a non-Git Project, even a question follows the repair-and-check flow. Feedback from a review surface
-without chat also follows that flow. See [Standalone code review](#standalone-code-review) for `wld review`.
+**Requirement: Discuss the change before deciding.** Users can ask Engineer questions and request
+edits in the review. In Git Projects, an answer that leaves the code unchanged preserves the checks
+and approval status. An edit marks the review **Changes requested** and resets approval. Users see the revised
+diff and fresh check results alongside the existing conversation. Agreed scope changes require a
+confirmed [Plan Deviation](#plan-deviations).
 
-**Apply the user's decision to the displayed code.** On browser reload, the review shows the current patch.
-Approval or feedback from an older page applies only while its patch still matches. If the checkout is
-unavailable or the patch changed, RunWield keeps review open and asks me to reload. Scope changes agreed in
-chat need a confirmed [Plan Deviation](#plan-deviations).
+In a Project without Git or a review without chat, even a question triggers another round of
+checks.
 
-**Reach the live review from the terminal.** The TUI shows **Waiting for Code Review** and a clickable link
-once the review is ready, including on resume or when the browser does not open automatically. The message
-input stays available during Plan and Code Review. Immediate commands such as `/plan-review` work while the
-review waits. Ordinary messages queue until the turn can accept them. The validation progress and results
-card returns when review ends, and the review card shows the outcome.
+**Requirement: Apply decisions only to the reviewed code.** If the code changes or RunWield cannot
+verify the checkout, the review stays open. RunWield asks the user to refresh before deciding.
 
-**Change review policies in settings.** In `/settings`, I can set Code Review and Guided Review at Project or
-global scope and set the global default Project trust preference. Project overrides take precedence. Guided
-Review offers **Auto**, and Code Review's `none` setting appears as **Never**.
+**Acceptance scenarios:**
 
-**Acceptance scenarios**
-
-- With default settings, I can skip Code Review or leave it pending. Setting Code Review to `always` requires it.
-- If I close a Code Review, the Plan stays **Reviewed**. Resuming with `load-plan` offers review again.
-- If the patch changes while two browser tabs show the review, only the refreshed tab showing the current patch
-  can submit a decision.
-- If Engineer answers a question without changing the patch, the same patch reopens and approval is still
-  available. If Engineer changes the patch, the same link shows the new diff after fresh checks.
-- If I request a scope change in chat and cancel the Plan Deviation prompt, the approved scope still applies.
+- A user closes Code Review. The Plan stays **Reviewed** and `load-plan` offers the pending review again.
+- Engineer explains a change without editing it. The user can approve immediately. After a requested
+  edit, the user reviews the updated code and checks before approving.
+- A reviewer has two tabs open. After an edit, the older tab cannot approve the previous version
+  for publication.
 
 #### Delivery and publication
 
@@ -1719,135 +1709,94 @@ the execution worktree, not the primary checkout.
 
 ### Standalone code review
 
-**Scope and maturity:** Current local CLI behavior. Standalone Code Review works without a Plan and leaves Plan
-lifecycle and Delivery Evidence as they are. The validation gate is owned by
-[Execution, validation, and recovery](#execution-validation-and-recovery).
+**Scope and maturity:** Users can review local work from the CLI without a Plan. Standalone review
+leaves Plan status and Delivery Evidence unchanged. The [Code Review gate](#code-review-gate)
+covers review during validation.
 
-**Requirement: Review three local sources.**
+**Requirement: Choose what to review.** `wld review` shows staged, unstaged, and untracked changes.
+`wld review <branch>` shows changes on a local branch. `wld review <PR or MR URL>` opens a pull
+or merge request for the current repository. RunWield explains repository mismatches and how to
+sign in to the Forge when needed.
 
-- `wld review` compares HEAD with staged, unstaged, and untracked changes.
-- `wld review <branch>` compares a local branch with its merge base against the current checkout.
-- `wld review <PR or MR URL>` compares the fetched head with the merge base of its target branch. The URL must match a
-  remote of the current checkout. A missing or signed-out Forge CLI produces the `gh auth login` or `glab auth login`
-  command.
+**Requirement: Discuss and revise the code.** Reviewers can ask Engineer questions, send feedback,
+and request edits in a resumable Session. Uncommitted changes stay in the current checkout. Branch
+and Forge reviews keep edits separate from the user's working changes. Reviewers can reload local
+edits or refresh a PR or MR from the Forge. Decisions apply only to the version the reviewer saw.
 
-**Requirement: Discuss and edit without a Plan.** The Code Review page provides Guided Review and chat with Engineer.
-The Guided Review details button (eye icon) opens a status panel at any time. The panel shows the pre-run LLM-call
-disclosure and available run details. It opens when generation starts and closes on success. One saved Engineer Session
-serves the review and can be resumed. Branch and PR reviews create or reuse a review worktree at the first Engineer
-request; uncommitted review uses the current checkout. Users direct Engineer commits and pushes.
+**Requirement: Choose how to finish.**
 
-**Requirement: Refresh the selected Git source.** Reload reads the latest local patch from the current checkout,
-selected branch, or existing review worktree, according to the review source. A PR or MR without a review worktree
-continues to show the fetched head until Forge refresh updates it. RunWield checks the displayed patch and Git pair
-before accepting a decision. Source reads use that pair without creating a review worktree; see
-[Workspace review](./runwield-workspace-prd.md#browser-plan-review-and-workflow) for the shared reader and its fallbacks.
+- For a PR or MR, **Post comments** sends feedback without approving. **Approve** sends the comments
+  and approval. General notes, file comments, line comments, and images keep their context. RunWield
+  preserves unsent drafts if the code changes or posting fails. It flags outdated comments and
+  guidance. Retrying skips confirmed uploads and comments. If the outcome is uncertain, the
+  reviewer can check the Forge before retrying.
+- For a local branch, reviewers can send feedback to Engineer.
+- For uncommitted changes on a branch, **Approve & Commit** authorizes committing and pushing the
+  reviewed work. The action is unavailable in detached HEAD. If the push fails, the user can retry
+  with the existing commit.
 
-**Requirement: Source-specific actions.**
+Closing a review publishes nothing. RunWield preserves local edits and unpushed commits and tells
+the user where to find them. [Commit and push authorization](#work-protection) applies throughout.
 
-- **PR or MR review:** Post comments submits a neutral review; Approve submits annotations and approval. Global notes
-  become the review body; file and line comments keep their scope and side. RunWield uploads only pictures owned by
-  the review through GitHub repository attachments or GitLab project Markdown uploads. Posting requires credentials
-  that the Forge accepts for uploads. A failure leaves the draft open and never submits a text-only substitute.
-  An active retry reuses confirmed uploads and skips confirmed submissions. If the Forge could not confirm the result,
-  the reviewer checks the Forge before retrying. Posting is available while the reviewed comparison matches the PR
-  head. If the head moves, the review refreshes, keeps unsent drafts, and marks old line anchors and guide prose stale.
-  A clean review worktree fast-forwards; local work and rewritten history stay with a recovery reason.
-- **Branch review:** Engineer feedback.
-- **Uncommitted review:** Approve & Commit. Operator follows the bundled commit rules, commits, and pushes, setting
-  `origin HEAD` as upstream when needed. RunWield confirms a clean tree, a new HEAD, and upstream equality. A failed
-  push keeps the commit; a retry publishes it without another commit. Detached HEAD disables the action.
+**Requirement: Request guidance or draft review comments.** In standalone review, users start
+Guided Review or **Run AI Review** explicitly. RunWield discloses the additional model call before
+it starts. Users can follow progress, cancel, and inspect the model, elapsed time, usage, and cost
+when available.
 
-**Requirement: Draft annotations with AI review.** Standalone Code Review offers a manual **Run AI Review** control
-beside Guided Review. It discloses the additional LLM call, supports cancellation, and shows elapsed time, model,
-usage, and cost when available. The disclosure and details appear in a status panel that opens when the run starts.
-The toolbar details button (eye icon) opens the panel at any time. The run uses the bundled `review` skill (including
-project overrides), not Semantic Review, with sequential Standards, Spec, and Tests passes. It finds the spec without
-asking; without a spec, it grades no invented requirements. Findings become ordinary editable, deletable annotations labeled **AI review**, with their axis
-and blocking or advisory severity in the text. Line annotations must fit a diff hunk on the cited side; other findings
-fall back to file or general annotations and retain their cited location. On success, the panel closes. Reopen the
-panel to see per-axis counts and the spec source, or a report that the review found no issues. Reruns replace only
-unedited AI annotations. Results from an older patch add nothing. Validation-time Code Review does not offer this
-control.
+**Run AI Review** uses the bundled Review Skill or the Project's override. It checks standards,
+requirements, and tests. If no specification is available, it reports that gap and skips the
+requirements check. Reviewers can see which specification informed the review, finding counts by
+category, or confirmation that the review found no issues. This action is available only in
+standalone Code Review.
 
-**Requirement: Protect review work.** Closing the review publishes nothing. On completion, cancellation, or
-interruption, RunWield closes its Sessions and removes only its own clean worktrees whose HEAD equals upstream. Dirty
-or unpushed work stays, and RunWield reports its path and branch. Engineer starts after checkout setup completes. The
-terminal prints the review link, progress, result, cleanup outcome, and Engineer Session ID.
+Reviewers can edit, delete, or send **AI review** annotations as ordinary comments. Each finding
+identifies its category, location, and whether it is blocking or advisory. Rerunning replaces only
+unedited AI annotations. Results for an older version of the code cannot add comments.
 
 **Acceptance scenarios:**
 
-- Given staged, unstaged, and untracked edits, `wld review` shows all three. Guided Review starts only when the
-  owner clicks its toolbar button, not when review opens or the diff refreshes, regardless of diff size.
-- Given an edit after `wld review` opens, a reload shows the edit and approval from an earlier tab is rejected.
-- Given a local branch, review opens without a worktree; an Engineer request creates one and the next diff includes its
-  edits.
-- Given a PR in a matching remote, Post comments and Approve reach the Forge; a foreign repository is rejected.
-  In a checkout or linked worktree, a repository mismatch prints a concise error and exits with code 1, without a
-  stack trace or runtime-crash recovery advice.
-- Given a moved remote head, posting keeps unsent drafts, marks old line anchors and Guided Review stale, and protects
-  local edits and commits.
-- Given an authorized upload, each picture appears in its own comment. Given an upload failure or a partial GitLab
-  post, the reviewer can remove or retry unsent work without repeating confirmed uploads or comments.
-- Given failed checkout setup, an unchanged unused worktree is removed and the next Engineer request retries; changes
-  made during the failed setup stay protected.
-- Given a review worktree created after the page opened, later Guided Review jobs use that worktree.
-- Given uncommitted work, Approve & Commit succeeds after the commit and upstream checks pass; a push retry completes
-  approval with the existing commit.
-- Given review exit, clean created checkouts at upstream are removed, and dirty, unpushed, reused, and primary
-  checkouts remain.
-- Given an AI finding on a changed line, its annotation keeps the file, line range, and old or new side. A cited line
-  outside the hunks becomes a file annotation; an unchanged file becomes a general annotation with the cited location.
-- Given generated annotations, the owner can edit or delete them. Post comments and Approve keep their text, position,
-  and side; Send to Engineer includes the remaining annotation text, including axis and severity.
-- Given a rerun, owner annotations and edited AI annotations remain; unedited AI annotations are replaced.
-- Given a patch change during a run, completion reports an older diff and adds no annotations.
-- Given no discoverable spec, AI review reports no spec and makes no Spec findings against invented requirements.
-- Given a compiled review command and a different `wld` installation on PATH, AI review and Guided Review use the
-  running executable, not the other installation. Explicit provider command overrides remain available.
-- Given malformed output or provider failure, the job reports an error and the owner can rerun it.
-- Given validation-time Code Review, Run AI Review is absent; existing validation and Guided Review remain available.
+- A PR changes while a reviewer drafts a line comment. The reviewer can see the new code and
+  revisit the outdated comment before posting.
+- An image upload fails. The draft stays open with the image attached. RunWield does not publish
+  a text-only substitute.
+- A reviewer edits an AI finding, writes a comment, and reruns AI review. Both comments remain
+  as the reviewer left them.
+- A reviewer closes a branch review after Engineer makes edits. The edits remain available and
+  nothing is pushed.
 
 ### Frontend engineering and pair execution
 
-**Scope and maturity:** Current baseline across TUI, Workspace, and ACP.
+**Scope and maturity:** Pair execution is available in the TUI, Workspace, and ACP. Hosts that
+cannot pause for feedback run the Plan autonomously.
 
-**Requirement: Let the user steer visible increments.** Frontend Engineer owns work whose main outcome is visual or
-interactive, including supporting backend changes in the same slice. Users can configure its model separately. Planner
-sets outcomes, behavior, key states, accessibility, responsive expectations, and design references, and leaves visual
-treatment open when user taste is part of the work.
+**Requirement: Plan visual and interactive changes.** Frontend Engineer handles changes whose main
+outcome is visual or interactive, including supporting backend work. Users can choose its model
+separately. The Plan describes expected behavior, key states, accessibility, responsive layouts,
+and design references. Users can refine visual choices during execution.
 
-Pairing is optional. The Plan's recommendation and the host's capability select Pair or autonomous work;
-noninteractive hosts work autonomously. In Pair mode, the execution Agent implements a coherent observable increment,
-reports it in the normal conversation, and ends the turn. The user can ask questions while implementation stays
-paused, request a revision, continue,
-switch to autonomous work, or stop with work preserved, through the normal composer. Iteration keeps the same
-workflow, execution Agent, worktree, tools, attempt, and conversation. A checkpoint does not switch Plan Engineer to
-the Quick Fix Engineer.
+**Requirement: Let the user steer the work.** Users can choose Pair or autonomous execution.
+In Pair mode, the Agent pauses after each visible improvement. The checkpoint report explains
+what changed, shows evidence, identifies problems, and suggests the next step. The TUI shows
+the full report in the conversation.
 
-**Requirement: Readable checkpoint reports.** Reports use Markdown with bold section titles and blank lines between
-sections, with evidence, diagnostics, and proposed next increments in separate sections. The TUI shows reports
-rendered and expanded.
+Users can ask questions while work stays paused, request a revision, continue, switch to autonomous
+execution, or stop and resume later. Only a subsequent user reply can authorize more work or accept
+the final result. Reloading or compacting the conversation preserves the pending checkpoint.
+Refinements continue with the same Agent in the same conversation. Material changes to scope
+return to planning.
 
-**Requirement: Only a later user turn resolves a checkpoint.** A typed checkpoint resolution based on a later genuine
-user turn resumes implementation or authorizes completion. Final approval uses the same report-and-reply flow. Reload
-and compaction keep the active checkpoint. Material scope changes return to planning; ordinary refinements continue.
-
-**Requirement: Validation stays in force.** Both styles verify in a real browser when one is available and follow the
-project's existing tests. A new browser test framework needs an explicit Plan decision. Workflow Validation runs after
-Pair feedback as usual. Passive metrics measure revision cycles, completion, and checkpoint fatigue without screenshots
-or feedback text.
+**Requirement: Verify the result in either mode.** Both modes use the Project's tests and verify
+browser behavior in a real browser when available. Adding a browser test framework requires a Plan
+decision. After the user accepts the final Pair checkpoint, the usual [validation](#validation-id-prefix-core-val)
+still applies.
 
 **Acceptance scenarios:**
 
-- Given Pair on TUI, Workspace, or ACP, when an increment is ready, its report ends the turn and the conversation
-  accepts questions, revisions, continuation, autonomous switching, or Stop.
-- Given a report with evidence, diagnostics, and a next increment, the TUI shows it rendered and expanded.
-- Given a Plan Engineer checkpoint, Plan Engineer stays active while waiting for feedback and after continuation.
-- Given an open checkpoint, only a later accepted user turn resolves it.
-- Given a final increment, Workflow Validation starts after the user accepts it and the Agent submits completion again.
-- Given a stopped Pair execution, work and workflow state stay available for a later resume.
-- Given a noninteractive host, the same Plan runs autonomously and validates normally.
+- A user asks why a layout changed. The Agent answers and waits. The user requests a revision
+  and sees the revised layout at the next checkpoint.
+- A user stops at a checkpoint and resumes later. Their work and the pending decision are still
+  available.
+- A user accepts the final change. RunWield validates the work before delivery.
 
 ### Theme selection
 
@@ -2922,8 +2871,8 @@ which tools and commands ran, their order, duration, and outcome. They distingui
 cancellation, and unfinished work. Delegated work and Background Tasks stay linked to the work that started them.
 
 **Requirement: Keep work content private.** Measurements exclude prompts, file contents, diffs, tool results,
-credentials, images, review comments, and annotation text. Shell activity shows command categories without
-arguments or paths. Memory activity shows the action and scope without the stored content.
+credentials, images, Pair feedback, review comments, and annotation text. Shell activity shows command
+categories without arguments or paths. Memory activity shows the action and scope without the stored content.
 
 **Requirement: Record review decisions.** For each Code Review decision, RunWield records the AI and human
 review rounds, whether AI approved the work or a person took over, whether reviewers gave feedback, and the
