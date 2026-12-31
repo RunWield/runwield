@@ -628,6 +628,8 @@ Use `wld wr retry <plan-name>` to record a named Epic child.
 
 ## Collaboration settings
 
+Use the headings below to find the settings for the feature you want to change.
+
 ### `planServerUrl`
 
 Type: string URL.
