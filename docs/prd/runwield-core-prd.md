@@ -997,55 +997,39 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 
 **Scenario ID prefix:** `CORE-EXEC`.
 
-**Execute approved work in isolation.** Approved Git work starts from **Ready for Work** in an isolated worktree.
-Existing changes in the user's checkout stay in place. First execution reuses the Plan's planning checkout, refreshes
-the saved target, and keeps local-only or local-ahead target commits. Only commits made since the planning base replay
-onto the refreshed target. Pending files and their staging state stay intact. A conflict or failed refresh leaves
-execution unstarted. RunWield takes the baseline after refresh and setup; reopening a started execution keeps its
-original baseline.
+**Run approved work in isolation.** When a Git Plan is **Ready for Work**, RunWield prepares an
+isolated worktree using the latest changes from the chosen target. It preserves local commits,
+planning edits and the user's staged and unstaged work. If the changes conflict, RunWield explains
+what needs attention before execution can start.
 
-**Prepare the worktree before Agent work.** RunWield runs the Project's configured worktree setup command, or a
-command the user confirms, before the first commit that runs the Project's Git hooks. If hooks exist and there
-is no command, RunWield asks for a command or confirmation that setup is unnecessary. RunWield remembers that
-choice and any correction for future worktrees. After a setup repair, RunWield can use a command edited in that
-checkout if the Project already has a nonempty approved command. A command from the repository cannot replace a
-missing approval or an explicit skip. If preparation fails or is canceled before first execution, the Plan stays
-ready. The worktree and setup output remain available for retry. After recreation, resuming retries unfinished
-setup without asking to recreate the worktree again. Resuming a prepared worktree reuses its setup. RunWield records
-only the edits made by setup and includes them in the next commit. Earlier user edits remain available for implementation.
+New planning, execution and Tutorial worktrees inherit local Project settings, the domain glossary
+and RunWield's Git ignore rules, including uncommitted changes. RunWield reports conflicts with the
+target branch. Validated Init changes and RunWield settings changes ship with the work.
 
-**Carry the Project's setup into new worktrees.** New planning, execution, and Tutorial worktrees carry the
-primary checkout's uncommitted Project settings, domain glossary, and RunWield-managed Git ignore rules.
-RunWield merges compatible changes from the target branch and reports conflicts before creating a worktree.
-A reused worktree keeps its own setup. Validated Init output and RunWield's settings changes land with
-the work. Unrelated user edits and staging stay intact, including if local publication stops midway.
+**Approve worktree setup.** Users can confirm or correct the Project's setup command independently
+of the Verification Command in Init. If the Project uses Git hooks and the user hasn't made a choice,
+RunWield asks for a command or lets the user skip setup. RunWield remembers the choice for future
+worktrees. A repository setting alone cannot authorize setup or override a decision to skip it.
 
-**Pick up the same worktree after an interruption.** If the worktree is still available, RunWield keeps the same
-attempt, baseline, and files. Before first execution, RunWield can restore a missing planning checkout without
-asking. After an interrupted SSH worktree replacement, opening the Plan can recover the replacement once RunWield
-confirms it is safe. Missing code does not prevent opening or editing the saved Plan.
+Planning can proceed without installing dependencies. Approved setup finishes before Engineer starts
+and before Git hooks need those dependencies. If setup fails or the user cancels, the Plan stays
+ready. Users can inspect the output and retry with their work intact.
 
-**Ask before recreating a started execution's worktree.** When the user resumes execution in `wld` and the worktree
-is missing, RunWield shows the path, warns that it cannot recover uncommitted changes, and says whether it found
-commits it can keep. **Yes** is the default. RunWield recreates the worktree, keeps verified commits or starts from
-the saved baseline, and continues in a new attempt. The approval and review baseline stay. Earlier completion and
-validation results no longer apply. **No** or closing the question leaves the Plan and repository unchanged. If
-RunWield cannot verify that recreation is safe, it reports the problem without changing the files.
+**Resume interrupted work.** Users can resume in the same files without repeating completed setup.
+The saved Plan remains editable even if its worktree is missing. Before execution starts, RunWield
+can restore a missing planning worktree automatically. Once work has started, `wld` asks before
+recreating a missing worktree. It shows the path, explains which commits it can recover and warns
+that it cannot recover uncommitted changes.
 
 **Acceptance scenarios**
 
-- I can confirm the Verification Command and worktree setup independently during Init. I can reopen Init to
-  complete a missing choice. A corrected setup command leaves the Verification Command and other settings intact.
-- Opening a draft child or refreshing its planning context preserves saved planning edits without requiring
-  dependency setup or Git hooks. Execution preparation and implementation commits run the Project's hooks.
-- If a Git hook needs dependencies, the approved setup finishes before that hook runs and before Engineer starts.
-- If a checkout has local edits before execution, I can start the approved work in isolation and keep those edits.
-- **CORE-EXEC-23** Given a started Plan whose worktree is missing, when I execute it and accept the default answer,
-  then RunWield recreates the worktree, keeps the commits it can verify, and continues execution as a new attempt.
-- **CORE-EXEC-24** Given a started Plan whose worktree is missing, when I decline to recreate it, then the Plan and
-  repository stay unchanged and I can choose again later.
-- If I have approved planned work in a non-Git Project and setup is interrupted, I can resume in the same files.
-  [Connect isolated implementation](runwield-connect-prd.md#isolated-implementation)
+- I start a Plan with edits in my primary checkout. Engineer works separately and my edits stay intact.
+- **CORE-EXEC-23** I agree to recreate a missing worktree. RunWield keeps my Plan approval and any
+  recoverable commits. The restored work must pass validation again.
+- **CORE-EXEC-24** I decline or dismiss the question. The Plan and repository stay unchanged and I
+  can decide later.
+- In a non-Git Project, I can resume interrupted setup in the same files.
+  See [Connect isolated implementation](runwield-connect-prd.md#isolated-implementation).
 
 #### Plan deviations
 
@@ -1290,134 +1274,67 @@ verify the checkout, the review stays open. RunWield asks the user to refresh be
 
 **Scenario ID prefix:** `CORE-PUB`.
 
-**Deliver validated work and confirm where it landed.** RunWield reports which commit it validated, which
-branch received it, and whether publication finished. I can check whether the validated commit reached the
-chosen branch. Until then, I can see that validation passed and delivery is pending. After confirmation,
-the result stays visible even if the branch or worktree is removed. A new execution has its own
-delivery status. A non-Git Project shows the result of verification in place.
+**Choose where the work lands.** A standalone Planned Change targets the starting branch unless the
+user or Project chooses another. Automatic merge is off by default. Users can change it in
+`wld settings`. Project settings take precedence over personal preferences.
 
-**Choose where a standalone Planned Change lands.** Automatic merge into the target branch is off by
-default. I can change it in `wld settings`. Project settings take precedence over personal settings.
-For newly planned work, the starting branch is the intended target unless the user or Project names another branch.
-RunWield remembers the target even if the user switches branches. A legacy ready Plan that has no saved target or
-planning checkout keeps its earlier target fallback.
+- **Off.** RunWield publishes to `plan/<plan-name>` and reports **Ready for your merge/PR**, showing
+  both the Plan Branch and the intended target.
+- **On.** RunWield publishes directly to the intended target.
 
-- **Off.** RunWield publishes to `plan/<plan-name>`. The completion report says **Ready for your merge/PR**
-  and shows both the Plan Branch and the intended target.
-- **On.** RunWield publishes to the target branch.
+Switching branches or changing preferences leaves delivery choices for work in progress intact,
+including on retry. New work uses current preferences. Managed SSH uses the laptop's personal
+preferences. A non-Git Project can remember separate approvals for planned work and Quick Fixes.
 
-Retry keeps the selected landing branch. Confirmed publication to that branch makes the Plan **Verified**.
-Children use the parent’s branch unless the user chooses a different target. If I merge a reviewed Epic myself, I can ask
-RunWield to verify the reviewed commit on the final target and generate the Epic Work Record. Browsing the
-Plan picker leaves publication status as saved.
+Epic children use the parent’s branch unless the user chooses another target. Users who merge a
+reviewed Epic themselves can ask RunWield to confirm the reviewed commit reached the final target
+and generate the Epic Work Record.
 
-**Keep delivery choices with the work.** RunWield remembers the delivery choices for work already in
-progress. New work uses current preferences. In managed SSH, personal preferences come from the laptop.
-A non-Git Project can remember approval for planned work and for Quick Fixes separately.
+**Confirm delivery.** Users can see which commit passed validation, which branch received the work
+and whether delivery is still pending. RunWield marks the Plan **Verified** after confirming
+publication to the chosen branch, including its upstream when applicable. The result remains available
+after cleanup. A new execution has its own delivery status. Non-Git Projects verify work in place.
 
-**Target: Publish optional document copies.** Users can choose whether to include a Plan or Work Record
-with the code they deliver. They continue to edit the saved Project’s documents. RunWield preserves any
-independent edits to the destination and reports conflicts.
+**Target: Publish optional document copies.** Users can include a copy of the Plan or Work Record
+with the code and continue editing the original in the saved Project. RunWield preserves independent
+edits to the destination and reports conflicts.
 
-**Name the files that block publication.** If staged or working changes in the checkout holding the local
-target block delivery, RunWield lists the paths and pauses without changing those files or the branch.
-After delivery, that checkout shows the published work, even if it is another worktree. If publication
-requires a conflict repair, RunWield continues verification and publication once the repair is accepted.
-If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
+**Protect local work.** If local changes block publication, RunWield lists the affected paths and
+pauses without changing those files or the branch. Users can resolve conflicts and retry without
+losing accepted resolutions. After delivery, the checkout for the receiving branch shows the
+published work.
 
-**Publish after successful Git hook edits.** This rule covers implementation checkpoints, source seals, clean staging
-merges, repair reintegration, conflict-repair seals, and approved worktree setup. Before RunWield finishes a clean staging
-or reintegration merge with `git commit`, it runs the Project's `pre-merge-commit` hook, and `git commit` then runs
-`pre-commit`. A conflict-repair seal runs `pre-commit` only. RunWield publishes the adjusted commit with the same parents
-and records the changed files and both trees in the publication receipt. Files that commit hooks leave, before or after
-the commit, are part of the recorded Hook Adjustment. RunWield adds these files without running the hooks again.
-RunWield does not repeat CI or AI review or ask for new Code Review approval for a recorded Hook Adjustment.
+**Account for changes after review.** RunWield honors Project Git hooks. A successful hook or
+[approved setup command](#execution-worktrees-and-preparation) can change the code that ships.
+RunWield records the affected files as a **Hook Adjustment**. These changes can ship without
+another CI run, AI review or Code Review approval. Other edits require fresh validation. If a
+hook rejects a commit, RunWield reports the reason and validates the repair.
 
-**Prepare staging before a publication commit.** RunWield uses the Project's approved
-[worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
-handoff that can commit. Preparation in the execution checkout does not prepare staging. A retry reuses completed
-setup in staging when the landing tip is unchanged. RunWield restores staged resolutions when setup unstages them,
-even if another path is still in conflict.
-RunWield combines compatible setup edits with publication and asks for a conflict resolution when edits overlap and
-cannot be combined. Cancellation preserves the checkout. Publication skips setup and setup prompts when it can
-fast-forward, confirm delivery, or publish an existing commit.
+**Clean up after delivery.** By default, RunWield removes the delivered Plan's worktree and merged
+local branches. It keeps the receiving branch, including a Plan Branch that the user will merge.
+Set `cleanupMergedWorktrees` to `false` to keep Plan worktrees and branches.
 
-**Save stray staging files and continue publication.** RunWield saves files outside a recorded resolution before
-resetting its publication checkout. This includes files left in staging after a fast-forward. It reports where it saved
-the files and continues in the same run. RunWield keeps recorded resolutions and leaves the user's landing checkout
-untouched by staging recovery. If the landing branch moves before RunWield publishes a saved staging merge, a retry
-merges the reviewed source onto the new tip.
+RunWield protects local edits and unpublished commits, including work in submodules. It explains
+what it kept, where and why. Cleanup problems leave the Plan **Verified**. `wld plans doctor`
+lists remaining worktrees and branches for active and archived Plans without changing files.
+`wld plans doctor --repair` respects the cleanup preference, skips Plans in use and removes only
+what is safe to delete.
 
-**Remove worktrees and merged branches after delivery.** RunWield removes a delivered Change's worktree and
-merged local branches when `cleanupMergedWorktrees` is `true` (the default). RunWield keeps the landing branch.
-When automatic merge is off, the standalone Plan Branch stays available for my merge or pull request. Set
-`cleanupMergedWorktrees` to `false` to keep the worktree and branches. This setting does not prevent staging cleanup.
-
-**Preserve local work during cleanup.** RunWield keeps anything it cannot confirm is safe to remove and reports its
-location and why it stayed. Ignored setup files outside submodules do not block cleanup. Local edits, ignored files,
-and unpublished commits in submodules block cleanup. Cleanup problems do not change a Verified result.
-
-**Check and repair old delivery leftovers.** `wld plans doctor` reports leftovers from active and archived delivered
-Changes without changing files. `wld plans doctor --repair` removes safe leftovers and skips Plans in use. Both
-commands respect `cleanupMergedWorktrees` for Plan worktrees and branches.
-
-**Continue in the right checkout.** After publication, follow-up messages go to Engineer in the primary
-checkout, including after a Session restart. If an active parent Epic has a next step, the Epic determines
-which Agent responds. A renamed primary checkout can still receive follow-up commands when RunWield
-confirms the connection to the delivered work. If RunWield cannot identify the checkout or confirm
-delivery, it reports the checkout as unavailable and keeps the Session history.
+**Continue after delivery.** Users can resume the Session and ask Engineer to work in the primary
+checkout, even after cleanup. An active Epic can continue with its next step. If RunWield cannot
+identify the checkout or confirm delivery, it explains the problem and keeps the conversation.
 
 **Acceptance scenarios**
 
-- With automatic merge off, a standalone Plan shows its Plan Branch and intended target after delivery.
-  With automatic merge on, the validated commit lands on the intended target.
-- If I change delivery settings during publication, a retry keeps the choices I already made.
-  The next publication uses the new settings.
-- If the target checkout has blocking edits, I see the paths and can address them and retry without losing
-  the edits. Publication to a separate Plan Branch can proceed while unrelated edits remain in the primary checkout.
-- **CORE-PUB-10** When publication needs a merge commit, the repository's commit hook can use dependencies
-  installed by the approved command in the staging checkout.
-- **CORE-PUB-11** When setup fails with a resolution already staged, I can retry setup and publish the same resolution
-  with its original merge parents. I do not need to resolve or stage the files again.
-- **CORE-PUB-12** When publication can fast-forward, confirm delivery, or publish an existing commit, RunWield
-  does not run staging setup or ask for a setup command.
-- **CORE-PUB-13** After confirmed delivery, ignored setup files alone do not leave a staging checkout behind.
-- **CORE-PUB-14** After confirmed delivery, clean initialized submodules do not block staging cleanup, even if
-  they are still at an earlier published pin. RunWield keeps staging if a submodule has local edits or commits
-  that are not reachable from its remote-tracking refs.
-- **CORE-PUB-15** After confirmed delivery of an Epic child or an automatically merged standalone Plan, RunWield removes
-  its clean worktree and merged branches. The landing branch stays.
-- **CORE-PUB-16** After confirmed delivery of a standalone Plan with automatic merge off, RunWield removes its clean
-  worktree and keeps the Plan Branch available for my merge or pull request.
-- **CORE-PUB-17** When `cleanupMergedWorktrees` is `false`, confirmed delivery leaves the Plan worktree and branches in place.
-- **CORE-PUB-18** If the worktree or a submodule has local work that delivery or the submodule remote does not contain,
-  RunWield keeps the worktree, reports its location, and leaves the Plan Verified.
-- **CORE-PUB-19** `wld plans doctor` lists delivered leftovers without changing files. With `--repair`, RunWield removes only the safe ones.
-- **CORE-PUB-20** When setup unstages a resolved path while another path is still in conflict, RunWield restores the
-  staged resolution.
-- **CORE-PUB-21** When startup setup needs a command in Connect, including after I stop at the repair limit, RunWield
-  asks me to confirm or correct the command and keeps my changes.
-- **CORE-PUB-22** When RunWield finishes a clean staging or reintegration merge, it runs the Project's
-  `pre-merge-commit` hook before the commit and `pre-commit` during it. A rejection from either hook starts a staging
-  repair with the hook output. Edits from either hook are recorded in the Hook Adjustment.
-- **CORE-PUB-23** When a commit hook reformats and re-stages files during publication, RunWield publishes the commit,
-  records the adjusted files, and does not run validation again.
-- **CORE-PUB-24** When a commit hook leaves unstaged edits, RunWield adds them to the same commit with the same parents
-  and does not run the hooks again.
-- **CORE-PUB-25** When a commit hook rejects a publication commit, RunWield sends the hook output to repair in the
-  checkout where the hook ran. RunWield does not report a merge conflict for a hook rejection.
-- **CORE-PUB-26** When a hook leaves stray files in the staging checkout, RunWield saves them at a reported location
-  and continues publication in the same run.
-- **CORE-PUB-27** When the approved setup command changes files, RunWield records the change and continues.
-  When setup fails, a repair turn gets the setup output.
-- **CORE-PUB-28** When a hook leaves files in staging after a fast-forward publication, RunWield saves them at a
-  reported location, publishes without them, and removes the staging checkout.
-- **CORE-PUB-29** When the landing branch moves after RunWield saved a staging merge that it did not publish, the retry
-  merges again onto the new tip and publishes, or starts a conflict repair.
-- If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
-- If files remain after worktree cleanup, I can find the saved files at the reported location.
-- If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in
-  the primary checkout.
+| User outcome | Scenario IDs |
+| --- | --- |
+| I can confirm or correct setup in Connect without losing work. My hooks have the dependencies they need. Publishing an existing commit skips setup. | **CORE-PUB-10**, **CORE-PUB-12**, **CORE-PUB-21** |
+| If setup fails, I keep my conflict resolutions. If the target advances, RunWield includes the new work or asks me to resolve conflicts. | **CORE-PUB-11**, **CORE-PUB-20**, **CORE-PUB-29** |
+| A hook or approved setup reformats files. I can see which files changed without another approval request. | **CORE-PUB-23**, **CORE-PUB-24**, **CORE-PUB-27** |
+| A hook rejects the commit. RunWield identifies the hook failure and checks the fix before delivery. | **CORE-PUB-22**, **CORE-PUB-25** |
+| Publication leaves extra files outside the delivered change. Delivery continues and I can find those files at the reported location. | **CORE-PUB-26**, **CORE-PUB-28** |
+| After delivery, I can merge my Plan Branch or open a PR. If I enabled automatic merge, the work is already on the target. I can opt out of automatic cleanup. | **CORE-PUB-15**, **CORE-PUB-16**, **CORE-PUB-17** |
+| Setup dependencies alone do not prevent cleanup. If a submodule contains unpublished work, I can still find it and use `wld plans doctor` to inspect what remains. | **CORE-PUB-13**, **CORE-PUB-14**, **CORE-PUB-18**, **CORE-PUB-19** |
 
 See [Remote connection](#remote-connection) for remote setup and cleanup, and
 [Workflow completion and automatic recovery](#workflow-completion-and-automatic-recovery) for interrupted delivery.
