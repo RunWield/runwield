@@ -275,21 +275,17 @@ clipboard command fails, the TUI reports failure instead of “Copied!”.
   emits no terminal reset. Given a crash while the TUI is active, the launcher restores the terminal and shows the
   recent error output on the shell screen.
 
-**Requirement: Show Plan tool calls by title.** After a read or draft save finishes, the TUI shows the Plan title in
-its tool group. The title comes from the first H1 in the Plan body or, if there is no H1, from the Plan name. Ctrl+O
-expands the group to show the Plan name and ID. Review calls stay separate and expanded. Failed calls and older
-Session results without a title keep their name or ID in the header, if available.
+**Identify Plan activity by title.** The TUI groups routine Plan reads and draft saves. Users can
+expand the group with Ctrl+O to see the Plan name and ID. Review requests stay separate and expanded
+so users can open the review directly. When the title is unavailable, the name or ID identifies
+the Plan when possible.
 
-**Acceptance scenarios:**
+**Acceptance scenarios**
 
-- CORE-TUI-PLAN-BLOCK-1: Given an Agent reads a Plan whose body starts with `# Show Plan titles`, when `read_plan`
-  finishes, its grouped one-line row reads `Read Plan: Show Plan titles`.
-- CORE-TUI-PLAN-BLOCK-2: Given an Agent saves a Plan draft, the call appears as a one-line row in the tool group
-  with header `Save Plan draft: <title>`. After Ctrl+O, the body shows `Saved <name> (<id>)` and the Hash.
-- CORE-TUI-PLAN-BLOCK-3: Given an Agent submits a Plan for review, the block is standalone and expanded, with
-  header `write_plan · Review Plan: <title>` and the review link in the body.
-- CORE-TUI-PLAN-BLOCK-4: Given a resumed Session with earlier Plan reads and saves, replay shows the same title
-  headers as the live turn.
+- **CORE-TUI-PLAN-BLOCK-1**, **CORE-TUI-PLAN-BLOCK-2** I can tell which Plan the Agent read or saved
+  by its title and expand the activity for details.
+- **CORE-TUI-PLAN-BLOCK-3** I can open the review link without expanding the routine activity.
+- **CORE-TUI-PLAN-BLOCK-4** I see the same Plan titles when I resume the Session.
 
 ### Agent mascots
 
@@ -442,92 +438,70 @@ work and dependencies. Associated Sessions and Work Records remain available aft
 By default it keeps both and removes B’s dependency on A. Choosing cascade deletes all three.
 Neither choice removes unrelated work or A’s prerequisites.
 
-**Requirement: Remove obsolete Plans during planning.** Planner and Architect use `write_plan` and the target's
-stable ID in the current Project. `delete` accepts only an active draft with no children, dependents, or unpublished
-work. `archive` moves an active non-draft without changing its status or evidence. `verify_and_archive` requires
-explicit User Verification and the user's nonblank note. It records completion on the selected Plan only and keeps
-existing validation and publication evidence. It cannot replace RunWield Verification. Cleanup respects Plan writers
-and does not offer takeover, cascade, or discard. It reports which Plans moved or were deleted.
+**Remove obsolete Plans during planning.** Planner and Architect can delete an unused draft with
+no children, dependents or unpublished work. They can archive a Plan that has left draft without
+changing its status or delivery evidence. Users can also verify and archive a selected Plan with
+an explicit decision and a note. This keeps existing verification and publication evidence.
+Planning cleanup respects active editors, leaves unrelated work intact and reports what changed.
 
 ### Plan review
 
-**Scope and maturity:** Current baseline.
+**Discuss a saved Plan.** Users can open and annotate draft, approved and ready Plans. Planner
+handles Planned Changes and Sequences. Architect handles Epics. Questions leave the Plan and its
+status unchanged. Users can review revisions in the same conversation. Stopping a reply keeps the
+review open. Canceling the review ends it.
 
-**Requirement: Review a saved Plan in one conversation.** Users can open and annotate a draft, approved, or ready
-Plan. They discuss Plans and Sequences with Planner and Epics with Architect. Asking a question leaves the text and status
-unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
-Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
+**Read, save and review separately.** Agents can inspect a Plan without taking over editing, save
+a draft quietly or submit the saved work for review. Reading a child identifies its parent.
+Reading an Epic or Sequence shows its active children in order.
 
-**Requirement: Read, save, and review separately.** Agents use `read_plan` (directly or from `codemode` on Pi) to inspect
-a saved Plan without claiming a writer or changing the Session. Native `read_plan` lists an Epic's or Sequence's
-children with their status and order, and names a child's parent. Agents use `write_plan` directly to save a draft
-quietly. Only `write_plan` with `mode: "review"` opens review. It saves supplied changes first, or reviews the existing
-Plan as saved. Cleanup does not open review or start execution.
+**Choose what approval starts.** Before approval, users can see the intended Git target and whether
+the work will merge there or stay on a Plan Branch for them to merge. A Sequence shows the selected
+child's delivery choice. Projects without Git omit branch and merge details.
 
-**Acceptance (CORE-PLAN-READ-1):** An Epic has three children. When the Agent reads the Epic with `read_plan`, it sees
-all active children in order, with their IDs, titles, and statuses. It does not need to open the Plan Store folder.
+- **Approve & Run** starts the work when it is ready.
+- **Approve for Later** saves approval and waits for the user to start work.
+- **Approve & Slice** opens the approved Epic with Slicer to plan its children.
 
-**Acceptance:** A Sequence has three drafts. Planner deletes the obsolete leaf by ID, then submits group review.
-The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
-appear in the active list or the archive.
+Approval applies to the work and delivery choices shown. If either changes during review, RunWield
+keeps the user's edits and asks for a fresh decision. The next Agent receives any remaining
+[review feedback](runwield-workspace-prd.md#browser-plan-review-and-workflow).
 
-**Requirement: Choose what approval starts.** RunWield checks readiness and explains any blockers.
+**Approve the whole Sequence.** Each child runs separately.
+**Approve & Run** starts only the selected child. If a dependency is missing or incomplete, RunWield
+keeps the approval, identifies the blocker and waits.
 
-- **Approve & Run** starts the approved work once it is ready.
-- **Approve for Later** leaves the work waiting for the user to start it.
-- **Approve & Slice** starts planning the Epic’s children with Slicer. Each child runs separately.
+An active, approved Sequence becomes **RunWield Verified** when it has at least one child and RunWield
+has verified every child. If all children are complete and the user verified any of them, the
+Sequence shows **All children complete**. Closing a child without verification leaves the Sequence
+incomplete. The parent needs no separate validation, publication or Work Record.
 
-For a Sequence, approval covers the whole group. **Approve & Run** starts only the selected child. If a dependency
-of the execution candidate is incomplete or missing, RunWield saves approval, reports the dependency and its state,
-and does not dispatch.
-Review feedback still waiting at approval goes to the next Agent. See
-[Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
+**Return to planning.** Users can send ready Plans and held Sequences back to Planner or ready Epics
+back to Architect. In `/load-plan`, **Return to planning** asks for confirmation, returns the work
+to draft and requires fresh approval. Existing children, progress and completed work stay intact.
+Users can also resume held work or an existing draft. The Agent explains the saved work and waits
+for the user's direction before editing. See [replanning after implementation](#recovery-actions).
 
-**Requirement: Complete a Sequence from its child results.** An approved, active Sequence becomes RunWield Verified
-when it has at least one child and every current child is RunWield Verified. The parent does not run validation,
-publish, or create a separate Work Record. If any child is User Verified and all children are complete, show
-**All children complete** without awarding the parent RunWield Verification. Closing a child without verification
-counts toward neither result.
+**Return to review.** In the same Session, `/plan-review` returns to the open review. When the
+Session is idle, the command reopens the last Plan presented for review or explains why the Plan
+is unavailable.
 
-**Acceptance (CORE-PLAN-SEQ-1, CORE-PLAN-SEQ-2, CORE-PLAN-SEQ-3):** Verifying the last child saves the parent's Verified
-status. Opening or listing an already-finished Sequence saves the same result without rerunning a child. A Sequence
-with a User Verified child or a child closed without verification does not become RunWield Verified.
+**Record Plan Questions at approval.** Browser approval records each answer beside its question.
+If the user leaves a question open, the Plan identifies the recommended default or says Engineer
+will decide when no default exists. The same rules apply to every Plan in a Sequence.
 
-**Requirement: Show delivery before approval.** Next to the approval controls, show the intended Git target and
-whether RunWield merges the finished work there or leaves a Plan Branch for the user to merge. Show the selected
-child’s policy in a Sequence. Non-Git work does not show a branch or a merge promise. Opening a review does not
-create a checkout or reserve a landing branch.
+**Acceptance scenarios**
 
-**Requirement: Act only on the work shown.** If the Plan or its displayed delivery policy changes during review,
-RunWield preserves the user’s edits and asks for a fresh decision. For a Sequence, this includes a child being added, removed,
-changed or taken over. A stale answer cannot approve part of the group or start the selected child.
-
-**Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
-keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
-
-**Requirement: Return work to planning.** Users can send a ready Plan or a held Sequence back to Planner, or a ready
-Epic back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
-execution, implemented Planned Changes that are not yet published, and started Planned Changes with no recorded
-worktree. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
-their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect. When a user
-resumes or returns to planning, the Agent's first reply explains the Plan before asking what to do next. The Agent waits
-for the user's answer before editing.
-
-**Acceptance (CORE-PLAN-RESUME-1):** A user chooses **Resume planning** for a saved draft child. The Agent's first reply
-summarizes the purpose, status, and place in the Epic, including the parent and the other children's statuses. It points
-out open or stale details, recommends a next step, and asks one focused question without editing the Plan.
-
-**Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
-return, they can continue editing the draft Epic without restarting any child’s work.
-
-**Requirement: Return to a review.** Users can leave a review open and return later in the same Session.
-`/plan-review` returns to the open review. In an idle Session, it reopens the most recently presented Plan
-for a new decision or explains why the Plan is unavailable.
-
-**Requirement: Record Plan Questions at approval.** When a user approves a Plan in the browser, RunWield
-records each answer beside its question. For an unanswered question, RunWield labels the answer as a
-recommended default. If there is no default, the Plan says the question remains unanswered and Engineer
-will decide. The same rules apply to every Plan in a Sequence.
+- **CORE-PLAN-READ-1** I ask about an Epic. The Agent can identify each active child's title, ID
+  and status in order without starting a review.
+- Someone changes a child's requirements while I review a Sequence. I can review the updated group
+  before any child starts.
+- **CORE-PLAN-SEQ-1**, **CORE-PLAN-SEQ-2** RunWield verifies the last child. I can see the Sequence
+  is verified when I return, without running any child again.
+- **CORE-PLAN-SEQ-3** I verify one child myself. When the rest finish, I see **All children complete**
+  and can tell which child I verified.
+- **CORE-PLAN-RESUME-1** I resume a draft child. Planner explains its purpose, current status and
+  place in the Epic before I decide what to change.
 
 #### Approval and Plan Deviations
 

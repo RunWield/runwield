@@ -74,11 +74,13 @@ it.
 When applicable, include an explicit step that updates the applicable domain-language file in the same change as the
 behavior it describes.
 
-Include a PRD step only when a product promise or its availability changes. In the same change as the code,
-add any new capability identified during planning and update the status of each capability delivered. Revise
-affected requirements, scenarios, and references as needed. Keep unfinished scope labeled target or deferred.
-Keep implementation details out of the PRD. Omit this step when the work only restores or preserves
-documented behavior.
+Include a PRD step only when a product promise or its availability changes. Name the owning
+capability and state the change as a user or integration outcome. Add newly discovered capabilities
+with the code that delivers them. Update the status of each capability delivered and revise affected
+requirements, scenarios and references as needed. Keep unfinished scope labeled target or deferred.
+
+Keep implementation details and regression cases out of the PRD. When the work only preserves or
+restores a promise, reference the existing scenario in the Verification Plan and omit the PRD step.
 
 ## Approval Confirmation
 
