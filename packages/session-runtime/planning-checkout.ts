@@ -20,7 +20,7 @@ import {
 } from "@runwield/projects";
 import { targetTip } from "@runwield/workflow/checkout-refresh";
 import { deliveredWorktreePublication } from "@runwield/workflow/delivered-cleanup";
-import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
+import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { verifyPublication } from "@runwield/workflow/publication";
 import { ensurePlanBranch, readRepositoryDefaultBranch, repositoryDefaultBranch } from "@runwield/workflow/plan-branch";
 import { configuredTargetBranch, epicIntegrationBranch, resolvePlanTarget } from "@runwield/workflow/plan-target";
@@ -178,7 +178,8 @@ async function selectExplicitPlanCheckout(
     // Children and older drafts get their own checkout at the target their work lands on.
     const target =
         (await resolvePlanTarget(project, plan)) ?? (await startingSource(project, hostedSession.cwd)).branch;
-    let startCommit = await targetTip(project, target, `refs/runwield/refresh-target/${randomUUID()}`);
+    if (plan.type === "epic") await repositoryDefaultBranch(project.root, target);
+    const startCommit = await targetTip(project, target, `refs/runwield/refresh-target/${randomUUID()}`);
     let branch: string | undefined;
     if (plan.type === "change") {
         const reservation = await ensurePlanBranch({
@@ -188,17 +189,9 @@ async function selectExplicitPlanCheckout(
             sourceCommit: startCommit,
         });
         branch = reservation.branch;
-        if (!reservation.created) startCommit = await projectGit.branchHead(project.root, branch);
     } else if (plan.type === "epic") {
         branch = epicIntegrationBranch(plan);
         if (branch === target) throw new Error("The Epic integration branch and final merge target must be different.");
-        const ref = `refs/heads/${branch}`;
-        if (
-            (await executionGit(project.root, "for-each-ref", "--format=%(refname)", "--", ref))
-                .split("\n")
-                .includes(ref)
-        )
-            startCommit = await projectGit.branchHead(project.root, branch);
     }
     const tree = await projectGit.createPlanningCheckout(project, {
         sessionId,

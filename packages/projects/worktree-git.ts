@@ -74,9 +74,17 @@ export async function isSameFilesystemPath(left: string, right: string) {
 }
 
 export async function verifyWorktreeBranch(project: Project, path: string, branch: string) {
-    if (branch.startsWith("-")) throw new Error(`Invalid worktree branch: ${branch}`);
+    const invalid = `Invalid worktree branch: ${branch}`;
+    const checked = await git(project.root, "check-ref-format", "--branch", branch).catch((cause) => {
+        throw new Error(invalid, { cause });
+    });
+    if (checked !== branch) throw new Error(invalid);
     const ref = `refs/heads/${branch}`;
-    await git(project.root, "check-ref-format", ref);
+    const namespace = `refs/heads/${branch.split("/", 1)[0]}`;
+    const refs = (await git(project.root, "for-each-ref", "--format=%(refname)", "--", namespace)).split("\n");
+    const conflict = refs.find((name) => name.startsWith(`${ref}/`) || ref.startsWith(`${name}/`));
+    if (conflict)
+        throw new Error(`Branch ${branch} conflicts with existing branch ${conflict.slice("refs/heads/".length)}.`);
     const canonicalPath = join(await realpath(project.path), relative(project.path, path));
     const listing = await git(project.root, "worktree", "list", "--porcelain", "-z");
     if (!listing.startsWith("worktree ")) throw new Error(`Could not verify Git worktrees for ${path}.`);
@@ -87,6 +95,7 @@ export async function verifyWorktreeBranch(project: Project, path: string, branc
         if (listed !== path && listed !== canonicalPath && !(await isSameFilesystemPath(listed, path)))
             throw new Error(`Branch ${branch} is already checked out at ${listed}, not ${path}.`);
     }
+    return refs.includes(ref);
 }
 
 export function branchHead(root: string, branch: string) {

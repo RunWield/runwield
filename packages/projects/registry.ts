@@ -28,8 +28,10 @@ export interface PlanningCheckout {
     sourceBranch?: string;
     /** The intended target selected when planning started. */
     targetBranch: string;
-    /** The committed source the checkout contains. Refresh replays only work made after it. */
+    /** The checkout's opening commit, or its HEAD after a refresh. */
     baseCommit: string;
+    /** Replay starts here when the checkout already contains work beyond its target base. */
+    replayBaseCommit?: string;
     createdAt: string;
     /** The Plan that owns the checkout after its first save. */
     planId?: string;
@@ -130,6 +132,7 @@ async function readCheckouts(file: string) {
             typeof entry.targetBranch !== "string" ||
             (entry.sourceBranch !== undefined && typeof entry.sourceBranch !== "string") ||
             typeof entry.baseCommit !== "string" ||
+            (entry.replayBaseCommit !== undefined && typeof entry.replayBaseCommit !== "string") ||
             typeof entry.createdAt !== "string" ||
             (entry.planId !== undefined && typeof entry.planId !== "string") ||
             (entry.pendingPlanId !== undefined && typeof entry.pendingPlanId !== "string") ||
@@ -377,14 +380,28 @@ export function openRegistry(project: Project) {
             return locked(async () => {
                 const checkouts = await readCheckouts(checkoutFile);
                 if (checkouts.has(checkout.id)) throw new Error(`Planning checkout "${checkout.id}" already exists.`);
-                if (
-                    owner &&
-                    ([...checkouts.values()]
-                        .filter(isActiveCheckout)
-                        .some(({ planId, pendingPlanId }) => (planId ?? pendingPlanId) === owner) ||
-                        (await readRegistry(file)).get(owner)?.worktree)
-                )
-                    throw new Error("The Plan already has a worktree. Open the Plan again to use it.");
+                if (owner) {
+                    const registry = await readRegistry(file);
+                    const active = [...checkouts.values()].filter(isActiveCheckout);
+                    if (
+                        active.some(({ planId, pendingPlanId }) => (planId ?? pendingPlanId) === owner) ||
+                        registry.get(owner)?.worktree
+                    )
+                        throw new Error("The Plan already has a worktree. Open the Plan again to use it.");
+                    const branch = checkout.pendingBranch;
+                    if (branch !== undefined) {
+                        const conflicts = (claimed: string | undefined) =>
+                            claimed !== undefined &&
+                            (claimed === branch ||
+                                claimed.startsWith(`${branch}/`) ||
+                                branch.startsWith(`${claimed}/`));
+                        if (
+                            active.some(({ pendingBranch }) => conflicts(pendingBranch)) ||
+                            [...registry.values()].some((entry) => conflicts(entry.branch))
+                        )
+                            throw new Error(`Branch ${branch} is already claimed by another Plan.`);
+                    }
+                }
                 checkouts.set(checkout.id, checkout);
                 await writeCheckouts(checkouts);
             });
@@ -419,16 +436,17 @@ export function openRegistry(project: Project) {
                 await writeCheckouts(checkouts);
             });
         },
-        /** Record a refreshed committed source for a checkout. */
-        setCheckoutBase(id: string, baseCommit: string) {
+        /** Record the refreshed checkout's HEAD and the base of its replayed commits. */
+        setCheckoutBase(id: string, baseCommit: string, replayBase: string) {
             validateId(id);
             return locked(async () => {
                 const checkouts = await readCheckouts(checkoutFile);
                 const checkout = checkouts.get(id);
                 if (!checkout || !isActiveCheckout(checkout))
                     throw new Error(`Planning checkout "${id}" is not registered.`);
-                if (checkout.baseCommit === baseCommit) return;
-                checkouts.set(id, { ...checkout, baseCommit });
+                const replayBaseCommit = replayBase === baseCommit ? undefined : replayBase;
+                if (checkout.baseCommit === baseCommit && checkout.replayBaseCommit === replayBaseCommit) return;
+                checkouts.set(id, { ...checkout, baseCommit, replayBaseCommit });
                 await writeCheckouts(checkouts);
             });
         },

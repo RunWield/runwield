@@ -23,6 +23,7 @@ import { SetupMovedHistory, SetupNeedsCommand, workflowExecutionSetup } from "./
 import { ExecutionStartCanceled, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
+import { ensurePlanBranch } from "./plan-branch.ts";
 import { finishPlanPublication, publishValidatedPlan, verifyPublication } from "./publication.ts";
 import {
     preparePublicationRepair,
@@ -283,6 +284,54 @@ describe("execution with the Plan Store", () => {
             expect(git(next.executionCwd!, "rev-parse", "HEAD")).toBe(first.worktreeBaseCommit!);
             expect(git(cwd, "rev-parse", `refs/heads/${tree.branch}`)).toBe(tip);
             expect((await registry.get(plan.id))?.sessions).toEqual(links);
+        } finally {
+            await plans.unlock(next.writer!);
+        }
+    });
+
+    test("CORE-EXEC-23: reconnects a named planning worktree after losing its registration", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("lost-named-registration");
+        const startCommit = git(cwd, "rev-parse", "HEAD");
+        const { branch } = await ensurePlanBranch({
+            projectRoot: cwd,
+            planId: plan.id,
+            planName: plan.name,
+            sourceCommit: startCommit,
+        });
+        const tree = await projectGit.createPlanningCheckout(project, {
+            planId: plan.id,
+            sessionId: "planner-session",
+            targetBranch: "main",
+            startCommit,
+            branch,
+        });
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(first.writer!);
+        const registry = openRegistry(project);
+        await writeFile(join(tree.path, "source.txt"), "committed work\n");
+        git(tree.path, "commit", "-qam", "Keep this commit");
+        const tip = git(tree.path, "rev-parse", "HEAD");
+        await writeFile(join(tree.path, "notes.txt"), "pending work\n");
+        await registry.setWorktree(plan.id, undefined);
+        let confirmed = false;
+        const next = await startActiveExecutionWorkflow({
+            project,
+            planId: plan.id,
+            host: executionHost(cwd, () => {
+                confirmed = true;
+                return Promise.resolve(proceed);
+            }),
+        });
+        try {
+            expect(confirmed).toBe(true);
+            expect(next.executionId).not.toBe(first.executionId);
+            expect(next.baselineTree).toBe(first.baselineTree);
+            expect(next.executionCwd).toBe(tree.path);
+            expect(next.worktreeBranch).toBe(branch);
+            expect((await registry.get(plan.id))?.branch).toBe(branch);
+            expect(git(tree.path, "rev-parse", "HEAD")).toBe(tip);
+            expect(await readFile(join(tree.path, "notes.txt"), "utf8")).toBe("pending work\n");
         } finally {
             await plans.unlock(next.writer!);
         }

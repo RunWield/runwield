@@ -1194,6 +1194,10 @@ for (const entrance of ["selection", "direct", "router"] as const) {
                 await fsWriteFile(join(linked, "staged.txt"), "Staged launch edit\n");
                 await git(linked, ["add", "staged.txt"]);
                 await fsWriteFile(join(linked, "untracked.txt"), "Untracked launch edit\n");
+                const defaultHead = await git(projectRoot, ["rev-parse", "refs/heads/main"]);
+                const linkedHead = await git(linked, ["rev-parse", "HEAD"]);
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
                 const runtime = createSessionRuntime();
                 try {
                     const { sessionId } = await runtime.createSession({
@@ -1216,6 +1220,18 @@ for (const entrance of ["selection", "direct", "router"] as const) {
                             true,
                         );
                     }
+                    let reviewed = false;
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: () => true,
+                        requestInteraction(request) {
+                            equal(request.type, "plan_review");
+                            reviewed = true;
+                            return Promise.resolve({
+                                outcome: "accepted",
+                                _meta: { approved: true, approvalAction: "save" },
+                            });
+                        },
+                    });
                     setModelResponseFactories([
                         ...(entrance === "router"
                             ? [
@@ -1240,18 +1256,42 @@ for (const entrance of ["selection", "direct", "router"] as const) {
                             return fauxAssistantMessage(
                                 fauxToolCall("bash", {
                                     command:
-                                        "git status --porcelain -- README.md staged.txt untracked.txt; printf 'end'",
+                                        "git status --porcelain -- README.md staged.txt untracked.txt; printf 'end'; printf 'Architect notes' > architect-notes.txt",
                                 }),
                             );
                         },
                         ({ messages }) => {
                             assertStringIncludes(JSON.stringify(messages.at(-1)), '"text":"end');
-                            return fauxAssistantMessage(fauxText("Architect read the committed files."));
+                            return fauxAssistantMessage(
+                                fauxToolCall("write_plan", {
+                                    mode: "review",
+                                    name: "isolated-epic",
+                                    type: "epic",
+                                    body: "# Isolated Epic",
+                                }),
+                            );
                         },
                     ]);
-                    await runtime.promptUserTurn(sessionId, { initialRequest: "Read the code before designing." });
-                    equal(await runtime.getLastAssistantText(sessionId), "Architect read the committed files.");
+                    const turn = await runtime.promptUserTurn(sessionId, {
+                        initialRequest: "Read the code before designing.",
+                    });
+                    assert(turn.ok, turn.error ?? "Architect turn failed");
+                    assert(reviewed, "Architect did not open Epic review");
+                    const epic = await plans.get("isolated-epic");
+                    const tree = await projectGit.worktree(project, epic.id);
+                    assert(tree, "Epic review must keep the managed planning worktree");
+                    const path = await fsRealpath(tree.path);
+                    assert(path !== (await fsRealpath(projectRoot)) && path !== (await fsRealpath(linked)));
+                    equal(await git(path, ["rev-parse", "HEAD"]), defaultHead);
+                    equal(tree.branch, "epic/isolated-epic");
+                    equal(await fsReadFile(join(path, "architect-notes.txt"), "utf8"), "Architect notes");
+                    equal(await git(projectRoot, ["branch", "--list", "wld/*"]), "");
+                    await rejects(fsReadFile(join(projectRoot, "architect-notes.txt")), { code: "ENOENT" });
+                    await rejects(fsReadFile(join(linked, "architect-notes.txt")), { code: "ENOENT" });
+                    equal(await git(projectRoot, ["branch", "--show-current"]), "main");
+                    equal(await git(projectRoot, ["rev-parse", "HEAD"]), defaultHead);
                     equal(await git(linked, ["branch", "--show-current"]), "fixture-linked");
+                    equal(await git(linked, ["rev-parse", "HEAD"]), linkedHead);
                     equal(await fsReadFile(join(linked, "README.md"), "utf8"), "Unstaged launch edit\n");
                     equal(await git(linked, ["show", ":staged.txt"]), "Staged launch edit");
                     equal(await fsReadFile(join(linked, "untracked.txt"), "utf8"), "Untracked launch edit\n");

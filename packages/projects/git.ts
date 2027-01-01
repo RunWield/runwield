@@ -137,7 +137,6 @@ async function inspectMissingWorktree(
     const reservedHere =
         reservedBranch &&
         !registration?.worktree &&
-        !planning &&
         records.some((record) => {
             const [location, ...fields] = record.split("\0");
             return (
@@ -239,7 +238,7 @@ async function recreateWorktree(
         // A surviving checkout can already contain user edits. A new checkout needs its own proof of completion.
         await registry.setRecreationSetup(planId, { startCommit, files, checkoutComplete: present });
         if (planning) {
-            if (!(await registry.bindCheckout(planning.id, planId)))
+            if (!(await registry.bindCheckout(planning.id, planId, branch)))
                 throw new Error(`Could not bind planning checkout ${planning.id} at ${path} to Plan ${planId}.`);
         } else {
             await registry.setWorktree(planId, worktree, branch);
@@ -342,10 +341,7 @@ async function prepareWorktree(
     await assertContainedPath(project.path, path);
     const namedBranch = branch !== undefined;
     branch ??= planningCheckoutBranch(planId);
-    if (namedBranch) await verifyWorktreeBranch(project, path, branch);
-    const ref = `refs/heads/${branch}`;
-    const attach =
-        namedBranch && (await git(project.root, "for-each-ref", "--format=%(refname)", ref)).split("\n").includes(ref);
+    const attach = namedBranch && (await verifyWorktreeBranch(project, path, branch));
     const present = await lstat(path).catch((error: Error & { code?: string }) => {
         if (error.code !== "ENOENT") throw error;
         return undefined;
@@ -455,6 +451,7 @@ export interface NewPlanningCheckout {
     sessionId: string;
     sourceBranch?: string;
     targetBranch: string;
+    /** The committed source for a new branch. An existing branch keeps its own tip. */
     startCommit: string;
     /** Bind the checkout to an existing Plan immediately. */
     planId?: string;
@@ -466,17 +463,18 @@ async function createPlanningCheckout(project: Project, options: NewPlanningChec
     const registry = openRegistry(project);
     const { planId, branch } = options;
     const id = randomUUID();
-    if (branch !== undefined) {
-        if (!planId) throw new Error("An explicit planning branch requires a Plan ID.");
-        await verifyWorktreeBranch(project, planningCheckoutPath(project, id), branch);
-    }
-    const baseCommit = await git(
+    if (branch !== undefined && !planId) throw new Error("An explicit planning branch requires a Plan ID.");
+    const reuse =
+        branch !== undefined && (await verifyWorktreeBranch(project, planningCheckoutPath(project, id), branch));
+    const targetCommit = await git(
         project.root,
         "rev-parse",
         "--verify",
         "--end-of-options",
         `${options.startCommit}^{commit}`,
     );
+    const baseCommit = reuse ? await branchHead(project.root, branch) : targetCommit;
+    const replayBaseCommit = reuse ? await git(project.root, "merge-base", targetCommit, baseCommit) : baseCommit;
     const pendingSetup = await capturePlanningSetup(project.root, baseCommit);
     const checkout: PlanningCheckout = {
         id,
@@ -484,6 +482,7 @@ async function createPlanningCheckout(project: Project, options: NewPlanningChec
         sourceBranch: options.sourceBranch ?? options.targetBranch,
         targetBranch: options.targetBranch,
         baseCommit,
+        ...(replayBaseCommit !== baseCommit && { replayBaseCommit }),
         ...(pendingSetup.length > 0 && { pendingSetup }),
         createdAt: new Date().toISOString(),
     };

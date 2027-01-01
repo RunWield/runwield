@@ -34,11 +34,14 @@ test("a fresh matching clone opens the saved family, Session and records while p
     t.after(async () => {
         await runtime.closeAllSessions();
         sessionStore.close();
-        const worktree = await projectGit.worktree(project, plan.id).catch(() => undefined);
-        if (worktree) await git(root, ["worktree", "remove", "--force", worktree.path]).catch(() => undefined);
+        for (const id of [plan.id, epic.id]) {
+            const worktree = await projectGit.worktree(project, id).catch(() => undefined);
+            if (worktree) await git(root, ["worktree", "remove", "--force", worktree.path]).catch(() => undefined);
+        }
         await rm(root, { recursive: true, force: true });
         await rm(other, { recursive: true, force: true });
     });
+    await projectGit.prepareWorktree(project, epic.id, "main", undefined, "epic/epic");
     const older = await plans.write({ name: "completed", body: "Completed work." });
     const record = await workRecords.write({
         name: "system notes",
@@ -53,7 +56,7 @@ test("a fresh matching clone opens the saved family, Session and records while p
 
     const workflow = await openCheckoutWorkflow({ cwd: root, planName: plan.name, planId: plan.id });
     const first = await workflow.startOrResume();
-    assert.equal(first.state.worktreeBaseBranch, "main");
+    assert.equal(first.state.worktreeBaseBranch, "epic/epic");
     const cwd = first.state.executionCwd!;
     await writeFile(join(cwd, "before.txt"), "pending work\n");
     await first.release();
