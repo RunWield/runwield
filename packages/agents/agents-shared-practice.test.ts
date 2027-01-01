@@ -539,3 +539,40 @@ test("Planner keeps descriptive names stable when child order changes", async ()
     assertStringIncludes(prompt, "Keep existing numbered filenames and references stable");
     assertEquals(prompt.includes("re-number the other plans"), false);
 });
+
+test("Planner includes Proofs of Concept, Reconsider If, Decision Priorities, proactive exploration, and wld-question guidance", async () => {
+    const { systemPrompt } = await agentRegistry.get("planner");
+    const prompt = systemPrompt.replaceAll(/\s+/g, " ");
+    assertStringIncludes(prompt, "## Proofs of Concept");
+    assertStringIncludes(prompt, 'delegate_agent` with `mode: "write"');
+    assertStringIncludes(prompt, "Scoped Proofs of Concept delegated under _Proofs of Concept_");
+    assertStringIncludes(prompt, "### Reconsider If");
+    assertStringIncludes(prompt, "### Decision Priorities");
+    assertStringIncludes(prompt, "background: true");
+    assertStringIncludes(prompt, "keep write Proofs of Concept user-authorized");
+    assertStringIncludes(prompt, "```wld-question");
+    assertStringIncludes(
+        prompt,
+        "keep consequential, divergent decisions in chat conversation before drafting the Plan",
+    );
+    assertStringIncludes(prompt, "yes_no");
+    assertStringIncludes(prompt, "multiple_choice");
+});
+
+test("Plan executors receive Reconsider If and Decision Priorities rules from plan-execution", async () => {
+    for (const agentName of PLAN_EXECUTION_PERSONAS) {
+        const { systemPrompt } = await agentRegistry.get(agentName);
+        const prompt = systemPrompt.replaceAll(/\s+/g, " ");
+        assertStringIncludes(prompt, "**Reconsider If** trigger");
+        assertStringIncludes(prompt, "never call `task_completed`");
+        assertStringIncludes(prompt, "record_plan_deviation");
+        assertStringIncludes(prompt, "**Decision Priorities**");
+    }
+});
+
+test("Plan format includes Reconsider If, Decision Priorities, and wld-question guidance", async () => {
+    const format = await fsReadFile(join(BUNDLED_AGENT_DEFS, "document-formats", "planner-plan-format.md"), "utf8");
+    assertStringIncludes(format, "### Reconsider If");
+    assertStringIncludes(format, "### Decision Priorities");
+    assertStringIncludes(format, "```wld-question");
+});

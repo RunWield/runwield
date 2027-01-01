@@ -12,6 +12,15 @@ What problem/request this plan addresses and the intended outcome.
 When a PRD informs the work, link the owning capabilities. Identify the behavior to preserve or restore and any
 proposed changes to what users or integrations can do or who has access.
 
+For residual low-risk choices or unconfirmed defaults that remain after the planning conversation settles, optionally
+place ` ```wld-question ` JSON blocks near the top of the Plan (here or under `## Objective`) with a recommended
+default instead of burying them under `Edge Cases & Considerations`. Keep consequential decisions in chat first. Supported
+types match `packages/browser-review/react/plan-questions.ts` (`yes_no`, `text`, `multiple_choice`):
+
+```wld-question
+{"id":"preserve-legacy-alias","type":"yes_no","prompt":"Keep the existing alias during rollout?","default":true}
+```
+
 ## Objective
 
 What will be built/changed and why.
@@ -33,6 +42,13 @@ alert header, followed by a quoted blank line and a short explanation. Without a
 > **Reuse the existing reader**
 >
 > One reader keeps navigation and printing the same everywhere Plans are read.
+
+Optional subsections when the Plan merits them (omit both on routine, mechanical Plans):
+
+- `### Reconsider If` — 2–3 concrete facts discovered during execution that invalidate this approach and require
+  stopping.
+- `### Decision Priorities` — 1–3 specific tie-breakers for small unforeseen trade-offs inside this Plan. Skip generic
+  advice.
 
 ## Expected Change Surface
 

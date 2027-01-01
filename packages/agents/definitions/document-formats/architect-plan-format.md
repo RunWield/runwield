@@ -12,6 +12,10 @@ What problem/request this plan addresses and the intended outcome.
 When PRDs inform the Epic, link their owning capability headings and distinguish existing behavior from proposed
 additions, changes, and removals. Preserve user outcomes across capability and eventual child-Plan boundaries.
 
+Optionally place ` ```wld-question ` JSON blocks (`yes_no`, `text`, or `multiple_choice` matching
+`packages/browser-review/react/plan-questions.ts`) near the top of the Epic strictly for residual low-risk defaults that
+remain after the architecture conversation settles. Keep consequential decisions in chat first.
+
 ## Objective
 
 Clear statement of what changes and why. Reference any ADRs created. Name the main option you did not take and what it
