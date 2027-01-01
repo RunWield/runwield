@@ -56,6 +56,15 @@ Optional subsections when the Plan merits them (omit both on routine, mechanical
 - Compatibility or migration concerns
 - Open assumptions (if any)
 
+## Approval Confirmation
+
+Include this optional section only when proposing `supersedes` Work Record IDs. Omit it completely when no Work Records
+are superseded — never write a placeholder stating that none are proposed.
+
+Before approval, show each proposed `supersedes` Work Record ID and explain why this Plan will materially replace that
+record rather than only overlap it. Ask the user to confirm the list. Do not write a `supersedes` value until the user
+confirms it. An existing declared value is already confirmed; preserve it unless the user changes it.
+
 ## Expected Change Surface
 
 The boundaries this change is expected to touch. This list is guidance, not an allowlist: verify the real footprint
@@ -101,12 +110,6 @@ add any new capability identified during planning and update the status of each 
 affected requirements, scenarios, and references as needed. Keep unfinished scope labeled target or deferred.
 Keep implementation details out of the PRD. Omit this step when the work only restores or preserves
 documented behavior.
-
-## Approval Confirmation
-
-Before approval, show each proposed `supersedes` Work Record ID and explain why this Plan will materially replace that
-record rather than only overlap it. Ask the user to confirm the list. Do not write a `supersedes` value until the user
-confirms it. An existing declared value is already confirmed; preserve it unless the user changes it.
 
 ## Verification Plan
 

@@ -90,3 +90,48 @@ test("canonical Execution sections start collapsed with 18px chevron and counts,
         );
     }, canonicalPlan);
 });
+
+test("placeholder Approval Confirmation collapses between Execution sections while real supersedes stay visible", async () => {
+    const withPlaceholder = [
+        "# Sample Plan",
+        "",
+        "## Implementation Steps",
+        "",
+        "- Step one outcome.",
+        "",
+        "## Approval Confirmation",
+        "",
+        "No `supersedes` Work Record IDs are proposed for this Plan.",
+        "",
+        "## Verification Plan",
+        "",
+        "- Check one passes.",
+    ].join("\n");
+
+    await withReview(({ container }) => {
+        const disclosures = [...container.querySelectorAll(".rw-exec-disclosure")];
+        assertEquals(disclosures.length, 3);
+        assertStringIncludes(disclosures[1].textContent, "Approval Confirmation");
+        assertStringIncludes(disclosures[1].textContent, "0 supersedes");
+        assertEquals(disclosures[1].getAttribute("aria-expanded"), "false");
+    }, withPlaceholder);
+
+    const withRealSupersedes = [
+        "# Sample Plan",
+        "",
+        "## Approval Confirmation",
+        "",
+        "- `WR-123` — materially replaces the old auth flow.",
+        "",
+        "## Implementation Steps",
+        "",
+        "- Step one outcome.",
+    ].join("\n");
+
+    await withReview(({ container }) => {
+        const disclosures = [...container.querySelectorAll(".rw-exec-disclosure")];
+        assertEquals(disclosures.length, 1);
+        assertStringIncludes(disclosures[0].textContent, "Implementation Steps");
+        assertStringIncludes(container.textContent, "WR-123");
+    }, withRealSupersedes);
+});

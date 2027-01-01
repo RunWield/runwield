@@ -67,6 +67,34 @@ test("findExecutionSections matches canonical Execution sections in new order an
     expect(legacySections[0]?.bodyBlockIds).toEqual(["step-1"]);
 });
 
+test("findExecutionSections collapses placeholder Approval Confirmation and keeps real supersedes visible", () => {
+    const placeholderPlan: Block[] = [
+        heading("steps", 2, "Implementation Steps"),
+        listItem("step-1", "Step 1"),
+        heading("approval", 2, "Approval Confirmation"),
+        paragraph("approval-p", "No `supersedes` Work Record IDs are proposed for this Plan."),
+        heading("ver", 2, "Verification Plan"),
+        listItem("ver-1", "Check 1"),
+    ];
+    const placeholderSections = findExecutionSections(placeholderPlan, []);
+    expect(placeholderSections.map((section) => [section.title, section.countLabel])).toEqual([
+        ["Implementation Steps", "1 step"],
+        ["Approval Confirmation", "0 supersedes"],
+        ["Verification Plan", "1 check"],
+    ]);
+
+    const realSupersedesPlan: Block[] = [
+        heading("edge", 2, "Edge Cases & Considerations"),
+        listItem("edge-1", "Risk one"),
+        heading("approval", 2, "Approval Confirmation"),
+        listItem("approval-1", "WR-123 — replaces old auth flow"),
+        heading("steps", 2, "Implementation Steps"),
+        listItem("step-1", "Step 1"),
+    ];
+    const realSections = findExecutionSections(realSupersedesPlan, []);
+    expect(realSections.map((section) => section.title)).toEqual(["Implementation Steps"]);
+});
+
 test("findExecutionSections returns empty list for non-canonical plans", () => {
     const productDraft: Block[] = [
         heading("h1", 1, "Product Draft"),

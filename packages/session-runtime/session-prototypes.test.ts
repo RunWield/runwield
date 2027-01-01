@@ -179,3 +179,160 @@ test("plan_prototype defaults to technical scope for planner and architect", asy
         expect(listed[0]?.latestRevision.states).toEqual([]);
     });
 });
+
+test("plan_prototype promote copies any Session prototype onto a Plan across agents and Sessions", async () => {
+    await withTempProject(async (root, projectId) => {
+        const project = projects.inspect(root)!;
+        const { plans } = openPlanStore(project);
+        const techPlan = await plans.write({ name: "tech-promote-plan", body: "# Tech Promote" });
+        const productPlan = await plans.write({ name: "product-promote-plan", body: "# Product Promote" });
+
+        const sourceSessionId = "sess-ideator-src";
+        await submitSessionPrototype(project, sourceSessionId, {
+            prototypeId: "checkout-explore",
+            title: "Checkout Exploration",
+            html: htmlV2,
+            screens: [{ id: "cart", label: "Cart" }],
+            states: [{ id: "empty", label: "Empty" }],
+            initHook: "setPrototypeState",
+        });
+
+        // Cross-session list works without active managed capability.
+        const plannerOtherSession: PrototypeToolSession = {
+            getManagedMetadata: () => ({ projectId, runwieldSessionId: "sess-planner-other" }),
+        };
+        const plannerTool = createPlanPrototypeTool(root, plannerOtherSession, "planner");
+        const listed = await plannerTool.execute(
+            "call-list",
+            { action: "list", sourceSessionId },
+            undefined,
+            undefined,
+            {} as ExtensionToolContext,
+        );
+        expect(listed.content[0]?.type === "text" && listed.content[0].text).toContain("checkout-explore");
+
+        // Planner promotes an Ideator-created prototype with default technical scope.
+        const promotedTech = await plannerTool.execute(
+            "call-promote-tech",
+            {
+                action: "promote",
+                planId: techPlan.id,
+                sourceSessionId,
+                prototypeId: "checkout-explore",
+            },
+            undefined,
+            undefined,
+            {} as ExtensionToolContext,
+        );
+        expect(promotedTech.content[0]?.type === "text" && promotedTech.content[0].text).toContain(
+            `session:${sourceSessionId}/checkout-explore@rev-1 -> ${techPlan.id}/checkout-explore@rev-1`,
+        );
+        const techList = await plans.listPrototypes(techPlan.id);
+        expect(techList[0]?.scope).toBe("technical");
+        expect(techList[0]?.latestRevision.screens).toEqual([{ id: "cart", label: "Cart" }]);
+        expect(techList[0]?.latestRevision.states).toEqual([{ id: "empty", label: "Empty" }]);
+        expect(techList[0]?.latestRevision.initHook).toBe("setPrototypeState");
+        const techRead = await plans.readPrototype(
+            { planId: techPlan.id, prototypeId: "checkout-explore", revisionId: "rev-1" },
+            { requestingPlanId: techPlan.id },
+        );
+        expect(techRead.html).toBe(htmlV2);
+
+        // Product Planner promotes from active Session with targetPrototypeId and title overrides.
+        const productSession: PrototypeToolSession = {
+            getManagedMetadata: () => ({ projectId, runwieldSessionId: sourceSessionId }),
+        };
+        const productTool = createPlanPrototypeTool(root, productSession, "product-planner");
+        await productTool.execute(
+            "call-promote-product",
+            {
+                action: "promote",
+                planId: productPlan.id,
+                prototypeId: "checkout-explore",
+                targetPrototypeId: "checkout-ux",
+                title: "Checkout UX",
+            },
+            undefined,
+            undefined,
+            {} as ExtensionToolContext,
+        );
+        const productList = await plans.listPrototypes(productPlan.id);
+        expect(productList[0]?.prototypeId).toBe("checkout-ux");
+        expect(productList[0]?.title).toBe("Checkout UX");
+        expect(productList[0]?.scope).toBeUndefined();
+
+        // Missing required arguments and tampered source HTML fail.
+        await expect(
+            plannerTool.execute(
+                "call-no-plan",
+                { action: "promote", sourceSessionId, prototypeId: "checkout-explore" },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            ),
+        ).rejects.toThrow(/requires planId/);
+        await expect(
+            plannerTool.execute(
+                "call-no-proto",
+                { action: "promote", planId: techPlan.id, sourceSessionId },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            ),
+        ).rejects.toThrow(/requires prototypeId/);
+        const unhostedTool = createPlanPrototypeTool(root, undefined, "planner");
+        await expect(
+            unhostedTool.execute(
+                "call-no-session",
+                { action: "promote", planId: techPlan.id, prototypeId: "checkout-explore" },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            ),
+        ).rejects.toThrow(/active managed Session or sourceSessionId/);
+
+        // Cross-session write (submit/retire) is still rejected.
+        await expect(
+            createPlanPrototypeTool(
+                root,
+                {
+                    getManagedMetadata: () => ({ projectId, runwieldSessionId: "sess-other" }),
+                    getManagedOperationCapability: () => ({
+                        registerArtifact: () => {
+                            throw new Error("should not register");
+                        },
+                    }),
+                },
+                "planner",
+            ).execute(
+                "call-cross-retire",
+                { action: "retire", sourceSessionId, prototypeId: "checkout-explore" },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            ),
+        ).rejects.toThrow(/active Session/);
+
+        const htmlPath = join(
+            bundleDir(projectSessionDirectory(project), sourceSessionId),
+            "prototypes",
+            "checkout-explore",
+            "rev-1.html",
+        );
+        await writeFile(htmlPath, "<html>tampered</html>", "utf8");
+        await expect(
+            plannerTool.execute(
+                "call-tampered",
+                {
+                    action: "promote",
+                    planId: techPlan.id,
+                    sourceSessionId,
+                    prototypeId: "checkout-explore",
+                },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            ),
+        ).rejects.toThrow(/integrity check/);
+    });
+});
