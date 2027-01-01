@@ -40,7 +40,6 @@ import type {
     PrototypeListItem,
     PrototypeRevision,
     PrototypeRevisionRef,
-    PrototypeScope,
     PrototypeScreen,
     PrototypeState,
     ReadPrototypeResult,
