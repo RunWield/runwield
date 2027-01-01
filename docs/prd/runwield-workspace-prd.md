@@ -907,21 +907,21 @@ secrets and credentials out of documents, Session Transcripts, repository artifa
 
 ### Retained Local Prototype Review
 
-**Requirement: Inspect and annotate sealed Plan prototypes inside Plan Review.** `PlanReviewSurface` displays a
-`Prototype` mode when a reviewed Plan has active prototypes, rendering them in `HtmlViewer` with
-`sandbox="allow-scripts"`, `resourcePolicy="self-contained"`, and `displayedContextAttributes` for `screen` and `state`.
-Reviewers can switch prototypes, revisions, screens, and states, toggle `Interact` and `Annotate` modes (keyboard and
-narrow-screen accessible), and invalidate stale frame context on navigation or revision changes. Queued prototype
-annotations carry exact Plan/prototype/revision IDs, screen/state, anchor, and original element/text into
-`sendPlannerMessage`, `buildPlanReviewFeedback`, `reviewDenyApi`, `buildPlanConversationRequest`, and
-`packages/workflow/segment-handoff.ts` without storing comments in the Plan Store or Plan share server.
-Session-scoped prototypes (created without a `planId`, such as by Ideator) open in `PrototypeArtifactSurface` with the
-same sandboxed `HtmlViewer`, revision/screen/state selectors, and `Interact`/`Annotate` controls, and send formatted
-annotation feedback back to the active Session.
+**Requirement: Inspect and annotate local prototypes in the browser.** When a reviewed Plan has active prototypes,
+Plan Review offers a `Prototype` view that renders each sealed HTML revision in a self-contained sandbox. Reviewers
+can switch prototypes, revisions, screens, and states (when declared), toggle between `Interact` and `Annotate` modes
+on desktop, keyboard, and narrow screens, and queue element-level feedback without storing comments in the Plan Store
+or Plan share server. Queued annotations carry the exact prototype, revision, screen or state context, and target
+element back into Planner conversation and approval handoff, while excluded notes stay out of approval.
 
-**Acceptance scenario:** Switching to `Prototype` mode renders the sealed HTML inside the self-contained sandbox,
-switches screens/states cleanly, includes queued prototype feedback in planner conversation and approval handoff, and
-drops excluded notes from approval.
+Session-scoped prototypes (created before a Plan exists, such as in Ideator) open from Session artifacts in the same
+sandboxed interactive viewer with revision, screen, and state switching, `Interact` and `Annotate` modes, and an
+action to send formatted annotation feedback directly back to the active Session.
+
+**Acceptance scenario:** Switching to `Prototype` mode renders the sealed HTML in a self-contained sandbox, switches
+screens and states cleanly, carries queued annotations into Planner conversation and approval handoff, and drops
+excluded notes from approval. Opening a Session-scoped prototype from Session artifacts lets the user interact,
+annotate elements, and send feedback back to the Session.
 
 ### Product Review and Technical Handoff
 
