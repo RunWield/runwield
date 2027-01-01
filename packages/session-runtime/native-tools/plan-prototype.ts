@@ -11,9 +11,23 @@ import { assertContainedPath } from "@runwield/resources/fs";
 import { toolRegistry } from "@runwield/tools";
 import { lstat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { ManagedOperationCapability } from "../managed-operation.ts";
 import type { NativePlanSubmissionSession } from "../plan-review-submission/session.ts";
+import {
+    listSessionPrototypes,
+    readSessionPrototype,
+    retireSessionPrototype,
+    submitSessionPrototype,
+    type ReadSessionPrototypeResult,
+    type SubmitSessionPrototypeResult,
+} from "../session-prototypes.ts";
 
 const { definition } = toolRegistry.get("plan_prototype");
+
+export type PrototypeToolSession = Pick<NativePlanSubmissionSession, "getManagedMetadata"> & {
+    getPlanningWriter?: NativePlanSubmissionSession["getPlanningWriter"];
+    getManagedOperationCapability?(): Pick<ManagedOperationCapability, "registerArtifact"> | null;
+};
 
 async function readContainedPrototypeFile(cwd: string, filePath: string): Promise<string> {
     const trimmed = filePath.trim();
@@ -30,11 +44,15 @@ async function readContainedPrototypeFile(cwd: string, filePath: string): Promis
 
 type PlanPrototypeToolDetails =
     | { planId: string; prototypes: PrototypeListItem[] }
+    | { sessionId: string; prototypes: PrototypeListItem[] }
     | SubmitPrototypeResult
+    | SubmitSessionPrototypeResult
     | ReadPrototypeResult
-    | { planId: string; prototypeId: string; retired: true };
+    | ReadSessionPrototypeResult
+    | { planId: string; prototypeId: string; retired: true }
+    | { sessionId: string; prototypeId: string; retired: true };
 
-export function createPlanPrototypeTool(cwd: string, hostedSession?: NativePlanSubmissionSession) {
+export function createPlanPrototypeTool(cwd: string, hostedSession?: PrototypeToolSession, agentName?: string) {
     return defineTool<typeof definition.parameters, PlanPrototypeToolDetails>({
         ...definition,
         async execute(_callId, input) {
@@ -44,20 +62,107 @@ export function createPlanPrototypeTool(cwd: string, hostedSession?: NativePlanS
             if (identity && identity.projectId !== project.id) {
                 throw new Error("The Session belongs to a different Project.");
             }
+            const planId = input.planId?.trim();
+
+            if (!planId) {
+                const capability = hostedSession?.getManagedOperationCapability?.() ?? null;
+                if (!identity || !capability) {
+                    throw new Error(
+                        "Session-scoped plan_prototype requires an active managed Session, or supply planId.",
+                    );
+                }
+                const sessionId = identity.runwieldSessionId;
+                if (input.action === "list") {
+                    const items = await listSessionPrototypes(project, sessionId, {
+                        includeRetired: input.includeRetired === true,
+                    });
+                    const lines = items.map(
+                        (item) =>
+                            `${item.prototypeId} (${item.title}) — latest: ${item.latestRevision.revisionId}, revisions: ${item.revisions.length}${item.retiredAt ? " [retired]" : ""}`,
+                    );
+                    return {
+                        content: [{ type: "text", text: lines.join("\n") || "No prototypes found." }],
+                        details: { sessionId, prototypes: items },
+                    };
+                }
+                const prototypeId = input.prototypeId?.trim();
+                if (!prototypeId) throw new Error(`Action "${input.action}" requires prototypeId.`);
+                if (input.action === "submit") {
+                    if (!input.filePath) throw new Error('Action "submit" requires filePath.');
+                    if (!input.title) throw new Error('Action "submit" requires title.');
+                    const html = await readContainedPrototypeFile(cwd, input.filePath);
+                    const result = await submitSessionPrototype(project, sessionId, {
+                        prototypeId,
+                        title: input.title,
+                        html,
+                        screens: input.screens ?? [],
+                        states: input.states ?? [],
+                        ...(input.initHook ? { initHook: input.initHook } : {}),
+                    });
+                    capability.registerArtifact({
+                        kind: "prototype",
+                        path: `prototypes/${prototypeId}`,
+                        title: input.title,
+                        registeredBy: agentName?.trim() || "agent",
+                    });
+                    const status = result.deduplicated ? "Existing identical revision" : "Sealed prototype revision";
+                    return {
+                        content: [
+                            {
+                                type: "text",
+                                text: `${status}: session:${sessionId}/${result.ref.prototypeId}@${result.ref.revisionId} (${result.revision.title}). The user can open and annotate it from Session Artifacts.`,
+                            },
+                        ],
+                        details: result,
+                    };
+                }
+                if (input.action === "read") {
+                    let revisionId = input.revisionId?.trim();
+                    if (!revisionId) {
+                        const list = await listSessionPrototypes(project, sessionId, { includeRetired: true });
+                        const entry = list.find((item) => item.prototypeId === prototypeId);
+                        if (!entry) throw new Error(`Prototype "${prototypeId}" not found on Session "${sessionId}".`);
+                        revisionId = entry.latestRevision.revisionId;
+                    }
+                    const result = await readSessionPrototype(project, { sessionId, prototypeId, revisionId });
+                    return {
+                        content: [
+                            {
+                                type: "text",
+                                text: [
+                                    `${result.title} (${result.ref.prototypeId}@${result.ref.revisionId})`,
+                                    `Digest: ${result.revision.digest}`,
+                                    `Screens: ${result.revision.screens.map((s) => `${s.id} (${s.label})`).join(", ") || "none"}`,
+                                    `States: ${result.revision.states.map((s) => `${s.id} (${s.label})`).join(", ") || "none"}`,
+                                    "",
+                                    result.html,
+                                ].join("\n"),
+                            },
+                        ],
+                        details: result,
+                    };
+                }
+                await retireSessionPrototype(project, sessionId, prototypeId);
+                return {
+                    content: [{ type: "text", text: `Retired prototype "${prototypeId}" on Session "${sessionId}".` }],
+                    details: { sessionId, prototypeId, retired: true },
+                };
+            }
+
             const { plans } = openPlanStore(project);
-            const writer = hostedSession?.getPlanningWriter?.(project.id, input.planId);
+            const writer = hostedSession?.getPlanningWriter?.(project.id, planId);
 
             if (input.action === "list") {
-                const items = await plans.listPrototypes(input.planId, {
+                const items = await plans.listPrototypes(planId, {
                     includeRetired: input.includeRetired === true,
                 });
                 const lines = items.map(
                     (item) =>
-                        `${item.prototypeId} (${item.title}) — latest: ${item.latestRevision.revisionId}, revisions: ${item.revisions.length}${item.retiredAt ? " [retired]" : ""}`,
+                        `${item.prototypeId} (${item.title}) — latest: ${item.latestRevision.revisionId}, revisions: ${item.revisions.length}${item.scope ? ` [${item.scope}]` : ""}${item.retiredAt ? " [retired]" : ""}`,
                 );
                 return {
                     content: [{ type: "text", text: lines.join("\n") || "No prototypes found." }],
-                    details: { planId: input.planId, prototypes: items },
+                    details: { planId, prototypes: items },
                 };
             }
 
@@ -67,17 +172,18 @@ export function createPlanPrototypeTool(cwd: string, hostedSession?: NativePlanS
             if (input.action === "submit") {
                 if (!input.filePath) throw new Error('Action "submit" requires filePath.');
                 if (!input.title) throw new Error('Action "submit" requires title.');
-                if (!input.screens) throw new Error('Action "submit" requires screens.');
-                if (!input.states) throw new Error('Action "submit" requires states.');
                 const html = await readContainedPrototypeFile(cwd, input.filePath);
+                const scope =
+                    input.scope ?? (agentName === "planner" || agentName === "architect" ? "technical" : undefined);
                 const result = await plans.submitPrototype(
-                    input.planId,
+                    planId,
                     {
                         prototypeId,
                         title: input.title,
                         html,
-                        screens: input.screens,
-                        states: input.states,
+                        ...(scope ? { scope } : {}),
+                        screens: input.screens ?? [],
+                        states: input.states ?? [],
                         ...(input.initHook ? { initHook: input.initHook } : {}),
                     },
                     writer,
@@ -98,13 +204,13 @@ export function createPlanPrototypeTool(cwd: string, hostedSession?: NativePlanS
             if (input.action === "read") {
                 let revisionId = input.revisionId?.trim();
                 if (!revisionId) {
-                    const list = await plans.listPrototypes(input.planId, { includeRetired: true });
+                    const list = await plans.listPrototypes(planId, { includeRetired: true });
                     const entry = list.find((item) => item.prototypeId === prototypeId);
-                    if (!entry) throw new Error(`Prototype "${prototypeId}" not found on Plan "${input.planId}".`);
+                    if (!entry) throw new Error(`Prototype "${prototypeId}" not found on Plan "${planId}".`);
                     revisionId = entry.latestRevision.revisionId;
                 }
-                const ref: PrototypeRevisionRef = { planId: input.planId, prototypeId, revisionId };
-                const result = await plans.readPrototype(ref, { requestingPlanId: input.planId });
+                const ref: PrototypeRevisionRef = { planId, prototypeId, revisionId };
+                const result = await plans.readPrototype(ref, { requestingPlanId: planId });
                 return {
                     content: [
                         {
@@ -123,10 +229,10 @@ export function createPlanPrototypeTool(cwd: string, hostedSession?: NativePlanS
                 };
             }
 
-            await plans.retirePrototype(input.planId, prototypeId, writer, input.expectedRevision);
+            await plans.retirePrototype(planId, prototypeId, writer, input.expectedRevision);
             return {
-                content: [{ type: "text", text: `Retired prototype "${prototypeId}" on Plan "${input.planId}".` }],
-                details: { planId: input.planId, prototypeId, retired: true },
+                content: [{ type: "text", text: `Retired prototype "${prototypeId}" on Plan "${planId}".` }],
+                details: { planId, prototypeId, retired: true },
             };
         },
     });

@@ -3597,17 +3597,23 @@ failures. If an export stops before RunWield learns the result, the delivery sho
 
 ### Retained Local Prototype Storage and Tooling
 
-**Requirement: Store and serve sealed local prototype revisions on saved Plans.** `@runwield/plan-store` provides
-Plan-scoped `submitPrototype`, `listPrototypes`, `readPrototype`, and `retirePrototype` operations with versioned
-metadata (`version: 1`), SHA-256 integrity checks, content + manifest deduplication, optimistic `expectedRevision`
-checks, and atomic writes under `<planDir>/prototypes/<prototypeId>/<revisionId>.html`. The `plan_prototype` tool
-exposes `submit`, `list`, `read`, and `retire` while enforcing workspace containment and cross-Plan isolation (parent
-Plans may only be read by themselves or their direct children). Prototypes are retained across Plan rename, archive,
-and restore, removed on family deletion, and excluded from Git commits, delivery copies, and Plan sharing.
+**Requirement: Retain local interactive prototypes on Plans and Sessions.** Planning Agents can attach, revise, list,
+inspect, and retire self-contained local HTML prototypes without changing repository files. Prototypes attached to a
+Plan can be product visuals (reviewed as part of Product Agreement) or technical decision artifacts (for Planner and
+Architect, which do not reopen an accepted Product Agreement). Prototypes can also be attached directly to an active
+Session before a Plan exists (such as during Ideator exploration) and appear in the Session's artifacts. Multi-screen
+and multi-state navigation are optional; single-view artifacts require no extra structure.
 
-**Acceptance scenario:** Submitting a contained HTML file seals `rev-1`, deduplicates identical re-submissions, rejects
-stale `expectedRevision` or path escapes, retains revisions across rename/archive/restore, and omits prototype bytes and
-metadata from shared payloads and delivery copies.
+Prototypes stay isolated to their owning Project, Session, or Plan family (a child Plan may read its parent's
+prototypes, never another Plan's). Identical resubmissions are deduplicated, stale concurrent updates and paths
+outside the workspace are rejected, and Plan prototypes survive rename, archive, and restore, are removed when the
+Plan family is deleted, and stay excluded from Git commits, delivery copies, and Plan sharing.
+
+**Acceptance scenario:** Attaching a local HTML prototype seals a revision, deduplicates identical resubmissions,
+rejects stale updates or paths outside the workspace, and excludes prototypes from Git commits, delivery copies, and
+shared Plans. Adding or updating a technical prototype on a product-origin Plan leaves the accepted Product Agreement
+intact. Attaching a prototype without a Plan links it to the active Session so the user can open it from Session
+artifacts.
 
 ### Product Planner and Technical Handoff
 

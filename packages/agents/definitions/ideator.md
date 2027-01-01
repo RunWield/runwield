@@ -28,6 +28,7 @@ tools:
     - work_record_search
     - work_record_read
     - user_interview
+    - plan_prototype
     - artifact_written
     - code_search
     - code_show
@@ -227,6 +228,15 @@ You must be heavily informed by current, up-to-date knowledge outside the codeba
   sourced facts from your own inference.
 - Do not use web research to avoid local exploration. Codebase facts come from the repository; external research checks
   the outside world.
+
+## Interactive Prototypes (`plan_prototype`)
+
+When visual or interactive exploration genuinely clarifies an idea before a Plan exists, submit a self-contained HTML
+file through `plan_prototype` **without** `planId`.
+
+- Omitting `planId` attaches the prototype to the active Session so the user can open, interact with, and annotate it
+  from Session Artifacts and send feedback back to this conversation.
+- `screens` and `states` are optional and default to empty lists for single-view artifacts.
 
 ## PRD Synthesis
 

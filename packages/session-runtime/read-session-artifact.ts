@@ -4,9 +4,17 @@ import { projects } from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
 import { formatDeliveryReportText, parseDeliveryReport } from "@runwield/workflow/delivery-report";
 import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
+import { readSessionPrototypeForArtifact, type SessionPrototypeArtifactData } from "./session-prototypes.ts";
 
 interface RegisteredProject {
-    projectId: string;
+    projectId?: string;
+    runwieldSessionId?: string;
+}
+
+export interface LoadedSessionArtifact extends SessionArtifactReference {
+    markdown: string;
+    imageBaseDir: string;
+    prototype?: SessionPrototypeArtifactData;
 }
 
 export async function readProjectArtifact(
@@ -53,15 +61,38 @@ export async function readSessionArtifact(
     root: string,
     artifact: SessionArtifactReference,
     registration?: RegisteredProject,
-) {
+): Promise<LoadedSessionArtifact> {
     const { kind, path } = artifact;
+    if (kind === "prototype" && path.startsWith("prototypes/")) {
+        const runwieldSessionId = registration?.runwieldSessionId?.trim();
+        if (!runwieldSessionId) {
+            throw new Error("Session prototype artifact requires a Session ID.");
+        }
+        const project = projects.inspect(root);
+        if (!project || (registration?.projectId && registration.projectId !== project.id)) {
+            throw new Error("The Session Project is unavailable.");
+        }
+        const prototypeId = path.slice("prototypes/".length);
+        const prototype = await readSessionPrototypeForArtifact(project, runwieldSessionId, prototypeId);
+        return {
+            ...artifact,
+            markdown: "",
+            imageBaseDir: project.root,
+            prototype,
+        };
+    }
     if (
         kind === "plan" ||
         kind === "work-record" ||
         (kind === "epic-artifact" && path.startsWith("qa/")) ||
         (kind === "report" && path.startsWith("delivery/"))
     ) {
-        const { markdown, imageBaseDir } = await readProjectArtifact(root, path, kind, registration);
+        const { markdown, imageBaseDir } = await readProjectArtifact(
+            root,
+            path,
+            kind,
+            registration?.projectId ? { projectId: registration.projectId } : undefined,
+        );
         return { ...artifact, markdown, imageBaseDir };
     }
     const canonicalRoot = await fsRealpath(root);
