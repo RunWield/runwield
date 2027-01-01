@@ -199,7 +199,7 @@ test("Submit Answers sends every pending answer without other drafts or repeats 
     }, plan);
 });
 
-test("question forms mount at their source location after an indented example", async () => {
+test("valid questions pin into the top tray while indented examples keep their raw code block", async () => {
     const example = '    ```wld-question\n    {"id":"scope","type":"text","prompt":"Example only"}\n    ```\n\n';
     await withReview(
         ({ container }) => {
@@ -208,9 +208,14 @@ test("question forms mount at their source location after an indented example", 
             );
             assertEquals(codeBlocks.length, 3);
             assertEquals(codeBlocks[0].querySelector("pre").hidden, false);
-            assertEquals(codeBlocks[0].querySelector(".rw-question-card"), null);
-            assertStringIncludes(codeBlocks[1].querySelector(".rw-question-card").textContent, "Who can use links?");
-            assertStringIncludes(codeBlocks[2].querySelector(".rw-question-card").textContent, "Keep old links?");
+            assertEquals(codeBlocks[1].querySelector("pre").hidden, true);
+            assertEquals(codeBlocks[2].querySelector("pre").hidden, true);
+            const tray = container.querySelector(".rw-questions-tray");
+            assertEquals(Boolean(tray), true);
+            const cards = [...tray.querySelectorAll(".rw-question-card")];
+            assertEquals(cards.length, 2);
+            assertStringIncludes(cards[0].textContent, "Who can use links?");
+            assertStringIncludes(cards[1].textContent, "Keep old links?");
         },
         "---\ntitle: Review\n---\n\n" + example + plan,
     );

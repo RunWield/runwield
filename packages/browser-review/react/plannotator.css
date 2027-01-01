@@ -2235,3 +2235,58 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
         max-width: 10rem;
     }
 }
+
+/* Shared dark tonal separation and document legibility across review and artifact surfaces. */
+.rw-plan-review .rw-plan-document-canvas > .bg-card,
+.rw-artifact-read .bg-card {
+    background: transparent;
+    box-shadow: none;
+}
+
+.rw-plan-review .rw-plan-document-canvas h2,
+.rw-artifact-read [data-print-region="article"] h2,
+.rw-artifact-read article h2 {
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--rw-border);
+    color: var(--rw-text-strong);
+}
+
+.rw-plan-review .rw-plan-document-canvas h3,
+.rw-artifact-read [data-print-region="article"] h3,
+.rw-artifact-read article h3 {
+    color: var(--rw-brand);
+}
+
+.rw-plan-review .rw-plan-document-canvas pre,
+.rw-artifact-read [data-print-region="article"] pre,
+.rw-artifact-read article pre,
+.rw-code-review .review-comment-markdown pre {
+    background: var(--rw-code-bg, #080d1a) !important;
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-card);
+}
+
+.rw-plan-review .rw-plan-document-canvas :not(pre) > code,
+.rw-artifact-read [data-print-region="article"] :not(pre) > code,
+.rw-artifact-read article :not(pre) > code,
+.rw-code-review .review-comment-markdown :not(pre) > code {
+    color: var(--rw-accent-text);
+    background: var(--rw-surface-raised);
+    border: 1px solid color-mix(in srgb, var(--rw-border-strong) 55%, transparent);
+    border-radius: 4px;
+    padding: 0.08rem 0.35rem;
+}
+
+.rw-plan-review .rw-plan-document-canvas table,
+.rw-artifact-read [data-print-region="article"] table,
+.rw-artifact-read article table {
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-card);
+}
+
+.rw-plan-review .rw-plan-document-canvas thead th,
+.rw-artifact-read [data-print-region="article"] thead th,
+.rw-artifact-read article thead th {
+    background: var(--rw-surface);
+    color: var(--rw-text-muted);
+}

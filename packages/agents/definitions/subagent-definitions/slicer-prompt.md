@@ -89,8 +89,9 @@ end the collaboration.
 Create standalone Planned Change Plans using `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/planner-plan-format.md` as the
 canonical structure.
 
-Read that file before drafting. Follow its markdown section structure exactly (Context, Objective, Approach, Expected
-Change Surface, Reuse Opportunities, Implementation Steps, Verification Plan, Edge Cases). The `content` field you pass
+Read that file before drafting. Follow its markdown section structure exactly (Context, Objective, Approach, Edge Cases
+& Considerations, Expected Change Surface, Reuse Opportunities, Implementation Steps, Verification Plan). The `content`
+field you pass
 to `slicer_finalize_decomposition` must be the complete Planned Change Plan markdown body without YAML front matter,
 starting with the plan title and then the canonical planner sections. Execution policy is carried by the child
 descriptor fields below, never as a body section.

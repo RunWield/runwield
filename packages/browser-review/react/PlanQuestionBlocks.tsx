@@ -1,5 +1,5 @@
 import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
-import { useEffect, useId, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Block } from "@plannotator/ui/types.ts";
 import type { PlanQuestionAnswer, PlanQuestionBlock } from "./plan-questions.ts";
@@ -16,12 +16,16 @@ interface PlanQuestionBlocksProps {
     onSubmitAnswers?: () => void;
     onAnswer: (id: string, value: boolean | string) => void;
 }
-interface QuestionMount {
+interface ErrorMount {
     question: PlanQuestionBlock;
     target: HTMLElement;
 }
 
-/** Mount beside the upstream code block, and restore its source on unmount. */
+/**
+ * Pins valid `wld-question` forms into a single attention tray above the Plan
+ * document while hiding their raw source blocks. Invalid question fences stay
+ * visible inline with their parse error right beneath them.
+ */
 export function PlanQuestionBlocks({
     containerRef,
     markdown,
@@ -34,11 +38,25 @@ export function PlanQuestionBlocks({
     onSubmitAnswers,
     pendingAnswerCount,
 }: PlanQuestionBlocksProps) {
-    const [mounts, setMounts] = useState<QuestionMount[]>([]);
+    const [errorMounts, setErrorMounts] = useState<ErrorMount[]>([]);
+    const validQuestions = useMemo(
+        () => questions.filter((block) => !block.error && block.question && block.id),
+        [questions],
+    );
+    const unansweredCount = useMemo(
+        () =>
+            validQuestions.filter((block) => {
+                const entry = answers.find((answer) => answer.id === block.id);
+                if (entry === undefined) return true;
+                return typeof entry.value === "string" && entry.value.trim().length === 0;
+            }).length,
+        [validQuestions, answers],
+    );
+
     useEffect(() => {
         const codeBlocks = blocks.filter((block) => block.type === "code" && block.language === "wld-question");
         const cleanups: (() => void)[] = [];
-        const next: QuestionMount[] = [];
+        const nextErrors: ErrorMount[] = [];
         questions.forEach((question) => {
             const startLine = markdown.slice(0, question.start).split("\n").length;
             const block = codeBlocks.find((candidate) => candidate.startLine === startLine);
@@ -48,46 +66,75 @@ export function PlanQuestionBlocks({
             ).find((candidate) => candidate.dataset.blockId === block.id);
             const pre = element?.querySelector("pre");
             if (!element || !pre) return;
-            const target = document.createElement("div");
-            element.append(target);
-            if (!question.error) {
+            if (question.error) {
+                const target = document.createElement("div");
+                element.append(target);
+                nextErrors.push({ question, target });
+                cleanups.push(() => {
+                    target.remove();
+                });
+            } else {
                 pre.hidden = true;
                 element.classList.add("rw-plan-question-mounted");
+                cleanups.push(() => {
+                    pre.hidden = false;
+                    element.classList.remove("rw-plan-question-mounted");
+                });
             }
-            next.push({ question, target });
-            cleanups.push(() => {
-                pre.hidden = false;
-                element.classList.remove("rw-plan-question-mounted");
-                target.remove();
-            });
         });
-        setMounts(next);
+        setErrorMounts(nextErrors);
         return () => cleanups.forEach((cleanup) => cleanup());
     }, [blocks, questions, containerRef, markdown]);
-    return mounts.map(({ question: block, target }, index) =>
-        createPortal(
-            block.error ? (
-                <p className="rw-question-error" role="note">
-                    Plan Question: {block.error}
-                </p>
-            ) : (
-                <QuestionForm
-                    block={block}
-                    value={answers.find((answer) => answer.id === block.id)?.value}
-                    onAnswer={onAnswer}
-                    busy={busy}
-                    sent={sentAnswers?.some(
-                        (answer) =>
-                            answer.id === block.id &&
-                            answer.value === answers.find((candidate) => candidate.id === block.id)?.value,
-                    )}
-                    onSubmitAnswers={onSubmitAnswers}
-                    pendingAnswerCount={pendingAnswerCount}
-                />
-            ),
-            target,
-            String(index),
-        ),
+
+    const allAnswered = validQuestions.length > 0 && unansweredCount === 0;
+
+    return (
+        <>
+            {validQuestions.length > 0 && (
+                <section
+                    className="rw-questions-tray"
+                    aria-label="Open defaults"
+                    data-all-answered={allAnswered ? "true" : "false"}
+                    data-print-hide
+                >
+                    <div className="rw-questions-tray-header">
+                        <span className="rw-questions-tray-title">Open defaults</span>
+                        <span className="rw-questions-badge" role="status">
+                            {allAnswered
+                                ? "All confirmed"
+                                : `${unansweredCount} unanswered · recommended defaults apply on approval`}
+                        </span>
+                    </div>
+                    <div className="rw-questions-tray-grid">
+                        {validQuestions.map((block) => (
+                            <QuestionForm
+                                key={block.id}
+                                block={block}
+                                value={answers.find((answer) => answer.id === block.id)?.value}
+                                onAnswer={onAnswer}
+                                busy={busy}
+                                sent={sentAnswers?.some(
+                                    (answer) =>
+                                        answer.id === block.id &&
+                                        answer.value === answers.find((candidate) => candidate.id === block.id)?.value,
+                                )}
+                                onSubmitAnswers={onSubmitAnswers}
+                                pendingAnswerCount={pendingAnswerCount}
+                            />
+                        ))}
+                    </div>
+                </section>
+            )}
+            {errorMounts.map(({ question: block, target }, index) =>
+                createPortal(
+                    <p className="rw-question-error" role="note">
+                        Plan Question: {block.error}
+                    </p>,
+                    target,
+                    String(index),
+                ),
+            )}
+        </>
     );
 }
 
@@ -135,7 +182,7 @@ function QuestionForm({ block, value, onAnswer, busy, sent, onSubmitAnswers, pen
                         />
                     </>
                 ) : (
-                    <>
+                    <div className="rw-question-options">
                         {choices.map((choice) => (
                             <label className="rw-question-option" key={String(choice.value)}>
                                 <input
@@ -150,37 +197,35 @@ function QuestionForm({ block, value, onAnswer, busy, sent, onSubmitAnswers, pen
                                 <span>
                                     {choice.label || String(choice.value)}
                                     {question.default === choice.value && (
-                                        <span className="rw-question-help"> — Recommended</span>
+                                        <span className="rw-question-rec"> — Recommended</span>
                                     )}
                                 </span>
                             </label>
                         ))}
                         {question.type === "multiple_choice" && (
-                            <>
-                                <label className="rw-question-option">
-                                    <input
-                                        type="radio"
-                                        name={`plan-question-${fieldId}`}
-                                        checked={isOther}
-                                        onChange={() => {
-                                            setOtherSelected(true);
-                                            onAnswer(id, "");
-                                        }}
-                                    />
-                                    <span>Other</span>
-                                </label>
-                                {isOther && (
-                                    <textarea
-                                        className="rw-plan-question-other"
-                                        placeholder="Enter your answer"
-                                        aria-label={`Other answer: ${question.prompt}`}
-                                        value={typeof value === "string" && isOther ? value : ""}
-                                        onChange={(event) => onAnswer(id, event.target.value)}
-                                    />
-                                )}
-                            </>
+                            <label className="rw-question-option">
+                                <input
+                                    type="radio"
+                                    name={`plan-question-${fieldId}`}
+                                    checked={isOther}
+                                    onChange={() => {
+                                        setOtherSelected(true);
+                                        onAnswer(id, "");
+                                    }}
+                                />
+                                <span>Other</span>
+                            </label>
                         )}
-                    </>
+                    </div>
+                )}
+                {question.type === "multiple_choice" && isOther && (
+                    <textarea
+                        className="rw-plan-question-other"
+                        placeholder="Enter your answer"
+                        aria-label={`Other answer: ${question.prompt}`}
+                        value={typeof value === "string" && isOther ? value : ""}
+                        onChange={(event) => onAnswer(id, event.target.value)}
+                    />
                 )}
             </fieldset>
             {sent ? (

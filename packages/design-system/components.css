@@ -2568,3 +2568,192 @@ button.danger-action:disabled {
         min-height: 44px;
     }
 }
+
+/* Pinned Plan Questions tray at the top of Plan Review. */
+.rw-questions-tray {
+    margin: 0 0 1.25rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid color-mix(in srgb, var(--rw-warning) 35%, transparent);
+    border-radius: var(--rw-radius-panel);
+    background: color-mix(in srgb, var(--rw-warning) 6%, transparent);
+}
+
+.rw-questions-tray[data-all-answered="true"] {
+    border-color: color-mix(in srgb, var(--rw-brand) 35%, transparent);
+    background: color-mix(in srgb, var(--rw-brand) 5%, transparent);
+}
+
+.rw-questions-tray-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+}
+
+.rw-questions-tray-title {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--rw-warning);
+}
+
+.rw-questions-tray[data-all-answered="true"] .rw-questions-tray-title {
+    color: var(--rw-brand);
+}
+
+.rw-questions-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--rw-radius-pill);
+    border: 1px solid color-mix(in srgb, var(--rw-warning) 35%, transparent);
+    background: color-mix(in srgb, var(--rw-warning) 10%, transparent);
+    color: var(--rw-warning);
+    font-size: 0.7rem;
+    font-weight: 500;
+}
+
+.rw-questions-tray[data-all-answered="true"] .rw-questions-badge {
+    border-color: color-mix(in srgb, var(--rw-brand) 35%, transparent);
+    background: color-mix(in srgb, var(--rw-brand) 12%, transparent);
+    color: var(--rw-brand);
+}
+
+.rw-questions-tray-grid {
+    display: grid;
+    gap: 0.65rem;
+}
+
+.rw-questions-tray .rw-question-card {
+    width: 100%;
+    gap: 0.5rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-card);
+    background: var(--rw-surface);
+    color: var(--rw-text);
+}
+
+.rw-questions-tray legend {
+    margin-bottom: 0.35rem;
+    padding: 0;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--rw-text);
+}
+
+.rw-questions-tray .rw-question-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+}
+
+.rw-questions-tray .rw-question-option {
+    min-height: 1.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+.rw-questions-tray .rw-question-rec {
+    color: var(--rw-brand);
+    font-size: 0.75rem;
+}
+
+.rw-questions-tray textarea:focus-visible,
+.rw-questions-tray input:focus-visible {
+    outline: 2px solid var(--rw-accent);
+    outline-offset: 2px;
+}
+
+.rw-questions-tray input[type="radio"] {
+    accent-color: var(--rw-accent);
+}
+
+/* Collapsible Execution Contract sections inside Plan Review. */
+.rw-exec-collapse-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin: 1.5rem 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px dashed var(--rw-border-strong);
+    border-radius: var(--rw-radius-card);
+    background: var(--rw-surface-muted);
+    color: var(--rw-text-muted);
+    font-size: 0.78rem;
+}
+
+.rw-exec-disclosure {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0.6rem 0 0.4rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-card);
+    background: var(--rw-surface);
+    color: var(--rw-text);
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background-color 140ms ease,
+        border-color 140ms ease;
+}
+
+.rw-exec-disclosure:hover {
+    background: var(--rw-surface-raised);
+    border-color: var(--rw-border-strong);
+}
+
+.rw-exec-disclosure:focus-visible {
+    outline: 2px solid var(--rw-accent);
+    outline-offset: 2px;
+}
+
+.rw-exec-chevron {
+    width: 1.15rem;
+    height: 1.15rem;
+    flex-shrink: 0;
+    color: var(--rw-text-muted);
+    transition:
+        transform 150ms ease,
+        color 150ms ease;
+}
+
+.rw-exec-disclosure[aria-expanded="true"] .rw-exec-chevron {
+    transform: rotate(90deg);
+    color: var(--rw-accent);
+}
+
+.rw-exec-meta {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+}
+
+.rw-exec-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--rw-radius-pill);
+    border: 1px solid var(--rw-border-strong);
+    background: var(--rw-surface-raised);
+    color: var(--rw-text-muted);
+}
+
+.rw-exec-pill-accent {
+    color: var(--rw-accent);
+    border-color: color-mix(in srgb, var(--rw-accent) 40%, transparent);
+    background: color-mix(in srgb, var(--rw-accent) 12%, transparent);
+}
