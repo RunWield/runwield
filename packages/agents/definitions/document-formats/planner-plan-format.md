@@ -50,6 +50,12 @@ Optional subsections when the Plan merits them (omit both on routine, mechanical
 - `### Decision Priorities` — 1–3 specific tie-breakers for small unforeseen trade-offs inside this Plan. Skip generic
   advice.
 
+## Edge Cases & Considerations
+
+- One per line, Risk plus mitigation
+- Compatibility or migration concerns
+- Open assumptions (if any)
+
 ## Expected Change Surface
 
 The boundaries this change is expected to touch. This list is guidance, not an allowlist: verify the real footprint
@@ -125,9 +131,3 @@ confirms it. An existing declared value is already confirmed; preserve it unless
 
 Include this optional subsection when the Plan claims scenarios. Start each bullet with one bold scenario ID. Add the
 full Given/When/Then text after the ID for a Plan-local scenario.
-
-## Edge Cases & Considerations
-
-- One per line, Risk plus mitigation
-- Compatibility or migration concerns
-- Open assumptions (if any)

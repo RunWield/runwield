@@ -1,6 +1,7 @@
 // @ts-nocheck: Component props and event-handler types are implicit.
 import { ArtifactReadSurface } from "./ArtifactReadSurface.tsx";
 import { PlanQuestionBlocks } from "./PlanQuestionBlocks.tsx";
+import { PlanExecutionSections } from "./PlanExecutionSections.tsx";
 import { parsePlanQuestions, settlePlanQuestions } from "./plan-questions.ts";
 import { useReviewAnnotations } from "./use-review-annotations.ts";
 import { useReviewRevision } from "./use-review-revision.ts";
@@ -353,6 +354,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (compactLayout && annotationsOpen) setSidebarOpen(false);
     }, [compactLayout, annotationsOpen]);
     const reviewRef = useRef(null);
+    const documentCanvasRef = useRef(null);
     const contentsSidebarId = useId();
     const annotationsSidebarId = useId();
     useLayoutEffect(() => {
@@ -1958,7 +1960,25 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                             className="rw-plannotator-scroll-area"
                                             onViewportReady={setScrollViewport}
                                         >
-                                            <div className="rw-plan-document-canvas">
+                                            <div className="rw-plan-document-canvas" ref={documentCanvasRef}>
+                                                <PlanQuestionBlocks
+                                                    containerRef={documentCanvasRef}
+                                                    markdown={plan}
+                                                    blocks={parsed.blocks}
+                                                    questions={questions}
+                                                    answers={questionAnswers}
+                                                    onAnswer={answerQuestion}
+                                                    sentAnswers={sentAnswers}
+                                                    busy={plannerWorking || submitting !== null || reviewGroup?.busy}
+                                                    pendingAnswerCount={
+                                                        queueItems.find((item) => item.type === "answers").count
+                                                    }
+                                                    onSubmitAnswers={
+                                                        conversationEnabled
+                                                            ? () => sendPlannerMessage({ answersOnly: true })
+                                                            : undefined
+                                                    }
+                                                />
                                                 <Viewer
                                                     key={plan}
                                                     ref={viewerHandleRef}
@@ -1990,23 +2010,12 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                     onOpenLinkedDoc={codeFilePopout.open}
                                                     onToggleCheckbox={toggleCheckbox}
                                                 />
-                                                <PlanQuestionBlocks
-                                                    containerRef={reviewRef}
-                                                    markdown={plan}
+                                                <PlanExecutionSections
+                                                    containerRef={documentCanvasRef}
                                                     blocks={parsed.blocks}
-                                                    questions={questions}
-                                                    answers={questionAnswers}
-                                                    onAnswer={answerQuestion}
-                                                    sentAnswers={sentAnswers}
-                                                    busy={plannerWorking || submitting !== null || reviewGroup?.busy}
-                                                    pendingAnswerCount={
-                                                        queueItems.find((item) => item.type === "answers").count
-                                                    }
-                                                    onSubmitAnswers={
-                                                        conversationEnabled
-                                                            ? () => sendPlannerMessage({ answersOnly: true })
-                                                            : undefined
-                                                    }
+                                                    annotations={annotations}
+                                                    selectedAnnotationId={selectedAnnotationId}
+                                                    activeSection={activeSection}
                                                 />
                                             </div>
                                         </OverlayScrollArea>

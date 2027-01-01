@@ -575,4 +575,8 @@ test("Plan format includes Reconsider If, Decision Priorities, and wld-question 
     assertStringIncludes(format, "### Reconsider If");
     assertStringIncludes(format, "### Decision Priorities");
     assertStringIncludes(format, "```wld-question");
+    const approachIndex = format.indexOf("\n## Approach\n");
+    const edgeCasesIndex = format.indexOf("\n## Edge Cases & Considerations\n");
+    const surfaceIndex = format.indexOf("\n## Expected Change Surface\n");
+    assertEquals(approachIndex >= 0 && edgeCasesIndex > approachIndex && surfaceIndex > edgeCasesIndex, true);
 });

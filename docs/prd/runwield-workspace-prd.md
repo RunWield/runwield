@@ -739,6 +739,14 @@ desktop. Users can show or hide Plan details and edit the full Markdown body. St
 the user’s preferred width. Code Review remembers the choice of split or unified view in that browser.
 See [Plan Review document defaults](../design-system.md#plan-review-document-defaults).
 
+**Requirement: Review intent before execution details.** When reviewing a Plan with canonical execution sections
+(`Expected Change Surface`, `Reuse Opportunities`, `Implementation Steps`, `Verification Plan`), those sections start
+collapsed with item counts and note badges while overview sections (`Context`, `Objective`, `Approach`, `Edge Cases &
+Considerations`) stay open. Reviewers can expand any section individually or toggle all execution sections at once.
+Selecting a review note or jumping from Contents expands the target section automatically. Open Plan Questions pin near
+the top of the review with a live count of unanswered defaults so reviewers see every open choice before approving.
+Printing includes the full expanded document.
+
 **Requirement: Navigate a review.** Plan Review offers Contents and Versions. In Code Review, users can
 open **List options** in the Files panel to group files by kind or browse the ungrouped tree. Grouping
 by Git status is available when the status matches the displayed comparison. Code Review remembers
