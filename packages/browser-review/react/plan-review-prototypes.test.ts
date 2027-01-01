@@ -185,3 +185,25 @@ test("matchesPrototypeHandoffAnnotation matches comments with newlines and extra
         ),
     ).toBe(false);
 });
+
+test("Session-scoped prototype annotations format and round-trip without planId", () => {
+    const base = samplePrototypeAnnotation();
+    const sessionItem: PrototypeAnnotationItem = {
+        ...base,
+        prototypeRef: {
+            sessionId: "sess-99",
+            prototypeId: "state-explorer",
+            revisionId: "rev-1",
+        },
+        prototypeTitle: "State Explorer",
+    };
+    const formatted = formatPrototypeAnnotationsFeedback([sessionItem]);
+    expect(formatted).toContain("session:sess-99/state-explorer@rev-1");
+    const [handoff] = toPrototypeHandoffAnnotations([sessionItem]);
+    expect(handoff.prototypeRef).toEqual({
+        sessionId: "sess-99",
+        prototypeId: "state-explorer",
+        revisionId: "rev-1",
+    });
+    expect(matchesPrototypeHandoffAnnotation(sessionItem, handoff)).toBe(true);
+});

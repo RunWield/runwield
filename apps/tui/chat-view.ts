@@ -524,7 +524,9 @@ async function createChatViewInternal(options: ChatViewOptions): Promise<ChatVie
                 ));
             const artifact = snapshot.artifacts.find((item) => item.artifactId === artifactId);
             if (!artifact || disposed) return;
-            const document = await readSessionArtifact(snapshot.cwd, artifact);
+            const document = await readSessionArtifact(snapshot.cwd, artifact, {
+                runwieldSessionId: options.getSessionId(),
+            });
             const surface = await startArtifactReadSurface({
                 cwd: snapshot.cwd,
                 markdown: document.markdown,
@@ -532,6 +534,14 @@ async function createChatViewInternal(options: ChatViewOptions): Promise<ChatVie
                 title: artifact.title,
                 path: artifact.path,
                 imageBaseDir: document.imageBaseDir,
+                ...(document.prototype
+                    ? {
+                          sessionId: document.prototype.sessionId,
+                          prototype: document.prototype.item,
+                          initialRevisionId: document.prototype.revision.revisionId,
+                          html: document.prototype.html,
+                      }
+                    : {}),
                 browser: options.browser,
             });
             if (disposed) {

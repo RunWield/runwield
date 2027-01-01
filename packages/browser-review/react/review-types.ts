@@ -41,6 +41,7 @@ export type ArtifactReadOptions = {
         | "work-record"
         | "epic-artifact"
         | "report"
+        | "prototype"
         | "design-system"
         | "domain-language"
         | "document";

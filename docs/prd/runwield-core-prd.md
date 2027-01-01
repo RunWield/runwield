@@ -3597,13 +3597,18 @@ failures. If an export stops before RunWield learns the result, the delivery sho
 
 ### Retained Local Prototype Storage and Tooling
 
-**Requirement: Store and serve sealed local prototype revisions on saved Plans.** `@runwield/plan-store` provides
-Plan-scoped `submitPrototype`, `listPrototypes`, `readPrototype`, and `retirePrototype` operations with versioned
-metadata (`version: 1`), SHA-256 integrity checks, content + manifest deduplication, optimistic `expectedRevision`
-checks, and atomic writes under `<planDir>/prototypes/<prototypeId>/<revisionId>.html`. The `plan_prototype` tool
-exposes `submit`, `list`, `read`, and `retire` while enforcing workspace containment and cross-Plan isolation (parent
-Plans may only be read by themselves or their direct children). Prototypes are retained across Plan rename, archive,
-and restore, removed on family deletion, and excluded from Git commits, delivery copies, and Plan sharing.
+**Requirement: Store and serve sealed local prototype revisions on saved Plans and Sessions.** `@runwield/plan-store`
+provides Plan-scoped `submitPrototype`, `listPrototypes`, `readPrototype`, and `retirePrototype` operations with
+versioned metadata (`version: 1`), SHA-256 integrity checks, content + manifest deduplication, optimistic
+`expectedRevision` checks, optional `screens`/`states` (defaulting to empty lists for single-view artifacts), and
+atomic writes under `<planDir>/prototypes/<prototypeId>/<revisionId>.html`. Entries accept an optional `scope`
+(`"product"` default, or `"technical"` for Planner and Architect decision artifacts); technical prototypes do not
+reopen an accepted Product Agreement. The `plan_prototype` tool exposes `submit`, `list`, `read`, and `retire` while
+enforcing workspace containment and cross-Plan isolation (parent Plans may only be read by themselves or their direct
+children). When `planId` is omitted (for Ideator or pre-Plan exploration), `plan_prototype` stores revisions under the
+active Session bundle (`<bundleDir>/prototypes/<prototypeId>/<revisionId>.html`) and registers a `"prototype"`
+Session artifact. Plan prototypes are retained across Plan rename, archive, and restore, removed on family deletion, and
+excluded from Git commits, delivery copies, and Plan sharing.
 
 **Acceptance scenario:** Submitting a contained HTML file seals `rev-1`, deduplicates identical re-submissions, rejects
 stale `expectedRevision` or path escapes, retains revisions across rename/archive/restore, and omits prototype bytes and

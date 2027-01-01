@@ -95,6 +95,8 @@ export interface PrototypeRevisionRef {
     revisionId: string;
 }
 
+export type PrototypeScope = "product" | "technical";
+
 export interface PrototypeRevision {
     revisionId: string;
     title: string;
@@ -108,6 +110,7 @@ export interface PrototypeRevision {
 export interface PrototypeEntry {
     prototypeId: string;
     title: string;
+    scope?: PrototypeScope;
     retiredAt?: string;
     revisions: PrototypeRevision[];
 }
@@ -121,8 +124,9 @@ export interface SubmitPrototypeInput {
     prototypeId: string;
     title: string;
     html: string;
-    screens: PrototypeScreen[];
-    states: PrototypeState[];
+    scope?: PrototypeScope;
+    screens?: PrototypeScreen[];
+    states?: PrototypeState[];
     initHook?: string;
 }
 
@@ -135,6 +139,7 @@ export interface SubmitPrototypeResult {
 export interface PrototypeListItem {
     prototypeId: string;
     title: string;
+    scope?: PrototypeScope;
     retiredAt?: string;
     latestRevision: PrototypeRevision;
     revisions: PrototypeRevision[];
@@ -143,6 +148,7 @@ export interface PrototypeListItem {
 export interface ReadPrototypeResult {
     ref: PrototypeRevisionRef;
     title: string;
+    scope?: PrototypeScope;
     revision: PrototypeRevision;
     html: string;
     retiredAt?: string;
@@ -216,7 +222,7 @@ export function activePrototypeRefs(plan: Pick<Plan, "id" | "prototypes">): Prot
     if (!meta?.items?.length) return [];
     const refs: PrototypeRevisionRef[] = [];
     for (const item of meta.items) {
-        if (item.retiredAt) continue;
+        if (item.retiredAt || item.scope === "technical") continue;
         const latest = item.revisions[item.revisions.length - 1];
         if (!latest) continue;
         refs.push({ planId: plan.id, prototypeId: item.prototypeId, revisionId: latest.revisionId });
@@ -379,6 +385,9 @@ export function validatePrototypesMetadata(
             throw new Error(`Malformed prototypes metadata: duplicate prototypeId "${entry.prototypeId}".`);
         }
         seenProtoIds.add(entry.prototypeId);
+        if (entry.scope !== undefined && entry.scope !== "product" && entry.scope !== "technical") {
+            throw new Error(`Malformed prototypes metadata: invalid scope "${String(entry.scope)}".`);
+        }
         if (entry.retiredAt !== undefined && !isNonEmptyString(entry.retiredAt)) {
             throw new Error("Malformed prototypes metadata: invalid retiredAt.");
         }

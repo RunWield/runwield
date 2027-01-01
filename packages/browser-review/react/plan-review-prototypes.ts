@@ -23,17 +23,21 @@ export interface PrototypeRevisionSummary {
 export interface PrototypeListItem {
     prototypeId: string;
     title: string;
+    scope?: "product" | "technical";
     retiredAt?: string;
     latestRevision: PrototypeRevisionSummary;
     revisions: PrototypeRevisionSummary[];
 }
 
+export interface PrototypeRef {
+    planId?: string;
+    sessionId?: string;
+    prototypeId: string;
+    revisionId: string;
+}
+
 export interface PrototypeAnnotationItem {
-    prototypeRef: {
-        planId: string;
-        prototypeId: string;
-        revisionId: string;
-    };
+    prototypeRef: PrototypeRef;
     prototypeTitle: string;
     screen?: PrototypeScreen;
     state?: PrototypeState;
@@ -41,11 +45,7 @@ export interface PrototypeAnnotationItem {
 }
 
 export interface PrototypeHandoffAnnotation {
-    prototypeRef: {
-        planId: string;
-        prototypeId: string;
-        revisionId: string;
-    };
+    prototypeRef: PrototypeRef;
     prototypeTitle?: string;
     screen?: string;
     state?: string;
@@ -144,11 +144,17 @@ export function formatPrototypeAnnotationState(item: PrototypeAnnotationItem): s
     return undefined;
 }
 
+function formatPrototypeRef(ref: PrototypeRef): string {
+    if (ref.planId) return `${ref.planId}/${ref.prototypeId}@${ref.revisionId}`;
+    if (ref.sessionId) return `session:${ref.sessionId}/${ref.prototypeId}@${ref.revisionId}`;
+    return `${ref.prototypeId}@${ref.revisionId}`;
+}
+
 export function formatPrototypeAnnotationsFeedback(items: readonly PrototypeAnnotationItem[] = []): string {
     if (!items.length) return "";
     const lines = ["## Prototype Feedback", ""];
     items.forEach((item, index) => {
-        const ref = `${item.prototypeRef.planId}/${item.prototypeRef.prototypeId}@${item.prototypeRef.revisionId}`;
+        const ref = formatPrototypeRef(item.prototypeRef);
         const screen = formatPrototypeAnnotationScreen(item);
         const state = formatPrototypeAnnotationState(item);
         const anchor = describePrototypeAnnotationAnchor(item.annotation);
@@ -177,7 +183,8 @@ export function toPrototypeHandoffAnnotations(
 ): PrototypeHandoffAnnotation[] {
     return items.map((item) => ({
         prototypeRef: {
-            planId: item.prototypeRef.planId,
+            ...(item.prototypeRef.planId ? { planId: item.prototypeRef.planId } : {}),
+            ...(item.prototypeRef.sessionId ? { sessionId: item.prototypeRef.sessionId } : {}),
             prototypeId: item.prototypeRef.prototypeId,
             revisionId: item.prototypeRef.revisionId,
         },
@@ -202,7 +209,8 @@ export function matchesPrototypeHandoffAnnotation(
 ): boolean {
     const [handoff] = toPrototypeHandoffAnnotations([item]);
     return (
-        note.prototypeRef.planId === handoff.prototypeRef.planId &&
+        (note.prototypeRef.planId || "") === (handoff.prototypeRef.planId || "") &&
+        (note.prototypeRef.sessionId || "") === (handoff.prototypeRef.sessionId || "") &&
         note.prototypeRef.prototypeId === handoff.prototypeRef.prototypeId &&
         note.prototypeRef.revisionId === handoff.prototypeRef.revisionId &&
         (note.screen || "") === (handoff.screen || "") &&

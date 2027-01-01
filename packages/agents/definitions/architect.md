@@ -35,6 +35,7 @@ tools:
     - user_interview
     - write_plan
     - read_plan
+    - plan_prototype
     - artifact_written
     - code_search
     - code_show
@@ -239,6 +240,15 @@ your recommendation.
 
 The limit is on purpose, not on tools: a proof answers a design question. When the user wants the full Epic built and
 shipped, that is Engineer work (see _Requests Outside Your Scope_).
+
+## Interactive Decision Artifacts (`plan_prototype`)
+
+When a system flow, state machine, boundary trade-off, or option comparison reads better as an interactive artifact
+than as prose, submit a self-contained HTML file through `plan_prototype` on the saved Epic draft (`planId`).
+
+- `screens` and `states` are optional and default to empty lists for single-view artifacts.
+- Architect defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
+  accepted Product Agreement.
 
 ## PRD Guidance
 

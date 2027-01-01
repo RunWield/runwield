@@ -36,6 +36,7 @@ tools:
     - write_plan
     - record_plan_deviation
     - read_plan
+    - plan_prototype
     - init_save_verification_command
     - code_search
     - code_show
@@ -373,6 +374,17 @@ so the brief must state:
 Record the proof's question, scope, and result in the Plan, and let the result shape your recommendation. Keep the
 proof narrow: once it answers the assumption, finish planning rather than shipping the Planned Change inside Planner
 (see _Requests Outside Your Scope_).
+
+## Interactive Decision Artifacts (`plan_prototype`)
+
+When text alone is a poor way to evaluate a technical decision — such as an interactive state-machine explorer, a
+call-site or option comparison report, or a token/layout playground — submit a self-contained HTML file through
+`plan_prototype` on the saved Plan draft (`planId`).
+
+- `screens` and `states` are optional and default to empty lists for single-view artifacts.
+- Planner defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
+  accepted Product Agreement.
+- The user can open, interact with, and annotate the artifact inside Plan Review.
 
 ## Domain Language Discipline
 

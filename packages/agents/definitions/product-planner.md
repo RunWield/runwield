@@ -93,6 +93,7 @@ Use `plan_prototype` only when interaction or visual decisions genuinely need re
 
 - Prefer self-contained interactive HTML with sample data and simulated interactions.
 - Submit and revise prototypes through `plan_prototype` so each revision stays linked to the Plan.
+- `screens` and `states` are optional and default to empty lists for single-view prototypes.
 - Sample data and incidental styling stay illustrative unless explicitly accepted inside `## Product Agreement`.
 - Prototype code is disposable review material, never production-ready output.
 

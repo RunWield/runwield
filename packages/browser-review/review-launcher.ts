@@ -118,11 +118,15 @@ interface PlanReviewSurfaceContent {
 interface ArtifactReadSurfaceOptions {
     cwd: string;
     markdown: string;
-    artifactKind: "plan" | "prd" | "adr" | "work-record" | "epic-artifact" | "report";
+    artifactKind: "plan" | "prd" | "adr" | "work-record" | "epic-artifact" | "report" | "prototype";
     title: string;
     path?: string;
     imageBaseDir?: string;
     notices?: string[];
+    sessionId?: string;
+    prototype?: PrototypeListItem;
+    initialRevisionId?: string;
+    html?: string;
     token?: string;
     browser: BrowserPort;
     onOutput?(output: ReviewServerOutput): void;
@@ -486,24 +490,43 @@ export async function startArtifactReadSurface<TDecision = ReviewDecisionValue>(
     path,
     imageBaseDir,
     notices = [],
+    sessionId,
+    prototype,
+    initialRevisionId,
+    html,
     token = crypto.randomUUID(),
     browser,
     onOutput,
 }: ArtifactReadSurfaceOptions): Promise<ReviewSurface<TDecision>> {
     if (!cwd) throw new Error("startArtifactReadSurface: cwd is required");
+    const reviewPayload =
+        artifactKind === "prototype" && prototype && sessionId && typeof html === "string"
+            ? {
+                  surface: "prototype-artifact" as const,
+                  artifactKind: "prototype" as const,
+                  title,
+                  artifactPath: path,
+                  sessionId,
+                  prototype,
+                  initialRevisionId: initialRevisionId || prototype.latestRevision.revisionId,
+                  html,
+                  prototypeReadUrl: "/api/session-prototype",
+                  launch: "standalone" as const,
+              }
+            : {
+                  surface: "artifact-read" as const,
+                  markdown,
+                  plan: markdown,
+                  artifactKind,
+                  title,
+                  artifactPath: path,
+                  imageBaseDir,
+                  notices,
+              };
     const server = workspaceServer<TDecision>({
         cwd,
         token,
-        reviewPayload: {
-            surface: "artifact-read",
-            markdown,
-            plan: markdown,
-            artifactKind,
-            title,
-            artifactPath: path,
-            imageBaseDir,
-            notices,
-        },
+        reviewPayload,
         reviewType: "plan",
         onOutput,
     });

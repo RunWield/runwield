@@ -11,6 +11,7 @@
         "./plan-review": "./plan-review.ts",
         "./react/ArtifactConversationSidebar": "./react/ArtifactConversationSidebar.tsx",
         "./react/ArtifactReadSurface": "./react/ArtifactReadSurface.tsx",
+        "./react/PrototypeArtifactSurface": "./react/PrototypeArtifactSurface.tsx",
         "./react/CodeReviewSurface": "./react/CodeReviewSurface.tsx",
         "./react/PlanReviewSurface": "./react/PlanReviewSurface.tsx",
         "./react/plan-questions": "./react/plan-questions.ts",

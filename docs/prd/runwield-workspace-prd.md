@@ -915,6 +915,9 @@ narrow-screen accessible), and invalidate stale frame context on navigation or r
 annotations carry exact Plan/prototype/revision IDs, screen/state, anchor, and original element/text into
 `sendPlannerMessage`, `buildPlanReviewFeedback`, `reviewDenyApi`, `buildPlanConversationRequest`, and
 `packages/workflow/segment-handoff.ts` without storing comments in the Plan Store or Plan share server.
+Session-scoped prototypes (created without a `planId`, such as by Ideator) open in `PrototypeArtifactSurface` with the
+same sandboxed `HtmlViewer`, revision/screen/state selectors, and `Interact`/`Annotate` controls, and send formatted
+annotation feedback back to the active Session.
 
 **Acceptance scenario:** Switching to `Prototype` mode renders the sealed HTML inside the self-contained sandbox,
 switches screens/states cleanly, includes queued prototype feedback in planner conversation and approval handoff, and
