@@ -573,20 +573,19 @@ Users see the same Plans, edits, and status in every Session and interface, rega
 The store keeps the saved ID and lifecycle status separate from the Markdown body. Agents can read a Plan
 without opening review.
 
-**Requirement: Plan from committed code.** Before the first Planner or Architect turn in a Git Project, RunWield
-opens a separate planning checkout at the committed tip of the branch where the user started. This includes starting
-in a linked worktree. Staged, unstaged, and untracked application changes in the starting checkout do not enter
-planning. The first draft save links the checkout to the saved Plan. When the Agent submits a change or Epic with
-`write_plan` for review, RunWield assigns its branch without moving the checkout or losing changes. Non-Git planning
-uses the current Project files.
+**Requirement: Plan from committed code.** Before the first planning turn in a Git Project, RunWield opens a separate
+checkout. For a new standalone Plan, Planner starts from committed code in the branch where the user started,
+including a linked worktree. Architect starts a new Epic from its default target. Staged, unstaged, and untracked
+changes in the launch checkout do not enter planning. The first draft save links the planning checkout to the saved Plan.
+Review keeps the same checkout and preserves planning changes. Non-Git planning uses the current Project files.
 
-**Acceptance (CORE-PLAN-10):** `wld agent planner`, `wld agent architect`, and selecting either Agent with `/agent`
-open the planning checkout before the first planning file tool runs. From a linked checkout, the tool reads its
-committed branch files without the launch checkout's staged, unstaged, or untracked edits. `/agent` keeps the history.
+**Acceptance (CORE-PLAN-10):** Starting or selecting Planner opens the planning checkout before the first file tool
+runs. From a linked checkout, Planner sees its committed files and saves the launch branch as the Plan target unless
+another target is configured or specified. `/agent` keeps the conversation history.
 
-**Acceptance (CORE-PLAN-11):** The review opens with the same planning checkout on `plan/<plan-name>` for a change
-or `epic/<epic-name>` for an Epic. The checkout keeps its committed, staged, and unstaged planning work. The launch
-checkout stays unchanged.
+**Acceptance (CORE-PLAN-11):** Review opens with the same checkout on `plan/<plan-name>` for a change or
+`epic/<epic-name>` for an Epic, unless the user names another Epic branch. The checkout keeps its committed, staged,
+and unstaged planning work. The launch checkout stays unchanged, and the temporary branch is removed.
 
 **Acceptance: Keep reading the same code after a branch switch.** A user starts planning on `feature/login` and switches
 their checkout to `main`. After RunWield restarts, Planner still reads the committed login code and any edits made in
@@ -750,13 +749,12 @@ stays untouched.
 **Requirement: Preserve existing child Plans.** Revising an Epic’s breakdown preserves each child’s saved edits,
 Work Kind, progress, and delivery choices unless the user changes them.
 
-**Requirement: Integrate the Epic’s code.** RunWield assigns `epic/<epic-name>` to the Architect’s checkout at
-review, unless the user names a different integration branch. Slicer and the Integration Gate reuse that checkout.
-Each child starts planning from the Epic branch, gets its own Plan Branch at review, and delivers to the Epic branch
-by default. The user can direct an individual child to another target. Integration review and the Integration Gate
-Report show confirmed child deviations with their sources.
-Users can see which children reached their chosen targets and which they verified themselves.
-RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
+**Requirement: Integrate the Epic’s code.** An Epic starts from the repository default branch or the configured
+Project target, unless the user specifies an Epic target. RunWield uses `epic/<epic-name>` as the integration branch
+unless the user names a different branch. Slicer and the Integration Gate reuse the Epic checkout. Each child opens
+on its own `plan/<child-name>` branch from the Epic branch and delivers back to the Epic branch. To target a different
+branch, detach the child into a standalone Plan. Integration review and the Integration Gate Report show confirmed
+child deviations and their sources. RunWield reviews the combined changes before the user merges the Epic branch.
 
 **Requirement: Browse an Epic and its children.** Users see the saved children in order, with their current
 status. The first option in the child list opens the actions for the next incomplete child, skipping verified and closed
@@ -856,6 +854,13 @@ siblings active. Listings show held work separately from active and finished wor
 - **CORE-EPIC-7** Given an Epic with deferred and won't-fix findings, its Work Record lists each decision and reason
   under **Deferred findings**.
 - A user puts a child on hold, then pauses and resumes the parent. The child stays on hold.
+- **CORE-EPIC-8** When Architect starts a new Epic from a feature checkout without an explicit target, the Epic starts
+  from the repository default branch or configured Project target. No temporary branch remains after review assigns the
+  Epic branch.
+- **CORE-EPIC-9** When Planner opens an Epic child, including a draft with a stale target, the child opens directly on
+  its own Plan Branch from the Epic branch without creating a temporary branch. RunWield delivers the child to the Epic.
+- **CORE-EPIC-10** When an Epic child specifies another target or delivery branch, RunWield uses the Epic branch until
+  the child is detached into a standalone Plan.
 
 ### Execution, validation, and recovery
 
@@ -1309,7 +1314,7 @@ delivery status. A non-Git Project shows the result of verification in place.
 
 **Choose where a standalone Planned Change lands.** Automatic merge into the target branch is off by
 default. I can change it in `wld settings`. Project settings take precedence over personal settings.
-For newly planned work, the starting branch is the intended target unless the user or Project names another branch.
+For a new standalone change, the starting branch is the intended target unless the user or Project names another branch.
 RunWield remembers the target even if the user switches branches. A legacy ready Plan that has no saved target or
 planning checkout keeps its earlier target fallback.
 
@@ -1318,8 +1323,9 @@ planning checkout keeps its earlier target fallback.
 - **On.** RunWield publishes to the target branch.
 
 Retry keeps the selected landing branch. Confirmed publication to that branch makes the Plan **Verified**.
-Children use the parent’s branch unless the user chooses a different target. If I merge a reviewed Epic myself, I can ask
-RunWield to verify the reviewed commit on the final target and generate the Epic Work Record. Browsing the
+Epic children deliver to the Epic branch. A Sequence child can specify a different target from its parent. If I merge
+a reviewed Epic myself, I can ask RunWield to verify the reviewed commit on the final target and generate the Epic
+Work Record. Browsing the
 Plan picker leaves publication status as saved.
 
 **Keep delivery choices with the work.** RunWield remembers the delivery choices for work already in

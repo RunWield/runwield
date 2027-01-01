@@ -48,6 +48,21 @@ test("Plan Branch starts from an explicit source and existing work is retained",
     }
 });
 
+test("a Plan Branch can be reserved at an exact commit instead of the source branch tip", async () => {
+    const root = await repo.checkout();
+    try {
+        const start = await git(root, ["rev-parse", "HEAD"]);
+        await git(root, ["commit", "--allow-empty", "-m", "Later commit"]);
+        const options = { projectRoot: root, planId: "exact", planName: "exact", sourceBranch: "main" };
+        await assertRejects(() => ensurePlanBranch({ ...options, sourceCommit: "-invalid" }));
+        assertEquals(await git(root, ["branch", "--list", "plan/*"]), "");
+        const { branch } = await ensurePlanBranch({ ...options, sourceCommit: start });
+        assertEquals(await git(root, ["rev-parse", branch]), start);
+    } finally {
+        await fsRm(root, { recursive: true });
+    }
+});
+
 test("Plan Branch defaults to main locally rather than the current checkout", async () => {
     const root = await repo.checkout();
     try {

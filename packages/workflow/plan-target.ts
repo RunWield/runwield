@@ -1,9 +1,9 @@
-import { type PlanDelivery, PlanStatuses, type PlanStatus } from "@runwield/plan-lifecycle";
+import type { PlanDelivery } from "@runwield/plan-lifecycle";
 import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { projectGit, type Project } from "@runwield/projects";
 import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { executionGit, isGitCheckout } from "./execution-git.ts";
-import { readRepositoryDefaultBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
+import { readLegacyDefaultBranch, readRepositoryDefaultBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
 import { planTriage } from "./state.ts";
 
 type ResolvedPlanDelivery = PlanDelivery & {
@@ -24,15 +24,15 @@ export function defaultEpicBranch(name: string) {
     return `epic/${slug}`;
 }
 
-// Older Architect Sessions saved the generated integration branch as the merge target.
+export function epicIntegrationBranch(plan: Plan) {
+    const named = plan.settings.deliveryBranch;
+    return (typeof named === "string" && named.trim()) || defaultEpicBranch(plan.name);
+}
+
+// Older Architect Sessions saved the integration branch as the merge target.
 function savedEpicBranchAsTarget(plan: Plan) {
     const target = plan.settings.targetBranch;
-    return (
-        plan.type === "epic" &&
-        typeof target === "string" &&
-        target.startsWith("epic/") &&
-        target === defaultEpicBranch(plan.name)
-    );
+    return plan.type === "epic" && typeof target === "string" && target.trim() === epicIntegrationBranch(plan);
 }
 
 /** The Project's explicitly configured target branch. */
@@ -41,41 +41,33 @@ export function configuredTargetBranch(projectRoot: string) {
     return typeof configured === "string" && configured.trim() ? configured.trim() : undefined;
 }
 
-/**
- * The branch a Plan's work is meant to land on, read only from saved facts: a started execution, the
- * Plan's own target, its family's target, then the target recorded when planning started. It never
- * reads the branch the primary checkout happens to have checked out.
- */
-export async function resolvePlanTarget(project: Project, plan: Plan): Promise<string | undefined> {
-    const execution = plan.state.execution;
-    if (execution?.mode === "worktree") return execution.baseBranch;
-    const saved = plan.settings.targetBranch;
-    if (savedEpicBranchAsTarget(plan)) {
-        const planning = await projectGit.planningCheckoutFor(project, plan.id);
-        return (
-            planning?.targetBranch ?? configuredTargetBranch(project.root) ?? readRepositoryDefaultBranch(project.root)
-        );
+function planParent(project: Project, plan: Plan) {
+    return plan.parentId ? openPlanStore(project).plans.get(plan.parentId) : undefined;
+}
+
+async function unstartedPlanTarget(project: Project, plan: Plan, parent?: Plan): Promise<string | undefined> {
+    if (parent?.type === "epic") {
+        const branch = await projectGit.registeredWorktreeBranch(project, parent.id);
+        if (!branch) throw new Error(`Epic ${parent.name} has no registered integration branch.`);
+        return branch;
     }
-    if (typeof saved === "string" && saved.trim()) return saved.trim();
-    if (plan.parentId) {
-        const parent = await openPlanStore(project).plans.get(plan.parentId);
-        if (parent.type === "epic") {
-            const branch = await projectGit.registeredWorktreeBranch(project, parent.id);
-            if (branch) return branch;
-            // Ready children saved before planning checkouts existed used the Project target or current branch.
-            if (
-                !new Set<PlanStatus>([PlanStatuses.APPROVED, PlanStatuses.READY_FOR_WORK]).has(plan.state.status) ||
-                (await projectGit.planningCheckoutFor(project, plan.id))
-            )
-                throw new Error(`Epic ${parent.name} has no registered integration branch.`);
-            return configuredTargetBranch(project.root);
-        }
+    const saved = plan.settings.targetBranch;
+    if (typeof saved === "string" && saved.trim() && !savedEpicBranchAsTarget(plan)) return saved.trim();
+    if (plan.type === "epic") return configuredTargetBranch(project.root) ?? readRepositoryDefaultBranch(project.root);
+    if (parent) {
         const family = await resolvePlanTarget(project, parent);
         if (family) return family;
     }
     return (
         (await projectGit.planningCheckoutFor(project, plan.id))?.targetBranch ?? configuredTargetBranch(project.root)
     );
+}
+
+/** Resolve the intended target without changing Git refs or a started attempt. */
+export async function resolvePlanTarget(project: Project, plan: Plan): Promise<string | undefined> {
+    const execution = plan.state.execution;
+    if (execution?.mode === "worktree") return execution.baseBranch;
+    return unstartedPlanTarget(project, plan, await planParent(project, plan));
 }
 
 export async function resolvePlanDelivery(project: Project, plan: Plan): Promise<ResolvedPlanDelivery> {
@@ -90,13 +82,15 @@ export async function resolvePlanDelivery(project: Project, plan: Plan): Promise
         };
     }
     if (execution?.mode === "non_git_in_place" || !(await isGitCheckout(project.root))) return { kind: "in_place" };
-    const savedTarget = await resolvePlanTarget(project, plan);
+    const parent = await planParent(project, plan);
+    const savedTarget = await unstartedPlanTarget(project, plan, parent);
     const legacyDefault = !savedTarget && !plan.parentId && plan.type === "change";
     const target =
         savedTarget ??
         (legacyDefault
-            ? await readRepositoryDefaultBranch(project.root)
+            ? await readLegacyDefaultBranch(project.root)
             : await executionGit(project.root, "symbolic-ref", "--short", "HEAD"));
+    if (parent?.type === "epic") return { kind: "git", target, landingBranch: target, merge: "runwield" };
     const triage = planTriage(plan);
     const adopt = shouldAdoptPlanBranch(project.root, { ...triage, targetBranch: target });
     const landingBranch = triage.deliveryBranch?.trim() || (adopt ? undefined : target);

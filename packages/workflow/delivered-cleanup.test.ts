@@ -101,9 +101,21 @@ for (const kept of [
     test(`resumes cleanup after worktree removal (${kept})`, async (t) => {
         const root = await checkout(t);
         const project = await projects.open(root);
-        const { plans, registry, delivered, writer, path, branch, planningBranch, checkoutId, sessionId, commit } =
-            await deliveredWorktreeFixture(project, "interrupted");
+        const {
+            plans,
+            registry,
+            delivered,
+            writer,
+            path,
+            branch,
+            planningBranch,
+            checkoutId,
+            sessionId,
+            commit,
+            baseCommit,
+        } = await deliveredWorktreeFixture(project, "interrupted");
         t.after(() => plans.unlock(writer));
+        await git(root, ["branch", planningBranch, baseCommit]);
         if (kept === "prunable Git entry") {
             await rm(path, { recursive: true });
             assert.match(await git(root, ["worktree", "list", "--porcelain"]), /prunable/);
@@ -168,6 +180,7 @@ test("cleanup keeps all work when the landing branch no longer contains delivery
     const { plans, registry, delivered, writer, path, branch, planningBranch, baseCommit, commit } =
         await deliveredWorktreeFixture(project, "rewritten");
     t.after(() => plans.unlock(writer));
+    await git(root, ["branch", planningBranch, baseCommit]);
     await git(root, ["update-ref", "refs/heads/main", baseCommit, commit]);
     const result = await cleanDeliveredPlan(project, writer);
     assert.equal(result.kind, "kept", JSON.stringify(result));
@@ -260,6 +273,7 @@ test(
         const { plans, registry, delivered, writer, path, branch, planningBranch, baseCommit, commit } =
             await deliveredWorktreeFixture(project, "reset-during-cleanup");
         t.after(() => plans.unlock(writer));
+        await git(root, ["branch", planningBranch, baseCommit]);
         const result = await withGitScript(
             root,
             `
@@ -285,7 +299,7 @@ test("CORE-PUB-15: cleanup removes clean Plan and staging checkouts with CRLF co
     await git(root, ["add", ".gitattributes", "converted.txt"]);
     await git(root, ["commit", "-m", "Add CRLF checkout file"]);
     const project = await projects.open(root);
-    const { plans, delivered, writer, path, commit } = await deliveredWorktreeFixture(project, "line-endings");
+    const { plans, writer, delivered, path, branch, commit } = await deliveredWorktreeFixture(project, "line-endings");
     t.after(() => plans.unlock(writer));
     const stage = join(project.path, "staging", delivered.id);
     await git(root, ["worktree", "add", "--detach", stage, commit]);
@@ -296,6 +310,7 @@ test("CORE-PUB-15: cleanup removes clean Plan and staging checkouts with CRLF co
     const cleanup = await cleanDeliveredPlan(project, writer);
     assert.equal(cleanup.kind, "removed", JSON.stringify(cleanup));
     await assert.rejects(lstat(path), { code: "ENOENT" });
+    assert.equal(await git(root, ["branch", "--list", branch]), "");
 });
 
 for (const change of [
@@ -340,6 +355,7 @@ for (const change of [
             if (unpublished) mutation = `git -C "${root}" update-ref refs/heads/${branch} ${unpublished} ${commit}`;
             if (change === "landing branch reset")
                 mutation = `git -C "${root}" update-ref refs/heads/main ${baseCommit} ${commit}`;
+            await git(root, ["branch", planningBranch, baseCommit]);
             const firstScan = change === "untracked file" || change === "earlier submodule edit";
             const marker = join(root, ".wld", "first-scan");
             const result = await withGitScript(

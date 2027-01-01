@@ -23,6 +23,7 @@ import { SetupMovedHistory, SetupNeedsCommand, workflowExecutionSetup } from "./
 import { ExecutionStartCanceled, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
+import { ensurePlanBranch } from "./plan-branch.ts";
 import { finishPlanPublication, publishValidatedPlan, verifyPublication } from "./publication.ts";
 import {
     preparePublicationRepair,
@@ -161,7 +162,8 @@ describe("execution with the Plan Store", () => {
         expect(first.worktreeBaseBranch).toBe("main");
         expect(first.baselineTree).toBe(git(cwd, "rev-parse", "HEAD^{tree}"));
         expect(first.executionCwd).toBe(join(project.path, "worktrees", plan.id));
-        expect(first.worktreeBranch).toBe(`wld/${plan.id}`);
+        expect(first.worktreeBranch).toBe("plan/dependent");
+        expect(git(cwd, "branch", "--list", "wld/*")).toBe("");
         expect(await readFile(join(first.executionCwd!, "source.txt"), "utf8")).toBe("before\n");
         await writeFile(join(first.executionCwd!, "source.txt"), "after\n");
         await plans.unlock(first.writer!);
@@ -287,6 +289,54 @@ describe("execution with the Plan Store", () => {
         }
     });
 
+    test("CORE-EXEC-23: reconnects a named planning worktree after losing its registration", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("lost-named-registration");
+        const startCommit = git(cwd, "rev-parse", "HEAD");
+        const { branch } = await ensurePlanBranch({
+            projectRoot: cwd,
+            planId: plan.id,
+            planName: plan.name,
+            sourceCommit: startCommit,
+        });
+        const tree = await projectGit.createPlanningCheckout(project, {
+            planId: plan.id,
+            sessionId: "planner-session",
+            targetBranch: "main",
+            startCommit,
+            branch,
+        });
+        const first = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        await plans.unlock(first.writer!);
+        const registry = openRegistry(project);
+        await writeFile(join(tree.path, "source.txt"), "committed work\n");
+        git(tree.path, "commit", "-qam", "Keep this commit");
+        const tip = git(tree.path, "rev-parse", "HEAD");
+        await writeFile(join(tree.path, "notes.txt"), "pending work\n");
+        await registry.setWorktree(plan.id, undefined);
+        let confirmed = false;
+        const next = await startActiveExecutionWorkflow({
+            project,
+            planId: plan.id,
+            host: executionHost(cwd, () => {
+                confirmed = true;
+                return Promise.resolve(proceed);
+            }),
+        });
+        try {
+            expect(confirmed).toBe(true);
+            expect(next.executionId).not.toBe(first.executionId);
+            expect(next.baselineTree).toBe(first.baselineTree);
+            expect(next.executionCwd).toBe(tree.path);
+            expect(next.worktreeBranch).toBe(branch);
+            expect((await registry.get(plan.id))?.branch).toBe(branch);
+            expect(git(tree.path, "rev-parse", "HEAD")).toBe(tip);
+            expect(await readFile(join(tree.path, "notes.txt"), "utf8")).toBe("pending work\n");
+        } finally {
+            await plans.unlock(next.writer!);
+        }
+    });
+
     test("CORE-EXEC-23: R6-12 recreates a sparse worktree at the confirmed commit", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         await mkdir(join(cwd, "excluded"));
@@ -402,7 +452,7 @@ describe("execution with the Plan Store", () => {
             const { cwd, project, plans, approve } = await fixture(true);
             const plan = await approve("unsafe-recreation");
             const path = join(project.path, "worktrees", plan.id);
-            const branch = `wld/${plan.id}`;
+            const branch = "plan/unsafe-recreation";
             const baseCommit = git(cwd, "rev-parse", "HEAD");
             const baseTree = git(cwd, "rev-parse", "HEAD^{tree}");
             const missing = "a".repeat(baseCommit.length);
@@ -577,7 +627,7 @@ describe("execution with the Plan Store", () => {
         git(cwd, "worktree", "remove", "--", path);
         git(cwd, "branch", "-D", "--", branch);
         const lock = join(cwd, ".git", "refs", "heads", `${branch}.lock`);
-        await mkdir(join(cwd, ".git", "refs", "heads", "wld"), { recursive: true });
+        await mkdir(join(cwd, ".git", "refs", "heads", "plan"), { recursive: true });
         await writeFile(lock, "");
         const host = executionHost(cwd, () => Promise.resolve(proceed));
         const before = await plans.get(plan.id);
@@ -999,10 +1049,27 @@ describe("execution with the Plan Store", () => {
         expect(await readFile(glossary, "utf8")).toBe("# Pending glossary\n");
     });
 
-    test("a missing Epic checkout does not change its child's target", async () => {
+    test("automatic merge uses a Plan Branch for a new execution worktree", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        const plan = await approve("merge automatically");
+        const active = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        try {
+            expect(active.worktreeBranch).toBe("plan/merge-automatically");
+            expect((await plans.get(plan.id)).state.execution).toMatchObject({ landingBranch: "main" });
+            expect(git(cwd, "branch", "--list", "wld/*")).toBe("");
+        } finally {
+            await plans.unlock(active.writer!);
+        }
+    });
+
+    test("a directly executed child uses its Plan Branch and lands on the Epic branch even without the Epic checkout", async () => {
         const { cwd, project, plans } = await fixture(true);
         const parent = await plans.write({ name: "epic", body: "Family", type: "epic" });
-        const tree = await projectGit.prepareWorktree(project, parent.id, "main");
+        const tree = await projectGit.prepareWorktree(project, parent.id, "main", undefined, "epic/epic");
         await writeFile(join(tree.path, "integration.txt"), "Epic only\n");
         git(tree.path, "add", "integration.txt");
         git(tree.path, "commit", "-qm", "Integration code");
@@ -1011,7 +1078,10 @@ describe("execution with the Plan Store", () => {
         await plans.approve(child.id, approvalHash(child.body));
 
         const active = await startActiveExecutionWorkflow({ project, planId: child.id });
-        expect(active.worktreeBaseBranch).toBe(tree.ownedBranch);
+        expect(active.worktreeBaseBranch).toBe("epic/epic");
+        expect(active.worktreeBranch).toBe("plan/child");
+        expect((await plans.get(child.id)).state.execution).toMatchObject({ landingBranch: "epic/epic" });
+        expect(git(cwd, "branch", "--list", "wld/*")).toBe("");
         expect(await readFile(join(active.executionCwd!, "integration.txt"), "utf8")).toBe("Epic only\n");
         await plans.unlock(active.writer!);
     });

@@ -145,7 +145,6 @@ interface EpicDeliveryState {
             status: string;
             claims: ScenarioClaim[];
             settled: boolean;
-            independentTarget?: string;
             delivery?: { from: string; to: string };
         }
     >;
@@ -172,14 +171,9 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
             publication.status === "published" && execution?.mode === "worktree"
                 ? { from: execution.baseCommit, to: publication.commit }
                 : undefined;
-        const independentTarget =
-            publication.status === "published" && publication.landingBranch !== tree.branch
-                ? publication.landingBranch
-                : undefined;
         const settled =
             status === PlanStatuses.CLOSED_WITHOUT_VERIFICATION ||
-            (isComplete(status) &&
-                (!delivery || !!independentTarget || (await gitContains(project.root, delivery.to, head))));
+            (isComplete(status) && (!delivery || (await gitContains(project.root, delivery.to, head))));
         children.push({
             name: child.name,
             id: child.id,
@@ -188,7 +182,6 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
             deviations: child.state.deviations,
             settled,
             delivery,
-            independentTarget,
         });
     }
     const gateReady =
@@ -280,10 +273,6 @@ function childListing(state: EpicDeliveryState): string {
 async function filesByChild(primaryRoot: string, state: EpicDeliveryState): Promise<string> {
     const sections: string[] = [];
     for (const child of state.children) {
-        if (child.independentTarget) {
-            sections.push(`- ${child.name} (${child.status}): independent target ${child.independentTarget}`);
-            continue;
-        }
         if (!child.delivery) {
             sections.push(`- ${child.name} (${child.status}): files not recorded`);
             continue;
@@ -763,7 +752,6 @@ export async function runEpicIntegrationGate(
                     name: "integration-repair-" + round,
                     body: report,
                     sourceKey: epicRepairSourceKey(epic.id, head, approvalHash(report)),
-                    settings: { targetBranch: branch },
                 });
                 return {
                     kind: "findings",

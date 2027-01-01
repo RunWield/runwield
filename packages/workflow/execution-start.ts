@@ -11,7 +11,7 @@ import { SetupMovedHistory, SetupRejected, workflowExecutionSetup } from "./exec
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
-import { ensurePlanBranch, repositoryDefaultBranch } from "./plan-branch.ts";
+import { ensurePlanBranch, findReservedPlanBranch, repositoryDefaultBranch } from "./plan-branch.ts";
 import { readTargetTip, refreshPlanningCheckout } from "./checkout-refresh.ts";
 import { changedPlanAccepted, changedPlanPrompt, confirmChangedPlan } from "./plan-changed-text.ts";
 import { planTakeoverPrompt, takeoverConfirmed } from "./plan-takeover.ts";
@@ -197,7 +197,10 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
         if (recorded?.mode === "worktree") {
             const pending = plan.state.worktreeRecreationPending;
             const source = pending ? { ...recorded, implementationCommit: pending.startCommit } : recorded;
-            const missing = await projectGit.inspectMissingWorktree(project, plan.id, source);
+            const reservedBranch = (await projectGit.registeredWorktreeBranch(project, plan.id))
+                ? undefined
+                : await findReservedPlanBranch(project.root, plan.id);
+            const missing = await projectGit.inspectMissingWorktree(project, plan.id, source, reservedBranch);
             if (missing) {
                 await checkPublicationStaging(project, plan.id);
                 await confirmRecreation(host, plan.name, missing);
@@ -205,7 +208,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                 host?.assertLive();
                 plan = await plans.restartExecution(writer, revision, missing.startCommit);
                 revision = planRevision(plan);
-                await projectGit.recreateWorktree(project, plan.id, source, missing);
+                await projectGit.recreateWorktree(project, plan.id, source, missing, reservedBranch);
             }
             location = await executionLocation(project, plan);
             if (location.executionMode !== "worktree") throw new Error("The Plan has no worktree execution.");
@@ -254,16 +257,6 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                 const baseBranch = delivery.target;
                 if (delivery.legacyDefault) await repositoryDefaultBranch(project.root, baseBranch);
                 await plans.checkStart(writer, revision);
-                const landingBranch =
-                    delivery.landingBranch ??
-                    (
-                        await ensurePlanBranch({
-                            projectRoot: project.root,
-                            planId: plan.id,
-                            planName: plan.name,
-                            sourceBranch: baseBranch,
-                        })
-                    ).branch;
                 const existingWorktree = await projectGit.worktree(project, plan.id);
                 const planningCheckout = await projectGit.planningCheckoutFor(project, plan.id);
                 host?.emitStatus(
@@ -278,7 +271,26 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     baseBranch,
                     `refs/runwield/refresh-target/${plan.id}`,
                 );
-                const worktree = await projectGit.prepareWorktree(project, plan.id, baseBranch, targetSnapshot.commit);
+                const needsBranch = plan.type === "change" && !existingWorktree && !planningCheckout;
+                const branch =
+                    !needsBranch && delivery.landingBranch
+                        ? delivery.landingBranch
+                        : (
+                              await ensurePlanBranch({
+                                  projectRoot: project.root,
+                                  planId: plan.id,
+                                  planName: plan.name,
+                                  sourceCommit: targetSnapshot.commit,
+                              })
+                          ).branch;
+                const landingBranch = delivery.landingBranch ?? branch;
+                const worktree = await projectGit.prepareWorktree(
+                    project,
+                    plan.id,
+                    baseBranch,
+                    targetSnapshot.commit,
+                    needsBranch ? branch : undefined,
+                );
                 if (worktree.branch !== worktree.ownedBranch)
                     throw new Error(
                         `The saved worktree is on ${worktree.branch}. Restore ${worktree.ownedBranch} to continue.`,

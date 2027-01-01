@@ -96,7 +96,7 @@ import { workflowExecutionSetup } from "./execution-setup.ts";
 import { executionGit } from "./execution-git.ts";
 import { finalizePlanImplementation } from "./implementation-checkpoint.ts";
 import { cleanDeliveredPlan } from "./delivered-cleanup.ts";
-import { readRepositoryDefaultBranch } from "./plan-branch.ts";
+import { readLegacyDefaultBranch } from "./plan-branch.ts";
 
 type Runtime =
     | {
@@ -183,7 +183,7 @@ const exhaustedRepairs =
 
 async function landedDefaultRef(projectRoot: string) {
     try {
-        const branch = await readRepositoryDefaultBranch(projectRoot);
+        const branch = await readLegacyDefaultBranch(projectRoot);
         const remote = `refs/remotes/origin/${branch}`;
         const local = `refs/heads/${branch}`;
         const refs = await captureForegroundProcess("git", {

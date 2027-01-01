@@ -21,6 +21,7 @@ interface PlanBranchOptions {
     planId: string;
     planName: string;
     sourceBranch?: string;
+    sourceCommit?: string;
 }
 
 type Git = (...args: string[]) => Promise<string>;
@@ -36,7 +37,7 @@ async function remoteDefaultBranch(git: Git): Promise<string | undefined> {
     return refs.match(/^ref: refs\/heads\/(.+)\tHEAD/m)?.[1];
 }
 
-async function sourceCommit(git: Git, source: string): Promise<string> {
+async function branchSourceCommit(git: Git, source: string): Promise<string> {
     const remote = source.startsWith("origin/");
     if (remote) {
         const ref = source.slice(7);
@@ -49,8 +50,7 @@ async function sourceCommit(git: Git, source: string): Promise<string> {
     return commit;
 }
 
-/** Resolve the legacy default without changing any Git refs. */
-export async function readRepositoryDefaultBranch(projectRoot: string): Promise<string> {
+async function detectRepositoryDefaultBranch(projectRoot: string): Promise<string | undefined> {
     const git = (...args: string[]) => executionGit(projectRoot, ...args);
     const tracked = await trackedOriginDefaultBranch(git);
     if (tracked) return tracked;
@@ -58,12 +58,28 @@ export async function readRepositoryDefaultBranch(projectRoot: string): Promise<
     for (const branch of new Set([configured, "main", "master"])) {
         if (branch && (await git("show-ref", "--verify", "refs/heads/" + branch).catch(() => ""))) return branch;
     }
-    return (await remoteDefaultBranch(git)) ?? (await git("symbolic-ref", "--short", "HEAD"));
+    return remoteDefaultBranch(git);
+}
+
+/** Resolve an Epic's default without treating the current checkout as the default. */
+export async function readRepositoryDefaultBranch(projectRoot: string): Promise<string> {
+    const branch = await detectRepositoryDefaultBranch(projectRoot);
+    if (!branch)
+        throw new Error("Could not determine the repository default branch. Set the Project's targetBranch setting.");
+    return branch;
+}
+
+/** Older standalone Plans can fall back to the current branch. */
+export async function readLegacyDefaultBranch(projectRoot: string): Promise<string> {
+    return (
+        (await detectRepositoryDefaultBranch(projectRoot)) ??
+        executionGit(projectRoot, "symbolic-ref", "--short", "HEAD")
+    );
 }
 
 /** Preserve execution's legacy ability to start from a repository default that only exists upstream. */
 export async function repositoryDefaultBranch(projectRoot: string, selectedBranch?: string): Promise<string> {
-    const branch = selectedBranch ?? (await readRepositoryDefaultBranch(projectRoot));
+    const branch = selectedBranch ?? (await readLegacyDefaultBranch(projectRoot));
     const git = (...args: string[]) => executionGit(projectRoot, ...args);
     const ref = `refs/heads/${branch}`;
     const present = () => git("show-ref", "--verify", ref).catch(() => "");
@@ -74,7 +90,7 @@ export async function repositoryDefaultBranch(projectRoot: string, selectedBranc
         "--end-of-options",
         `refs/remotes/origin/${branch}^{commit}`,
     ).catch(() => "");
-    const commit = cached || (await sourceCommit(git, "origin/" + branch));
+    const commit = cached || (await branchSourceCommit(git, "origin/" + branch));
     await git("update-ref", ref, commit, "").catch(async (error: Error) => {
         if (!(await present())) throw error;
     });
@@ -89,32 +105,56 @@ async function gitWithInput(cwd: string, args: string[], stdinText: string): Pro
     return decoder.decode(result.stdout).trimEnd();
 }
 
+function reservedBranch(refs: string, owner: string) {
+    return refs
+        .split("\n")
+        .find((ref) => ref.startsWith(owner + " "))
+        ?.slice(owner.length + 1 + PLAN_BRANCH_OWNERS.length);
+}
+
+/** Read a Plan's reservation without creating a branch or moving any refs. */
+export async function findReservedPlanBranch(projectRoot: string, planId: string) {
+    const owner = await gitWithInput(projectRoot, ["hash-object", "--stdin"], planId);
+    const refs = await executionGit(
+        projectRoot,
+        "for-each-ref",
+        "--format=%(objectname) %(refname)",
+        PLAN_BRANCH_OWNERS,
+    );
+    return reservedBranch(refs, owner);
+}
+
 /** Claim the branch and its Plan ownership in a single Git transaction. */
-export async function ensurePlanBranch({ projectRoot, planId, planName, sourceBranch }: PlanBranchOptions) {
+export async function ensurePlanBranch({
+    projectRoot,
+    planId,
+    planName,
+    sourceBranch,
+    sourceCommit,
+}: PlanBranchOptions) {
     const git = (...args: string[]) => executionGit(projectRoot, ...args);
     const owner = await gitWithInput(projectRoot, ["hash-object", "-w", "--stdin"], planId);
     const reservations = () => git("for-each-ref", "--format=%(objectname) %(refname)", PLAN_BRANCH_OWNERS);
-    const reservedBranch = (refs: string) =>
-        refs
-            .split("\n")
-            .find((ref) => ref.startsWith(owner + " "))
-            ?.slice(owner.length + 1 + PLAN_BRANCH_OWNERS.length);
     const preferred = defaultPlanBranchName(planName);
-    let branch = reservedBranch(await reservations());
+    let branch = reservedBranch(await reservations(), owner);
     if (branch && (await git("show-ref", "--verify", `refs/heads/${branch}`).catch(() => "")))
         return { branch, created: false };
 
-    const defaultBranch = sourceBranch?.trim()
-        ? undefined
-        : ((await trackedOriginDefaultBranch(git)) ?? (await remoteDefaultBranch(git)));
-    const source = sourceBranch?.trim() || (defaultBranch ? `origin/${defaultBranch}` : "main");
-    const commit = await sourceCommit(git, source);
+    const explicitSource = sourceBranch?.trim();
+    const defaultBranch =
+        sourceCommit !== undefined || explicitSource
+            ? undefined
+            : ((await trackedOriginDefaultBranch(git)) ?? (await remoteDefaultBranch(git)));
+    const commit =
+        sourceCommit !== undefined
+            ? await git("rev-parse", "--verify", "--end-of-options", `${sourceCommit}^{commit}`)
+            : await branchSourceCommit(git, explicitSource || (defaultBranch ? `origin/${defaultBranch}` : "main"));
     for (let suffix = 1; ; suffix++) {
         branch ??= suffix === 1 ? preferred : `${preferred}-${suffix}`;
         const head = `refs/heads/${branch}`;
         const reservation = PLAN_BRANCH_OWNERS + branch;
         const refs = await reservations();
-        const existing = reservedBranch(refs);
+        const existing = reservedBranch(refs, owner);
         if (existing && existing !== branch) return { branch: existing, created: false };
         const claim = existing ? `verify ${reservation} ${owner}` : `create ${reservation} ${owner}`;
         try {
@@ -126,7 +166,7 @@ export async function ensurePlanBranch({ projectRoot, planId, planName, sourceBr
             return { branch, created: true };
         } catch (error) {
             const latest = await reservations();
-            const owned = reservedBranch(latest);
+            const owned = reservedBranch(latest, owner);
             if (owned && (await git("show-ref", "--verify", `refs/heads/${owned}`).catch(() => "")))
                 return { branch: owned, created: false };
             const taken =

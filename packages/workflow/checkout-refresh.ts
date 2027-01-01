@@ -213,7 +213,7 @@ async function applyRefresh(project: Project, tree: RefreshCheckout, file: strin
         (await executionGit(cwd, "write-tree")) !== receipt.indexTree
     )
         throw new Error(`The planning checkout at ${cwd} changed during the refresh. Inspect it before retrying.`);
-    if (checkout) await openRegistry(project).setCheckoutBase(checkout.id, receipt.base);
+    if (checkout) await openRegistry(project).setCheckoutBase(checkout.id, receipt.head, receipt.base);
     await rm(file, { force: true });
     for (const protection of Object.values(protectionRefs(tree.id)))
         await executionGit(cwd, "update-ref", "-d", protection);
@@ -246,7 +246,11 @@ export async function refreshPlanningCheckout(
         throw new Error(`Resolve the unmerged files in ${cwd}, then try again.`);
     const { commit: tip, upstreamCommit } =
         targetSnapshot ?? (await readTargetTip(project, target, `refs/runwield/refresh-target/${tree.id}`));
-    const base = saved?.base ?? tree.checkout?.baseCommit ?? (await executionGit(cwd, "merge-base", tip, oldHead));
+    const base =
+        saved?.base ??
+        tree.checkout?.replayBaseCommit ??
+        tree.checkout?.baseCommit ??
+        (await executionGit(cwd, "merge-base", tip, oldHead));
     if ((await gitContains(cwd, base, tip)) && (await gitContains(cwd, tip, oldHead))) return upstreamCommit;
 
     const oldIndexTree = await executionGit(cwd, "write-tree");

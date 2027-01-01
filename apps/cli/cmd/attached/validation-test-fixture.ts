@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, planRevision, type PlanStatus } from "@runwield/plan-store";
-import { projects } from "@runwield/projects";
+import { projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { epicRepairSourceKey } from "@runwield/workflow/epic-child-policy";
@@ -76,6 +76,8 @@ async function hostFixture(options: HostFixtureOptions) {
                 body: "# Epic\n\nIntegrate the value.",
                 type: "epic",
             }));
+        if (parentPlan && !options.nonGit)
+            await projectGit.prepareWorktree(project, parentPlan.id, "main", undefined, `epic/${parentPlan.name}`);
         const draft = {
             name: "p",
             body: options.planMarkdown ?? "# Approved Plan\n\nImplement the value.",

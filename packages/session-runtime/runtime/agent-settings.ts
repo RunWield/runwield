@@ -714,7 +714,7 @@ export class RuntimeAgentSettings {
             const agentName = agentRegistry.normalizeName(options.agentName);
             if (agentName === primaryAgentIds.ENGINEER) cwd = selectLaunchCheckout(hostedSession);
             if (options.releaseActiveWorkflow && isPlanningAgent(agentName)) {
-                return withSelectedPlanningCheckout(hostedSession, (planningCwd) =>
+                return withSelectedPlanningCheckout(hostedSession, agentName, (planningCwd) =>
                     this.activateSessionAgent(hostedSession, { ...options, cwd: planningCwd }),
                 );
             }

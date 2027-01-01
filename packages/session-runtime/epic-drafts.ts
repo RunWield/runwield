@@ -3,7 +3,7 @@ import { approvalHash, openPlanStore, planBodyHash, planRevision, type Plan } fr
 import { executionGit } from "@runwield/workflow/execution-git";
 import { projectGit, projects, type Project } from "@runwield/projects";
 import { refreshPlanningCheckout } from "@runwield/workflow/checkout-refresh";
-import { defaultEpicBranch, resolveExecutionDelivery } from "@runwield/workflow/plan-target";
+import { epicIntegrationBranch, resolveExecutionDelivery } from "@runwield/workflow/plan-target";
 import { toolRegistry } from "@runwield/tools";
 import type { Static } from "typebox";
 
@@ -67,16 +67,12 @@ function orderedDrafts(drafts: Draft[], children: Plan[]) {
 }
 
 export async function prepareEpicCheckout(project: Project, epic: Plan, base: string) {
-    const named = epic.settings.deliveryBranch;
-    const branch = (typeof named === "string" && named.trim()) || defaultEpicBranch(epic.name);
+    const branch = epicIntegrationBranch(epic);
     if (branch === base) throw new Error("The Epic integration branch and final merge target must be different.");
-    const existing = await projectGit.worktree(project, epic.id);
-    if (existing?.branch === branch)
-        return { base, tree: await projectGit.useWorktreeBranch(project, epic.id, branch) };
     const tree = await projectGit.prepareWorktree(project, epic.id, base);
     if (tree.branch !== tree.ownedBranch)
         throw new Error(`The Epic worktree is on ${tree.branch}. Restore ${tree.ownedBranch} to continue.`);
-    // Refresh the Architect's checkout before its branch becomes the children's target.
+    // A named draft can already be on the Epic branch when Architect changes the target.
     const planning = await projectGit.planningCheckoutFor(project, epic.id);
     if (planning) await refreshPlanningCheckout(project, { ...tree, checkout: planning }, base);
     return { base, tree: await projectGit.useWorktreeBranch(project, epic.id, branch) };
@@ -142,8 +138,6 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
                 executionAgent: draft.executionAgent,
                 collaborationRecommendation: draft.collaborationRecommendation,
             };
-            const branch = draft.targetBranch === undefined ? checkout?.tree.branch : draft.targetBranch;
-            if (branch) settings.targetBranch = branch;
             if (draft.tickets) settings.tickets = draft.tickets;
             if (draft.workKind) settings.workKind = draft.workKind;
             if (draft.devServerCommand) settings.devServerCommand = draft.devServerCommand;
@@ -151,7 +145,13 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
             if (draft.devServerHmr !== undefined) settings.devServerHmr = draft.devServerHmr;
             const child = await plans.write(
                 saved
-                    ? { id: saved.id, expectedHash: planBodyHash(saved.body), body: draft.content, dependencies }
+                    ? {
+                          id: saved.id,
+                          expectedHash: planBodyHash(saved.body),
+                          body: draft.content,
+                          dependencies,
+                          settings: { ...settings, targetBranch: "" },
+                      }
                     : {
                           parentId: epic.id,
                           name: draft.title,
@@ -163,6 +163,14 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
             ids.set(draft.title, child.id);
             if (!saved) childNames.push(child.name);
             writeResults.push({ name: child.name, action: saved ? "updated" : "created" });
+        }
+        for (const child of children) {
+            if (
+                child.state.status === PlanStatuses.DRAFT &&
+                child.settings.targetBranch !== undefined &&
+                !ordered.some((draft) => draft.title === child.name)
+            )
+                await plans.write({ id: child.id, settings: { targetBranch: "" } });
         }
         const ready = await plans.advance(
             writer,

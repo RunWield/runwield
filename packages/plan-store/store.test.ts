@@ -4,7 +4,7 @@ import { access, copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env, execPath } from "node:process";
-import { projects, openRegistry, type Project, type Registration } from "@runwield/projects";
+import { projects, projectGit, openRegistry, type Project, type Registration } from "@runwield/projects";
 import { filesystemStorage } from "./filesystem.ts";
 import { planSummary, planTitle } from "./adapter.ts";
 import {
@@ -1217,4 +1217,38 @@ test("R1-1: only the revision-checked Epic writer can save finding decisions", a
     expect((await plans.getById(epic.id)).state.findingDecisions).toEqual(decisions);
     await plans.unlock(writer);
     await plans.unlock(childWriter);
+});
+
+test("only standalone changes inherit the planning checkout target", async () => {
+    const root = await mkdtemp(join(tmpdir(), "plan-store-checkout-target-"));
+    try {
+        const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+        git("init", "-q", "-b", "main");
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Base");
+        git("switch", "-c", "feature");
+        const project = await projects.open(root);
+        const { plans } = openPlanStore(project);
+        const checkout = () =>
+            projectGit.createPlanningCheckout(project, {
+                sessionId: "planner",
+                targetBranch: "feature",
+                startCommit: git("rev-parse", "HEAD"),
+            });
+        const epic = await plans.write(
+            { name: "epic", type: "epic", body: "# Epic" },
+            undefined,
+            (await checkout()).path,
+        );
+        const child = await plans.write(
+            { name: "child", parentId: epic.id, body: "# Child" },
+            undefined,
+            (await checkout()).path,
+        );
+        const change = await plans.write({ name: "change", body: "# Change" }, undefined, (await checkout()).path);
+        expect(epic.settings.targetBranch).toBeUndefined();
+        expect(child.settings.targetBranch).toBeUndefined();
+        expect(change.settings.targetBranch).toBe("feature");
+    } finally {
+        await rm(root, { recursive: true });
+    }
 });

@@ -18,6 +18,7 @@ import {
     git,
     inspectWorktree,
     isSameFilesystemPath,
+    verifyWorktreeBranch,
 } from "./worktree-git.ts";
 
 export { isSameFilesystemPath } from "./worktree-git.ts";
@@ -104,7 +105,12 @@ async function containsBase(root: string, baseCommit: string, commit: string) {
 }
 
 /** Inspect the saved destination and Git history without claiming a folder or moving a branch. */
-async function inspectMissingWorktree(project: Project, planId: string, execution: SavedWorktreeBaseline) {
+async function inspectMissingWorktree(
+    project: Project,
+    planId: string,
+    execution: SavedWorktreeBaseline,
+    reservedBranch?: string,
+) {
     const registry = openRegistry(project);
     const registration = await registry.get(planId);
     if (registration?.worktree && (await folderState(join(project.path, registration.worktree)))) return;
@@ -112,7 +118,6 @@ async function inspectMissingWorktree(project: Project, planId: string, executio
     const planning = await planningCheckoutFor(project, planId);
     const worktree = registration?.worktree ?? planningCheckoutWorktree(planning?.id ?? planId);
     const path = join(project.path, worktree);
-    const branch = registration?.branch ?? planningCheckoutBranch(planning?.id ?? planId);
     await assertContainedPath(project.path, path);
     if (planning && worktree !== planningCheckoutWorktree(planning.id))
         throw new Error(`The Plan's worktree at ${path} conflicts with planning checkout ${planning.id}.`);
@@ -123,13 +128,28 @@ async function inspectMissingWorktree(project: Project, planId: string, executio
     if (!planning && (await registry.checkouts()).some(({ id }) => planningCheckoutWorktree(id) === worktree))
         throw new Error(`The destination ${path} belongs to another planning checkout.`);
     const present = Boolean(await folderState(path));
-    const ref = `refs/heads/${branch}`;
-    await git(project.root, "check-ref-format", ref);
     const canonicalPath = join(await realpath(project.path), relative(project.path, path));
     const listing = await git(project.root, "worktree", "list", "--porcelain", "-z");
     if (!listing.startsWith("worktree ")) throw new Error(`Could not verify Git worktrees for ${path}.`);
+    const records = listing.split("\0\0");
+    // A reservation can also name a legacy attempt's landing branch. Only recover it as the worktree
+    // branch when Git still links it to this exact destination.
+    const reservedHere =
+        reservedBranch &&
+        !registration?.worktree &&
+        records.some((record) => {
+            const [location, ...fields] = record.split("\0");
+            return (
+                (location === `worktree ${canonicalPath}` || location === `worktree ${path}`) &&
+                fields.includes(`branch refs/heads/${reservedBranch}`)
+            );
+        });
+    const branch =
+        registration?.branch ?? (reservedHere ? reservedBranch : planningCheckoutBranch(planning?.id ?? planId));
+    const ref = `refs/heads/${branch}`;
+    await git(project.root, "check-ref-format", ref);
     let listedPath: string | undefined;
-    for (const record of listing.split("\0\0")) {
+    for (const record of records) {
         const [location, ...fields] = record.split("\0");
         if (!location?.startsWith("worktree ")) continue;
         const listed = location.slice("worktree ".length);
@@ -194,9 +214,10 @@ async function recreateWorktree(
     planId: string,
     execution: SavedWorktreeBaseline,
     confirmed: MissingWorktree,
+    reservedBranch?: string,
 ) {
     await withWorktreeCreationLock(project, async () => {
-        const current = await inspectMissingWorktree(project, planId, execution);
+        const current = await inspectMissingWorktree(project, planId, execution, reservedBranch);
         if (
             !current ||
             current.path !== confirmed.path ||
@@ -217,10 +238,10 @@ async function recreateWorktree(
         // A surviving checkout can already contain user edits. A new checkout needs its own proof of completion.
         await registry.setRecreationSetup(planId, { startCommit, files, checkoutComplete: present });
         if (planning) {
-            if (!(await registry.bindCheckout(planning.id, planId)))
+            if (!(await registry.bindCheckout(planning.id, planId, branch)))
                 throw new Error(`Could not bind planning checkout ${planning.id} at ${path} to Plan ${planId}.`);
         } else {
-            await registry.setWorktree(planId, worktree);
+            await registry.setWorktree(planId, worktree, branch);
         }
         if (!present) {
             if (await folderState(path)) throw new Error(`The destination ${path} appeared after confirmation.`);
@@ -300,7 +321,13 @@ async function recoverWorktreeBranch(project: Project, planId: string, path: str
 }
 
 /** Call while holding the Plan writer. Never overwrite files from a moved Project. */
-async function prepareWorktree(project: Project, planId: string, baseBranch: string, startCommit?: string) {
+async function prepareWorktree(
+    project: Project,
+    planId: string,
+    baseBranch: string,
+    startCommit?: string,
+    branch?: string,
+) {
     const planning = await planningCheckoutFor(project, planId);
     if (planning) {
         const tree = await openPlanningCheckout(project, planning);
@@ -312,7 +339,9 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
     if (existing) return existing;
     const path = join(project.path, "worktrees", planId);
     await assertContainedPath(project.path, path);
-    const branch = planningCheckoutBranch(planId);
+    const namedBranch = branch !== undefined;
+    branch ??= planningCheckoutBranch(planId);
+    const attach = namedBranch && (await verifyWorktreeBranch(project, path, branch));
     const present = await lstat(path).catch((error: Error & { code?: string }) => {
         if (error.code !== "ENOENT") throw error;
         return undefined;
@@ -322,13 +351,14 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
         if (!present.isDirectory() || (await inspectWorktree(project, path)).branch !== branch)
             throw new Error("The Plan worktree folder contains unrelated files. Inspect the folder before retrying.");
     }
-    const start = present
-        ? await branchHead(project.root, branch)
-        : (startCommit ?? (await branchHead(project.root, baseBranch)));
+    const start =
+        present || attach
+            ? await branchHead(project.root, branch)
+            : (startCommit ?? (await branchHead(project.root, baseBranch)));
     const pendingSetup = await capturePlanningSetup(project.root, start);
-    if (!present) await addWorktree(project, "-b", branch, "--", path, start);
+    if (!present) await addWorktree(project, ...(attach ? ["--", path, branch] : ["-b", branch, "--", path, start]));
     await applyPlanningSetup(path, pendingSetup);
-    await openRegistry(project).setWorktree(planId, `worktrees/${planId}`);
+    await openRegistry(project).setWorktree(planId, `worktrees/${planId}`, namedBranch ? branch : undefined);
     return { id: planId, planId, branch, path, ownedBranch: branch };
 }
 
@@ -342,6 +372,11 @@ async function useWorktreeBranch(project: Project, planId: string, branch: strin
     if (branch.startsWith("-")) throw new Error(`Invalid worktree branch: ${branch}`);
     const ref = `refs/heads/${branch}`;
     await git(project.root, "check-ref-format", ref);
+    const oldBranch = tree.branch;
+    const temporary =
+        oldBranch !== branch &&
+        (oldBranch === planningCheckoutBranch(tree.id) || oldBranch === planningCheckoutBranch(planId));
+    const oldHead = temporary ? await git(tree.path, "rev-parse", "--verify", "HEAD^{commit}") : undefined;
     if (tree.branch !== branch) {
         const refs = await git(project.root, "for-each-ref", "--format=%(refname)", ref);
         if (refs.split("\n").includes(ref)) {
@@ -354,6 +389,7 @@ async function useWorktreeBranch(project: Project, planId: string, branch: strin
         }
     }
     await openRegistry(project).setWorktreeBranch(planId, planningCheckoutWorktree(tree.id), branch);
+    if (oldHead) await git(project.root, "update-ref", "-d", `refs/heads/${oldBranch}`, oldHead);
     return { ...tree, branch, ownedBranch: branch };
 }
 
@@ -369,14 +405,16 @@ function planningCheckoutPath(project: Project, id: string) {
 
 async function verifyPlanningCheckout(project: Project, checkout: PlanningCheckout) {
     const path = planningCheckoutPath(project, checkout.id);
-    let branch = planningCheckoutBranch(checkout.id);
+    let branch = checkout.pendingBranch ?? planningCheckoutBranch(checkout.id);
     try {
         await assertContainedPath(project.path, path);
-        if (checkout.planId) {
-            const registration = await openRegistry(project).get(checkout.planId);
-            if (registration?.worktree !== planningCheckoutWorktree(checkout.id))
+        const owner = checkout.planId ?? checkout.pendingPlanId;
+        if (owner) {
+            const registration = await openRegistry(project).get(owner);
+            if (registration?.worktree === planningCheckoutWorktree(checkout.id))
+                branch = registration.branch ?? branch;
+            else if (checkout.planId || registration?.worktree)
                 throw new Error("The Plan's worktree registration conflicts with its planning checkout.");
-            branch = registration.branch ?? branch;
         }
         if (!(await folderState(path))) return { path, branch, present: false };
         const actual = await inspectWorktree(project, path);
@@ -413,34 +451,43 @@ export interface NewPlanningCheckout {
     sessionId: string;
     sourceBranch?: string;
     targetBranch: string;
+    /** The committed source for a new branch. An existing branch keeps its own tip. */
     startCommit: string;
     /** Bind the checkout to an existing Plan immediately. */
     planId?: string;
+    branch?: string;
 }
 
 /** Create a planning checkout at a committed source. The primary checkout's files and index stay untouched. */
 async function createPlanningCheckout(project: Project, options: NewPlanningCheckout) {
     const registry = openRegistry(project);
-    const { planId } = options;
-    const baseCommit = await git(
+    const { planId, branch } = options;
+    const id = randomUUID();
+    if (branch !== undefined && !planId) throw new Error("An explicit planning branch requires a Plan ID.");
+    const reuse =
+        branch !== undefined && (await verifyWorktreeBranch(project, planningCheckoutPath(project, id), branch));
+    const targetCommit = await git(
         project.root,
         "rev-parse",
         "--verify",
         "--end-of-options",
         `${options.startCommit}^{commit}`,
     );
+    const baseCommit = reuse ? await branchHead(project.root, branch) : targetCommit;
+    const replayBaseCommit = reuse ? await git(project.root, "merge-base", targetCommit, baseCommit) : baseCommit;
     const pendingSetup = await capturePlanningSetup(project.root, baseCommit);
     const checkout: PlanningCheckout = {
-        id: randomUUID(),
+        id,
         sessionId: options.sessionId,
         sourceBranch: options.sourceBranch ?? options.targetBranch,
         targetBranch: options.targetBranch,
         baseCommit,
+        ...(replayBaseCommit !== baseCommit && { replayBaseCommit }),
         ...(pendingSetup.length > 0 && { pendingSetup }),
         createdAt: new Date().toISOString(),
     };
-    await registry.addCheckout(planId ? { ...checkout, pendingPlanId: planId } : checkout);
-    if (planId && !(await registry.bindCheckout(checkout.id, planId)))
+    await registry.addCheckout(planId ? { ...checkout, pendingPlanId: planId, pendingBranch: branch } : checkout);
+    if (planId && !(await registry.bindCheckout(checkout.id, planId, branch)))
         throw new Error("The Plan already has a worktree. Open the Plan again to use it.");
     return await openPlanningCheckout(project, planId ? { ...checkout, planId } : checkout);
 }
@@ -460,12 +507,11 @@ async function planningCheckoutFor(project: Project, planId: string) {
     if (owned) return owned;
     const registered = await registry.get(planId);
     // The registry link is written first. Recover a binding interrupted before the checkout record changed.
-    return checkouts.find(
-        ({ id, planId: owner }) =>
-            !owner &&
-            registered?.worktree === planningCheckoutWorktree(id) &&
-            registered.branch === planningCheckoutBranch(id),
+    const interrupted = checkouts.find(
+        ({ id, planId: owner, pendingPlanId }) =>
+            !owner && !pendingPlanId && registered?.worktree === planningCheckoutWorktree(id),
     );
+    return interrupted && { ...interrupted, pendingPlanId: planId };
 }
 
 /** Call with the Plan writer after confirmation. Remove only a clean checkout with no unique commits. */

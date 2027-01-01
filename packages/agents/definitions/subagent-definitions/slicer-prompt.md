@@ -156,10 +156,10 @@ Each child descriptor must include:
 - `devServerUrl` — the local URL to open if discoverable; omit when unknown.
 - `devServerHmr` — `true` when the dev server is expected to support hot module reload, `false` only when you know it
   does not.
-- `targetBranch` — omit it so the child inherits the Epic branch. Every child delivers to the Epic branch, and the Epic
-  is validated as one change there. Set a different branch, or `null`, only when the user explicitly asks for that
-  child.
 - `content` — complete planner-format Planned Change Plan markdown body with implementation steps and verification plan.
+
+Epic children start from and deliver to the Epic branch. To target a different branch, Planner must detach the child
+with `write_plan` and `parentId: null`.
 
 Write **Expected Change Surface** as the boundaries you have evidence for, never an exhaustive file list, and keep the
 template's guidance paragraph so the executing Engineer knows discovery of the real footprint is theirs.

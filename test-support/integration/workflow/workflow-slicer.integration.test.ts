@@ -195,7 +195,8 @@ test("Slicer opens after RunWield prepares the Epic branch and children inherit 
                     },
                 );
                 assertEquals(result.details.error, "");
-                assertEquals((await plans.get(`${name}-child`)).settings.targetBranch, branch);
+                assertEquals((await plans.get(`${name}-child`)).settings.targetBranch, undefined);
+                assertEquals(await git(projectRoot, ["branch", "--list", "wld/*"]), "");
                 assertEquals(await git(projectRoot, ["symbolic-ref", "--short", "HEAD"]), "main");
             } finally {
                 await fixture.hostedSession.dispose();

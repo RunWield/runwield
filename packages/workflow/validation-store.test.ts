@@ -358,6 +358,7 @@ test("CORE-PUB-17: cleanupMergedWorktrees false keeps merged work", async (t) =>
         cleanup: false,
     });
     assert.ok(planning);
+    await git(root, ["branch", planning.branch, planning.checkout.baseCommit]);
     const result = await complete();
     assert.equal(result.kind, "verified", result.reason ?? "Expected Verified delivery and its cleanup result.");
     assert.equal(result.reason, undefined);

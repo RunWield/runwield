@@ -395,15 +395,17 @@ async function runIsolatedSuite(
             // invocations can never satisfy this execution's evidence check.
             const freshReportPath = join(env.WLD_TEST_SANDBOX_HOME, "junit.xml");
             const reportArgs = ["--reporter=junit", `--reporter-outfile=${freshReportPath}`];
-            // Plannotator's Bun config preloads its own sandbox, which sets HOME for its tests.
+            // Plannotator preloads its own sandbox and cleans up detached Inbox processes.
+            // Bun's --no-orphans kills the Inbox as soon as its starter exits.
             const plannotator = isPathAtOrBelow(PLANNOTATOR_ROOT, file);
-            const preloads = plannotator ? [] : ["--preload", join(REPO_ROOT, "scripts", "bun-test-sandbox.ts")];
+            const isolationArgs = plannotator
+                ? []
+                : ["--no-orphans", "--preload", join(REPO_ROOT, "scripts", "bun-test-sandbox.ts")];
             const testArgs = [
                 "test",
                 "--no-env-file",
                 "--no-install",
-                "--no-orphans",
-                ...preloads,
+                ...isolationArgs,
                 "--timeout",
                 String(TEST_FILE_TIMEOUT_MS),
                 ...reportArgs,
@@ -451,7 +453,18 @@ async function runIsolatedSuite(
         }
     };
 
-    await Promise.all(Array.from({ length: concurrency }, (_unused, slot) => worker(slot)));
+    // The source CLI imports HTML from the shared Plannotator checkout. Keep
+    // the stubs in place until all workers finish, rather than letting the first
+    // file that created them remove them while another file still needs them.
+    const hookDist = files.some((file) => isPathAtOrBelow(PLANNOTATOR_ROOT, file))
+        ? await import("../third_party/plannotator/tests/helpers/hook-dist-stub.ts")
+        : undefined;
+    const stubs = hookDist?.stubHookDistHtml() ?? [];
+    try {
+        await Promise.all(Array.from({ length: concurrency }, (_unused, slot) => worker(slot)));
+    } finally {
+        hookDist?.removeStubbedHtml(stubs);
+    }
 
     failures.sort((left, right) => left.file.localeCompare(right.file));
     for (const failure of failures) console.log(`FAIL ${failure.file} — failure log: ${failure.failureLogPath}`);
