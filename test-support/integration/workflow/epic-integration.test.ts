@@ -9,6 +9,8 @@ import { approvalHash, openPlanStore, PlanInUse, planBodyHash, planRevision, typ
 import { captureWorktreeTree, planWorkspace, projectGit, projects } from "@runwield/projects";
 import { RuntimeEventTypes, type RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
 import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
+import { cleanDeliveredPlan } from "@runwield/workflow/delivered-cleanup";
+import { resolvePlanTarget } from "@runwield/workflow/plan-target";
 import { parseDeliveryReport } from "@runwield/workflow/delivery-report";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
@@ -326,7 +328,8 @@ test("Slicer resolves forward child dependencies and publishes a child to the Ep
     const second = await plans.get("second");
     assert.equal(first.parentId, epic.id);
     assert.deepEqual(second.dependencies, [first.id]);
-    assert.equal(first.settings.targetBranch, tree.branch);
+    assert.equal(first.settings.targetBranch, undefined);
+    assert.equal(await resolvePlanTarget(project, first), tree.branch);
     assert.equal((await plans.get(epic.id)).state.status, "in_progress");
     assert.equal((await reconcileEpicDelivery(root, epic.id)).gateReady, false);
     assert.equal((await slicer.execute("retry", submitted, undefined, undefined, context)).details.error, "");
@@ -520,6 +523,8 @@ test("the Epic gate retains findings across repair and refuses a verdict that om
     );
     const repair = await plans.get(first.repairChild.childPlanName!);
     assert.equal(repair.parentId, epic.id);
+    assert.equal(repair.settings.targetBranch, undefined);
+    assert.equal(await resolvePlanTarget(project, repair), tree.branch);
     assert.equal(isEpicRepair(repair), true);
     assert.equal(isEpicRepair(child), false);
     assert.match(repair.body, /### R1-1[.:] First seam/);
@@ -646,12 +651,64 @@ for (const automatic of [false, true]) {
     });
 }
 
+test("opening a named Epic draft uses its integration branch from the first planning turn", async () => {
+    await withRuntimeCommandFixture("named-epic-draft-", async ({ projectRoot: root, setModelResponseFactories }) => {
+        await git(root, ["init", "-b", "main"]);
+        await configureFixtureIdentity(root);
+        await git(root, ["commit", "--allow-empty", "-m", "Main"]);
+        const main = await git(root, ["rev-parse", "HEAD"]);
+        await git(root, ["switch", "-c", "feature"]);
+        await git(root, ["commit", "--allow-empty", "-m", "Feature"]);
+        const project = await projects.open(root);
+        const { plans } = openPlanStore(project);
+        const store = openFileSessionStore();
+        const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+        try {
+            for (const [name, deliveryBranch, expected] of [
+                ["default", undefined, "epic/default"],
+                ["custom", "work/custom", "work/custom"],
+            ] as const) {
+                const epic = await plans.write({
+                    name,
+                    type: "epic",
+                    body: "# Draft Epic",
+                    settings: deliveryBranch ? { deliveryBranch } : {},
+                });
+                const { sessionId } = await runtime.createSession({ cwd: root });
+                setModelResponseFactories([
+                    async () => {
+                        const tree = await projectGit.worktree(project, epic.id);
+                        assert.ok(tree);
+                        assert.equal(tree.branch, expected);
+                        assert.equal(await git(tree.path, ["rev-parse", "HEAD"]), main);
+                        assert.equal(await git(root, ["branch", "--list", "wld/*"]), "");
+                        return fauxAssistantMessage(fauxText("Opened the Epic draft."));
+                    },
+                ]);
+                const planned = await runtime.runPlanningAgent(sessionId, {
+                    agentName: "architect",
+                    intent: "resume",
+                    planName: epic.name,
+                    triageMeta: { planId: epic.id, classification: "PROJECT" },
+                    initialRequest: "Inspect the draft.",
+                });
+                assert.equal(planned.outcome, "no_call");
+                assert.equal(await runtime.getLastAssistantText(sessionId), "Opened the Epic draft.");
+                await runtime.closeSession(sessionId);
+            }
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+        }
+    });
+});
+
 for (const { family, automatic } of [
     { family: "epic", automatic: false },
     { family: "epic", automatic: true },
     { family: "sequence", automatic: false },
 ] as const) {
-    test(`the next ${family} child reads published sibling code after ${automatic ? "automatic continuation" : "manual load"} and reuses its checkout`, async () => {
+    test(`${family === "epic" && !automatic ? "CORE-EPIC-9: " : ""}the next ${family} child reads published sibling code after ${automatic ? "automatic continuation" : "manual load"} and reuses its checkout`, async () => {
         await withRuntimeCommandFixture(
             `planning-${family}-child-`,
             async ({ projectRoot: root, setModelResponseFactories }) => {
@@ -722,6 +779,8 @@ for (const { family, automatic } of [
                 }
                 const first = await plans.get("first");
                 const second = await plans.get("second");
+                if (family === "epic" && !automatic)
+                    await plans.write({ id: second.id, settings: { targetBranch: `wld/${parent.id}` } });
                 await plans.approve(first.id, approvalHash(first.body));
                 const attempt = await (
                     await openCheckoutWorkflow({ cwd: root, planId: first.id, planName: first.name })
@@ -789,6 +848,16 @@ for (const { family, automatic } of [
                             : []),
                         async () => {
                             if (automatic) await cleanUpFirst();
+                            if (family === "epic") {
+                                const tree = await projectGit.worktree(project, second.id);
+                                assert.ok(tree);
+                                assert.equal(tree.branch, "plan/second");
+                                assert.equal(
+                                    await git(tree.path, ["rev-parse", "HEAD"]),
+                                    await git(root, ["rev-parse", "epic/family"]),
+                                );
+                                assert.equal(await git(root, ["branch", "--list", "wld/*"]), "");
+                            }
                             return fauxAssistantMessage(fauxToolCall("read", { path: "sibling-output.txt" }));
                         },
                         ({ messages }) => {
@@ -841,6 +910,23 @@ for (const { family, automatic } of [
                         const execution = (await plans.get(second.id)).state.execution;
                         assert.ok(execution?.mode === "worktree");
                         assert.equal(execution.landingBranch, "epic/family");
+                        const { executionCwd, writer, executionId } = next.state;
+                        assert.ok(executionCwd && writer && executionId);
+                        await writeFile(join(executionCwd, "second-output.txt"), "Second child delivered.\n");
+                        await next.acceptCompletion({});
+                        await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                        await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                        await publishValidatedPlan(project, writer, executionId, approvalHash(second.body), {
+                            expectedTree: await captureWorktreeTree(executionCwd),
+                        });
+                        await finishPlanPublication(project, writer, executionId, approvalHash(second.body));
+                        assert.equal((await cleanDeliveredPlan(project, writer)).kind, "removed");
+                        assert.equal(await projectGit.worktree(project, second.id), undefined);
+                        assert.equal(await git(root, ["branch", "--list", "plan/second", "wld/*"]), "");
+                        assert.equal(
+                            await git(root, ["show", "epic/family:second-output.txt"]),
+                            "Second child delivered.",
+                        );
                     }
                     assert.equal((await projectGit.worktree(project, parent.id))?.path, author.path);
                     await next.release();

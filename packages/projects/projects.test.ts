@@ -443,3 +443,54 @@ test("releasing a delivered worktree compares the path and keeps Session links",
     expect(await registry.get("change")).toEqual({ sessions: ["execution"] });
     expect(await registry.checkouts()).toEqual([]);
 });
+
+test("named planning branches reject invalid or occupied branches before claiming a checkout", async () => {
+    const root = await folder("named-planning");
+    git(root, "init", "-q", "-b", "main");
+    git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Base");
+    const project = await projects.open(root);
+    const registry = openRegistry(project);
+    const source = {
+        sessionId: "planning",
+        targetBranch: "main",
+        startCommit: await projectGit.branchHead(root, "main"),
+    };
+    const tree = await projectGit.createPlanningCheckout(project, { ...source, planId: "first", branch: "plan/first" });
+    expect((await projectGit.worktree(project, "first"))?.branch).toBe("plan/first");
+    expect(() => git(root, "show-ref", "--verify", `refs/heads/wld/${tree.checkout.id}`)).toThrow();
+    const registryPath = join(project.path, "registry.json");
+    const checkoutPath = join(project.path, "checkouts.json");
+    const before = await Promise.all([readFile(registryPath), readFile(checkoutPath)]);
+    await expect(
+        projectGit.createPlanningCheckout(project, { ...source, planId: "second", branch: "plan/first" }),
+    ).rejects.toThrow("already checked out");
+    await expect(
+        projectGit.createPlanningCheckout(project, { ...source, planId: "second", branch: "-invalid" }),
+    ).rejects.toThrow("Invalid worktree branch");
+    expect(await Promise.all([readFile(registryPath), readFile(checkoutPath)])).toEqual(before);
+    expect(await registry.get("second")).toBeUndefined();
+});
+
+test("branch assignment removes temporary planning and execution refs", async () => {
+    const root = await folder("assign-branches");
+    git(root, "init", "-q", "-b", "main");
+    git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Base");
+    const project = await projects.open(root);
+    const epic = await projectGit.createPlanningCheckout(project, {
+        sessionId: "architect",
+        targetBranch: "main",
+        startCommit: await projectGit.branchHead(root, "main"),
+        planId: "family",
+    });
+    const change = await projectGit.prepareWorktree(project, "change", "main");
+    for (const [planId, oldBranch, newBranch] of [
+        ["family", epic.branch, "epic/family"],
+        ["change", change.branch, "plan/change"],
+    ] as const) {
+        const next = await projectGit.useWorktreeBranch(project, planId, newBranch);
+        expect((await projectGit.worktree(project, planId))?.branch).toBe(newBranch);
+        expect(await projectGit.branchHead(root, newBranch)).toBe(await projectGit.branchHead(root, "main"));
+        expect(next.ownedBranch).toBe(newBranch);
+        expect(() => git(root, "show-ref", "--verify", `refs/heads/${oldBranch}`)).toThrow();
+    }
+});

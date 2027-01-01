@@ -2,7 +2,7 @@ import { spawnNativeProcess } from "@runwield/resources/process";
 import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { Project } from "./index.ts";
 import { assertCleanWorktree, removeCleanWorktree } from "./review-git.ts";
@@ -70,6 +70,22 @@ export async function isSameFilesystemPath(left: string, right: string) {
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
         throw error;
+    }
+}
+
+export async function verifyWorktreeBranch(project: Project, path: string, branch: string) {
+    if (branch.startsWith("-")) throw new Error(`Invalid worktree branch: ${branch}`);
+    const ref = `refs/heads/${branch}`;
+    await git(project.root, "check-ref-format", ref);
+    const canonicalPath = join(await realpath(project.path), relative(project.path, path));
+    const listing = await git(project.root, "worktree", "list", "--porcelain", "-z");
+    if (!listing.startsWith("worktree ")) throw new Error(`Could not verify Git worktrees for ${path}.`);
+    for (const record of listing.split("\0\0")) {
+        const [location, ...fields] = record.split("\0");
+        if (!location?.startsWith("worktree ") || !fields.includes(`branch ${ref}`)) continue;
+        const listed = location.slice("worktree ".length);
+        if (listed !== path && listed !== canonicalPath && !(await isSameFilesystemPath(listed, path)))
+            throw new Error(`Branch ${branch} is already checked out at ${listed}, not ${path}.`);
     }
 }
 

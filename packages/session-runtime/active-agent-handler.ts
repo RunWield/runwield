@@ -331,6 +331,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             if (isPlanningAgent(agentName)) {
                 await withPlanningTurnCheckout(
                     hostedSession,
+                    agentName,
                     selectedDraft ? planningPlanId : undefined,
                     async (cwd) => {
                         const rootCwd = hostedSession.rootAgentState.readSelection()?.cwd ?? hostedSession.cwd;

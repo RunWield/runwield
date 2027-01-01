@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { assertContainedPath, atomicWriteTextFile, openNativeFileLock } from "@runwield/resources/fs";
 import type { Project } from "./index.ts";
 import { isPlanningSetup, type PlanningSetupFile } from "./planning-setup.ts";
-import { removeUnchangedWorktree } from "./worktree-git.ts";
+import { removeUnchangedWorktree, verifyWorktreeBranch } from "./worktree-git.ts";
 
 interface RecreationSetup {
     startCommit: string;
@@ -19,7 +19,7 @@ export interface Registration {
     sessions: string[];
 }
 
-/** A managed checkout selected for planning. Its folder is `worktrees/<id>` and its branch `wld/<id>`. */
+/** A managed checkout selected for planning. Its folder is `worktrees/<id>`. */
 export interface PlanningCheckout {
     id: string;
     /** The saved Session whose planning created the checkout. */
@@ -35,6 +35,8 @@ export interface PlanningCheckout {
     planId?: string;
     /** The Plan ID reserved before the checkout binding is complete. */
     pendingPlanId?: string;
+    /** The branch to register if a named checkout has not finished binding. */
+    pendingBranch?: string;
     /** The name requested on the first write, even if the store had to add a suffix. */
     firstDraftName?: string;
     /** Setup to restore if checkout creation stops before all files are copied. */
@@ -131,6 +133,7 @@ async function readCheckouts(file: string) {
             typeof entry.createdAt !== "string" ||
             (entry.planId !== undefined && typeof entry.planId !== "string") ||
             (entry.pendingPlanId !== undefined && typeof entry.pendingPlanId !== "string") ||
+            (entry.pendingBranch !== undefined && typeof entry.pendingBranch !== "string") ||
             (entry.firstDraftName !== undefined && typeof entry.firstDraftName !== "string") ||
             (entry.pendingSetup !== undefined && !isPlanningSetup(entry.pendingSetup))
         )
@@ -292,18 +295,24 @@ export function openRegistry(project: Project) {
                 return { sessions: previous.sessions };
             });
         },
-        setWorktree(planId: string, relativePath: string | undefined) {
+        setWorktree(planId: string, relativePath: string | undefined, branch?: string) {
             return update(planId, async (previous, registry) => {
                 const worktree = relativePath === undefined ? undefined : worktreePath(relativePath);
                 if (worktree) {
                     await validateWorktree(worktree);
                     assertUnclaimed(registry, planId, worktree);
+                    if (branch !== undefined) await verifyWorktreeBranch(project, join(project.path, worktree), branch);
                 }
-                if (worktree === previous?.worktree) return previous;
+                if (worktree === previous?.worktree)
+                    return previous && branch !== undefined ? { ...previous, branch } : previous;
                 const sessions = previous?.sessions ?? [];
                 if (!worktree && !sessions.length) return undefined;
                 const setup = worktree && previous?.pendingRecreationSetup;
-                return { ...(worktree && { worktree }), ...(setup && { pendingRecreationSetup: setup }), sessions };
+                return {
+                    ...(worktree && { worktree, ...(branch !== undefined && { branch }) }),
+                    ...(setup && { pendingRecreationSetup: setup }),
+                    sessions,
+                };
             });
         },
         setRecreationSetup(planId: string, setup: RecreationSetup) {
@@ -428,7 +437,7 @@ export function openRegistry(project: Project) {
          * belongs to another Plan or the Plan already has another worktree. Repeating a completed binding,
          * or finishing one interrupted between the two files, succeeds without other changes.
          */
-        bindCheckout(id: string, planId: string) {
+        bindCheckout(id: string, planId: string, branch?: string) {
             validateId(id);
             validateId(planId);
             return locked(async () => {
@@ -444,17 +453,22 @@ export function openRegistry(project: Project) {
                 if (previous?.worktree && previous.worktree !== worktree) return false;
                 assertUnclaimed(registry, planId, worktree);
                 await validateWorktree(worktree);
+                const selectedBranch = branch ?? checkout.pendingBranch;
+                if (selectedBranch !== undefined) {
+                    if (previous?.branch && previous.branch !== selectedBranch) return false;
+                    await verifyWorktreeBranch(project, join(project.path, worktree), selectedBranch);
+                }
                 if (previous?.worktree !== worktree || !previous.branch) {
                     registry.set(planId, {
                         ...previous,
                         worktree,
-                        branch: planningCheckoutBranch(id),
+                        branch: selectedBranch ?? planningCheckoutBranch(id),
                         sessions: previous?.sessions ?? [],
                     });
                     await writeRegistry(registry);
                 }
                 if (checkout.planId !== planId) {
-                    const { pendingPlanId: _pending, ...saved } = checkout;
+                    const { pendingPlanId: _pending, pendingBranch: _branch, ...saved } = checkout;
                     checkouts.set(id, { ...saved, planId });
                     await writeCheckouts(checkouts);
                 }

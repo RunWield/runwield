@@ -68,7 +68,7 @@ export async function runPlanningAgent({
         const turnId = hostedSession.getActiveTurnId?.() || undefined;
         signal?.throwIfAborted();
         // A review response that runs Planner is a planning turn.
-        await withPlanningTurnCheckout(hostedSession, planId || undefined, async (selectedCwd) => {
+        await withPlanningTurnCheckout(hostedSession, agentName, planId || undefined, async (selectedCwd) => {
             signal?.throwIfAborted();
             await switchActiveAgent(hostedSession, {
                 agentName,

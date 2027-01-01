@@ -20,9 +20,10 @@ import {
 } from "@runwield/projects";
 import { targetTip } from "@runwield/workflow/checkout-refresh";
 import { deliveredWorktreePublication } from "@runwield/workflow/delivered-cleanup";
-import { isGitCheckout } from "@runwield/workflow/execution-git";
+import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
 import { verifyPublication } from "@runwield/workflow/publication";
-import { configuredTargetBranch, resolvePlanTarget } from "@runwield/workflow/plan-target";
+import { ensurePlanBranch, readRepositoryDefaultBranch, repositoryDefaultBranch } from "@runwield/workflow/plan-branch";
+import { configuredTargetBranch, epicIntegrationBranch, resolvePlanTarget } from "@runwield/workflow/plan-target";
 import { withReviewWriter } from "./plan-review.ts";
 import { selectLaunchCheckout, SessionCheckoutUnavailable } from "./persistence/session-checkout.ts";
 import type { SessionTranscriptReader } from "./transcript-records.ts";
@@ -177,17 +178,55 @@ async function selectExplicitPlanCheckout(
     // Children and older drafts get their own checkout at the target their work lands on.
     const target =
         (await resolvePlanTarget(project, plan)) ?? (await startingSource(project, hostedSession.cwd)).branch;
+    let startCommit = await targetTip(project, target, `refs/runwield/refresh-target/${randomUUID()}`);
+    let branch: string | undefined;
+    if (plan.type === "change") {
+        const reservation = await ensurePlanBranch({
+            projectRoot: project.root,
+            planId: plan.id,
+            planName: plan.name,
+            sourceCommit: startCommit,
+        });
+        branch = reservation.branch;
+        if (!reservation.created) startCommit = await projectGit.branchHead(project.root, branch);
+    } else if (plan.type === "epic") {
+        branch = epicIntegrationBranch(plan);
+        if (branch === target) throw new Error("The Epic integration branch and final merge target must be different.");
+        const ref = `refs/heads/${branch}`;
+        if (
+            (await executionGit(project.root, "for-each-ref", "--format=%(refname)", "--", ref))
+                .split("\n")
+                .includes(ref)
+        )
+            startCommit = await projectGit.branchHead(project.root, branch);
+    }
     const tree = await projectGit.createPlanningCheckout(project, {
         sessionId,
         targetBranch: target,
-        startCommit: await targetTip(project, target, `refs/runwield/refresh-target/${randomUUID()}`),
+        startCommit,
         planId: plan.id,
+        branch,
     });
     return { path: tree.path, checkoutId: tree.checkout.id };
 }
 
-async function createSessionPlanningCheckout(hostedSession: HostedSession, project: Project, sessionId: string) {
-    const source = await startingSource(project, selectLaunchCheckout(hostedSession) ?? hostedSession.cwd);
+async function architectStartingSource(project: Project) {
+    const configured = configuredTargetBranch(project.root);
+    const branch = configured ?? (await readRepositoryDefaultBranch(project.root));
+    await repositoryDefaultBranch(project.root, branch);
+    return { branch, commit: await projectGit.branchHead(project.root, branch) };
+}
+
+async function createSessionPlanningCheckout(
+    hostedSession: HostedSession,
+    project: Project,
+    sessionId: string,
+    agentName: string,
+) {
+    const source =
+        agentRegistry.normalizeName(agentName) === agentRegistry.ids.primary.ARCHITECT
+            ? await architectStartingSource(project)
+            : await startingSource(project, selectLaunchCheckout(hostedSession) ?? hostedSession.cwd);
     const tree = await projectGit.createPlanningCheckout(project, {
         sessionId,
         sourceBranch: source.branch,
@@ -312,6 +351,7 @@ function recordPlanningCheckout(hostedSession: HostedSession, checkoutId: string
 /** Acquire a claimed checkout's writer before an explicit selection can install write tools. */
 export async function withSelectedPlanningCheckout<T>(
     hostedSession: HostedSession,
+    agentName: string,
     activate: (cwd?: string) => Promise<T>,
 ): Promise<T> {
     const managed = hostedSession.getManagedMetadata();
@@ -325,7 +365,8 @@ export async function withSelectedPlanningCheckout<T>(
         hostedSession.getRootSessionManager(),
     );
     const saved = verified?.released ? undefined : verified;
-    const selected = saved ?? (await createSessionPlanningCheckout(hostedSession, project, runwieldSessionId));
+    const selected =
+        saved ?? (await createSessionPlanningCheckout(hostedSession, project, runwieldSessionId, agentName));
     const open = () => {
         recordPlanningCheckout(hostedSession, selected.checkoutId, saved?.plan?.id);
         return activate(selected.path);
@@ -336,6 +377,7 @@ export async function withSelectedPlanningCheckout<T>(
 /** Hold a resumed draft writer through activation; retain it only after the Agent is ready. */
 export async function withPlanningTurnCheckout(
     hostedSession: HostedSession,
+    agentName: string,
     planId: string | undefined,
     activate: (cwd?: string) => Promise<void>,
 ): Promise<void> {
@@ -380,7 +422,12 @@ export async function withPlanningTurnCheckout(
         );
         if (opened) return;
     }
-    const { path, checkoutId } = await createSessionPlanningCheckout(hostedSession, project, runwieldSessionId);
+    const { path, checkoutId } = await createSessionPlanningCheckout(
+        hostedSession,
+        project,
+        runwieldSessionId,
+        agentName,
+    );
     return open(path, checkoutId);
 }
 

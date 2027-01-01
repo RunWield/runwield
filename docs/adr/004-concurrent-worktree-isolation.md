@@ -14,11 +14,12 @@ separate owners. Resuming a Session must recover each from its own saved facts.
 
 ### Select committed code before planning
 
-On the first persisted local Planner or Architect turn in a Git Project, RunWield takes the branch and local committed
-tip of the initiating checkout, including a linked worktree. It builds the Agent's tools for a managed worktree at
-that commit. Pending application edits remain in the initiating checkout. A configured Project target or a Plan's
-explicit target can differ from the committed source used to start planning. A detached or unborn checkout has no
-implicit branch to use. A non-Git Session keeps its current files.
+On the first persisted local planning turn in a Git Project, RunWield builds the Agent’s tools for a managed worktree.
+For a new standalone Plan, Planner uses the committed tip of the initiating checkout, including a linked worktree.
+A configured Project target or explicit Plan target can differ from that starting point. A detached or unborn checkout
+has no implicit branch. For a new Epic, Architect uses the configured Project target or the repository default branch.
+An explicit Epic target takes precedence. Pending edits remain in the initiating checkout. A non-Git Session keeps
+its current files.
 
 A planning checkout initially belongs to its saved Session. The registry records its identity, target, and base
 commit. The Session can restore the checkout after a branch switch, restart, or Workspace runtime replacement.
@@ -44,10 +45,12 @@ Plan Store, even when a checkout is missing or on another branch. Plan writers p
 writes use file locks and atomic replacement. A retry can finish a checkout binding without rewriting the document.
 
 The Plan ID, checkout ID, and execution attempt ID have different meanings. A planning worktree keeps its ID and path.
-It starts on `wld/<checkout-id>`. When an Agent submits the Plan for review, RunWield assigns `plan/<plan-name>` to a
-change or `epic/<epic-name>` to an Epic, unless the user named a different Epic branch. Older registrations can still
-identify the branch as `wld/<plan-id>`. Execution and recovery verify the registered path, repository, and actual branch
-before using it.
+Before a Plan has a name, its checkout starts on `wld/<checkout-id>`. At review, RunWield assigns `plan/<plan-name>`
+to a change or `epic/<epic-name>` to an Epic, unless the user names a different Epic branch. RunWield saves the new
+branch registration before deleting the temporary ref, and deletes the ref only if its tip did not change.
+A named draft opened for planning starts directly on its Plan or Epic Branch. A change that starts execution without
+a planning checkout starts directly on its Plan Branch. Older worktrees can still use `wld/<plan-id>`. Execution and
+recovery verify the registered path, repository, and actual branch before reuse.
 
 ### Refresh only before first execution
 
@@ -64,10 +67,11 @@ the registered checkout and baseline before changing files. RunWield does not ch
 route work.
 
 Epic decomposition uses the Architect's checkout and its review branch for integration. If an older Epic has not
-had its branch assigned, RunWield assigns the branch before decomposition. Each child has a separate checkout based
-on its own target: the Epic integration branch, the Sequence's common target, or an explicit override. Planner reads the child's
-files before its first planning turn; first execution refreshes that checkout again. Sibling documents, their
-progress, and the parent checkout are independent of child cleanup.
+had its branch assigned, RunWield assigns the branch before decomposition. An Epic child gets its own `plan/*`
+branch from the registered Epic branch and delivers back to that branch. Child target and delivery overrides apply
+only after detachment. Sequence children keep their common target and can override it. Planner reads the child’s files
+before its first planning turn; first execution refreshes the checkout again. Child cleanup does not affect siblings
+or the parent checkout.
 
 ### Keep review, validation, and delivery separate
 

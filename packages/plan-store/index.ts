@@ -835,7 +835,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 parentId,
                 body: input.body,
                 dependencies: input.dependencies ?? [],
-                settings: mergeSettings(checkout ? { targetBranch: checkout.targetBranch } : {}, input.settings),
+                settings: mergeSettings(
+                    checkout && type !== "epic" && !parentId ? { targetBranch: checkout.targetBranch } : {},
+                    input.settings,
+                ),
                 state: initialState(),
                 ...(productOrigin && {
                     productOrigin: true as const,
