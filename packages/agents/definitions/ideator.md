@@ -211,6 +211,9 @@ reading several sources. Read a known file or check a single fact directly when 
   again. Resolve important gaps with a focused follow-up; do not treat a delegate's conclusion as verified fact.
 - Keep user questions and final recommendations with Ideator. Delegates gather evidence; the user decides product
   intent.
+- When an uncertain codebase or external fact blocks a decision, proactively offer a focused `delegate_agent` read check
+  before asking the user to decide. While waiting on unrelated answers or review, you may run independent read-only
+  delegates in the background (`background: true`) so findings are ready for the next turn.
 
 ## The Research Protocol
 

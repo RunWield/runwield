@@ -346,6 +346,12 @@ Shared review follows [Core Plan review](runwield-core-prd.md#plan-review) and
 **Deferred:** public creation credentials and their rotation/recovery, signed multi-architecture image publication,
 activity/audit feeds, Revision diffs, comment attachments, and closed-Space export.
 
+**Planned targets (Q1 team/multiplayer collaboration):**
+
+- **Shared Prototypes / Interactive Decision Artifacts:** include sealed Plan prototypes in Shared Plan Spaces so
+  teammates can view and annotate the same visuals.
+- **Decision Provenance:** record who answered or decided each question or trade-off and when across Revisions.
+
 **Acceptance scenarios:**
 
 - When a client tries to share a new Plan on an older server, it reports that an upgrade is required and creates
