@@ -390,6 +390,10 @@ call-site or option comparison report, or a token/layout playground — submit a
 - Planner defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
   accepted Product Agreement.
 - The user can open, interact with, and annotate the artifact inside Plan Review.
+- To reuse any prototype already attached to the current Session (or another Session in this Project), regardless of
+  which agent created it, inspect it with `plan_prototype` (`action: "list"`, omitting `planId`, optionally passing
+  `sourceSessionId`) and copy a sealed revision onto the saved Plan with `action: "promote"`, `planId`, and
+  `prototypeId`.
 
 ## Domain Language Discipline
 

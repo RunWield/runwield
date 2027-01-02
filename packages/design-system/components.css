@@ -2635,6 +2635,10 @@ button.danger-action:disabled {
     color: var(--rw-text);
 }
 
+.rw-questions-tray .rw-question-card > button {
+    justify-self: start;
+}
+
 .rw-questions-tray legend {
     margin-bottom: 0.35rem;
     padding: 0;

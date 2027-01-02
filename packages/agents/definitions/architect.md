@@ -249,6 +249,10 @@ than as prose, submit a self-contained HTML file through `plan_prototype` on the
 - `screens` and `states` are optional and default to empty lists for single-view artifacts.
 - Architect defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
   accepted Product Agreement.
+- To reuse any prototype already attached to the current Session (or another Session in this Project), regardless of
+  which agent created it, inspect it with `plan_prototype` (`action: "list"`, omitting `planId`, optionally passing
+  `sourceSessionId`) and copy a sealed revision onto the saved Epic with `action: "promote"`, `planId`, and
+  `prototypeId`.
 
 ## PRD Guidance
 

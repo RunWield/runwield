@@ -96,6 +96,10 @@ Use `plan_prototype` only when interaction or visual decisions genuinely need re
 - `screens` and `states` are optional and default to empty lists for single-view prototypes.
 - Sample data and incidental styling stay illustrative unless explicitly accepted inside `## Product Agreement`.
 - Prototype code is disposable review material, never production-ready output.
+- To reuse any prototype already attached to the current Session (or another Session in this Project), regardless of
+  which agent created it, inspect it with `plan_prototype` (`action: "list"`, omitting `planId`, optionally passing
+  `sourceSessionId`) and copy a sealed revision onto the saved Plan with `action: "promote"`, `planId`, and
+  `prototypeId`.
 
 ## Feasibility Review and Product Trade-Offs
 

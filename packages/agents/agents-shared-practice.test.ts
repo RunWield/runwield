@@ -351,6 +351,13 @@ test("the Plan format keeps its sections and shows callout syntax Plan Review re
         assertStringIncludes(format, `\n## ${heading}\n`);
     }
     assertMatch(format, MARKER_ONLY_CALLOUT);
+    assertStringIncludes(
+        format,
+        "Include this optional section only when proposing `supersedes` Work Record IDs. Omit it completely",
+    );
+    const approvalIndex = format.indexOf("\n## Approval Confirmation\n");
+    const changeSurfaceIndex = format.indexOf("\n## Expected Change Surface\n");
+    assertEquals(approvalIndex !== -1 && approvalIndex < changeSurfaceIndex, true);
 });
 
 test("conversational planning personas end each turn with a question or finished work", async () => {

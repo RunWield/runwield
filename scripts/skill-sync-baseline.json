@@ -4,7 +4,7 @@
             "source": "packages/agents/definitions/ideator.md",
             "sourceHash": "75b644ab69b0ea94e064761ed4bd1473b0baa5af04db85bfee0acbd8db96f438",
             "skill": "skills/ideator/SKILL.md",
-            "skillHash": "57735abb8bbe196fd937ec6396d0faabf6b4748bacf299fe57daf4cbdb2ee888",
+            "skillHash": "e743facd6c9a31dde9ef262f0366ed6df7395df13d82dba505d69cc9f70fe83e",
             "supportFiles": [
                 {
                     "path": "skills/ideator/PRD-FORMAT.md",

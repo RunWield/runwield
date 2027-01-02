@@ -38,6 +38,14 @@ function formatCountLabel(count: number, label: ExecutionSectionLabel): string {
     return `${count} ${count === 1 ? label.singular : label.plural}`;
 }
 
+function isNoSupersedesConfirmation(bodyBlocks: readonly Block[]): boolean {
+    const nonEmpty = bodyBlocks.filter((item) => item.content.trim().length > 0);
+    if (nonEmpty.length === 0) return true;
+    if (nonEmpty.length > 1 || nonEmpty.some((item) => item.type === "list-item")) return false;
+    const text = nonEmpty[0].content.replace(/[`*_]/g, "").replace(/\s+/g, " ").trim();
+    return /^(?:none|n\/a|not applicable)\.?$/i.test(text) || /\bno\s+supersedes\b/i.test(text);
+}
+
 export function findExecutionSections(
     blocks: readonly Block[],
     annotations: ReadonlyArray<{ blockId?: string }> = [],
@@ -47,10 +55,11 @@ export function findExecutionSections(
         const block = blocks[i];
         if (block.type !== "heading" || block.level !== 2) continue;
         const normalized = normalizeHeading(block.content);
+        const isApprovalConfirmation = normalized === "approval confirmation";
         const label = Object.hasOwn(EXECUTION_SECTION_HEADINGS, normalized)
             ? EXECUTION_SECTION_HEADINGS[normalized]
             : undefined;
-        if (!label) continue;
+        if (!label && !isApprovalConfirmation) continue;
 
         const bodyBlocks: Block[] = [];
         let j = i + 1;
@@ -61,10 +70,12 @@ export function findExecutionSections(
             j += 1;
         }
 
+        if (isApprovalConfirmation && !isNoSupersedesConfirmation(bodyBlocks)) continue;
+
         const bodyBlockIds = bodyBlocks.map((item) => item.id);
         const listItems = bodyBlocks.filter((item) => item.type === "list-item").length;
         const fallbackCount = bodyBlocks.filter((item) => item.content.trim().length > 0).length;
-        const itemCount = listItems > 0 ? listItems : fallbackCount;
+        const itemCount = isApprovalConfirmation ? 0 : listItems > 0 ? listItems : fallbackCount;
         const idSet = new Set([block.id, ...bodyBlockIds]);
         const annotationCount = annotations.filter((note) => note.blockId && idSet.has(note.blockId)).length;
 
@@ -74,7 +85,7 @@ export function findExecutionSections(
             title: block.content.trim(),
             bodyBlockIds,
             itemCount,
-            countLabel: formatCountLabel(itemCount, label),
+            countLabel: isApprovalConfirmation ? "0 supersedes" : formatCountLabel(itemCount, label!),
             annotationCount,
         });
     }
