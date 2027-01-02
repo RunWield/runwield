@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ArtifactAction, ArtifactActionResult } from "@plannotator/core/artifact-action";
 import { ThemeProvider } from "@plannotator/ui/components/ThemeProvider.tsx";
 import { TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
 import { HtmlViewer } from "@plannotator/ui/components/html-viewer/HtmlViewer.tsx";
 import type { Annotation } from "@plannotator/ui/types.ts";
 import {
     formatPrototypeAnnotationsFeedback,
+    formatPrototypeDecisionPairs,
+    formatPrototypeDecisionsFeedback,
     preparePrototypeHtml,
     resolveCapturedPrototypeContext,
     toPrototypeHandoffAnnotations,
+    upsertPrototypeDecision,
+    validatePrototypeDecisionAction,
     type PrototypeAnnotationItem,
+    type PrototypeDecisionEntry,
     type PrototypeListItem,
     type PrototypeRevisionSummary,
 } from "./plan-review-prototypes.ts";
@@ -107,6 +113,7 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
     const [interactionMode, setInteractionMode] = useState<"interact" | "annotate">("interact");
     const [navEpoch, setNavEpoch] = useState(0);
     const [annotations, setAnnotations] = useState<PrototypeAnnotationItem[]>([]);
+    const [decisions, setDecisions] = useState<PrototypeDecisionEntry[]>([]);
     const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
     const [generalNote, setGeneralNote] = useState("");
     const [sending, setSending] = useState(false);
@@ -169,7 +176,7 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
             item.prototypeRef.prototypeId === prototype.prototypeId &&
             item.prototypeRef.revisionId === activeRevision.revisionId,
     );
-    const hasFeedback = annotations.length > 0 || generalNote.trim().length > 0;
+    const hasFeedback = annotations.length > 0 || decisions.length > 0 || generalNote.trim().length > 0;
     const canSendFeedback = Boolean(activePayload.projectId && activePayload.sessionId) || Boolean(activePayload.token);
 
     async function handleClose() {
@@ -204,7 +211,11 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
         setSending(true);
         setSendError("");
         setSentMessage("");
-        const parts = [formatPrototypeAnnotationsFeedback(annotations), generalNote.trim()].filter(Boolean);
+        const parts = [
+            formatPrototypeAnnotationsFeedback(annotations),
+            formatPrototypeDecisionsFeedback(decisions),
+            generalNote.trim(),
+        ].filter(Boolean);
         const feedback = parts.join("\n\n");
         const prototypeAnnotations = toPrototypeHandoffAnnotations(annotations);
         try {
@@ -231,6 +242,7 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
                     throw new Error(body.error || `Request failed with ${response.status}`);
                 }
                 setAnnotations([]);
+                setDecisions([]);
                 setGeneralNote("");
                 setSelectedAnnotationId(null);
                 setSentMessage("Feedback sent to the Session.");
@@ -255,6 +267,7 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
                     throw new Error(text || `Feedback submission failed: ${response.status}`);
                 }
                 setAnnotations([]);
+                setDecisions([]);
                 setGeneralNote("");
                 setSelectedAnnotationId(null);
                 setSentMessage("Feedback sent.");
@@ -294,6 +307,41 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
     function handleRemoveAnnotation(id: string) {
         setAnnotations((items) => items.filter((item) => item.annotation.id !== id));
         if (selectedAnnotationId === id) setSelectedAnnotationId(null);
+    }
+
+    function handleArtifactAction(action: ArtifactAction): ArtifactActionResult {
+        if (!activeRevision || !activePayload || !prototype) {
+            return { ok: false, reason: "unavailable" };
+        }
+        const validation = validatePrototypeDecisionAction(action);
+        if (!validation.ok) {
+            setCaptureError(`Prototype decision rejected: ${validation.reason}.`);
+            return validation;
+        }
+        setCaptureError("");
+        const activeScreen = activeRevision.screens.find((s) => s.id === activeScreenId);
+        const activeState = activeRevision.states.find((s) => s.id === activeStateId);
+        const entry: PrototypeDecisionEntry = {
+            id: action.id,
+            prototypeRef: {
+                sessionId: activePayload.sessionId,
+                prototypeId: prototype.prototypeId,
+                revisionId: activeRevision.revisionId,
+            },
+            prototypeTitle: prototype.title,
+            ...(activeScreen ? { screen: activeScreen } : {}),
+            ...(activeState ? { state: activeState } : {}),
+            action: action.action,
+            label: action.label,
+            ...(action.value !== undefined ? { value: action.value } : {}),
+            capturedAt: new Date().toISOString(),
+        };
+        setDecisions((items) => upsertPrototypeDecision(items, entry));
+        return { ok: true as const };
+    }
+
+    function handleRemoveDecision(id: string) {
+        setDecisions((items) => items.filter((item) => item.id !== id));
     }
 
     return (
@@ -467,6 +515,7 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
                                             )
                                         }
                                         pageNavigation
+                                        onArtifactAction={handleArtifactAction}
                                         onOpenLink={() => {
                                             setNavEpoch((n) => n + 1);
                                             setSelectedAnnotationId(null);
@@ -485,6 +534,50 @@ export function PrototypeArtifactSurface({ payload, showLogo = true }: Prototype
                                 overflowY: "auto",
                             }}
                         >
+                            {decisions.length > 0 && (
+                                <section className="rw-prototype-staged-decisions" aria-label="Staged Decisions">
+                                    <h3>Staged Decisions ({decisions.length})</h3>
+                                    <ul>
+                                        {decisions.map((decision) => {
+                                            const pairs = formatPrototypeDecisionPairs(decision.value);
+                                            return (
+                                                <li key={decision.id} className="rw-prototype-sidebar-note">
+                                                    <div className="rw-prototype-sidebar-note-meta">
+                                                        <strong>{decision.label || decision.action}</strong>
+                                                        <button
+                                                            type="button"
+                                                            className="rw-prototype-sidebar-note-remove"
+                                                            onClick={() => handleRemoveDecision(decision.id)}
+                                                            aria-label="Remove staged decision"
+                                                        >
+                                                            Remove
+                                                        </button>
+                                                    </div>
+                                                    {(decision.screen || decision.state) && (
+                                                        <p className="rw-prototype-decision-context">
+                                                            {decision.prototypeRef.revisionId}
+                                                            {decision.screen ? ` · ${decision.screen.label}` : ""}
+                                                            {decision.state ? ` · ${decision.state.label}` : ""}
+                                                        </p>
+                                                    )}
+                                                    {pairs.length > 0 && (
+                                                        <div className="rw-prototype-decision-values">
+                                                            {pairs.map((pair) => (
+                                                                <span
+                                                                    key={pair.key}
+                                                                    className="rw-prototype-decision-pill"
+                                                                >
+                                                                    <code>{pair.key}</code>: {pair.display}
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                </section>
+                            )}
                             <h3>Annotations ({annotations.length})</h3>
                             {annotations.length === 0 ? (
                                 <p>Switch to Annotate mode to comment on elements, or add a note below.</p>

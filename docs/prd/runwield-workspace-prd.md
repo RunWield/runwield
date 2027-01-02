@@ -920,7 +920,10 @@ Plan Review offers a `Prototype` view that renders each sealed HTML revision in 
 can switch prototypes, revisions, screens, and states (when declared), toggle between `Interact` and `Annotate` modes
 on desktop, keyboard, and narrow screens, and queue element-level feedback without storing comments in the Plan Store
 or Plan share server. Queued annotations carry the exact prototype, revision, screen or state context, and target
-element back into Planner conversation and approval handoff, while excluded notes stay out of approval.
+element back into Planner conversation and approval handoff, while excluded notes stay out of approval. Interactive
+prototypes can also emit structured selections when the reviewer clicks a confirmation control inside the prototype,
+staging those choices visibly in the review sidebar (and filling matching open Plan questions when applicable) until the
+reviewer sends feedback or approves.
 
 Session-scoped prototypes (created before a Plan exists, such as in Ideator) open from Session artifacts in the same
 sandboxed interactive viewer with revision, screen, and state switching, `Interact` and `Annotate` modes, and an

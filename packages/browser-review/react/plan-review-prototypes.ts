@@ -1,4 +1,8 @@
+import type { ArtifactAction, ArtifactActionResult, ArtifactJson } from "@plannotator/core/artifact-action";
 import type { Annotation } from "@plannotator/ui/types.ts";
+import type { PlanQuestionAnswer, PlanQuestionBlock } from "./plan-questions.ts";
+
+const MAX_DECISION_VALUE_BYTES = 16384;
 
 export interface PrototypeScreen {
     id: string;
@@ -52,6 +56,164 @@ export interface PrototypeHandoffAnnotation {
     anchor?: string;
     originalText?: string;
     comment?: string;
+}
+
+export interface PrototypeDecisionEntry {
+    id: string;
+    prototypeRef: PrototypeRef;
+    prototypeTitle: string;
+    screen?: PrototypeScreen;
+    state?: PrototypeState;
+    action: string;
+    label: string;
+    value?: ArtifactJson;
+    matchedQuestionIds?: string[];
+    capturedAt: string;
+}
+
+export interface PrototypeDecisionPair {
+    key: string;
+    display: string;
+}
+
+function isPlainJsonObject(value: ArtifactJson | undefined): value is { [key: string]: ArtifactJson } {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function safeJsonText(value: ArtifactJson): string {
+    return JSON.stringify(value)
+        .replace(/\u2028/g, "\\u2028")
+        .replace(/\u2029/g, "\\u2029");
+}
+
+function formatSingleDecisionValue(value: ArtifactJson): string {
+    if (typeof value === "string") return value;
+    if (typeof value === "number" || typeof value === "boolean" || value === null) return String(value);
+    return safeJsonText(value);
+}
+
+export function validatePrototypeDecisionAction(action: ArtifactAction): ArtifactActionResult {
+    const serialized = JSON.stringify(action.value ?? null);
+    if (serialized.length > MAX_DECISION_VALUE_BYTES) {
+        return { ok: false, reason: "payload-too-large" };
+    }
+    return { ok: true };
+}
+
+function decisionScopeKey(entry: PrototypeDecisionEntry): string {
+    return [
+        entry.prototypeRef.planId ?? "",
+        entry.prototypeRef.sessionId ?? "",
+        entry.prototypeRef.prototypeId,
+        entry.prototypeRef.revisionId,
+        entry.action,
+    ].join("\u0000");
+}
+
+export function upsertPrototypeDecision(
+    items: readonly PrototypeDecisionEntry[],
+    entry: PrototypeDecisionEntry,
+): PrototypeDecisionEntry[] {
+    if (items.some((item) => item.id === entry.id)) return [...items];
+    const targetKey = decisionScopeKey(entry);
+    const existingIndex = items.findIndex((item) => decisionScopeKey(item) === targetKey);
+    if (existingIndex === -1) return [...items, entry];
+    return items.map((item, index) => (index === existingIndex ? entry : item));
+}
+
+export function formatPrototypeDecisionPairs(value: ArtifactJson | undefined): PrototypeDecisionPair[] {
+    if (value === undefined) return [];
+    if (!isPlainJsonObject(value)) {
+        return [{ key: "value", display: formatSingleDecisionValue(value) }];
+    }
+    return Object.entries(value).map(([key, item]) => ({
+        key,
+        display: formatSingleDecisionValue(item),
+    }));
+}
+
+export function formatPrototypeDecisionsFeedback(items: readonly PrototypeDecisionEntry[] = []): string {
+    if (!items.length) return "";
+    const lines = ["## Prototype Decisions", ""];
+    items.forEach((item, index) => {
+        const ref = formatPrototypeRef(item.prototypeRef);
+        const title = inlineText(item.prototypeTitle, 120) || item.prototypeRef.prototypeId;
+        const actionName = inlineText(item.action, 120) || "decision";
+        const actionLabel = inlineText(item.label, 120);
+        const screen = item.screen ? `${item.screen.label} (${item.screen.id})` : undefined;
+        const state = item.state ? `${item.state.label} (${item.state.id})` : undefined;
+        const headerLabel = actionLabel ? ` — ${actionLabel}` : "";
+
+        lines.push(`${index + 1}. **${title}** (\`${ref}\`) — \`${actionName}\`${headerLabel}`);
+        if (screen) lines.push(`   - **Screen:** ${screen}`);
+        if (state) lines.push(`   - **State:** ${state}`);
+        if (item.value !== undefined) {
+            if (isPlainJsonObject(item.value)) {
+                for (const [key, val] of Object.entries(item.value)) {
+                    const safeKey = inlineText(key, 120) || "value";
+                    lines.push(`   - \`${safeKey}\`: \`${safeJsonText(val)}\``);
+                }
+            } else {
+                lines.push(`   - **Value:** \`${safeJsonText(item.value)}\``);
+            }
+        }
+        lines.push("");
+    });
+    return lines.join("\n").trim();
+}
+
+function coerceQuestionValue(
+    question: NonNullable<PlanQuestionBlock["question"]>,
+    raw: ArtifactJson,
+): string | boolean | undefined {
+    if (question.type === "yes_no") {
+        if (typeof raw === "boolean") return raw;
+        if (raw === "true") return true;
+        if (raw === "false") return false;
+        return undefined;
+    }
+    if (question.type === "text") {
+        if (typeof raw === "string") return raw.trim().length > 0 ? raw : undefined;
+        if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+        return undefined;
+    }
+    if (typeof raw === "string" && raw.trim().length > 0) return raw;
+    return undefined;
+}
+
+export function matchPrototypeDecisionToQuestions(
+    action: ArtifactAction,
+    questions: readonly PlanQuestionBlock[],
+): PlanQuestionAnswer[] {
+    const byId = new Map<string, NonNullable<PlanQuestionBlock["question"]>>();
+    for (const block of questions) {
+        if (!block.error && block.id && block.question) {
+            byId.set(block.id, block.question);
+        }
+    }
+    if (byId.size === 0) return [];
+
+    const matched: PlanQuestionAnswer[] = [];
+    const seen = new Set<string>();
+    const tryMatch = (id: string, raw: ArtifactJson) => {
+        if (seen.has(id)) return;
+        const question = byId.get(id);
+        if (!question) return;
+        const value = coerceQuestionValue(question, raw);
+        if (value === undefined) return;
+        seen.add(id);
+        matched.push({ id, value });
+    };
+
+    if (isPlainJsonObject(action.value)) {
+        for (const [key, raw] of Object.entries(action.value)) {
+            tryMatch(key, raw);
+        }
+    }
+    if (action.value !== undefined) {
+        tryMatch(action.action, action.value);
+    }
+    return matched;
 }
 
 function inlineText(value: unknown, maxLength = 240): string {
