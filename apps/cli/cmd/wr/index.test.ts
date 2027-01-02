@@ -194,9 +194,12 @@ test("CORE-WR-5: CLI search shows full ranked results while list sorts by name",
         assert(stdout.includes(`sourcePlans: ${planId}`));
         assert(stdout.includes("Summary:\n      The orchard grows fruit.\n      \n      A second paragraph."));
         assert(!stdout.includes("Excluded notes."));
+        const last = await workRecords.write({ name: "z-last", body: "An unrelated record." });
         const list = (await run(root, ["list", "--all"])).stdout;
-        assert(list.includes(best.id) && list.includes(earlier.id));
-        assert(list.indexOf(earlier.id) < list.indexOf(best.id));
+        assert.deepEqual(
+            Array.from(list.matchAll(/\(([0-9a-f-]{36})\)/g), (match) => match[1]),
+            [earlier.id, best.id, last.id],
+        );
     } finally {
         await rm(root, { recursive: true, force: true });
     }

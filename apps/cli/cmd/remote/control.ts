@@ -4,7 +4,7 @@ import {
     type RemoteProjectIdentity,
     type RemoteProjectIdentityTarget,
 } from "./project-identity.ts";
-import { LaptopWorkRecordSearchService } from "./work-record-search-service.ts";
+import { createLaptopWorkRecordSearchService } from "./work-record-search-service.ts";
 import { handleBrowserOpen } from "./browser-bridge.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 /* Connection-scoped local control and authenticated laptop model bridge. */
@@ -184,21 +184,7 @@ export function startRemoteControlService(
         memoryCollection && memoryCollection !== USE_PROJECT_MEMORY
             ? new LaptopMemoryService(memoryCollection)
             : undefined;
-    let verifiedProject: RemoteProjectIdentity | undefined;
-    let pendingProject: Promise<RemoteProjectIdentity | null> | undefined;
-    function resolveProject(): Promise<RemoteProjectIdentity | null> {
-        if (verifiedProject) return Promise.resolve(verifiedProject);
-        if (!projectIdentityTarget) return Promise.resolve(null);
-        return (pendingProject ??= resolveRemoteProjectIdentity(projectIdentityTarget, projectIdentityAbort.signal)
-            .then((verified) => {
-                if (verified) verifiedProject = verified;
-                return verified;
-            })
-            .finally(() => {
-                pendingProject = undefined;
-            }));
-    }
-    const workRecordSearch = new LaptopWorkRecordSearchService(resolveProject, projectIdentityAbort.signal);
+    const workRecordSearch = createLaptopWorkRecordSearchService(projectIdentityTarget, projectIdentityAbort.signal);
     const mcp = new LaptopMcpBridge();
     let connected = false;
     let ready = false;
@@ -475,7 +461,7 @@ export function startRemoteControlService(
                 if (!memory && memoryCollection === USE_PROJECT_MEMORY && projectIdentityTarget) {
                     let verified: RemoteProjectIdentity | null;
                     try {
-                        verified = await resolveProject();
+                        verified = await workRecordSearch.resolveProject();
                     } catch {
                         return new Response(null, { status: shutdown || closed || !ready ? 403 : 503 });
                     }

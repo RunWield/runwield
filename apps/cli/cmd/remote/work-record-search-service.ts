@@ -1,6 +1,10 @@
 import { openPlanStore } from "@runwield/plan-store";
 import { isProjectId, projects } from "@runwield/projects";
-import type { RemoteProjectIdentity } from "./project-identity.ts";
+import {
+    resolveRemoteProjectIdentity,
+    type RemoteProjectIdentity,
+    type RemoteProjectIdentityTarget,
+} from "./project-identity.ts";
 
 interface SearchRequest {
     requestId: string;
@@ -44,13 +48,25 @@ async function readRequest(request: Request): Promise<SearchRequest> {
 }
 
 /** The control service authenticates the connection before passing requests here. */
-export class LaptopWorkRecordSearchService {
-    constructor(
-        private readonly resolveIdentity: () => Promise<RemoteProjectIdentity | null>,
-        private readonly signal: AbortSignal,
-    ) {}
-
-    async handle(request: Request): Promise<Response> {
+export function createLaptopWorkRecordSearchService(
+    target: RemoteProjectIdentityTarget | undefined,
+    signal: AbortSignal,
+) {
+    let verifiedProject: RemoteProjectIdentity | undefined;
+    let pendingProject: Promise<RemoteProjectIdentity | null> | undefined;
+    function resolveProject(): Promise<RemoteProjectIdentity | null> {
+        if (verifiedProject) return Promise.resolve(verifiedProject);
+        if (!target) return Promise.resolve(null);
+        return (pendingProject ??= resolveRemoteProjectIdentity(target, signal)
+            .then((verified) => {
+                if (verified) verifiedProject = verified;
+                return verified;
+            })
+            .finally(() => {
+                pendingProject = undefined;
+            }));
+    }
+    async function handle(request: Request): Promise<Response> {
         if (request.method !== "POST") return new Response(null, { status: 405 });
         let input: SearchRequest;
         try {
@@ -59,23 +75,24 @@ export class LaptopWorkRecordSearchService {
             return new Response(null, { status: 400 });
         }
         const { requestId, projectId, query, all } = input;
-        if (this.signal.aborted) return new Response(null, { status: 403 });
+        if (signal.aborted) return new Response(null, { status: 403 });
         try {
-            const identity = await this.resolveIdentity();
-            if (this.signal.aborted) return new Response(null, { status: 403 });
+            const identity = await resolveProject();
+            if (signal.aborted) return new Response(null, { status: 403 });
             if (!identity) return new Response("Project admission required", { status: 409 });
             if (projectId !== identity.projectId) return new Response(null, { status: 403 });
             const project = await projects.byId(projectId);
             if (!project) return new Response(null, { status: 404 });
-            const records = await openPlanStore(project).workRecords.search(query, all);
-            if (this.signal.aborted) return new Response(null, { status: 403 });
+            const records = await openPlanStore(project).workRecords.search(query, all, signal);
+            if (signal.aborted) return new Response(null, { status: 403 });
             return Response.json({ requestId, recordIds: records.map(({ id }) => id) });
         } catch (error) {
-            if (this.signal.aborted) return new Response(null, { status: 403 });
+            if (signal.aborted) return new Response(null, { status: 403 });
             return Response.json(
                 { requestId, error: error instanceof Error ? error.message : String(error) },
                 { status: 503 },
             );
         }
     }
+    return { handle, resolveProject };
 }
