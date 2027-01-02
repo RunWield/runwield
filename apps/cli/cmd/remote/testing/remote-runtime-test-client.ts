@@ -1,5 +1,5 @@
 import { projectGit, projects } from "@runwield/projects";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { approvalHash, configureRemoteWorkRecordSearch, openPlanStore } from "@runwield/plan-store";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { planTriage } from "@runwield/workflow/state";
 import { reviewAnswerReference } from "@runwield/session-runtime/plan-review";
@@ -79,6 +79,8 @@ export interface RuntimeClientCommand {
         | "seed-rollover-context"
         | "rename"
         | "rollover"
+        | "work-record-search"
+        | "disconnect-work-record-search"
         | "memory"
         | "core-prompt"
         | "sleep"
@@ -149,6 +151,7 @@ export interface RuntimeClientReport {
     providerImageDigest?: string;
     savedImageDigest?: string;
     errors?: string[];
+    recordIds?: string[];
     selectedId?: string;
     replayedUserMessages?: string[];
     promptNames?: string[];
@@ -195,6 +198,7 @@ const resources: RemotePersonalResources = {
 configureRemotePersonalResources(resources);
 configureRemoteSettingsConnection(input.connection);
 const clearMcp = configureRemoteMcpConnection(input.connection);
+const clearWorkRecordSearch = configureRemoteWorkRecordSearch(input.connection);
 const clearMemory = configureRemoteMemoryConnection({ ...input.connection, collection: input.memoryCollection });
 const clearModels = await configureRemoteModelConnection(input.connection);
 if (!input.review) throw new Error("Remote runtime client requires review configuration");
@@ -606,6 +610,11 @@ async function runCommands() {
             } else if (command.kind === "cancel") {
                 const result = runtime.cancelSession(sessionId);
                 report("cancel", result.ok);
+            } else if (command.kind === "work-record-search" || command.kind === "disconnect-work-record-search") {
+                if (command.kind === "disconnect-work-record-search") clearWorkRecordSearch();
+                if (Bun.which("mnemoteca")) throw new Error("The remote fixture must not have mnemoteca on PATH.");
+                const records = await workRecords.search(command.text ?? "");
+                console.log(JSON.stringify({ kind: command.kind, ok: true, recordIds: records.map(({ id }) => id) }));
             } else if (command.kind === "memory") {
                 if (!command.memory) throw new Error("Missing Memory operation");
                 const tool = openNativeMemory({ cwd: input.cwd });
@@ -963,6 +972,7 @@ try {
     clearReviewHost();
     await clearMcp();
     clearModels();
+    clearWorkRecordSearch();
     clearMemory();
     await lines.cancel();
     lines.releaseLock();

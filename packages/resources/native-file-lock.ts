@@ -8,7 +8,7 @@ import { openWindowsFileLock } from "./native-file-lock-windows.ts";
 export interface NativeFileLock {
     tryLockSync(exclusive?: boolean): boolean;
     lockSync(exclusive?: boolean): void;
-    lock(exclusive?: boolean): Promise<void>;
+    lock(exclusive?: boolean, signal?: AbortSignal): Promise<void>;
     readSnapshotSync(): NativeLockSnapshot;
     replaceTextSync(text: string): void;
     unlockSync(): void;
@@ -94,8 +94,10 @@ export function openNativeFileLock(path: string, create: boolean | "exclusive" =
         lockSync(exclusive = false) {
             flock(exclusive ? 2 : 1);
         },
-        async lock(exclusive = false) {
-            while (!flock((exclusive ? 2 : 1) | 4)) {
+        async lock(exclusive = false, signal) {
+            for (;;) {
+                signal?.throwIfAborted();
+                if (flock((exclusive ? 2 : 1) | 4)) return;
                 await new Promise((resolve) => setTimeout(resolve, 10));
             }
         },

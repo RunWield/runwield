@@ -418,11 +418,11 @@ asks about the latest text before continuing.
 
 **Scenario ID prefix:** `CORE-PLAN`.
 
-**Plan from the starting branch.** In a Git Project, Planner and Architect use the committed
-code on the branch where planning began. Uncommitted application edits in the user's checkout
-stay separate. Planning work survives a branch switch, a restart and the move from draft to
-[review](#plan-review). In a Project without Git, users can write and edit Plans against the
-current Project files.
+**Plan from committed code.** Planner starts a standalone Plan from the committed code on the
+starting branch. Architect starts a new Epic from its [target branch](#epic-decomposition-and-hold).
+Uncommitted edits in the user's checkout stay separate. Planning work survives a branch switch,
+a restart and the move from draft to [review](#plan-review). In a Project without Git, users plan
+against the current Project files.
 
 With [`wld remote`](#remote-connection), users can plan and review on their laptop without a local
 clone. Execution and publication happen on the remote Project. Saved Plans and searchable Work
@@ -453,10 +453,11 @@ If Guide cannot verify the status in the current Project, it says so.
 
 **Acceptance scenarios**
 
-- **CORE-PLAN-10** I start planning from a linked worktree with uncommitted edits. Planner or
-  Architect sees the committed code on my starting branch. My edits stay untouched.
+- **CORE-PLAN-10** I start Planner in a linked worktree with uncommitted edits. Planner sees the
+  committed code and defaults to my starting branch for delivery. My edits stay untouched.
 - **CORE-PLAN-11** I switch branches and later open the Plan for review. I can continue with the
-  original code and the work I saved during planning.
+  original code and my planning changes on the Plan or Epic branch. No temporary branch remains.
+
 - **CORE-PLAN-12** I import an Epic whose text says it is ready for work. Guide reports its new
   saved ID and draft status without changing the Epic.
 - **CORE-PLAN-13** I give Guide an old ID with no matching Plan in this Project. Guide explains
@@ -516,10 +517,14 @@ Work Kind, progress and delivery choices. See [Plan review](#plan-review) for re
 users can inspect any child, continue the next eligible one or finish a pending delivery. RunWield
 explains when dependencies or unclear ordering prevent it from choosing the next child.
 
-**Choose a delivery target.** The default integration branch is `epic/<epic-name>`. Users can
-choose another branch for the Epic or a separate target for an individual child. Each child has its
-own Plan Branch. Children working toward the same target build on earlier deliveries. Users can
-see which children reached their targets and which they verified themselves.
+**Choose the Epic target.** Architect starts from the branch the user chooses. Otherwise, it uses
+the Project target or, if none is set, the repository's default branch. The Epic's integration
+branch defaults to `epic/<epic-name>`. Users can name a different integration branch.
+
+Each child starts from the Epic branch on its own `plan/<child-name>` branch and delivers back
+to the Epic. Later children can build on earlier deliveries. To deliver elsewhere, detach the child
+as a standalone Plan. Users can see which children reached the Epic branch and which they
+verified themselves.
 
 **Review the combined result.** Once all included children are **Verified** or **User Verified**,
 the Integration Gate checks the combined work against the approved Epic and confirmed
@@ -571,6 +576,12 @@ Plan text and lets users keep unmerged work. Discarding work requires confirmati
 - **CORE-EPIC-5**, **CORE-EPIC-6** I approve a change to an Epic requirement while planning a child.
   The Epic stays approved. The reviewer checks the revised requirement. For a change approved only
   on a child, the report names the child and shows the original and revised requirements.
+- **CORE-EPIC-8** I start an Epic from a feature branch without choosing a target. Architect uses
+  the Project target or the repository default. No temporary branch remains after review.
+- **CORE-EPIC-9** I open a child draft that names an outdated target. The child starts directly
+  from the Epic branch on its own Plan Branch and delivers back to the Epic.
+- **CORE-EPIC-10** I choose another target for a child. The new target applies only after I detach
+  the child as a standalone Plan.
 - I hold one child, then pause and resume the Epic. That child stays on hold.
 
 ### Execution, validation, and recovery
@@ -875,9 +886,9 @@ Switching branches or changing preferences leaves delivery choices for work in p
 including on retry. New work uses current preferences. Managed SSH uses the laptop's personal
 preferences. A non-Git Project can remember separate approvals for planned work and Quick Fixes.
 
-Epic children use the parent’s branch unless the user chooses another target. Users who merge a
-reviewed Epic themselves can ask RunWield to confirm the reviewed commit reached the final target
-and generate the Epic Work Record.
+[Epic children](#epic-decomposition-and-hold) deliver to the Epic branch. A Sequence child can
+have a different target from its parent. Users who merge a reviewed Epic themselves can ask
+RunWield to confirm the reviewed commit reached the final target and generate the Epic Work Record.
 
 **Confirm delivery.** Users can see which commit passed validation, which branch received the work
 and whether delivery is still pending. RunWield marks the Plan **Verified** after confirming
@@ -1364,9 +1375,12 @@ Failed or canceled requests leave no new file.
 
 Users can list, search, read, and import a Project's Work Records from the CLI, including from a manual SSH
 shell with the personal Plan Store mounted or from a managed remote launch. No Plan needs to be open.
-`wld wr` lists current approved records and `wld wr search` searches their names and text. Pending records stay
-out of search until approved. Archived and superseded records appear on request with their completion labels.
+`wld wr` lists current approved records. Search matches Work Record titles and summaries by meaning and keywords.
+It returns up to 10 ranked matches with names, IDs, full summaries, completion modes when set, source Plans, and
+archived or superseded labels. Pending records stay out of search until approved. Archived and superseded records
+appear on request and do not take result slots in a default search.
 Search includes new and edited records, including changes saved to the same Project from another host.
+If search fails, RunWield reports the error instead of showing an empty result. Saving records remains available.
 Cross-Project knowledge and browser navigation are [Workspace requirements](runwield-workspace-prd.md).
 
 `wld wr import <file-or-folder>` imports a Markdown file, a single Work Record folder with `body.md`, or the
@@ -1417,6 +1431,10 @@ the earlier record current until the user confirms with `wld wr supersede`. See
 - **CORE-WR-3** When I run `wld wr retry` for a completed Epic child, RunWield creates or finds the child's own record.
 - **CORE-WR-4** When Connect delivers an Epic child with automatic recording on, no Recorder action is requested.
   The Delivery Report shows **Skipped** and explains that the Epic record covers the child.
+- **CORE-WR-5** When a user or Agent searches for several words that do not appear together in a saved Work Record,
+  RunWield returns ranked matches with their names, IDs, full summaries, completion modes when set, source Plans,
+  and status labels. Archived and superseded records take no default result slots. Search includes new and edited
+  records saved from another host. If search fails, RunWield reports the error and users can still save records.
 
 **Editing, archiving, and pruning.** Users can make minor corrections, confirm that a record replaces an earlier
 one, and archive or restore a record without changing how the work was completed. A reviewed Plan can declare a
@@ -2401,18 +2419,30 @@ failures. If an export stops before RunWield learns the result, the delivery sho
 
 <a id="retained-local-prototype-storage-and-tooling"></a>
 
-### Local Plan prototypes
+<a id="local-plan-prototypes"></a>
 
-**Requirement: Keep prototype revisions with the Plan.** Agents can attach self-contained HTML prototypes
-to a saved Plan, list them, revisit earlier revisions, and retire a prototype from active review.
-Revisions stay available when the owner renames, archives, or restores the Plan. Deleting the Plan
-family removes its prototypes.
+### Local prototypes for Plans and Sessions
 
-**Requirement: Keep prototypes local.** Only the owning Plan and its direct children can read a
-prototype. Git commits, delivery copies, and shared Plans exclude prototypes.
+Users can explore an idea with an interactive prototype before a Plan exists. For example,
+Ideator can create a prototype in the active Session. Users can reopen it from Session artifacts
+and [send feedback](runwield-workspace-prd.md#retained-local-prototype-review) to that Session.
 
-**Acceptance scenario:** The owner restores an archived Plan and can review both the original checkout
-screen and its revision. Someone opening a shared copy of the Plan sees neither version.
+Planning Agents can create, list, revise, inspect and retire local prototypes without changing
+repository files. A prototype can show a single view or several screens and states.
+
+- **Product decisions.** The owner reviews product visuals as part of the Product Agreement.
+- **Technical decisions.** Planner and Architect can explore technical choices without reopening
+  an accepted Product Agreement.
+
+**Keep revisions available.** Users can revisit earlier revisions after renaming, archiving or
+restoring a Plan. Deleting the Plan family removes its prototypes.
+
+**Keep prototypes local.** A Session prototype stays with that Session. Only the owning Plan and
+its direct children can access a Plan prototype. Git commits, delivery copies and shared Plans
+exclude prototypes.
+
+**Acceptance scenario.** The owner restores an archived Plan and can compare the original checkout
+screen with its revision. Someone opening a shared copy of the Plan sees neither version.
 
 ### Product Planner and Technical Handoff
 
@@ -2427,7 +2457,7 @@ distinguishes what works today, what needs new work or a scope decision, what an
 rules out, and what remains uncertain. The owner decides the trade-offs.
 
 **Requirement: Hand off the accepted draft.** In [Product Review](runwield-workspace-prd.md#product-review-and-technical-handoff),
-the owner accepts the current Product Agreement and its active prototype revisions and chooses Planner
+the owner accepts the current Product Agreement and its active product visuals and chooses Planner
 or Architect. The Plan stays a draft. The chosen Agent receives the agreement, prototypes, feasibility
 findings, decisions, and open questions. Feedback queued for immediate handoff goes to that Agent.
 RunWield keeps raw review comments out of the saved Plan and shared copies.
@@ -2439,7 +2469,7 @@ standalone Planned Change with no children into an Epic while keeping the same P
 The owner can approve work or start Epic decomposition only after the chosen Agent submits a matching
 technical Plan for [Plan review](#plan-review).
 
-Changing the agreement or its active prototype revisions reopens Product Review. Earlier acceptances
+Changing the agreement or its active product visuals reopens Product Review. Earlier acceptances
 remain available. New work waits for fresh product acceptance, technical submission, and approval.
 Work already running can continue unless RunWield cannot verify the product history.
 
@@ -2451,7 +2481,7 @@ Work already running can continue unless RunWield cannot verify the product hist
   agreement and chooses Architect. Architect starts in the same Session with the accepted revision. The Plan stays a draft.
 - The owner chooses Architect, who turns the draft into an Epic. The owner can find the accepted
   agreement on the same Plan and review the Epic before any children start.
-- The owner revises a prototype after acceptance. Product Review reopens, and the earlier acceptance
+- The owner revises a product visual after acceptance. Product Review reopens. The earlier acceptance
   cannot authorize new work on the revised design.
 
 <a id="4-current-local-workspace-surface"></a>

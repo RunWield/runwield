@@ -77,6 +77,7 @@ export type {
     PrototypeListItem,
     PrototypeRevision,
     PrototypeRevisionRef,
+    PrototypeScope,
     PrototypeScreen,
     PrototypeState,
     ReadPrototypeResult,
@@ -213,6 +214,8 @@ export interface ReopenProductReviewInput {
 export class PlanReviewConflict extends Error {}
 
 export type { PlanCleanup, PlanCleanupReceipt } from "./management.ts";
+export { workRecordTitle, workRecordSummary } from "./work-records.ts";
+export { configureRemoteWorkRecordSearch } from "./work-record-index.ts";
 export type { WriteWorkRecord, PendingProposal } from "./work-records.ts";
 export type { WorkRecordProposal } from "./adapter.ts";
 
@@ -835,7 +838,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 parentId,
                 body: input.body,
                 dependencies: input.dependencies ?? [],
-                settings: mergeSettings(checkout ? { targetBranch: checkout.targetBranch } : {}, input.settings),
+                settings: mergeSettings(
+                    checkout && type !== "epic" && !parentId ? { targetBranch: checkout.targetBranch } : {},
+                    input.settings,
+                ),
                 state: initialState(),
                 ...(productOrigin && {
                     productOrigin: true as const,
@@ -1326,8 +1332,11 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (Buffer.byteLength(input.html, "utf8") > MAX_PROTOTYPE_BYTES) {
             throw new Error(`Prototype HTML exceeds ${MAX_PROTOTYPE_BYTES} bytes.`);
         }
-        const screens = normalizePrototypeItems(input.screens, "screen");
-        const states = normalizePrototypeItems(input.states, "state");
+        if (input.scope !== undefined && input.scope !== "product" && input.scope !== "technical") {
+            throw new Error(`Invalid prototype scope: "${String(input.scope)}".`);
+        }
+        const screens = normalizePrototypeItems(input.screens ?? [], "screen");
+        const states = normalizePrototypeItems(input.states ?? [], "state");
         const initHook = input.initHook !== undefined ? input.initHook.trim() : undefined;
         if (initHook !== undefined && !/^[a-zA-Z_$][a-zA-Z0-9_$.]{0,63}$/.test(initHook)) {
             throw new Error(`Invalid prototype initHook: "${initHook}".`);
@@ -1338,6 +1347,14 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             checkRevision(plan, expectedRevision);
             const existingMeta = validatePrototypesMetadata(plan.prototypes) ?? { version: 1 as const, items: [] };
             const existingEntry = existingMeta.items.find((item) => item.prototypeId === input.prototypeId);
+            if (existingEntry && input.scope !== undefined) {
+                const existingScope = existingEntry.scope ?? "product";
+                if (input.scope !== existingScope) {
+                    throw new Error(
+                        `Prototype "${input.prototypeId}" already exists with scope "${existingScope}". Retire it or use a new prototypeId instead of changing scope.`,
+                    );
+                }
+            }
             const matchingRevision = existingEntry?.revisions.find(
                 (rev) => rev.digest === digest && prototypeManifestKey(rev) === targetManifest,
             );
@@ -1345,7 +1362,12 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 if (existingEntry.retiredAt) {
                     const updatedItems = existingMeta.items.map((item) =>
                         item.prototypeId === input.prototypeId
-                            ? { prototypeId: item.prototypeId, title: item.title, revisions: item.revisions }
+                            ? {
+                                  prototypeId: item.prototypeId,
+                                  title: item.title,
+                                  ...(item.scope ? { scope: item.scope } : {}),
+                                  revisions: item.revisions,
+                              }
                             : item,
                     );
                     const next = maybeReopenProductOnChange(
@@ -1377,15 +1399,18 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 digest,
                 submittedAt: new Date().toISOString(),
             };
+            const scope = existingEntry ? existingEntry.scope : input.scope === "technical" ? "technical" : undefined;
             const updatedEntry: PrototypeEntry = existingEntry
                 ? {
                       prototypeId: existingEntry.prototypeId,
                       title,
+                      ...(scope ? { scope } : {}),
                       revisions: [...existingEntry.revisions, newRevision],
                   }
                 : {
                       prototypeId: input.prototypeId,
                       title,
+                      ...(scope ? { scope } : {}),
                       revisions: [newRevision],
                   };
             const updatedItems = existingEntry
@@ -1415,6 +1440,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             .map((item) => ({
                 prototypeId: item.prototypeId,
                 title: item.title,
+                ...(item.scope ? { scope: item.scope } : {}),
                 ...(item.retiredAt ? { retiredAt: item.retiredAt } : {}),
                 latestRevision: item.revisions[item.revisions.length - 1],
                 revisions: [...item.revisions],
@@ -1455,6 +1481,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return {
             ref: { planId: plan.id, prototypeId: entry.prototypeId, revisionId: revision.revisionId },
             title: entry.title,
+            ...(entry.scope ? { scope: entry.scope } : {}),
             revision,
             html,
             ...(entry.retiredAt ? { retiredAt: entry.retiredAt } : {}),
@@ -1561,7 +1588,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         advance,
         ...management(project, storage, find, readPlan, assertWriter, availableName),
     };
-    const workRecords = records(storage);
+    const workRecords = records(storage, project.id);
     return { plans, workRecords };
 }
 

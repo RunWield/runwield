@@ -72,7 +72,7 @@ export const writePlanDefinition = {
         "Save a Plan draft or submit it for review. Give a name and the whole Markdown body, including verification instructions, to create a Plan. " +
         "Use the stable ID to update a Plan, and copy the hash from read_plan into expectedHash when replacing the body. " +
         "Omit mode to save quietly. Set mode to review to save supplied changes and open review, or pass only ID and mode to review the saved Plan unchanged. " +
-        "Settings merge with saved values. An empty string or array clears a setting. Set parentId to null to detach a child. " +
+        "Settings merge with saved values. An empty string or array clears a setting. Epic children plan from and deliver to the Epic branch. Set parentId to null to detach a child before targeting a different branch. " +
         "A Sequence review opens its children in dependency and order sequence. " +
         "Planner and Architect can use mode and stable ID only to delete an obsolete draft with no children, dependents or unpublished work, or to archive a non-draft. " +
         "Use verify_and_archive only after the user explicitly confirms verification and gives their userVerificationNote. Do not send edit fields with cleanup.",

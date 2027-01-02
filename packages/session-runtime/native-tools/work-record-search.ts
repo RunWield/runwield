@@ -1,5 +1,5 @@
 import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { openPlanStore, type WorkRecord } from "@runwield/plan-store";
+import { openPlanStore, workRecordSummary, type WorkRecord } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
 
@@ -10,7 +10,9 @@ interface WorkRecordSearchToolOptions {
     accessMode?: "current" | "all";
 }
 
-type WorkRecordMatch = Pick<WorkRecord, "id" | "name" | "archived" | "supersededBy" | "planIds">;
+type WorkRecordMatch = Pick<WorkRecord, "id" | "name" | "archived" | "supersededBy" | "planIds" | "completionMode"> & {
+    summary: string;
+};
 
 interface WorkRecordSearchDetails {
     accessMode: "current" | "all";
@@ -30,16 +32,20 @@ export function createWorkRecordSearchTool({ cwd, accessMode = "current" }: Work
                 const matches = project
                     ? await openPlanStore(project).workRecords.search(text, accessMode === "all")
                     : [];
-                const records = matches.map(({ id, name, archived, supersededBy, planIds }) => ({
+                const records = matches.map(({ id, name, archived, supersededBy, planIds, completionMode, body }) => ({
                     id,
                     name,
                     archived,
                     supersededBy,
                     planIds,
+                    completionMode,
+                    summary: workRecordSummary(body),
                 }));
                 const lines = records.map(
-                    ({ name, id, archived, supersededBy }) =>
-                        `- ${name} (${id})${archived ? " [archived]" : ""}${supersededBy ? ` [superseded by ${supersededBy}]` : ""}`,
+                    ({ name, id, archived, supersededBy, completionMode, planIds, summary }) =>
+                        `- ${name} (${id})${archived ? " [archived]" : ""}${supersededBy ? ` [superseded by ${supersededBy}]` : ""}` +
+                        (completionMode ? `\n  completionMode: ${completionMode}` : "") +
+                        `\n  sourcePlans: ${planIds.join(", ") || "none"}\n  Summary:\n${summary.replace(/^/gm, "    ")}`,
                 );
                 return {
                     content: [{ type: "text", text: lines.join("\n") || "No matching Work Records found." }],

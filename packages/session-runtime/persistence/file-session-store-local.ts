@@ -511,7 +511,13 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
             const existing = artifacts.find(
                 (artifact) => artifact.kind === artifactOptions.kind && artifact.path === artifactOptions.path,
             );
-            if (existing) return { ...existing };
+            if (existing) {
+                if (artifactOptions.kind === "prototype" && artifactOptions.title !== existing.title) {
+                    existing.title = artifactOptions.title;
+                    manifests.write(manifest, path);
+                }
+                return { ...existing };
+            }
             const artifact: SessionArtifactReference = {
                 artifactId: artifactOptions.idFactory ? artifactOptions.idFactory() : crypto.randomUUID(),
                 kind: artifactOptions.kind,

@@ -16,6 +16,7 @@ import {
     type ReviewTrees,
 } from "@runwield/projects";
 import { openPlanStore, type PrototypeListItem } from "@runwield/plan-store";
+import { readSessionPrototype } from "@runwield/session-runtime/session-prototypes";
 import { extractYaml, splitYamlFrontMatter } from "@runwield/parsing/front-matter";
 import { savedAttachmentResponse } from "../saved-markdown.ts";
 import {
@@ -377,6 +378,33 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                         );
                     }
                 }
+                if (request.method === "GET" && url.pathname === "/api/session-prototype") {
+                    if (!hasReviewAssetToken(request, token)) {
+                        return new Response("Review token required.", { status: 401 });
+                    }
+                    const sessionId = url.searchParams.get("sessionId") || "";
+                    const prototypeId = url.searchParams.get("prototypeId") || "";
+                    const revisionId = url.searchParams.get("revisionId") || "";
+                    if (
+                        reviewPayload.surface !== "prototype-artifact" ||
+                        !sessionId ||
+                        sessionId !== reviewPayload.sessionId ||
+                        prototypeId !== reviewPayload.prototype?.prototypeId
+                    ) {
+                        return Response.json({ error: "Prototype is outside this review." }, { status: 403 });
+                    }
+                    const project = projects.inspect(cwd);
+                    if (!project) return Response.json({ error: "No saved Project." }, { status: 404 });
+                    try {
+                        const result = await readSessionPrototype(project, { sessionId, prototypeId, revisionId });
+                        return Response.json(result, { headers: { "cache-control": "no-store" } });
+                    } catch (error) {
+                        return Response.json(
+                            { error: error instanceof Error ? error.message : String(error) },
+                            { status: 404 },
+                        );
+                    }
+                }
                 if (request.method === "GET" && url.pathname === "/api/open-in/apps") {
                     if (!hasReviewAssetToken(request, token)) {
                         return new Response("Review token required.", { status: 401 });
@@ -725,6 +753,8 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
         artifactPath?: string;
         imageBaseDir?: string;
         notices?: string[];
+        sessionId?: string;
+        prototype?: PrototypeListItem;
         prototypes?: PrototypeListItem[];
         prototypeReadUrl?: string;
         reviewKind?: "product_plan" | "plan_written";

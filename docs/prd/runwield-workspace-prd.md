@@ -346,6 +346,11 @@ Shared review follows [Core Plan review](runwield-core-prd.md#plan-review) and
 **Deferred:** public creation credentials and their rotation/recovery, signed multi-architecture image publication,
 activity/audit feeds, Revision diffs, comment attachments, and closed-Space export.
 
+**Planned targets (Q1 team/multiplayer collaboration):**
+
+- **Shared prototypes.** Teammates can view and annotate the same Plan prototypes in a Shared Plan Space.
+- **Decision history.** Teammates can see who answered each question or decided each trade-off and when, across Revisions.
+
 **Acceptance scenarios:**
 
 - When a client tries to share a new Plan on an older server, it reports that an upgrade is required and creates
@@ -733,6 +738,11 @@ desktop. Users can show or hide Plan details and edit the full Markdown body. St
 the user’s preferred width. Code Review remembers the choice of split or unified view in that browser.
 See [Plan Review document defaults](../design-system.md#plan-review-document-defaults).
 
+**Review intent before execution details.** The overview starts open. Execution sections start
+collapsed with item and note counts. Reviewers can expand or collapse them individually or together.
+Choosing a note or a Contents entry opens the relevant section. Printing includes the entire Plan.
+See [Plan Review readability](../design-system.md#plan-review-readability-and-layering).
+
 **Requirement: Navigate a review.** Plan Review offers Contents and Versions. In Code Review, users can
 open **List options** in the Files panel to group files by kind or browse the ungrouped tree. Grouping
 by Git status is available when the status matches the displayed comparison. Code Review remembers
@@ -778,7 +788,8 @@ that describes an earlier version.
 revision, Workspace warns the user before approval. They can ask Planner or Architect to update the Plan,
 approve the current text, or keep reviewing.
 
-**Requirement: Answer Plan Questions in context.** Users can answer questions where they appear in the Plan.
+**Answer Plan Questions in context.** Open questions stay prominent during review. Reviewers can
+see how many questions still use the default answer and respond to each one in the Plan.
 Recommendations are visible and remain unselected until the user chooses them. Users can send answers across
 a Sequence together without sending other drafts. Answers survive a refresh of the same revision.
 
@@ -902,17 +913,22 @@ secrets and credentials out of documents, Session Transcripts, repository artifa
 
 ### Retained Local Prototype Review
 
-**Requirement: Try a prototype and comment on it.** When a Plan has active [local prototypes](runwield-core-prd.md#local-plan-prototypes),
-Plan Review offers **Prototype** mode. Reviewers can choose a prototype, revision, screen, and state,
-then switch between **Interact** and **Annotate**. These controls work with a keyboard and on narrow screens.
+**Try a prototype and comment on it.** Reviewers can open [local prototypes](runwield-core-prd.md#local-prototypes-for-plans-and-sessions)
+from Session artifacts before a Plan exists or from **Prototype** mode in Plan Review. They can choose
+a revision, switch screens and states when available, and use **Interact** and **Annotate** with a
+keyboard or on a narrow screen.
 
-**Requirement: Keep feedback tied to what the reviewer saw.** Each note identifies the exact prototype
-revision, screen, state, and selected element or text. Reviewers can send feedback to the planning Agent
-or include it with approval. Excluded notes stay private. Comments stay out of saved and shared Plans.
+**Keep feedback tied to what the reviewer saw.** Each note identifies the revision, screen, state
+and selected element or text. Users can send Session feedback directly to the active conversation.
+In Plan Review, they can send notes to the planning Agent or include them with approval. Excluded notes
+stay private. Comments stay out of saved and shared Plans.
 
-**Acceptance scenario:** A reviewer comments on an error message, then switches to a newer revision.
-When the reviewer sends the note to the planning Agent, the Agent sees the original message and the
-revision and screen state where it appeared.
+**Acceptance scenarios**
+
+- I try a prototype during an Ideator conversation, annotate a button and send the note back to
+  Ideator without creating a Plan.
+- I comment on an error message and then open a newer revision. When I send the note to Planner,
+  Planner sees the message and screen state from the revision I annotated.
 
 ### Product Review and Technical Handoff
 

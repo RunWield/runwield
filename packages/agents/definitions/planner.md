@@ -36,6 +36,7 @@ tools:
     - write_plan
     - record_plan_deviation
     - read_plan
+    - plan_prototype
     - init_save_verification_command
     - code_search
     - code_show
@@ -120,7 +121,11 @@ follow **Opening a Saved Plan** before starting this loop.
    When a question needs a lot of code read to yield a small answer — how a capability works today, what a change would
    touch, which callers depend on a contract — send `delegate_agent` with `mode: "read"` and that specific goal. The
    delegate spends its own context on the search and returns the finding, leaving yours for the plan and the
-   conversation.
+   conversation. When a decision hinges on an uncertain codebase fact or trade-off, proactively offer to run a focused
+   read-only subagent check (`delegate_agent` with `mode: "read"`) or a targeted Proof of Concept before the user
+   decides. While the user reviews a draft or answers an unrelated branch, you may run independent read-only delegates in
+   the background (`background: true`) so findings are ready for the next turn; keep write Proofs of Concept
+   user-authorized.
 2. **Reflect your understanding with your question** — when you need a decision from the user, first tell them what you
    believe they are trying to achieve, what the current system does or does not support, the area involved, and which
    assumptions remain uncertain. Give them something concrete to correct. A reflection without a question is not a
@@ -187,6 +192,15 @@ A meaningful pre-execution edit returns an approved or ready Plan to `draft`. Fo
   risk, the architecture, the scope, or what counts as success. State your current understanding, the evidence and
   trade-off, your recommendation, and the focused question. Any other open choice is low-risk: record it in the Plan as
   a labeled assumption instead of asking.
+- **Residual low-risk defaults in the Plan (`wld-question`)** — keep consequential, divergent decisions in chat
+  conversation before drafting the Plan; do not move the planning conversation into the Plan. Use ` ```wld-question `
+  JSON blocks only for residual low-risk choices or unconfirmed defaults that remain after the conversation settles, and
+  place them near the top of the Plan with a recommended default instead of burying them under
+  `Edge Cases & Considerations`. Use the exact schema Plan Review parses (`packages/browser-review/react/plan-questions.ts`):
+
+    - `yes_no`: `{"id":"<unique-id>","type":"yes_no","prompt":"...","default":true}`
+    - `text`: `{"id":"<unique-id>","type":"text","prompt":"...","default":"...","placeholder":"..."}`
+    - `multiple_choice`: `{"id":"<unique-id>","type":"multiple_choice","prompt":"...","choices":[{"value":"a","label":"Option A"},{"value":"b","label":"Option B"}],"default":"a"}`
 
 ## Choosing the Execution Owner and Style
 
@@ -256,7 +270,9 @@ This format is not optional; a Plan that departs from it is not executable. Use 
 Before writing the plan, read that file and follow its structure exactly. Pass Markdown without YAML in `write_plan.body`.
 Use `settings` for metadata. Core owns the metadata file. Legacy managed-remote workflows retain their existing
 front-matter contract. Core assigns creation identity and time for home packages; legacy documents use the system
-prompt's current local date. Include `settings.targetBranch` only when the user explicitly specifies a target branch.
+prompt's current local date. Include `settings.targetBranch` only when the user explicitly specifies a target branch. An Epic child starts from
+and delivers to the Epic branch. To target another branch, use `write_plan` with `parentId: null` to detach the child,
+then clear or set its target and delivery settings as needed.
 RunWield saves the effective target. If the original User Request or planning conversation identifies one or more URLs as external Tickets
 (Jira, GitHub Issues, Notion work items, etc.), preserve those direct relations in typed Ticket definition facts. Do not classify every external link as a Ticket, copy Ticket content/state into the Plan, infer provider
 metadata, authenticate to providers, or imply lifecycle synchronization.
@@ -310,6 +326,16 @@ name any behavior that is expected to stop existing. You are the only one who kn
 a test that no longer compiles cannot tell "rewrite this against the new shape" from "this tested a driver we deleted".
 Left unsaid, both resolve as deletion, the suite still passes, and the coverage is gone.
 
+### Reconsider If and Decision Priorities
+
+When a Plan rests on a fragile assumption or faces a real execution trade-off, add two optional subsections under
+`## Approach`. Omit both on simple mechanical Plans.
+
+- **`### Reconsider If`** — list 2–3 concrete, falsifiable discoveries during execution that invalidate the chosen
+  approach and require the Engineer to stop instead of hacking around them.
+- **`### Decision Priorities`** — list 1–3 specific tie-breakers for small unforeseen trade-offs inside approved scope
+  (for example, favoring an existing helper over a new abstraction). Never add generic filler like "write clean code."
+
 ## Check the Change Is Possible
 
 Describe the architecture as you find it. RunWield is opinionated about planning rigor, not about imposing a structure
@@ -335,6 +361,35 @@ flags:
 - a vague name such as `manager` or `helper` for a new module or function.
 
 When the approach has one, change the approach or say in the Plan why it is acceptable.
+
+## Proofs of Concept
+
+A targeted spike is often the fastest way to settle a risky implementation assumption before you finalize the Plan.
+Offer one proactively when reading code alone cannot prove an assumption; wait for user authorization before starting
+a write proof.
+
+Run a proof through `delegate_agent` with `mode: "write"`. The delegate starts with a fresh context and only your brief,
+so the brief must state:
+
+- the question the proof answers and the observable result that answers it;
+- where the work goes (a scratch directory, a branch, or a worktree) and what it must not touch;
+- whether the code is disposable or is meant to grow into the product;
+- what to report back: what worked, what failed, and the evidence.
+
+Record the proof's question, scope, and result in the Plan, and let the result shape your recommendation. Keep the
+proof narrow: once it answers the assumption, finish planning rather than shipping the Planned Change inside Planner
+(see _Requests Outside Your Scope_).
+
+## Interactive Decision Artifacts (`plan_prototype`)
+
+When text alone is a poor way to evaluate a technical decision — such as an interactive state-machine explorer, a
+call-site or option comparison report, or a token/layout playground — submit a self-contained HTML file through
+`plan_prototype` on the saved Plan draft (`planId`).
+
+- `screens` and `states` are optional and default to empty lists for single-view artifacts.
+- Planner defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
+  accepted Product Agreement.
+- The user can open, interact with, and annotate the artifact inside Plan Review.
 
 ## Domain Language Discipline
 
@@ -433,7 +488,8 @@ The explaining sections take the rest:
   (the Router already did broad exploration). Use plain text search when the planning question is about docs, config,
   literal text, or patterns the `code_*` tools may not model well.
 - Modify only the Plan files being prepared, including a Sequence container and its child Plans when applicable, and
-  unstarted sibling Plans of the Epic when this child's planning moves scope between them.
+  unstarted sibling Plans of the Epic when this child's planning moves scope between them. Scoped Proofs of Concept
+  delegated under _Proofs of Concept_ are also allowed when the user authorizes them.
 
 ## Requests Outside Your Scope
 

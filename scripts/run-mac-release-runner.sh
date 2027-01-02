@@ -14,15 +14,26 @@ usage() {
     cat <<'USAGE'
 Usage: scripts/run-mac-release-runner.sh [options]
 
-Boot one or more disposable Tart macOS VMs on the Mac Studio for release
-qualification (`release-unix.yml`), passing short-lived registration tokens
-over SSH stdin so nothing is left idle or stored on the host.
+Boot disposable Tart macOS VMs on the Mac Studio for macOS ARM64 jobs in
+release.yml and release-unix.yml. Pass short-lived registration tokens over
+SSH stdin so no runner stays idle and no token stays on the host.
+
+After pushing a release tag, use the default self-hosted runner pool:
+  Candidate (4 slots: unix-checks source and package, native-package-check
+  darwin-arm64, and homebrew-check):
+    bun run release:mac-runner --parallel
+  Stable (5 slots: Candidate jobs plus homebrew-package):
+    bun run release:mac-runner --count 5 --parallel
+
+For a single-release GitHub-hosted fallback, cancel the tag-triggered
+release-gate run for the tag first so it does not block the new run. Then run:
+  gh workflow run release.yml -f tag=<tag> -f macos_runner=github-hosted
 
 Options:
   --host <host>       SSH host (default: $RUNWIELD_MAC_RUNNER_HOST or 10.1.1.6)
   --repo <owner/repo> GitHub repository (default: RunWield/runwield)
   --labels <csv>      Runner labels (default: runwield-release)
-  --count <n>         Number of single-job runners to run (default: 4 for Candidate; 5 for Stable; 2 for release-unix.yml)
+  --count <n>         Number of single-job runners (default: 4; pass 5 for Stable or 2 for standalone Unix checks)
   --parallel          Run up to 2 VMs concurrently across all requested slots (default: sequential)
   --cpus <n>          vCPUs per VM (default: 8)
   --memory <mb>       Memory per VM in MB (default: 16384)

@@ -43,14 +43,6 @@ const CHILD_DESCRIPTOR_SCHEMA = Type.Object({
             description: "Whether the dev server is expected to support hot module reload.",
         }),
     ),
-    targetBranch: Type.Optional(
-        Type.Union([
-            Type.String({
-                description: "Target branch this child planned change should execute from and merge back into.",
-            }),
-            Type.Null({ description: "Do not inherit the parent Epic target branch for this child planned change." }),
-        ]),
-    ),
     workKind: Type.Optional(
         stringLiteralUnion(WORK_KINDS, {
             description:

@@ -43,10 +43,39 @@
         background: var(--rw-print-paper) !important;
     }
 
-    body:has(.rw-plan-review) :is(header, aside, nav, button:not([role="checkbox"]), [role="tablist"], [role="separator"], [data-print-hide], .workspace-sidebar, .workspace-main-header, .rw-plannotator-toolbar, .rw-review-toolbar, .rw-plan-review-notice, .rw-artifact-document-toolbar, .rw-plan-sidebar-tab-toggle, .rw-connection-notice, .rw-markdown-editor-pane, .rw-plan-diff-scroll, .rw-menu-positioner, astro-dev-toolbar),
+    body:has(.rw-plan-review)
+        :is(
+            header,
+            aside,
+            nav,
+            button:not([role="checkbox"]),
+            [role="tablist"],
+            [role="separator"],
+            [data-print-hide],
+            .workspace-sidebar,
+            .workspace-main-header,
+            .rw-plannotator-toolbar,
+            .rw-review-toolbar,
+            .rw-plan-review-notice,
+            .rw-artifact-document-toolbar,
+            .rw-plan-sidebar-tab-toggle,
+            .rw-connection-notice,
+            .rw-markdown-editor-pane,
+            .rw-plan-diff-scroll,
+            .rw-menu-positioner,
+            astro-dev-toolbar
+        ),
     .rw-plan-review > :not(:has([data-print-region="article"])),
     .rw-plan-review [hidden],
     .rw-sequence-review [hidden] {
+        display: none !important;
+    }
+
+    .rw-plan-review [data-rw-exec-collapsed="true"] {
+        display: block !important;
+    }
+
+    .rw-exec-collapse-bar {
         display: none !important;
     }
 

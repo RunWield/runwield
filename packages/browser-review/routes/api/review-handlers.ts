@@ -219,6 +219,7 @@ export async function reviewFeedbackApi(ctx: ReviewRequestContext) {
         }),
         feedback: typeof body.feedback === "string" ? body.feedback : "",
         annotations: Array.isArray(body.annotations) ? body.annotations : [],
+        ...reviewPrototypeDecisionFields(body),
         ...reviewImageDecisionFields(body),
         agentSwitch: typeof body.agentSwitch === "string" ? body.agentSwitch : undefined,
     }));
@@ -231,7 +232,8 @@ function reviewPrototypeDecisionFields(body: ReviewRequestBody) {
             Boolean(item) &&
             typeof item === "object" &&
             Boolean(item.prototypeRef) &&
-            typeof item.prototypeRef.planId === "string" &&
+            ((typeof item.prototypeRef.planId === "string" && item.prototypeRef.planId.trim().length > 0) ||
+                (typeof item.prototypeRef.sessionId === "string" && item.prototypeRef.sessionId.trim().length > 0)) &&
             typeof item.prototypeRef.prototypeId === "string" &&
             typeof item.prototypeRef.revisionId === "string",
     );

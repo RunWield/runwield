@@ -172,6 +172,87 @@ function repoDeps(repo: string) {
     };
 }
 
+function runnerGuidance(logs: string[]): string[] {
+    return logs.filter((line) => line.includes("release:mac-runner") || line.includes("macos_runner=github-hosted"));
+}
+
+function assertRunnerGuidance(logs: string[], tag: string, runnerCommand: string, dryRun: boolean) {
+    const lines = runnerGuidance(logs);
+    assertEquals(lines.length, 2);
+    const [studio, fallback] = lines;
+    assertStringIncludes(studio, "Mac Studio self-hosted runners (default)");
+    assertEquals(studio.endsWith(runnerCommand), true, studio);
+    assertStringIncludes(fallback, "for this release only");
+    assertStringIncludes(
+        fallback,
+        `Cancel the tag-triggered release-gate run for ${tag}, then run: gh workflow run release.yml -f tag=${tag} -f macos_runner=github-hosted`,
+    );
+    assertEquals(lines.map((line) => line.startsWith("[dry-run] ")), [dryRun, dryRun]);
+}
+
+test("RELRUN-01: Candidate release logs 4-slot Mac Studio runner default and single-release GitHub-hosted override", async () => {
+    const fixture = await createReleaseRepo();
+    try {
+        const tag = "v1.2.3-rc.1";
+        await runCommand("git", ["tag", "v1.2.2"], { cwd: fixture.repo });
+        for (const dryRun of [true, false]) {
+            const { deps, logs } = repoDeps(fixture.repo);
+            await createCandidate(deps, tag, dryRun);
+            assertRunnerGuidance(logs, tag, "bun run release:mac-runner --parallel", dryRun);
+        }
+    } finally {
+        await fsRm(fixture.root, { recursive: true });
+    }
+});
+
+test("RELRUN-02: Stable promote and direct release log 5-slot Mac Studio runner default and single-release GitHub-hosted override", async () => {
+    const fixture = await createReleaseRepo();
+    try {
+        const candidate = "v1.2.3-rc.1";
+        await runCommand("git", ["tag", candidate], { cwd: fixture.repo });
+        await runCommand("git", ["push", "origin", `refs/tags/${candidate}`], { cwd: fixture.repo });
+        const runnerCommand = "bun run release:mac-runner --count 5 --parallel";
+        for (const dryRun of [true, false]) {
+            const promoted = repoDeps(fixture.repo);
+            await promoteCandidate(promoted.deps, candidate, dryRun);
+            assertRunnerGuidance(promoted.logs, "v1.2.3", runnerCommand, dryRun);
+
+            const direct = repoDeps(fixture.repo);
+            await createStable(direct.deps, "v1.2.4", dryRun);
+            assertRunnerGuidance(direct.logs, "v1.2.4", runnerCommand, dryRun);
+        }
+    } finally {
+        await fsRm(fixture.root, { recursive: true });
+    }
+});
+
+test("RELRUN-03: Failed release preflight or tag push emits no Mac Studio runner guidance", async () => {
+    const fixture = await createReleaseRepo();
+    try {
+        const candidate = "v1.2.3-rc.1";
+        await runCommand("git", ["tag", "v1.2.2"], { cwd: fixture.repo });
+        await runCommand("git", ["tag", candidate], { cwd: fixture.repo });
+        await runCommand("git", ["push", "origin", `refs/tags/${candidate}`], { cwd: fixture.repo });
+        const hook = `${fixture.remote}/hooks/pre-receive`;
+        await fsWriteFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+        const cases = [
+            { release: createCandidate, tag: "v1.2.4-rc.1", pushError: "Push release branch and tag" },
+            { release: promoteCandidate, tag: candidate, pushError: "Push release tag" },
+            { release: createStable, tag: "v1.2.5", pushError: "Push release tag" },
+        ];
+        for (const { release, tag, pushError } of cases) {
+            const { deps, logs } = repoDeps(fixture.repo);
+            await assertRejects(() => release(deps, "invalid-tag", true), Error, "Unsupported release tag");
+            assertEquals(runnerGuidance(logs), []);
+            await assertRejects(() => release(deps, tag), Error, pushError);
+            assertEquals(runnerGuidance(logs), []);
+        }
+    } finally {
+        await fsRm(fixture.root, { recursive: true });
+    }
+});
+
 test("Candidate dry-run preserves real checkout files, index, and refs", async () => {
     const fixture = await createReleaseRepo();
     try {
@@ -713,6 +794,7 @@ test("every grandfathered Candidate series retains HEAD selection without a rele
             logs.some((line) => line.includes("HEAD at legacy-head")),
             true,
         );
+        assertRunnerGuidance(logs, candidate, "bun run release:mac-runner --parallel", true);
         assertEquals(
             calls.some((call) => call.args.includes("--heads")),
             false,

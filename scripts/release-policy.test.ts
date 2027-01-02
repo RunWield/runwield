@@ -3,6 +3,7 @@ import { readFile as fsReadFile } from "node:fs/promises";
 import { match as assertMatch } from "node:assert/strict";
 import { load } from "js-yaml";
 import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
+import { captureScriptProcess } from "./script-process.ts";
 
 interface ReleaseStep {
     name?: string;
@@ -20,10 +21,16 @@ interface ReleaseJob {
     "timeout-minutes"?: number;
     steps: ReleaseStep[];
 }
+interface ReleaseWorkflowInput {
+    required?: boolean;
+    default?: string | boolean;
+    type?: string;
+    options?: string[];
+}
 interface ReleaseWorkflow {
     on: {
         push?: { branches?: string[]; tags?: string[] };
-        workflow_dispatch?: { inputs: Record<string, { required?: boolean; default?: string | boolean }> };
+        workflow_dispatch?: { inputs: Record<string, ReleaseWorkflowInput> };
     };
     jobs: Record<string, ReleaseJob>;
 }
@@ -115,6 +122,37 @@ test("recovery qualifies immutable tagged product with current workflow tooling"
     assertEquals(compile?.env?.WLD_BUILD_VERSION, "${{ needs.metadata.outputs.build_version }}");
     const schema = jobs.assets.steps.find((step) => step.with?.path === "release-source");
     assertEquals(schema?.with?.ref, "${{ needs.metadata.outputs.source_sha }}");
+});
+
+test("RELRUN-04: release workflow defaults macOS ARM64 jobs to self-hosted and runner help matches release.yml slots", async () => {
+    const release = await workflow();
+    const unix = await workflow("release-unix");
+    for (const config of [release, unix]) {
+        const input = config.on.workflow_dispatch?.inputs.macos_runner;
+        assertEquals(input?.type, "choice");
+        assertEquals(input?.default, "self-hosted");
+        assertEquals(input?.options, ["self-hosted", "github-hosted"]);
+    }
+    // ci-policy.test.ts covers routing for the reusable Unix jobs and pr-gate.
+    const runnerChoice =
+        `inputs.macos_runner == 'github-hosted' && fromJSON('["macos-latest"]') || fromJSON('["self-hosted", "macOS", "ARM64", "runwield-release"]')`;
+    for (const job of ["homebrew-check", "homebrew-package"]) {
+        assertEquals(release.jobs[job]["runs-on"], `\${{ ${runnerChoice} }}`);
+    }
+    assertEquals(
+        release.jobs["native-package-check"]["runs-on"],
+        `\${{ matrix.runner == 'macos-arm64' && (${runnerChoice}) || matrix.runner }}`,
+    );
+
+    const help = await captureScriptProcess("bash", { args: ["scripts/run-mac-release-runner.sh", "--help"] });
+    assertEquals(help.code, 0, new TextDecoder().decode(help.stderr));
+    const output = new TextDecoder().decode(help.stdout);
+    assertStringIncludes(output, "release.yml and release-unix.yml");
+    assertStringIncludes(output, "Candidate (4 slots");
+    assertStringIncludes(output, "Stable (5 slots");
+    assertStringIncludes(output, "bun run release:mac-runner --parallel");
+    assertStringIncludes(output, "bun run release:mac-runner --count 5 --parallel");
+    assertStringIncludes(output, "default: 4");
 });
 
 test("release tooling installs local dependencies before qualification", async () => {

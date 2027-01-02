@@ -151,6 +151,17 @@ export function releaseMetadataForTag(tag: string): ReleaseMetadata {
     };
 }
 
+export function formatMacRunnerGuidance(tag: string, kind: ReleaseKind, dryRun = false): string[] {
+    const prefix = dryRun ? "[dry-run] " : "";
+    const runnerCommand = kind === "stable"
+        ? "bun run release:mac-runner --count 5 --parallel"
+        : "bun run release:mac-runner --parallel";
+    return [
+        `${prefix}Mac Studio self-hosted runners (default): ${runnerCommand}`,
+        `${prefix}GitHub-hosted fallback for this release only: Cancel the tag-triggered release-gate run for ${tag}, then run: gh workflow run release.yml -f tag=${tag} -f macos_runner=github-hosted`,
+    ];
+}
+
 function defaultRun(): CommandRunner {
     return async (command, args, options = {}) => {
         const output = await captureScriptProcess(command, {
@@ -523,6 +534,7 @@ export async function createCandidate(deps: ReleasePort, tag: string, dryRun = f
     await assertHostReleaseAbsent(deps, tag);
     const source = await selectCandidateSource(deps, parsed);
     await publishCandidate(deps, tag, source, dryRun);
+    for (const line of formatMacRunnerGuidance(tag, parsed.kind, dryRun)) deps.log(line);
 }
 
 export async function createStable(deps: ReleasePort, tag: string, dryRun = false) {
@@ -550,6 +562,7 @@ export async function createStable(deps: ReleasePort, tag: string, dryRun = fals
     await assertTagAvailable(deps, tag);
     await assertHostReleaseAbsent(deps, tag);
     await createAndPushTag(deps, tag, commit, `Stable release ${tag}`, dryRun);
+    for (const line of formatMacRunnerGuidance(tag, parsed.kind, dryRun)) deps.log(line);
 }
 
 export async function promoteCandidate(deps: ReleasePort, candidateTag: string, dryRun = false) {
@@ -582,6 +595,7 @@ export async function promoteCandidate(deps: ReleasePort, candidateTag: string, 
         `Stable release ${stableTag}\n\nPromoted-From: ${candidateTag}`,
         dryRun,
     );
+    for (const line of formatMacRunnerGuidance(stableTag, "stable", dryRun)) deps.log(line);
 }
 
 export function parseReleaseArgs(args: string[]): ReleaseArgs {

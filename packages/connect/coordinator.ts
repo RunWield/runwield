@@ -22,6 +22,7 @@ import {
     type Plan,
     type PlanCleanup,
     type PlanCleanupReceipt,
+    workRecordSummary,
 } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { isEpicRepair } from "@runwield/workflow/epic-child-policy";
@@ -3113,12 +3114,18 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
                 const records = await workRecords.search(envelope.query!, accessMode === "all");
                 text = JSON.stringify({
                     accessMode,
-                    records: records.map(({ id, name, planIds, createdAt }) => ({
-                        recordId: id,
-                        name,
-                        planIds,
-                        createdAt,
-                    })),
+                    records: records.map(
+                        ({ id, name, body, completionMode, planIds, archived, supersededBy, createdAt }) => ({
+                            recordId: id,
+                            name,
+                            summary: workRecordSummary(body),
+                            completionMode,
+                            archived,
+                            supersededBy,
+                            planIds,
+                            createdAt,
+                        }),
+                    ),
                     staleRecordIds: [],
                 });
             }

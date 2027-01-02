@@ -802,23 +802,22 @@ Reviewer, red team, adversarial validation
 is Approve & Slice. A new Epic has an **Epic Branch**, which owns current child progress. _Avoid_: Initiative, umbrella
 task
 
-**Intended Target**: The Git branch the Plan’s work is meant to reach. For new planning, RunWield uses the user’s
-starting branch unless the Plan or Project specifies a different target. Family children without an override use the
-family’s branch. An execution records this target separately from its actual landing branch. _Avoid_: Default branch
-when referring to the saved Plan target, landing branch
+**Intended Target**: The Git branch the Plan’s work is meant to reach. A new standalone Plan usually targets the
+starting branch. A new Epic targets the repository default branch or configured Project target unless the user
+specifies a different target. An Epic child targets its Epic Branch. A Sequence child can override the common target.
+An execution records the intended target separately from its landing branch. _Avoid_: Landing branch
 
 **Worktree**: A linked Git checkout with its own files, index, and checked-out branch. A planning worktree initially
 belongs to a saved Session, then to the Plan that claims it. First execution can reuse its directory and branch. Its
 checkout ID can differ from the Plan ID and the execution attempt ID. _Avoid_: Plan Store, Plan Branch
 
-**Plan Branch**: The landing branch for a standalone Planned Change when `plans.autoMergeIntoTargetBranch` is off (the
-default). RunWield creates `plan/<plan-name>` from the intended target or reuses it without resetting it. It publishes
-to the Plan Branch; the user merges it into the intended target or opens a pull request. _Avoid_: Starting branch,
-Epic Branch
+**Plan Branch**: A `plan/<plan-name>` Git branch for a change Plan’s own work. RunWield can reuse a reserved Plan Branch
+without resetting it. A standalone change normally lands on this branch when automatic merge is off. An Epic child
+works on a Plan Branch and lands on the Epic Branch. _Avoid_: Starting branch, Epic Branch
 
-**Epic Branch**: The branch in the Epic’s integration checkout. Decomposition reuses the Epic’s planning worktree when
-available. Children deliver to the Epic Branch unless they have a separate target. After integration review, the user
-merges the Epic or opens a pull request to its intended target. _Avoid_: Plan Branch, intended target
+**Epic Branch**: The integration branch for an Epic, usually `epic/<epic-name>`. Children start from and deliver to
+this branch. After integration review, the user merges the Epic or opens a pull request to its intended target.
+_Avoid_: Plan Branch, intended target
 
 **Integration Notes**: What a child's Semantic Reviewer leaves for the **Integration Gate**: checks that only the
 assembled Epic can show, such as an assumption about a sibling's work. RunWield keeps them in a managed

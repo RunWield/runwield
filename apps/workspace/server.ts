@@ -40,6 +40,7 @@ import {
     ownerProjectPlanDetailApi,
     ownerProjectPlanDocumentApi,
     ownerProjectPlanPrototypeApi,
+    ownerProjectSessionPrototypeApi,
     ownerProjectPlanProgressApi,
     ownerSidebarApi,
     ownerUsageApi,
@@ -337,6 +338,10 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
     app.get(
         "/api/owner/projects/:projectId/plans/:planId/prototypes/:prototypeId/:revisionId",
         ownerProjectPlanPrototypeApi,
+    );
+    app.get(
+        "/api/owner/projects/:projectId/sessions/:runwieldSessionId/prototypes/:prototypeId/:revisionId",
+        ownerProjectSessionPrototypeApi,
     );
     app.get("/api/owner/projects/:projectId/plans/view/:view", ownerProjectBoardApi);
     app.get("/api/owner/projects/:projectId/plans/:planId/progress", ownerProjectPlanProgressApi);

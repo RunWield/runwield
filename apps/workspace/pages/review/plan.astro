@@ -3,6 +3,7 @@ import { sessionArtifactKindLabel } from "@runwield/workflow-presentation/sessio
 import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
 import ReviewLayout from "@runwield/browser-review/layouts/ReviewLayout.astro";
 import { ArtifactReadSurface } from "@runwield/browser-review/react/ArtifactReadSurface";
+import { PrototypeArtifactSurface } from "@runwield/browser-review/react/PrototypeArtifactSurface";
 import { PlanReviewSurface } from "@runwield/browser-review/react/PlanReviewSurface";
 import { escapeReviewPayloadJson } from "@runwield/browser-review/server/review-payload-json";
 
@@ -17,18 +18,27 @@ if (!payload) {
     return new Response("Review token required.", { status: 401 });
 }
 const isArtifactRead = payload.surface === "artifact-read";
+const isPrototypeArtifact = payload.surface === "prototype-artifact";
 const artifactKind = typeof payload.artifactKind === "string" ? payload.artifactKind : "";
 const artifactLabel = sessionArtifactKindLabel(artifactKind);
-const pageTitle = isArtifactRead ? `${artifactLabel} · RunWield Workspace` : "Plan Review · RunWield Workspace";
+const pageTitle = isPrototypeArtifact
+    ? `Prototype · RunWield Workspace`
+    : isArtifactRead
+      ? `${artifactLabel} · RunWield Workspace`
+      : "Plan Review · RunWield Workspace";
 const embeddedPayload = escapeReviewPayloadJson(JSON.stringify(payload));
 ---
 <ReviewLayout title={pageTitle}>
     <script is:inline type="application/json" data-review-payload set:html={embeddedPayload} />
-    {isArtifactRead
-        ? <ArtifactReadSurface payload={payload} client:only="react">
-            <div slot="fallback"><LoadingSurface label="Loading artifact" /></div>
-        </ArtifactReadSurface>
-        : <PlanReviewSurface payload={payload} client:only="react">
-            <div slot="fallback"><LoadingSurface label="Loading Plan review" /></div>
-        </PlanReviewSurface>}
+    {isPrototypeArtifact
+        ? <PrototypeArtifactSurface payload={payload} client:only="react">
+            <div slot="fallback"><LoadingSurface label="Loading prototype" /></div>
+        </PrototypeArtifactSurface>
+        : isArtifactRead
+          ? <ArtifactReadSurface payload={payload} client:only="react">
+              <div slot="fallback"><LoadingSurface label="Loading artifact" /></div>
+          </ArtifactReadSurface>
+          : <PlanReviewSurface payload={payload} client:only="react">
+              <div slot="fallback"><LoadingSurface label="Loading Plan review" /></div>
+          </PlanReviewSurface>}
 </ReviewLayout>

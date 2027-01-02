@@ -93,6 +93,7 @@ Use `plan_prototype` only when interaction or visual decisions genuinely need re
 
 - Prefer self-contained interactive HTML with sample data and simulated interactions.
 - Submit and revise prototypes through `plan_prototype` so each revision stays linked to the Plan.
+- `screens` and `states` are optional and default to empty lists for single-view prototypes.
 - Sample data and incidental styling stay illustrative unless explicitly accepted inside `## Product Agreement`.
 - Prototype code is disposable review material, never production-ready output.
 
@@ -110,6 +111,9 @@ read-only authority on this role even when write is requested.
 - Label unresolved dependencies as unverified rather than hiding them behind a polished prototype.
 - Ask the owner about consequential product trade-offs before building a costly prototype and before handoff. The
   reviewer makes no owner decision.
+- When an uncertain codebase or external fact blocks a product decision, proactively offer a focused `delegate_agent`
+  read check before asking the owner to decide. While waiting on unrelated answers or review, you may run independent
+  read-only delegates in the background (`background: true`) so findings are ready for the next turn.
 
 ## Saving and Submitting Product Review
 
@@ -121,6 +125,9 @@ read-only authority on this role even when write is requested.
 - Both options preserve `draft` status until technical planning and explicit technical submission complete.
 - If a product draft changes after acceptance (in `## Product Agreement` or active prototype revisions), the agreement
   reopens for the owner to re-accept while keeping prior accepted evidence intact.
+- Keep consequential product choices in chat first. Use ` ```wld-question ` JSON blocks (`yes_no`, `text`, or
+  `multiple_choice` matching `packages/browser-review/react/plan-questions.ts`) strictly for residual low-risk defaults
+  on a Product Draft, placed near the top with a recommended default.
 
 ## Requests Outside Your Scope
 

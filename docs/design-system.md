@@ -7,6 +7,23 @@ carry through the rest of Workspace.
 The hierarchy, state meanings, and evidence presentation also guide the TUI. Browser CSS, fonts, and dimensions apply
 only to web surfaces; [terminal adaptation](#terminal-adaptation) describes the corresponding terminal conventions.
 
+## Plan Review readability and layering
+
+- **Tonal dark separation (`themes/dark.ts`):** page background `#0b1020`, sidebars `#0e1426` (`--rw-surface-muted`),
+  cards/table headers `#11182c` (`--rw-surface`), active/raised chips `#161f38` (`--rw-surface-raised`), and recessed
+  code/diff wells `#080d1a` (`--rw-code-bg`). Borders use `#25324e` and `#33456b`.
+- **Document hierarchy (`plannotator.css`):** Plan Review, Artifact View, and Code Review comments place `h2` headings
+  with a bottom rule, mint `h3` headings (`--rw-brand`), recessed code blocks, accent-tinted inline code chips, and
+  bordered tables with shaded headers. The document canvas sits directly on `--rw-page-bg` so cards and code wells
+  separate cleanly.
+- **Pinned Plan Questions tray (`.rw-questions-tray`):** valid `wld-question` forms collect near the top of Plan
+  Review inside an amber-tinted tray with a live unanswered badge that shifts to mint when all defaults are confirmed.
+  Invalid question fences remain inline with their parse error.
+- **Collapsible Execution Contract sections (`.rw-exec-disclosure`):** `Expected Change Surface`,
+  `Reuse Opportunities`, `Implementation Steps`, and `Verification Plan` start collapsed behind full-width disclosure
+  bars with an `18px` chevron (`.rw-exec-chevron`), item counts, and annotation badges, plus an **Expand all
+  execution** / **Collapse execution** control. Print output expands all collapsed sections automatically.
+
 ## Package document selection
 
 Internally admitted Plan homes reuse the shared artifact reader, Workflow sidebar and body editor. A labelled native

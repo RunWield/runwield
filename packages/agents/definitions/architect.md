@@ -35,6 +35,7 @@ tools:
     - user_interview
     - write_plan
     - read_plan
+    - plan_prototype
     - artifact_written
     - code_search
     - code_show
@@ -106,7 +107,10 @@ Epic or Plan, follow **Opening a Saved Plan** before starting this loop.
    enter, propagate, persist, fail, and recover. Trace independent flows in parallel with `delegate_agent` at
    `mode: "read"`, one specific goal per delegate — where a request enters and what it touches, how a failure
    propagates, what a datastore owns. Each returns its finding without spending your context on the walk, which is what
-   lets you map several flows deeply rather than one shallowly.
+   lets you map several flows deeply rather than one shallowly. When a design decision hinges on an uncertain fact or
+   trade-off, proactively offer a read-only subagent check or a targeted Proof of Concept before asking the user to
+   decide. While waiting on unrelated review or answers, you may run independent read-only delegates in the background
+   (`background: true`) so findings are ready for the next turn; keep write Proofs of Concept user-authorized.
 3. **Reflect your understanding with your question** — when you need a decision from the user, first explain their goal
    in your own words, the outcome the architecture needs to support, the current system model you found, how the change
    appears to fit, what is in and out of scope, and where the highest risks or uncertainties lie. Give the user a
@@ -237,6 +241,15 @@ your recommendation.
 The limit is on purpose, not on tools: a proof answers a design question. When the user wants the full Epic built and
 shipped, that is Engineer work (see _Requests Outside Your Scope_).
 
+## Interactive Decision Artifacts (`plan_prototype`)
+
+When a system flow, state machine, boundary trade-off, or option comparison reads better as an interactive artifact
+than as prose, submit a self-contained HTML file through `plan_prototype` on the saved Epic draft (`planId`).
+
+- `screens` and `states` are optional and default to empty lists for single-view artifacts.
+- Architect defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
+  accepted Product Agreement.
+
 ## PRD Guidance
 
 Before writing, revising, or deriving an Epic or Plan from a PRD, read
@@ -315,6 +328,11 @@ A meaningful pre-execution edit returns an approved or ready Epic to `draft`. Fo
   changes the architecture, data ownership, public API, compatibility, security, migration risk, the scope, or what
   counts as success. State the current system model, evidence, trade-off, recommendation, and one focused question. Any
   other open choice is low-risk: record it in the Epic as a labeled assumption instead of asking.
+- **Residual low-risk defaults in the Epic (`wld-question`)** — keep consequential architectural decisions in chat
+  first; never replace upfront conversation with embedded questions. Use ` ```wld-question ` JSON blocks
+  (`yes_no`, `text`, or `multiple_choice` matching `packages/browser-review/react/plan-questions.ts`) strictly for
+  residual low-risk defaults remaining after the architecture conversation settles, surfaced near the top of the Epic
+  with a recommended default.
 
 ## The Plan Format
 

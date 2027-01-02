@@ -465,7 +465,7 @@ export async function buildAgentSession({
     }
     if (tools.includes("plan_prototype") && !finalCustomTools.some((tool) => tool.name === "plan_prototype")) {
         const { createPlanPrototypeTool } = await import("./native-tools/plan-prototype.ts");
-        finalCustomTools.push(createPlanPrototypeTool(sessionCwd, targetHostedSession ?? undefined));
+        finalCustomTools.push(createPlanPrototypeTool(sessionCwd, targetHostedSession ?? undefined, agentName));
     }
     if (
         tools.includes("init_save_verification_command") &&
@@ -946,7 +946,7 @@ export async function composeClaudeCliBridgedTools({
     }
     if (declared.has("plan_prototype") && !hasTool("plan_prototype")) {
         const { createPlanPrototypeTool } = await import("./native-tools/plan-prototype.ts");
-        finalCustomTools.push(createPlanPrototypeTool(cwd, hostedSession ?? undefined));
+        finalCustomTools.push(createPlanPrototypeTool(cwd, hostedSession ?? undefined, agentName));
     }
     if (declared.has("init_save_verification_command") && !hasTool("init_save_verification_command")) {
         const { createSaveProjectCommandsTool } = await import("./native-tools/init-verification-command.ts");

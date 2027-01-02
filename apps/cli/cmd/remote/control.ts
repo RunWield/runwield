@@ -1,5 +1,10 @@
 import process from "node:process";
-import { resolveRemoteProjectIdentity, type RemoteProjectIdentityTarget } from "./project-identity.ts";
+import {
+    resolveRemoteProjectIdentity,
+    type RemoteProjectIdentity,
+    type RemoteProjectIdentityTarget,
+} from "./project-identity.ts";
+import { createLaptopWorkRecordSearchService } from "./work-record-search-service.ts";
 import { handleBrowserOpen } from "./browser-bridge.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 /* Connection-scoped local control and authenticated laptop model bridge. */
@@ -179,7 +184,7 @@ export function startRemoteControlService(
         memoryCollection && memoryCollection !== USE_PROJECT_MEMORY
             ? new LaptopMemoryService(memoryCollection)
             : undefined;
-    let pendingMemory: Promise<void> | undefined;
+    const workRecordSearch = createLaptopWorkRecordSearchService(projectIdentityTarget, projectIdentityAbort.signal);
     const mcp = new LaptopMcpBridge();
     let connected = false;
     let ready = false;
@@ -446,26 +451,23 @@ export function startRemoteControlService(
             if (path === "/mcp/config" || path.startsWith("/mcp/transport/")) {
                 return await mcp.handle(request, () => ready && !shutdown && !closed);
             }
+            if (path === "/work-records/search") {
+                if (shutdown || closed || !ready) return new Response(null, { status: 403 });
+                return await workRecordSearch.handle(request);
+            }
             if (path === "/memory") {
                 if (shutdown || closed || !ready) return new Response(null, { status: 403 });
                 if (request.method !== "POST") return new Response(null, { status: 405 });
                 if (!memory && memoryCollection === USE_PROJECT_MEMORY && projectIdentityTarget) {
-                    pendingMemory ??= resolveRemoteProjectIdentity(projectIdentityTarget, projectIdentityAbort.signal)
-                        .then((verified) => {
-                            if (verified && !shutdown && !closed && ready) {
-                                memory = new LaptopMemoryService(verified.projectId, USE_PROJECT_MEMORY);
-                            }
-                        })
-                        .finally(() => {
-                            pendingMemory = undefined;
-                        });
+                    let verified: RemoteProjectIdentity | null;
                     try {
-                        await pendingMemory;
+                        verified = await workRecordSearch.resolveProject();
                     } catch {
                         return new Response(null, { status: shutdown || closed || !ready ? 403 : 503 });
                     }
                     if (shutdown || closed || !ready) return new Response(null, { status: 403 });
-                    if (!memory) return new Response("Project admission required", { status: 409 });
+                    if (!verified) return new Response("Project admission required", { status: 409 });
+                    memory ??= new LaptopMemoryService(verified.projectId, USE_PROJECT_MEMORY);
                 }
                 return memory ? await memory.handle(request) : new Response(null, { status: 404 });
             }

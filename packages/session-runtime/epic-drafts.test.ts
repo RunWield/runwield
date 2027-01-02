@@ -102,3 +102,53 @@ test("an Epic approved for later cannot start integration after the Project targ
     const execution = (await plans.get(epic.id)).state.execution;
     assert.equal(execution?.mode === "worktree" && execution.baseBranch, "main");
 });
+
+test("re-slicing updates child settings and clears old targets on all draft children", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "reslice-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const { plans } = openPlanStore(await projects.open(cwd));
+    const epic = await plans.write({ type: "epic", name: "family", body: "# Family" });
+    const draft = (name: string) =>
+        plans.write({
+            name,
+            parentId: epic.id,
+            body: "# Old",
+            settings: {
+                targetBranch: `wld/${epic.id}`,
+                summary: "Old",
+                tickets: [{ url: "https://example.test/ticket" }],
+                workKind: "DOCUMENTATION",
+            },
+        });
+    const existing = await draft("existing");
+    const untouched = await draft("untouched");
+    await plans.approve(epic.id, approvalHash(epic.body));
+    const writer = await plans.lock(epic.id, "review");
+    await plans.advance(writer, { type: "set_status", status: "ready_for_decomposition" });
+    await plans.unlock(writer);
+    const descriptor = (title: string, order: number) => ({
+        title,
+        order,
+        dependencies: [],
+        summary: "Revised",
+        content: "# Revised",
+        affectedPaths: ["src"],
+        executionAgent: "engineer" as const,
+        collaborationRecommendation: "autonomous" as const,
+    });
+    await finalizeEpic(
+        cwd,
+        epic.id,
+        [descriptor("existing", 2), descriptor("new", 3)],
+        await identifyEpic(cwd, epic.id),
+    );
+    const updated = await plans.get(existing.id);
+    assert.equal(updated.body, "# Revised");
+    assert.equal(updated.settings.order, 2);
+    assert.equal(updated.settings.summary, "Revised");
+    assert.equal(updated.settings.workKind, "DOCUMENTATION");
+    assert.deepEqual(updated.settings.tickets, existing.settings.tickets);
+    for (const name of [existing.id, untouched.id, "new"])
+        assert.equal((await plans.get(name)).settings.targetBranch, undefined);
+    assert.equal((await plans.get(untouched.id)).settings.summary, "Old");
+});

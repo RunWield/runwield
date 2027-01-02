@@ -302,6 +302,16 @@ test("ENG-TOOLS-1: bundled Work Record and web tools are granted and protected f
             assert(def.tools.includes("work_record_read"));
         }
 
+        for (const roleName of [AGENTS.PLANNER, AGENTS.ARCHITECT, AGENTS.IDEATOR, AGENTS.PRODUCT_PLANNER]) {
+            const def = await agentRegistry.get(roleName);
+            assert(def.tools.includes("plan_prototype"), `${roleName} must include plan_prototype`);
+        }
+        const overriddenPlannerWithProto = await agentRegistry.get(AGENTS.PLANNER, projectRoot);
+        assert(
+            overriddenPlannerWithProto.tools.includes("plan_prototype"),
+            "planner override must preserve protected tool plan_prototype",
+        );
+
         const engineeringDefs = [
             await agentRegistry.get(AGENTS.ENGINEER),
             await agentRegistry.get(AGENTS.PLAN_ENGINEER),

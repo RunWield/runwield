@@ -902,95 +902,113 @@ for (const { agentName, type, branch, autoMerge } of [
     { agentName: "planner", type: "change", branch: "plan/reviewed", autoMerge: true },
 ] as const) {
     test(`CORE-PLAN-11: ${agentName} keeps its worktree at review (automatic merge: ${autoMerge})`, async () => {
-        await withRuntimeCommandFixture("review-branch-", async ({ projectRoot, setModelResponseFactories }) => {
-            await git(projectRoot, ["init", "-b", "main"]);
-            await configureFixtureIdentity(projectRoot);
-            await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
-            const base = await git(projectRoot, ["rev-parse", "HEAD"]);
-            await workflowExecutionPreferences.update(projectRoot, "project", {
-                key: "autoMergePlansIntoTargetBranch",
-                enabled: autoMerge,
-            });
-            const project = await projects.open(projectRoot);
-            const { plans } = openPlanStore(project);
-            const store = openFileSessionStore();
-            const runtime = createSessionRuntime({ sessionStore: store });
-            try {
-                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName });
-                let planningPath = "";
-                let planningHead = "";
-                let reviewOpened = false;
-                runtime.setInteractionAdapter(sessionId, {
-                    supportsInteraction: () => true,
-                    async requestInteraction(request) {
-                        equal(request.type, "plan_review");
-                        const plan = await plans.get("reviewed");
-                        const tree = await projectGit.worktree(project, plan.id);
-                        equal(tree?.path, planningPath);
-                        equal(tree?.branch, branch);
-                        equal(await git(planningPath, ["rev-parse", "HEAD"]), planningHead);
-                        equal(await git(planningPath, ["show", ":notes.txt"]), "staged notes");
-                        equal(await fsReadFile(join(planningPath, "notes.txt"), "utf8"), "unstaged notes");
-                        equal(await git(projectRoot, ["symbolic-ref", "--short", "HEAD"]), "main");
-                        equal(await git(projectRoot, ["rev-parse", "HEAD"]), base);
-                        reviewOpened = true;
-                        return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
-                    },
-                });
-                setModelResponseFactories([
-                    () => fauxAssistantMessage(fauxToolCall("write_plan", { name: "reviewed", body: "# Plan", type })),
-                    async () => {
-                        const plan = await plans.get("reviewed");
-                        const tree = await projectGit.worktree(project, plan.id);
-                        assert(tree);
-                        planningPath = tree.path;
-                        match(tree.branch, /^wld\//);
-                        await git(planningPath, ["commit", "--allow-empty", "-m", "Planning checkpoint"]);
-                        planningHead = await git(planningPath, ["rev-parse", "HEAD"]);
-                        await fsWriteFile(join(planningPath, "notes.txt"), "staged notes");
-                        await git(planningPath, ["add", "notes.txt"]);
-                        await fsWriteFile(join(planningPath, "notes.txt"), "unstaged notes");
-                        return fauxAssistantMessage(fauxToolCall("write_plan", { id: plan.id, mode: "review" }));
-                    },
-                ]);
-                equal(
-                    (await runtime.promptUserTurn(sessionId, { initialRequest: "Write and submit the Plan." })).ok,
-                    true,
-                );
-                assert(reviewOpened);
-                await runtime.closeSession(sessionId);
-                if (type === "epic") return;
-
-                const plan = await plans.get("reviewed");
-                const attempt = await (
-                    await openCheckoutWorkflow({ cwd: projectRoot, planId: plan.id, planName: plan.name })
-                ).startOrResume();
-                try {
-                    const { executionCwd, worktreeBranch, writer, executionId } = attempt.state;
-                    assert(executionCwd && writer && executionId);
-                    equal(executionCwd, planningPath);
-                    equal(worktreeBranch, branch);
-                    await attempt.acceptCompletion({});
-                    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
-                    await plans.advance(writer, { type: "set_status", status: "reviewed" });
-                    const approvedHash = approvalHash(plan.body);
-                    await publishValidatedPlan(project, writer, executionId, approvedHash, {
-                        expectedTree: await captureWorktreeTree(executionCwd),
-                    });
-                    const finished = await finishPlanPublication(project, writer, executionId, approvedHash);
-                    const publication = finished.state.publication;
-                    assert(publication.status === "published");
-                    equal(publication.landingBranch, autoMerge ? "main" : branch);
-                    equal(await git(projectRoot, ["show", `${publication.landingBranch}:notes.txt`]), "unstaged notes");
-                    if (!autoMerge) equal(await git(projectRoot, ["rev-parse", "refs/heads/main"]), base);
-                } finally {
-                    await attempt.release();
+        await withRuntimeCommandFixture(
+            "review-branch-",
+            async ({ projectRoot, alternateRoot, setModelResponseFactories }) => {
+                await git(projectRoot, ["init", "-b", "main"]);
+                await configureFixtureIdentity(projectRoot);
+                await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+                const base = await git(projectRoot, ["rev-parse", "HEAD"]);
+                const launch = type === "epic" ? join(alternateRoot, "epic-author") : projectRoot;
+                if (type === "epic") {
+                    await git(projectRoot, ["worktree", "add", "-b", "feature/epic-author", launch]);
+                    await git(launch, ["commit", "--allow-empty", "-m", "Feature work"]);
                 }
-            } finally {
-                await runtime.closeAllSessionsWhenIdle();
-                store.close();
-            }
-        });
+                const launchHead = await git(launch, ["rev-parse", "HEAD"]);
+                await workflowExecutionPreferences.update(projectRoot, "project", {
+                    key: "autoMergePlansIntoTargetBranch",
+                    enabled: autoMerge,
+                });
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const store = openFileSessionStore();
+                const runtime = createSessionRuntime({ sessionStore: store });
+                try {
+                    const { sessionId } = await runtime.createSession({ cwd: launch, agentName });
+                    let planningPath = "";
+                    let planningHead = "";
+                    let reviewOpened = false;
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: () => true,
+                        async requestInteraction(request) {
+                            equal(request.type, "plan_review");
+                            const plan = await plans.get("reviewed");
+                            const tree = await projectGit.worktree(project, plan.id);
+                            equal(tree?.path, planningPath);
+                            equal(tree?.branch, branch);
+                            equal(await git(planningPath, ["rev-parse", "HEAD"]), planningHead);
+                            equal(await git(planningPath, ["show", ":notes.txt"]), "staged notes");
+                            equal(await fsReadFile(join(planningPath, "notes.txt"), "utf8"), "unstaged notes");
+                            equal(await git(projectRoot, ["symbolic-ref", "--short", "HEAD"]), "main");
+                            equal(await git(projectRoot, ["rev-parse", "HEAD"]), base);
+                            equal(await git(launch, ["rev-parse", "HEAD"]), launchHead);
+                            equal(await git(projectRoot, ["branch", "--list", "wld/*"]), "");
+                            reviewOpened = true;
+                            return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                        },
+                    });
+                    setModelResponseFactories([
+                        () =>
+                            fauxAssistantMessage(
+                                fauxToolCall("write_plan", { name: "reviewed", body: "# Plan", type }),
+                            ),
+                        async () => {
+                            const plan = await plans.get("reviewed");
+                            const tree = await projectGit.worktree(project, plan.id);
+                            assert(tree);
+                            planningPath = tree.path;
+                            match(tree.branch, /^wld\//);
+                            equal(await git(planningPath, ["rev-parse", "HEAD"]), base);
+                            await git(planningPath, ["commit", "--allow-empty", "-m", "Planning checkpoint"]);
+                            planningHead = await git(planningPath, ["rev-parse", "HEAD"]);
+                            await fsWriteFile(join(planningPath, "notes.txt"), "staged notes");
+                            await git(planningPath, ["add", "notes.txt"]);
+                            await fsWriteFile(join(planningPath, "notes.txt"), "unstaged notes");
+                            return fauxAssistantMessage(fauxToolCall("write_plan", { id: plan.id, mode: "review" }));
+                        },
+                    ]);
+                    equal(
+                        (await runtime.promptUserTurn(sessionId, { initialRequest: "Write and submit the Plan." })).ok,
+                        true,
+                    );
+                    assert(reviewOpened);
+                    await runtime.closeSession(sessionId);
+                    if (type === "epic") return;
+
+                    const plan = await plans.get("reviewed");
+                    const attempt = await (
+                        await openCheckoutWorkflow({ cwd: projectRoot, planId: plan.id, planName: plan.name })
+                    ).startOrResume();
+                    try {
+                        const { executionCwd, worktreeBranch, writer, executionId } = attempt.state;
+                        assert(executionCwd && writer && executionId);
+                        equal(executionCwd, planningPath);
+                        equal(worktreeBranch, branch);
+                        await attempt.acceptCompletion({});
+                        await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                        await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                        const approvedHash = approvalHash(plan.body);
+                        await publishValidatedPlan(project, writer, executionId, approvedHash, {
+                            expectedTree: await captureWorktreeTree(executionCwd),
+                        });
+                        const finished = await finishPlanPublication(project, writer, executionId, approvedHash);
+                        const publication = finished.state.publication;
+                        assert(publication.status === "published");
+                        equal(publication.landingBranch, autoMerge ? "main" : branch);
+                        equal(
+                            await git(projectRoot, ["show", `${publication.landingBranch}:notes.txt`]),
+                            "unstaged notes",
+                        );
+                        if (!autoMerge) equal(await git(projectRoot, ["rev-parse", "refs/heads/main"]), base);
+                    } finally {
+                        await attempt.release();
+                    }
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                    store.close();
+                }
+            },
+        );
     });
 }
 
@@ -1163,57 +1181,127 @@ test("CORE-TUI-11: routed Quick Fix writes and validates in the linked launch ch
     });
 });
 
-test("CORE-PLAN-10: selecting Architect keeps history and starts with committed launch files", async () => {
-    await withRuntimeCommandFixture(
-        "select-architect-",
-        async ({ projectRoot, alternateRoot, setModelResponse, setModelResponseFactories }) => {
-            const linked = join(alternateRoot, "launch");
-            await createRuntimeCommandLinkedWorktree(projectRoot, linked);
-            await fsWriteFile(join(linked, "README.md"), "Committed linked source\n");
-            await git(linked, ["commit", "-am", "Linked source"]);
-            await fsWriteFile(join(linked, "README.md"), "Unstaged launch edit\n");
-            await fsWriteFile(join(linked, "staged.txt"), "Staged launch edit\n");
-            await git(linked, ["add", "staged.txt"]);
-            await fsWriteFile(join(linked, "untracked.txt"), "Untracked launch edit\n");
-            const runtime = createSessionRuntime();
-            try {
-                const { sessionId } = await runtime.createSession({
-                    cwd: linked,
-                    agentName: "router",
-                    deferPersistenceUntilFirstMessage: true,
-                });
-                setModelResponse("We discussed the design constraints.");
-                await runtime.promptUserTurn(sessionId, { initialRequest: "Keep the design constraints in mind." });
-                equal(
-                    (await runtime.switchAgent(sessionId, { agentName: "architect", releaseActiveWorkflow: true })).ok,
-                    true,
-                );
-                setModelResponseFactories([
-                    ({ messages }) => {
-                        match(JSON.stringify(messages), /We discussed the design constraints/);
-                        return fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }));
-                    },
-                    ({ messages }) => {
-                        match(JSON.stringify(messages.at(-1)), /Committed linked source/);
-                        return fauxAssistantMessage(
-                            fauxToolCall("bash", {
-                                command: "git status --porcelain -- README.md staged.txt untracked.txt; printf 'end'",
-                            }),
+for (const entrance of ["selection", "direct", "router"] as const) {
+    test(`CORE-EPIC-8: Architect uses the default branch from a linked checkout (${entrance})`, async () => {
+        await withRuntimeCommandFixture(
+            "select-architect-",
+            async ({ projectRoot, alternateRoot, setModelResponse, setModelResponseFactories }) => {
+                const linked = join(alternateRoot, "launch");
+                await createRuntimeCommandLinkedWorktree(projectRoot, linked);
+                await fsWriteFile(join(linked, "README.md"), "Committed linked source\n");
+                await git(linked, ["commit", "-am", "Linked source"]);
+                await fsWriteFile(join(linked, "README.md"), "Unstaged launch edit\n");
+                await fsWriteFile(join(linked, "staged.txt"), "Staged launch edit\n");
+                await git(linked, ["add", "staged.txt"]);
+                await fsWriteFile(join(linked, "untracked.txt"), "Untracked launch edit\n");
+                const defaultHead = await git(projectRoot, ["rev-parse", "refs/heads/main"]);
+                const linkedHead = await git(linked, ["rev-parse", "HEAD"]);
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const runtime = createSessionRuntime();
+                try {
+                    const { sessionId } = await runtime.createSession({
+                        cwd: linked,
+                        agentName: entrance === "direct" ? "architect" : "router",
+                        deferPersistenceUntilFirstMessage: entrance === "selection",
+                    });
+                    if (entrance === "selection") {
+                        setModelResponse("We discussed the design constraints.");
+                        await runtime.promptUserTurn(sessionId, {
+                            initialRequest: "Keep the design constraints in mind.",
+                        });
+                        equal(
+                            (
+                                await runtime.switchAgent(sessionId, {
+                                    agentName: "architect",
+                                    releaseActiveWorkflow: true,
+                                })
+                            ).ok,
+                            true,
                         );
-                    },
-                    ({ messages }) => {
-                        assertStringIncludes(JSON.stringify(messages.at(-1)), '"text":"end');
-                        return fauxAssistantMessage(fauxText("Architect read the committed files."));
-                    },
-                ]);
-                await runtime.promptUserTurn(sessionId, { initialRequest: "Read the code before designing." });
-                equal(await runtime.getLastAssistantText(sessionId), "Architect read the committed files.");
-            } finally {
-                await runtime.closeAllSessionsWhenIdle();
-            }
-        },
-    );
-});
+                    }
+                    let reviewed = false;
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: () => true,
+                        requestInteraction(request) {
+                            equal(request.type, "plan_review");
+                            reviewed = true;
+                            return Promise.resolve({
+                                outcome: "accepted",
+                                _meta: { approved: true, approvalAction: "save" },
+                            });
+                        },
+                    });
+                    setModelResponseFactories([
+                        ...(entrance === "router"
+                            ? [
+                                  () =>
+                                      fauxAssistantMessage(
+                                          fauxToolCall("triage_report", {
+                                              routingIntent: "PROJECT",
+                                              complexity: "HIGH",
+                                              summary: "Design an Epic",
+                                              sessionName: "Design an Epic",
+                                          }),
+                                      ),
+                              ]
+                            : []),
+                        ({ messages }) => {
+                            if (entrance === "selection")
+                                match(JSON.stringify(messages), /We discussed the design constraints/);
+                            return fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }));
+                        },
+                        ({ messages }) => {
+                            match(JSON.stringify(messages.at(-1)), /# Fixture/);
+                            return fauxAssistantMessage(
+                                fauxToolCall("bash", {
+                                    command:
+                                        "git status --porcelain -- README.md staged.txt untracked.txt; printf 'end'; printf 'Architect notes' > architect-notes.txt",
+                                }),
+                            );
+                        },
+                        ({ messages }) => {
+                            assertStringIncludes(JSON.stringify(messages.at(-1)), '"text":"end');
+                            return fauxAssistantMessage(
+                                fauxToolCall("write_plan", {
+                                    mode: "review",
+                                    name: "isolated-epic",
+                                    type: "epic",
+                                    body: "# Isolated Epic",
+                                }),
+                            );
+                        },
+                    ]);
+                    const turn = await runtime.promptUserTurn(sessionId, {
+                        initialRequest: "Read the code before designing.",
+                    });
+                    assert(turn.ok, turn.error ?? "Architect turn failed");
+                    assert(reviewed, "Architect did not open Epic review");
+                    const epic = await plans.get("isolated-epic");
+                    const tree = await projectGit.worktree(project, epic.id);
+                    assert(tree, "Epic review must keep the managed planning worktree");
+                    const path = await fsRealpath(tree.path);
+                    assert(path !== (await fsRealpath(projectRoot)) && path !== (await fsRealpath(linked)));
+                    equal(await git(path, ["rev-parse", "HEAD"]), defaultHead);
+                    equal(tree.branch, "epic/isolated-epic");
+                    equal(await fsReadFile(join(path, "architect-notes.txt"), "utf8"), "Architect notes");
+                    equal(await git(projectRoot, ["branch", "--list", "wld/*"]), "");
+                    await rejects(fsReadFile(join(projectRoot, "architect-notes.txt")), { code: "ENOENT" });
+                    await rejects(fsReadFile(join(linked, "architect-notes.txt")), { code: "ENOENT" });
+                    equal(await git(projectRoot, ["branch", "--show-current"]), "main");
+                    equal(await git(projectRoot, ["rev-parse", "HEAD"]), defaultHead);
+                    equal(await git(linked, ["branch", "--show-current"]), "fixture-linked");
+                    equal(await git(linked, ["rev-parse", "HEAD"]), linkedHead);
+                    equal(await fsReadFile(join(linked, "README.md"), "utf8"), "Unstaged launch edit\n");
+                    equal(await git(linked, ["show", ":staged.txt"]), "Staged launch edit");
+                    equal(await fsReadFile(join(linked, "untracked.txt"), "utf8"), "Untracked launch edit\n");
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                }
+            },
+        );
+    });
+}
 
 test("CORE-TUI-12: planning roles reuse their files across Engineer selection and cold resume", async () => {
     await withRuntimeCommandFixture(

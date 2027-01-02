@@ -2,6 +2,7 @@
 import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
 import OwnerReviewLayout from "../../../../../../layouts/OwnerReviewLayout.astro";
 import { ArtifactReadSurface } from "@runwield/browser-review/react/ArtifactReadSurface";
+import { PrototypeArtifactSurface } from "@runwield/browser-review/react/PrototypeArtifactSurface";
 import { loadOwnerSessionArtifact } from "../../../../../../server/astro-owner-data.ts";
 
 const projectId = Astro.params.projectId ?? "";
@@ -16,21 +17,43 @@ try {
     Astro.response.status = error.includes("not found") ? 404 : 409;
 }
 const returnHref = `/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(runwieldSessionId)}`;
-const payload = artifact
-    ? {
-        surface: "artifact-read",
-        markdown: artifact.markdown,
-        artifactKind: artifact.kind,
-        title: artifact.title,
-        artifactPath: artifact.path,
-        imageBaseDir: artifact.imageBaseDir,
-        returnHref,
-        returnLabel: "Back to Session",
-        launch: "session",
-        mode: "dev",
-        token: "",
-    }
-    : null;
+const sessionPrototype = artifact && "prototype" in artifact ? artifact.prototype : undefined;
+const isPrototype = Boolean(artifact && artifact.kind === "prototype" && sessionPrototype);
+const prototypePayload =
+    artifact && sessionPrototype
+        ? {
+              surface: "prototype-artifact" as const,
+              artifactKind: "prototype" as const,
+              title: artifact.title,
+              artifactPath: artifact.path,
+              sessionId: runwieldSessionId,
+              projectId,
+              prototype: sessionPrototype.item,
+              initialRevisionId: sessionPrototype.revision.revisionId,
+              html: sessionPrototype.html,
+              returnHref,
+              returnLabel: "Back to Session",
+              launch: "session" as const,
+              mode: "dev" as const,
+              token: "",
+          }
+        : null;
+const payload =
+    artifact && !isPrototype
+        ? {
+              surface: "artifact-read",
+              markdown: artifact.markdown,
+              artifactKind: artifact.kind,
+              title: artifact.title,
+              artifactPath: artifact.path,
+              imageBaseDir: artifact.imageBaseDir,
+              returnHref,
+              returnLabel: "Back to Session",
+              launch: "session",
+              mode: "dev",
+              token: "",
+          }
+        : null;
 ---
 <OwnerReviewLayout
     title={artifact ? `${artifact.title} · RunWield Workspace` : "Session Artifact · RunWield Workspace"}
@@ -41,6 +64,10 @@ const payload = artifact
             <p>{error}</p>
             <a href={returnHref}>Back to Session</a>
         </section>
+    ) : isPrototype && prototypePayload ? (
+        <PrototypeArtifactSurface payload={prototypePayload} client:only="react">
+            <LoadingSurface slot="fallback" label="Loading prototype" />
+        </PrototypeArtifactSurface>
     ) : (
         <ArtifactReadSurface payload={payload} client:only="react">
             <LoadingSurface slot="fallback" label="Loading artifact" />

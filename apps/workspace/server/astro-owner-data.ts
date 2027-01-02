@@ -25,6 +25,7 @@ import {
 import { isAstroDevelopmentMode } from "@runwield/browser-review/server/astro-dev-mode";
 
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
+import type { LoadedSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
 import type { createWorkspaceSessionContinuationService } from "./session-continuation.ts";
 import type { WorkspacePlanDetailOptions } from "./plan-adapter.ts";
 
@@ -150,7 +151,11 @@ export async function loadOwnerProjectArtifact(projectId: string, artifactType: 
     return await module.readProjectArtifact(root, artifactType, sourceId, { projectId, registry: store.projects });
 }
 
-export async function loadOwnerSessionArtifact(projectId: string, runwieldSessionId: string, artifactId: string) {
+export async function loadOwnerSessionArtifact(
+    projectId: string,
+    runwieldSessionId: string,
+    artifactId: string,
+): Promise<LoadedSessionArtifact | (ReturnType<typeof devDeliveryArtifact> & { prototype?: undefined })> {
     const store = getAstroOwnerWorkspaceStore();
     if (
         !store &&
@@ -171,5 +176,5 @@ export async function loadOwnerSessionArtifact(projectId: string, runwieldSessio
     const hostModules = (globalThis as OwnerWorkspaceRuntime)[PROJECT_ARTIFACTS_MODULE_KEY];
     const { readSessionArtifact } = await (hostModules?.session ??
         import("@runwield/session-runtime/read-session-artifact"));
-    return await readSessionArtifact(root, artifact, { projectId });
+    return await readSessionArtifact(root, artifact, { projectId, runwieldSessionId });
 }

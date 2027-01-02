@@ -166,8 +166,9 @@ Connect shows the same saved Plans and Work Records as other RunWield clients, r
 worktree. Users can still read saved documents when the execution checkout is unavailable. After reconnecting,
 users see the latest saved edits. See [Core's remote connection rules](runwield-core-prd.md#remote-connection).
 
-- The host can read the selected Plan and search permitted Work Records without broad access to the user's
-  home directory. Users can tell when a record has been superseded. Connect explains access restrictions
+- The host can read the selected Plan and [search permitted Work Records](runwield-core-prd.md#work-records)
+  without broad access to the user's home directory. Connect shows the same ranked results and record
+  status as Core. It distinguishes a failed search from no matches and explains access restrictions
   without revealing restricted content.
 - [Imported Plans](runwield-core-prd.md#plan-authoring-and-external-adoption) start as drafts. Unimported
   Markdown files stay out of the Plan list. If another client changes a Plan, Connect asks the user to

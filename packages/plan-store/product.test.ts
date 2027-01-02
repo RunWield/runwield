@@ -305,6 +305,105 @@ test("agreement edits and prototype changes reopen product review while preservi
     });
 });
 
+test("technical prototypes with optional screens/states do not reopen accepted product agreements and reject scope changes", async () => {
+    await withTempPlanStore(async ({ plans }) => {
+        const created = await plans.beginProductDraft({
+            name: "tech-proto-check",
+            type: "change",
+            body: initialBody,
+        });
+        const accepted = await withLock(plans, created.id, "owner", (writer) =>
+            plans.acceptProductRevision({
+                id: created.id,
+                writer,
+                expectedRevision: planRevision(created),
+                destination: "planner",
+                acceptedBy: "owner",
+            }),
+        );
+        const submitted = await withLock(plans, created.id, "planner", (writer) =>
+            plans.submitTechnicalPlan({
+                id: created.id,
+                writer,
+                expectedRevision: planRevision(accepted.plan),
+                agentName: "planner",
+                turnId: "turn-1",
+                trustedSubmissionTurn: true,
+            }),
+        );
+        expect(submitted.product?.phase).toBe("submitted");
+
+        // Submit technical prototype without screens/states.
+        const techV1 = await withLock(plans, created.id, "planner", (writer) =>
+            plans.submitPrototype(
+                created.id,
+                {
+                    prototypeId: "state-explorer",
+                    title: "State Explorer",
+                    scope: "technical",
+                    html: protoHtml,
+                },
+                writer,
+                planRevision(submitted),
+            ),
+        );
+        expect(techV1.revision.screens).toEqual([]);
+        expect(techV1.revision.states).toEqual([]);
+        let current = await plans.get(created.id);
+        expect(current.product?.phase).toBe("submitted");
+        expect((await plans.productEligibility(created.id, "technical_review")).eligible).toBe(true);
+
+        // Update technical prototype -> still does not reopen.
+        await withLock(plans, created.id, "planner", (writer) =>
+            plans.submitPrototype(
+                created.id,
+                {
+                    prototypeId: "state-explorer",
+                    title: "State Explorer v2",
+                    scope: "technical",
+                    html: protoHtmlV2,
+                },
+                writer,
+                planRevision(current),
+            ),
+        );
+        current = await plans.get(created.id);
+        expect(current.product?.phase).toBe("submitted");
+        const listed = await plans.listPrototypes(created.id);
+        expect(listed[0]?.scope).toBe("technical");
+        const readResult = await plans.readPrototype(
+            { planId: created.id, prototypeId: "state-explorer", revisionId: "rev-2" },
+            { requestingPlanId: created.id },
+        );
+        expect(readResult.scope).toBe("technical");
+
+        // Attempting to change scope on an existing prototypeId fails.
+        await expect(
+            withLock(plans, created.id, "planner", (writer) =>
+                plans.submitPrototype(
+                    created.id,
+                    {
+                        prototypeId: "state-explorer",
+                        title: "State Explorer",
+                        scope: "product",
+                        html: protoHtml,
+                    },
+                    writer,
+                    planRevision(current),
+                ),
+            ),
+        ).rejects.toThrow(/already exists with scope "technical"/);
+
+        // Retiring technical prototype -> still does not reopen.
+        await withLock(plans, created.id, "planner", (writer) =>
+            plans.retirePrototype(created.id, "state-explorer", writer, planRevision(current)),
+        );
+        current = await plans.get(created.id);
+        expect(current.product?.phase).toBe("submitted");
+        expect((await plans.productEligibility(created.id, "technical_review")).eligible).toBe(true);
+    });
+});
+
 test("saveReview checks product eligibility on the post-edit product state before saving", async () => {
     await withTempPlanStore(async ({ plans }) => {
         const created = await plans.beginProductDraft({

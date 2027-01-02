@@ -2,6 +2,7 @@
 
 import { PlanStatuses } from "@runwield/plan-lifecycle";
 import { openPlanStore } from "@runwield/plan-store";
+import { readSessionPrototype } from "@runwield/session-runtime/session-prototypes";
 import {
     ProjectChoiceRequiredError,
     projects,
@@ -794,6 +795,32 @@ export async function ownerProjectPlanPrototypeApi(
             { planId, prototypeId, revisionId },
             { requestingPlanId },
         );
+        return ownerJson(result);
+    } catch (error) {
+        return ownerErrorJson(error, 404);
+    }
+}
+
+export async function ownerProjectSessionPrototypeApi(
+    ctx: OwnerRouteContext<
+        OwnerStoreState,
+        { projectId: string; runwieldSessionId: string; prototypeId: string; revisionId: string }
+    >,
+) {
+    try {
+        const { projectId, runwieldSessionId, prototypeId, revisionId } = ctx.params;
+        const root = requireOwnerProjectRoot(ctx.state.store, projectId);
+        const session = ctx.state.store.getSessionById(runwieldSessionId);
+        if (!session || session.projectId !== projectId) {
+            return ownerJson({ error: "Session not found." }, 404);
+        }
+        const project = projects.inspect(root);
+        if (!project) return ownerJson({ error: "No saved Project for this folder." }, 404);
+        const result = await readSessionPrototype(project, {
+            sessionId: runwieldSessionId,
+            prototypeId,
+            revisionId,
+        });
         return ownerJson(result);
     } catch (error) {
         return ownerErrorJson(error, 404);

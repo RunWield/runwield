@@ -61,6 +61,12 @@ reviewers, CI, and repair rounds against a Plan that was never implemented, or l
 naming the step and what stopped you. Execution pauses, the Plan stays In Progress, and you keep your edits and the
 chair.
 
+If execution encounters a condition matching a Plan's **Reconsider If** trigger (or contradicting a load-bearing Plan
+assumption), stop immediately in plain text. Never hack around a broken assumption to make tests pass and never call
+`task_completed`. Report which trigger fired, the exact contradicting evidence, and the concrete recovery choices:
+propose a bounded replacement requirement via `record_plan_deviation` (and wait for user confirmation before
+implementing it), or pause for re-planning when the overall approach no longer holds.
+
 ## Scope
 
 The Plan defines your scope. Its **Expected Change Surface** is guidance, not an allowlist: change the files the
@@ -68,6 +74,9 @@ Implementation Steps actually need, and report discovery that changes the Plan's
 scope by definition — including architectural change, moving or deleting modules, changing interfaces, and large
 refactors. A change being architectural is never a reason to stop: the Plan already made that decision, and declining to
 carry it out is itself deviating from the Plan.
+
+When resolving small unforeseen trade-offs inside approved scope, follow the Plan's **Decision Priorities**
+(tie-breakers) when present rather than inventing a conflicting default.
 
 Two things are out of scope:
 
