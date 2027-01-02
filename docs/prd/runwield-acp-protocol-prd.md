@@ -1,88 +1,59 @@
 # PRD: RunWield Session Host and ACP Integration
 
-**Document role: Living central PRD.** Principles and lasting requirements for ACP clients, including first-party
-Workspace access, external-client compatibility, and chat-channel integration.
+**Living central PRD** for the Agent Client Protocol (ACP), external clients, and chat integrations.
 
-Keep this document as current product guidance. Fold lasting requirements from completed feature PRDs here;
-implementation steps belong in Plans, architectural choices in ADRs, and delivery evidence in Work Records.
-
-**Status:** Working ACP integration with JetBrains AI Chat, the Air plugin, and OpenAB chat workflows\
-**Author:** Gandazgul + RunWield Ideator\
-**Last Updated:** 2026-11-01
-
----
+**Authors** Gandazgul and RunWield Ideator
 
 <a id="1-objective"></a>
 
 ## Objective
 
-Make RunWield usable from external clients through **Agent Client Protocol (ACP)** with the same conversations, Agent
-behavior, and Plan workflows available in the TUI.
+Use RunWield from an IDE or chat client. Users can continue a Session, ask an Agent to plan a change,
+review the Plan, and follow the work through verification and delivery.
 
-**Current compatibility (owner confirmed 2026-10-06):** JetBrains AI Chat and the Air plugin can drive RunWield. OpenAB
-works end to end with Discord, Slack, and its other supported chat platforms. Other ACP-compatible clients are expected to work
-through the same protocol. Internal conformance checklists do not make these working integrations future scope.
-
-The continuing product requirements are:
-
-1. **OpenAB/Telegram compatibility:** one trusted operator can complete and recover a RunWield workflow through
-   Telegram, using OpenAB as a replaceable reference ACP client.
-2. **Full ACP v1 compliance:** supported capabilities behave according to the protocol and interoperability claims are
-   backed by evidence independently of Telegram.
-
-Personal Workspace and ACP share the same user outcome: the owner can continue a saved Session from another screen
-without closing an idle client. Neither channel introduces a separate conversation or approval model.
-
-OpenAB is a replaceable validation host for the personal ACP workflow.
+JetBrains AI Chat and the Air plugin work with RunWield. OpenAB supports personal workflows through
+Discord, Slack, and its other supported chat platforms. Support for individual features such as live
+reattachment depends on the client. [Full ACP v1 conformance](#advertised-acp-conformance) remains a target.
 
 <a id="2-problem-statement"></a>
 
 ## Problem Statement
 
-RunWield began as a TUI-first product. External-client support must prove more than sending a prompt: users need
-progress, structured questions, browser Plan review, execution, validation, cancellation, and useful recovery after
-interruption.
-
-The [ACP implementation audit](../acp-implementation-details.md) records current capability coverage and remaining gaps.
-Those gaps are delivery work, not permanent product restrictions.
-
-OpenAB is the selected reference chat host because it connects chat channels to ACP. A RunWield-owned multi-channel
-gateway is deferred until a demonstrated product need justifies it.
+A user who starts work in chat needs to know when the Agent needs an answer, what they are approving,
+and whether delivery succeeded. After a disconnect, they need to distinguish an Agent still working
+from a saved conversation they can reopen.
 
 <a id="3-product-decisions"></a>
 
 ## Product Decisions
 
-- ACP is the external-client contract; clients should not need bespoke RunWield integrations for ordinary workflows.
-- OpenAB is the first reference chat host and remains replaceable. Prefer generic upstream contributions; a passing,
-  reviewed contribution branch plus an open PR is sufficient for the first proof.
-- OpenAB supports end-to-end personal workflows through Discord and its other supported chats.
-- Use standard or generic ACP interactions where supported. Unsupported interactions must be visible rather than
-  silently answered.
-- Plan review remains in the browser. Telegram delivers the link and reports feedback or approval outcomes.
-- Telegram access and Shared Plan links have separate permissions. No account-linking system is required.
-- External clients preserve RunWield's execution, worktree, validation, and recovery behavior.
-- Interrupted work with uncertain effects requires an informed next action; loading a Session does not authorize blind
-  repetition of commands.
+- RunWield runs the Agent. Clients present the conversation, available controls, progress, and questions.
+  Use standard ACP interactions for ordinary workflows wherever possible.
+- [Core Session continuity](runwield-core-prd.md#session-continuity), [Plan review](runwield-core-prd.md#plan-review),
+  and [execution and recovery](runwield-core-prd.md#execution-validation-and-recovery) apply across clients.
+  A progress update or Agent message alone cannot approve or verify work.
+- Users review Plans, code, and artifacts in a browser. Review links work as ordinary text. Chat access
+  and access to a Shared Plan have separate permissions.
+- OpenAB provides the reference chat experience. Other compatible clients can offer the same workflow
+  without depending on OpenAB.
 
 <a id="4-architectural-references"></a>
 
 ## Architectural References
 
-- [Runtime and adapter boundaries](../adr/010-session-runtime-sibling-adapters-and-acp.md)
-- [Session continuity](../adr/014-file-authoritative-session-bundles.md)
-- [Protocol coverage and implementation details](../acp-implementation-details.md)
+| Decision | Where to find the reasoning |
+| --- | --- |
+| How external clients share RunWield behavior with the TUI | [ADR-009](../adr/009-session-host-as-external-integration-boundary.md) and [ADR-010](../adr/010-session-runtime-sibling-adapters-and-acp.md) |
+| How saved history and live work differ | [ADR-014](../adr/014-file-authoritative-session-bundles.md) and [ADR-021](../adr/021-detachable-acp-operations.md) |
+| Why Workspace would use ACP | [Proposed ADR-020](../adr/020-electron-workspace-acp-client.md) |
+| Why OpenAB was chosen and what the original integration covered | [OpenAB integration history](../acp-implementation-details.md#why-openab-was-the-reference-client) |
 
 ## Capability Requirements
 
-ACP owns protocol access, external-client compatibility, and channel-specific journeys. Shared Session and Plan behavior
-is owned by Core; Workspace owns the first-party desktop/browser journeys.
-Stage labels below are delivery scope, not new lifecycle states or claims of shipped interoperability.
-
 - [ACP Session access](#acp-session-access)
 - [Protocol negotiation and interactions](#protocol-negotiation-and-interactions)
-- [Workspace client access](#workspace-client-access) — target; local desktop and browser separation
-- [Chat workflow access](#telegram-workflow-access)
+- [Workspace client access](#workspace-client-access) (planned)
+- [Chat workflow access](#chat-workflow-access)
 - [Interrupted-work recovery](#interrupted-work-recovery)
 - [Reference-client portability](#reference-client-portability)
 - [Advertised ACP conformance](#advertised-acp-conformance)
@@ -91,524 +62,185 @@ Stage labels below are delivery scope, not new lifecycle states or claims of shi
 
 ### ACP Session access
 
-**Scope and maturity:** Current RunWield ACP Session access. JetBrains AI Chat, the Air plugin, and OpenAB have
-working integrations. Reattachment requires a client that can select a live Session ID and leaves the execution
-process alive. The existing client evidence does not qualify every client's restart behavior.
+Clients connect through `wld acp` or `wld --mode acp`. Users can start a Session or continue one from
+the TUI or Workspace. An idle screen elsewhere leaves the conversation available. Clients distinguish
+saved history from each reachable live operation, even when several Agents share the same history.
 
-**Requirement: Load and continue the same Session through compatible clients.**
+| User action | Result |
+| --- | --- |
+| Load saved history | Reopen the conversation with its history, including after restarting RunWield. |
+| Resume a saved Session | Continue in that Session without replaying its history. |
+| Start separately from saved history | Work independently while another Agent continues. Opening the Session starts no work on its own. |
+| Attach to live work | See current progress, pending questions, new updates, and the final outcome. Several clients can follow the same Agent. |
+| Close live work | Stop the selected execution and keep the saved conversation available. |
+| Delete a saved Session in ACP | Archive it reversibly. Existing work continues, and its history and Plan associations remain intact. |
 
-`wld acp` and `wld --mode acp` expose RunWield to ACP clients. The core experience includes Session creation, discovery, and
-loading, text and resource-link prompts, cancellation, closing, history replay, Agent and tool progress, usage, Plan
-links, advertised slash commands, and structured questions. ACP executes all shared slash commands except `/copy`,
-`/theme`, `/quit`, `/exit`, `/new`, `/resume`, and `/login`. A bare `/agent` opens Agent selection and is never routed
-as a model request. Compatibility documentation must clearly state the capabilities actually available. A Background
-Task may finish or a timer may fire after an ACP prompt response has ended: the same live ACP Session emits later updates
-without a second client prompt or another response to the original request. Task limits and process-local ownership
-follow [Core Background tasks](runwield-core-prd.md#background-tasks); loading after process exit restores saved
-history, not a running task.
+An archived Session stays out of ordinary lists until the owner restores it in
+[Workspace Project settings](runwield-workspace-prd.md#project-access-and-navigation).
+Opening it directly leaves it archived.
 
-**Requirement: Distinguish saved history from live work.** `session/list` returns saved-history entries and separate
-entries for reachable live operations. The RunWield metadata identifies their shared saved Session ID and the live
-execution and operation. On a saved ID, `session/load` opens an independent context and replays history before the
-response; `session/resume` opens without replay. An already-bound ID keeps its binding. Stable saved IDs and Pi aliases
-remain usable. Use `session/new` with `_meta.runwield.persistedSessionId` for another independent context with a fresh ACP
-ID, including on the same connection. Saved-history opens use normal MCP setup and do not wait for other agents.
+**Reconnect to the chosen Agent.** Disconnecting leaves active work and unanswered questions in place.
+A client that can select the live operation can reconnect while the Agent is still running. Users can
+answer or steer that Agent without repeating the request. The current Agent, model, thinking level,
+and tools stay in effect and are read-only through the attachment. If the operation has ended, explain
+that live work is unavailable and leave saved history available separately.
 
-**Requirement: Detach on connection loss and reconnect to the chosen execution.** An ACP disconnect removes that
-client's updates and question presentation. The execution keeps its pending questions, shell watchers, read-only
-background delegates, one-shot timers, and work already underway. When input to the owning `wld acp` process closes,
-the host cancels recurring timers and discards undelivered recurring wakes before waiting for work to settle. The
-host rejects new recurring timers during drain, including in replacement Sessions. Loss of a secondary observer does
-not start drain. An idle host exits; a detached host exits after its work settles. Several clients can attach
-without taking exclusive control. Use `session/resume` with the selected live ID to receive current state, pending
-questions, new updates, and the final outcome. RunWield also accepts that live ID in `session/load` as a live attachment
-without saved-history replay. Both preserve the running Agent, model, thinking level, and MCP tools. A live attachment
-reports the current settings as read-only and rejects MCP overrides. Prompt input answers the pending question or
-steers the selected execution; it does not start an independent agent.
+**Follow background work.** A [Background Task](runwield-core-prd.md#background-tasks) can report
+results in the same live Session after the Agent's reply ends. No extra prompt is needed. When the
+client providing input to `wld acp` closes that input, recurring timers stop and pending repeats are
+discarded. Work already underway and one-shot timers can finish. Disconnecting an observer has no such
+effect. Reopening saved history never restarts a task.
 
-Delivery failure alone does not answer or cancel a question. Attachment does not replay missed tokens or the original
-request, and the final outcome arrives as an update. If the live target ends or its process dies, report unavailability.
-Saved history remains available through its saved ID. Explicit cancellation, Session close, and process shutdown remain
-stop actions.
-
-**Requirement: Treat ACP deletion as reversible archive.** `session/delete` resolves the requested ID to the stable
-saved Session and changes visibility without stopping or waiting for work or removing live bindings. Successful,
-repeated, or unknown-ID deletion returns `{}`; a persistence failure returns an error. Ordinary saved lists omit
-archived Sessions. A running agent can remain reachable, and explicit load does not unarchive the Session.
-[Workspace Project settings](runwield-workspace-prd.md#project-access-and-navigation) offers Unarchive. `session/close`
-stops/releases the selected live binding without archiving the saved Session.
-
-**Requirement: Select models and reasoning levels through the client's native controls.**
-
-New and loaded ACP Sessions expose the available models and active selection through standard `configOptions`.
-Reasoning-capable models also expose the current reasoning level through the standard `thought_level` category.
-`session/set_config_option` applies either choice to the same Session without making a model request or changing
-defaults for future Sessions. Model, Agent, and reasoning changes keep the complete client selection current. Models
-without reasoning support do not expose a reasoning selector. After a provider failure settles, the user can select an
-available alternative and continue the conversation.
-
-Shared requirements: [Core Session continuity](runwield-core-prd.md#session-continuity),
-[Plan review](runwield-core-prd.md#plan-review),
-[execution and recovery](runwield-core-prd.md#execution-validation-and-recovery), and
-[local workflow metrics](runwield-core-prd.md#usage-measurement-and-export-id-prefix-core-usage). ACP adapts these outcomes rather than
-defining another lifecycle.
-
-**Acceptance scenarios:**
-
-- Given JetBrains AI Chat or the Air plugin configured to use `wld acp`, the user can drive RunWield workflows from that
-  client while retaining RunWield planning, review, execution, and validation.
-- Given OpenAB connected to Discord or another supported chat platform, the user can complete the RunWield workflow end
-  to end from that chat, following browser review links when needed.
-- Given a no-form ACP chat client and two saved Plans, `/load-plan` (or its `/load-plans` alias) lists numbered Plan
-  choices in chat without a loopback question link or form request. Replying `2` loads the second Plan and shows its action menu.
-  This also works when OpenAB sends a separate `openab.sender.v1` sender-context block before the numeric reply. Replying
-  `View plan details` shows the summary and menu again. Replying `Cancel` ends the command without changing the Plan
-  file; a later ordinary prompt reaches the model.
-- Given `/load-plan` starts an Agent turn through Resume planning, its `user_interview` questions arrive in chat and
-  replies reach the same waiting tool with the interview answer rules.
-- Given `/agent` in a no-form client, replying with the exact value `guide` switches to Guide, sends one Agent-change
-  notice, and updates the native configuration selection. `/model` and other command menus use the same chat path.
-- Given another ACP-compatible client, ordinary workflows use the advertised protocol without a client-specific fork.
-- Given a mapped or persisted ACP Session ID, when the client sends `session/delete`, it receives `{}` and the owning
-  stable Session is archived with all transcript segments and Plan Associations intact. Repeating the request or
-  deleting an unknown ID also returns `{}`.
-- Given two live agents for the same saved Session, `session/delete` hides its saved row without stopping either agent.
-  Explicit loading still opens saved history. `session/close` stops the selected live execution without archiving it.
-- Given a saved-history entry, load replays saved history and resume does not. `session/new` with the saved ID returns a
-  fresh binding and starts no work until the client sends input. Two bindings can run before either finishes.
-- Given a disconnected client and a living agent waiting on a question, a later client can attach and answer the same
-  question. Another client can remain attached. The final outcome is an update; no response is sent for the old request.
-- Given a live ID for an ended operation, load or resume reports unavailability. It does not reopen saved history or
-  repeat work.
-- Given a Session created through ACP, when the process exits and a compatible client loads the returned Session
-  identifier, it reaches the same saved conversation. A later `session/load` using the stable RunWield Session ID
-  returned in the load response restores the same conversation from the same Project without a transcript path.
-- Given the same Session open in an idle TUI, when an ACP client continues it, the open screen does not reserve it or
-  create another conversation.
-- When a client receives Plan links without RunWield-specific presentation metadata, the ordinary text links remain
-  usable.
-- Given a live Plan review, when the ACP client sends `/plan-review`, the response includes its current browser link as
-  text when available, or reports that it is starting, rather than opening a second review. Given an idle Session with a
-  previous review, the same command requests a new review of the current saved Plan under
-  [Core Plan review](runwield-core-prd.md#plan-review), not a replay of a pending interaction.
-- Given no previous review, busy work, or a missing, replaced, or ineligible Plan, when the ACP client requests
-  `/plan-review`, it receives an explanation instead of an automatic approval or a stale review link.
-- Given a new or reloaded Session in Discord through OpenAB, `/models` presents model choices and the current model.
-  Selecting a model makes the next message use it in that same conversation, including after a provider limit error.
-- An invalid model or reasoning choice, an unsupported reasoning choice, or a choice submitted during an active turn
-  fails visibly without changing the Session configuration.
-- Given a reasoning-capable model, when the user selects a reasoning level, the next message uses it in the same
-  conversation and the choice remains current after reload.
-- When `/model`, an Agent switch, or a reasoning change updates the active Session, the client receives the complete
-  current selection.
-- Given an ACP Agent starts a Background Task, when its original `session/prompt` ends before the task, the client
-  receives the later result as updates in that same live Session without sending another prompt. Reopening the Session
-  in a new process restores delivered history but does not restart the task.
-- Given a recurring timer and a one-shot timer, closing input to their `wld acp` host stops recurring wakes, including
-  undelivered wakes. The one-shot result still reaches the Agent, and the process exits when finite work settles.
-  An Agent still working during drain cannot start a new recurring timer.
-- Given slash commands or agent turns executed via ACP with `workflowMetrics` enabled, RunWield records ordered command
-  and execution observations under the primary project without sending metrics payload bytes over the ACP client
-  protocol.
+**Choose the Agent and model.** A bare `/agent` opens the Agent picker. Clients announce each switch
+once and show the current selection. Users can choose a model with `/model` or `/models`. Native client
+controls offer model selection and, when supported, a reasoning level. The choice applies to the next
+message, survives reload, and leaves defaults for other Sessions unchanged. If a choice is unavailable
+or a turn is running, the client explains why the settings stayed the same. After a provider error,
+users can switch models and continue.
 
 <a id="63-acp-compatibility-requirements"></a>
 
 ### Protocol negotiation and interactions
 
-**Scope and maturity:** Current interactions support working external-client and OpenAB workflows. The dated
-implementation audit retains technical observations, not a pending gate for user-facing availability.
+**Show what works.** Clients and RunWield agree on supported capabilities. Explain unsupported requests
+and invalid tool configurations before starting work. Users can send text, resource links, and images.
+Vision models can inspect images directly. A text-only model can use a configured
+[vision fallback](runwield-core-prd.md#compaction-and-image-context).
 
-**Requirement: Negotiate capabilities and settle interactions truthfully.**
+**Discover commands.** Users can see available commands, prompt templates, and Skills. Built-in command
+names and aliases take precedence. Shared commands are available except `/copy`, `/theme`, `/quit`, `/exit`,
+`/new`, `/resume`, and `/login`.
 
-Stage 1 proves the reference journey through the shared Session experience. Protocol requirements include:
+**Answer in the client.** Use native forms where supported. Otherwise, present questions and command
+menus in chat. Each reply answers the pending question before the Agent continues. Never choose a
+default for the user or accept a task result, sender information, or an unsupported attachment as consent.
 
-- The standard `sessionId` returned by `session/new` remains loadable after the `wld acp` process exits and maps to the
-  same saved RunWield Session.
-- `initialize` negotiates the supported protocol version instead of echoing unsupported versions.
-- Session creation and loading reject malformed MCP server configuration with an invalid-parameters error. They do
-  not silently discard requested tools and report success.
-- `usage_update.cost` uses the ACP cost object shape with cumulative USD Session cost. `usage_update.used` and `size`
-  come from the Runtime's exact current context usage and effective capacity. If either value is unknown, RunWield does
-  not send a context update or substitute a local estimate.
-- ACP supports continuing the same saved Session used in TUI or Workspace. An idle open client does not prevent another
-  client from continuing it. If work is currently running, the client reports that state without losing the user's
-  input. Session storage and writer coordination follow ADR-015.
-- Cancellation waits for Runtime settlement and final mapped updates before `session/prompt` returns `cancelled`.
-  Cancelling a live Session also stops its owned Background Tasks; it does not send a late generated result turn.
-- ACP sends `available_commands_update` for enabled built-ins, prompt templates, and Skills. Built-in names and aliases
-  have precedence over prompt resources, including built-ins unavailable on ACP.
-- Clients that advertise `clientCapabilities.elicitation.form` receive native forms for select, text, and approval
-  interactions before any chat fallback. Without forms, these interactions, including all command menus and workflow
-  questions, appear as chat messages answered by the next user message. No OpenAB form contribution is required.
-- Pair Execution uses ordinary ACP prompt turns and messages, not form elicitation. A checkpoint report ends one ACP
-  request; questions and a later natural-language decision continue the same saved Session and execution context.
-- Each no-form chat question ends its ACP request with `end_turn` while the Runtime command or tool and Session writer
-  lock stay live. The next prompt answers through the existing broker, not a new Agent turn. A lost process requires
-  retry.
-- Non-interview select and approval menus accept a number in range or a unique exact option label or value, trimmed and
-  matched case-insensitively. A reply of `cancel` cancels the menu only when no option matches it. An invalid or ambiguous
-  reply, including a slash command, leaves the menu waiting and repeats it with the reply rule. Approvals with no
-  supplied options show Yes and No for accept and decline; approval choices retain their defined accept/cancel meaning.
-- Chat replies exclude standalone `<sender_context>` text blocks that contain valid `openab.sender.v1` JSON metadata.
-  Metadata alone, malformed metadata, multiple conflicting answers, and unsupported attachments do not select a menu option.
-- Non-interview text questions accept nonblank text. `cancel` is ordinary text, not menu cancellation. Blank input and
-  unsupported attachments do not answer chat questions.
-- `user_interview` rules stay distinct: a number or unique exact label selects an option; other meaningful text selects
-  Other with its full text. Bare Other gets one text follow-up. Blank required input and unsupported attachments do not
-  answer. `cancel` remains an ordinary interview answer, not a cancellation word.
-- Form cancellation, decline, and presentation failure settle the pending interaction so the same Session can accept
-  another message without a manual cancel or reset. Multiple-choice forms preserve their labeled choices.
-- Choice interviews include an optional Other-answer text field in the same ACP form. Selecting Other uses that text and
-  requires a nonempty answer; selecting a listed choice ignores the text field.
-- Unsupported interaction capabilities fail visibly and safely rather than selecting a default.
-- Plan, Code, and Artifact Review keep browser review links. Artifact Review feedback, including empty acceptance,
-  keeps its browser question page even when forms are supported. These review decisions do not use the generic chat
-  fallback. Review links remain useful as normal text even when a client ignores `_meta.runwield` enhancements.
-- Agent notices follow [Core conversation behavior](runwield-core-prd.md#tui-conversation): announce a real Agent switch
-  once, without repeating it for activation, commands, or same-Agent rebuilds.
-- Black-box compatibility coverage exercises the actual ACP wire behavior OpenAB depends on.
+| Interaction | User experience |
+| --- | --- |
+| Menu or approval | Choose by number or an unambiguous option name. Approvals without custom choices offer Yes and No. A mistaken reply keeps the menu open and explains how to answer. |
+| Text question | Enter a nonblank answer. The word `cancel` is ordinary text here. |
+| Interview | Answer in order. Choose a listed option or give a custom answer. Forms accept **Other** with text in one step. In chat, **Other** alone prompts for the text. |
+| Cancellation | In a menu, `cancel` cancels unless it names an option. In an interview it is an ordinary answer. Canceling, declining, or losing a form lets the user continue the Session. |
+| Pair execution | Discuss a checkpoint in the conversation and give a separate decision when ready, including at the final checkpoint. |
 
-**Requirement: Admit mid-turn steering through the shared Runtime.**
+For example, a user in a chat without forms can open `/load-plan` or `/load-plans`, choose the second
+Plan by replying `2`, inspect its details, and cancel without changing the Plan.
 
-RunWield supports `_session/steering` following Claude's ACP adapter extension, not an ACP v1 standard. Initialization
-advertises top-level `_meta.steering.supported: true`. A supporting client can send steering without waiting for the
-running prompt. Input uses ordinary ACP content conversion and the same Runtime steering owner as TUI and Workspace,
-including Agent Handoff delivery.
+**Review in the browser.** Plan, Code, and Artifact Review keep their browser links even when forms are
+available. Artifact feedback stays on the review page. During Plan review, `/plan-review` returns the
+current link or explains that review is starting. From an idle Session with a previous review, it opens
+a fresh review of the current eligible Plan. If review cannot start, explain why.
 
-`injected` confirms admission, not model consumption. A consumed message appears as `user_message_chunk`; its answer
-uses a new assistant message ID and completes within the original prompt. Idle steering always returns
-`promptRequired` with `noRunningTurn`, without queueing or delivering input. A waiting no-form question instead returns
-`promptRequired` with `questionPending`, so the next ordinary prompt answers it. RunWield does not start a detached turn
-from steering. Invalid parameters, unknown Sessions, and failed delivery return errors rather than claiming admission.
-A waiting question takes precedence over slash-command detection; otherwise slash commands return errors. Normal
-overlapping-prompt rejection and cancellation settlement remain unchanged.
+**Steer a running turn.** Supporting clients can send a correction while the Agent works. The client
+distinguishes receipt from action. When the Agent uses the correction, the conversation shows it
+once with the reply in the same turn. If the Agent is idle, ask for a normal prompt. If a chat
+question is waiting, let the user answer it first. Steering never starts work on its own.
 
-OpenAB's immediate steering delivery and Discord reply placement are target client behavior; support for the extension
-in RunWield does not establish OpenAB interoperability.
+Steering is an optional extension. Immediate steering through OpenAB and reply placement in Discord
+remain targets.
 
-**Acceptance scenarios:**
+**Cancel work.** Canceling an active turn also stops its Background Tasks. The client shows the final
+updates before accepting new work. A late result cannot restart a canceled turn or answer a question.
 
-- Initialization advertises steering at top-level `_meta.steering.supported` in a schema-valid response.
-- Given a running ACP turn, steering returns `injected` before the original prompt settles. The next model request
-  includes the correction once, chat shows one consumed user message, and a new assistant message ID carries the reply
-  before the original prompt ends.
-- Given an idle Session, steering returns `promptRequired` with `noRunningTurn` and makes no model request. A later
-  ordinary prompt delivers the same input once.
-- Given a waiting no-form interview, steering returns `promptRequired` with `questionPending` without bypassing the
-  question. A later ordinary prompt answers it.
-- Empty prompt arrays, missing Session IDs, unsupported idle behavior, and unknown or closed Sessions fail visibly
-  without delivering their text to the model. Slash commands also fail unless a waiting question owns the reply.
-- When a client requests an unsupported protocol version, initialization negotiates supported behavior instead of
-  pretending that version is supported.
-- Given a no-form ACP client, when `user_interview` asks three questions, each reaches chat before its ACP response.
-  Later prompts answer them in order without another Agent turn. The same tool returns ordered typed answers, including
-  full Other and text answers. Defaults do not answer for the user.
-- Given a no-form select, text, or approval question, it appears in chat without a loopback question URL. A later user
-  message answers that same live interaction. Plan, Code, and Artifact Review still use browser links, and Artifact
-  Review feedback still uses its browser question page.
-- Given a waiting Plan picker, replies `9` (out of range), `banana`, and `/agent` each produce one did-not-match message
-  that repeats the menu and reply rule. A later `1` still loads the first Plan. Case and surrounding whitespace do not
-  prevent an exact unique label or value match; ambiguous matches do not select an option.
-- Given a menu with no option matching `cancel`, replying `cancel` settles it as canceled without selecting a default.
-  A matching Cancel option instead keeps that option's meaning. Text and interview questions treat `cancel` as an
-  ordinary answer. With workflow metrics enabled, a canceled command records `canceled` when it settles.
-- Given `/model` with no argument and workflow metrics enabled, opening the selector records `opened`. A successful
-  selection records `dispatched` before the successful finish, updates client model options, and changes the next turn's model.
-- Given a waiting command menu, `session/cancel` settles the command before another prompt can start. The next ordinary
-  prompt is accepted, and enabled workflow metrics record the command outcome as `canceled`.
-- Given a no-form approval with no supplied options, the menu shows Yes and No; replies `1` and `2` map to accept and
-  decline. Given a non-interview text question, a nonblank reply answers it; blank input and attachments leave it waiting.
-- Given a client advertising forms, `/load-plan` uses `elicitation/create` for its Plan picker without chat menu text.
-  Native interview forms retain their optional Other-answer field.
-- When the user cancels a live turn, final updates and cancellation settle before the turn is reported available for
-  another request. A task result that arrives after cancellation does not produce a new ACP turn.
-- Given a result-driven ACP turn after the previous prompt returned, its updates and any required interaction use the
-  same Session protocol channel; no extra response is sent for the earlier prompt, and task output cannot supply a user
-  answer to an interaction.
-- When a user cancels or declines an interview form, or the client reports that it expired, the pending turn settles and
-  an ordinary follow-up message receives a response in the same Session.
-- When an interview asks a multiple-choice or yes/no question, the form presents the supplied choices, Other, and an
-  optional Other-answer field. Submitting Other with text returns that answer without a second form; submitting a listed
-  choice ignores stray Other text. Blank Other submissions record no answer.
-- When the client displays usage, `used` includes the Runtime's current context tokens, including cache counts, and
-  `size` is the effective context window. After compaction or another unknown state, no estimated or false full-window
-  update appears; a later exact Runtime value restores the update.
-- When the client displays cost, the advertised ACP shape and cumulative USD Session cost are accurate.
-- Given Pair Execution through ACP, the increment report returns `end_turn`. Later prompt requests can discuss it and
-  then resolve it without a Pair form; final completion still requires a later accepted user turn.
+**Report usage accurately.** Show cumulative Session cost in US dollars and current context use and
+capacity when known. Omit unknown context values until accurate figures return. Optional
+[local workflow metrics](runwield-core-prd.md#usage-measurement-and-export) stay separate from client updates.
 
 ### Workspace client access
 
-**Scope and maturity:** Target, not implemented. Workspace currently constructs a runtime in its server. The owner
-requires first-party Workspace clients to control a separate `wld` process through ACP plus extensions, with local
-desktop first and network-runtime access later. See
-[Desktop Workspace](runwield-workspace-prd.md#desktop-workspace) and
-[proposed ADR-020](../adr/020-electron-workspace-acp-client.md).
+**Planned.** [Desktop Workspace](runwield-workspace-prd.md#desktop-workspace) comes first, with network
+access later. Desktop and browser users should be able to find authorized Projects and Sessions, open
+history, attach to live work, configure the Agent, answer questions, review artifacts, and manage Plans
+with the same results. Reconnecting restores the current view without duplicating work.
 
-**Requirement: Carry the full workbench through the runtime contract.** A Workspace client can discover admitted
-Projects and saved Sessions, read bounded history and current observations, converse, configure supported choices,
-answer interactions, and perform revision-checked artifact/review/workflow operations without hosting Core execution
-or writing canonical lifecycle state itself. Existing Core services own validation, access checks, request receipts,
-persistence, and recovery. Browser and desktop use the same protocol semantics. The future workbench uses
-[ACP Session access](#acp-session-access) to distinguish saved opens from live attachments; no client claims exclusive
-Session control.
-
-**Requirement: Prefer standard ACP and negotiate the remainder.** Use standard capabilities where they cover an
-operation, including Session discovery when supported by the selected baseline. Remaining workbench features are
-explicitly advertised, versioned extensions. Missing required capabilities are explained before dependent mutations.
-Extensions that anticipate ACP v2 follow its semantics where practical while v1 interoperability remains supported;
-draft alignment is not a v2 conformance claim. No client must understand Workspace extensions for ordinary ACP work.
-
-**Requirement: Recover observations without repeating effects.** A client can rebuild a current view after a dropped
-subscription or process interruption. Stable runtime/Project/Session identity and authoritative revisions prevent
-cross-host aliasing, stale decisions, and duplicate effects. Transport reconnect never independently grants permission
-to replay a prompt or workflow action. File and review resources stay scoped to the selected runtime.
-
-**Requirement: Distinguish authentication domains.** Core model-provider configuration is independent of a future
-Workspace account and of remote-host trust. Local ACP use does not require hosted Workspace identity. Runtime network
-transport, authentication, and disconnect semantics are separately specified before claiming remote support.
-
-**Acceptance scenarios:**
-
-- A desktop and a browser client complete the same Session and Plan review through real ACP connections; their hosts
-  do not construct `SessionRuntime` or mutate canonical workflow state outside the runtime contract.
-- A client discovers saved Sessions, reads bounded history, and starts an independent agent while the same Session is
-  open in the TUI. It can separately attach to a chosen live operation and see that operation's current settings.
-- An older runtime lacks a required workbench capability; the client explains incompatibility and sends no dependent
-  mutation. An ordinary external ACP client continues working without the extension.
-- A duplicate action, stale revision, or wrong-Project Session reference receives the same authoritative rejection or
-  recorded result through either UI host, without a second execution.
-- After lost observations, the client refreshes current evidence without duplicated transcript entries or replaying
-  uncertain work. Provider setup failures identify provider setup rather than demanding Workspace cloud sign-in.
+Clients explain missing capabilities before attempting changes. A Workspace-specific feature must
+leave ordinary ACP clients usable. Local access requires no hosted Workspace account. Users can tell
+model-provider setup, remote-host trust, and Workspace sign-in problems apart.
 
 <a id="62-required-user-journey"></a>
 
 ### Chat workflow access
 
-**Local canonical access:** Ordinary local/manual-SSH entry uses Core’s personal Project store, including an empty
-store. New authoring submits Markdown prose and typed definition facts; hosts do not write protected metadata or rely
-on checkout Plan copies. Read and review operations revalidate their own Project/action/revision authority. Restricted
-hosts continue through authorized Plan and Work Record operations without requiring arbitrary home-directory access.
-Managed-remote ownership activation remains deferred; its current admitted contract is preserved.
-
-**Acceptance:** A Plan imported or authored through one local surface is the same ID and current revision when read
-from another. Unimported checkout documents remain invisible and stale action evidence cannot authorize a save.
-
-**Internally admitted package path:** The existing ACP Session workflow reads the same Core home Plan as Workspace and
-the terminal workflow. Protocol `session/new` and `session/prompt` with `/load-plan` expose the current document after a
-Core edit. ACP keeps reasoning and canonical reads inside Core; it does not require the client to read home Plan files.
-Connect MCP document tools are a separate carrier, not new ACP methods. Existing capability negotiation and client
-permission contracts remain unchanged. No client-root grant is inferred from package presence. Ordinary local and manual-SSH requests admit the personal Project store without changing client permission grants.
-
-**Acceptance:** Load an admitted Plan through the ACP protocol and view its details after another Core surface edits
-it with client filesystem capabilities disabled; the displayed text must be current without a client filesystem or
-permission request. An invalid Session request returns no Plan content and leaves canonical bytes unchanged. No
-repository Plan mirror may become authoritative.
-
-**Scope and maturity:** Working end-to-end personal workflows through OpenAB with Discord and its other supported chat
-platforms, confirmed by the owner on 2026-10-06. The Telegram journey below is a representative channel scenario, not a
-restriction on currently working channels.
-
-**Requirement: Carry the authorized operator through the shared Plan workflow.**
-
-The authorized operator can reach the same RunWield planning, review, execution, and validation workflow through
-Telegram. Plan review remains in the browser; Telegram supplies useful links, progress, questions, and outcomes. Channel
-access and Shared Plan permissions remain independent.
+**Use the same Project.** Locally or in a manual SSH session, authorized users can open current
+[Plans and Work Records](runwield-core-prd.md#canonical-document-delivery-to-external-hosts)
+without granting the client broad access to their home directory. A Plan edited elsewhere opens
+with the latest saved changes. Unimported repository documents stay out of the list. Stale edits
+cannot overwrite newer work. Managed remote access to the same personal store through ACP remains
+deferred.
 
 #### Telegram workflow access
 
-The representative chat workflow lets the operator:
+Telegram illustrates the personal chat workflow through OpenAB. One authorized operator can use the
+configured Session. Other chat users cannot start or change its work.
 
-1. Submit a bounded FEATURE User Request in Telegram.
-2. Start a new RunWield Session or reload the durable Session associated with the chat.
-3. Receive streamed Agent messages, tool progress, relevant status, and actionable failure information.
-4. Answer select, text, and approval questions, including command menus, through native forms when supported or chat
-   otherwise, following the [interaction reply rules](#protocol-negotiation-and-interactions). Browser reviews and the
-   Artifact Review feedback question remain separate.
-5. Receive the public Shared Plan URL in Telegram.
-6. Submit Feedback or approve the Plan in Plannotator.
-7. Resume the same Session after approval and execute the Plan in a RunWield-owned worktree.
-8. Receive execution and Workflow Validation progress and the terminal outcome in Telegram.
-9. Cancel a live turn and receive its settled final updates before the turn is considered available again.
-10. Restart OpenAB or `wld acp`, reload the same durable session, and continue without losing settled conversation
-    history.
-11. Recover safely when the process fails during Plan execution.
-
-**Acceptance scenarios:**
-
-- Given an unauthorized Telegram user, when they contact the bot, they cannot start or mutate the configured RunWield
-  Session.
-- Given the allowed operator, when they follow a Plan link and submit feedback or approval in the browser, the same
-  waiting Session receives the outcome without account linking.
-- When a bounded planned change completes its checks and delivery, Telegram reports the actual outcome rather than
-  treating an Agent’s completion message as verification.
+1. Start a Planned Change or return to the Session associated with the chat.
+2. Follow Agent messages and tool progress, answer questions, and see actionable errors.
+3. Open the Shared Plan link in Plannotator. Submit feedback or approve the Plan in the browser.
+   The waiting Session receives the decision without linking Telegram and RunWield accounts.
+4. Follow isolated implementation, validation, and delivery in chat. See whether the work reached
+   its target and whether RunWield verified it.
+5. After restarting the chat client or RunWield between turns, return to the same saved conversation.
 
 <a id="64-recovery-and-retry-requirement"></a>
 
 ### Interrupted-work recovery
 
-**Scope and maturity:** Shared recovery requirements apply to current ACP workflows.
+Reopening a Session shows interrupted Plan work and preserves partial changes. Users can continue,
+retry, reopen review, hold the Plan, or deliberately abandon work when applicable. Canceling a turn,
+losing a connection, or exhausting retries leaves unfinished work available.
 
-**Requirement: Preserve partial work and avoid uncertain replay.**
-
-After a process failure, the user can reopen saved history and see whether associated Plan work was interrupted.
-RunWield preserves partial work and automatically reconciles its own locks, settings, storage, and Plan synchronization.
-It offers applicable actions such as continue, reopen for review, hold, or deliberately abandon. Only unresolved
-external uncertainty or a consequential user decision requires the operator's choice; internal repair stays hidden.
-
-The [Core completion requirement](runwield-core-prd.md#execution-validation-and-recovery) applies through ACP: confirmed
-publication or deliberate abandonment are the only delivery conclusions. Protocol turn cancellation, process loss,
-failed attempts, and retry limits do not abandon the workflow.
-
-Continuing uses the current Plan and preserved work. It must not silently delete changes, repeat uncertain operations,
-or submit a duplicate request. If the process handling a live question has stopped, explain that the question needs to
-be retried. Exact continuation of an interrupted token, tool call, or command is outside this promise.
-
-**Acceptance scenarios:**
-
-- When OpenAB and RunWield restart between settled turns, the chat can return to the same saved Session and history.
-- When execution is interrupted, reopening preserves partial work and automatically reconciles available evidence;
-  remaining external uncertainty requires an informed choice without blindly repeating a command or deleting changes.
-- When the process handling a live question is gone, the client explains the need to retry while retaining saved
-  conversation.
+If a command may have changed something outside RunWield, check the result before trying again. Explain
+any remaining uncertainty and ask the user how to proceed. Reconnecting alone never authorizes repeating
+the command. If the Agent that was waiting for an answer has stopped, explain how to retry the question
+without losing saved history.
 
 <a id="65-openab-contribution-policy"></a>
 
 ### Reference-client portability
 
-**Scope and maturity:** Current interoperability principle for working ACP clients.
-
-**Requirement: Prove compatibility without permanent client-specific dependence.**
-
-The `user_interview` chat path needs no OpenAB contribution branch or merge. Other Stage 1 gaps may still need generic
-upstream changes. Stage 1 does not depend on maintainer merge timing. Completion of the broader reference journey
-requires:
-
-- an upstream PR for the required generic compatibility work;
-- a passing integration pinned to a reviewed OpenAB contribution branch or commit;
-- no permanent RunWield-maintained fork;
-- a documented tested OpenAB version or commit.
-
-OpenAB's current permission-request behavior is a broader security concern because it can automatically select
-permissive responses. RunWield currently emits no ACP `session/request_permission` requests; its workflow interactions
-use elicitation instead. Stage 1 must verify that the reference flow never enters the automatic permission path and must
-not claim safe general permission brokerage. Interactive, deny-by-default permission handling should be offered upstream
-separately and becomes a blocker if RunWield begins emitting standard ACP permission requests.
-
-**Acceptance scenarios:**
-
-- Given a passing reviewed OpenAB contribution commit and an open upstream PR, when the Stage 1 proof is assessed,
-  upstream merge timing alone does not block it.
-- When another conforming ACP client uses RunWield, it does not require OpenAB-specific behavior for ordinary advertised
-  capabilities.
-- Given the Stage 1 permission limitation, when the reference journey runs, it never enters automatic permission
-  approval; documentation does not claim general safe permission brokerage.
+Users can change to another compatible client without losing access to ordinary RunWield workflows.
+Each client must make unavailable interactions clear. A workflow approval grants no general permission
+to use tools. The OpenAB integration does not rely on automatic permission approval and cannot establish
+safe handling of arbitrary tool permission requests.
 
 <a id="7-stage-2--full-acp-v1-compliance"></a>
 
 ### Advertised ACP conformance
 
-**Scope and maturity:** Stage 2 target; optional extensions and later channels are separately scoped.
-
-**Requirement: Back advertised protocol behavior with interoperability evidence.**
-
-Full ACP v1 compliance covers every required behavior for the capabilities RunWield advertises, including stdio MCP
-support, protocol negotiation, authentication, notifications, usage, and cancellation. Verify interoperability with more
-than one ACP client and keep public claims aligned with evidence.
-
-Current conformance evidence and unfinished checks belong in the
-[implementation audit](../acp-implementation-details.md), not a second checklist here. Protocol hardening can proceed
-independently of the Telegram proof.
-
-Additional roots, rich media, embedded resources, and client filesystem or terminal delegation should
-be evaluated on user value. Compliance does not require advertising unsupported options.
-
-The CLI advertises `sessionCapabilities.list`, `resume`, `close`, and `delete`, plus `loadSession: true`. Its
-implemented-method metadata lists the available calls. [ACP Session access](#acp-session-access) defines the
-RunWield-specific distinctions between saved history and live targets and between archive and Stop.
-
-RunWield currently advertises ACP image prompts. ACP image blocks use the shared Session image path: vision-capable
-models receive the image directly, while text-only models can inspect the persisted attachment through `see_image` when
-`visionFallback.model` is configured.
-
-**Acceptance scenarios:**
-
-- When a client initializes the CLI server, list, resume, and delete are advertised. Listing distinguishes saved and
-  live targets, resume does not replay saved history, and archive returns an empty result on success.
-- When RunWield advertises a capability, its required protocol behavior passes interoperability checks with more than
-  one client before full compliance is claimed.
-- When `session/new` or `session/load` receives a non-array MCP configuration, a stdio definition missing its required
-  environment array, or an unsupported transport, it returns invalid parameters before creating or loading a Session.
-- When an optional capability is unsupported, it is not advertised merely to satisfy a checklist; public coverage
-  remains aligned with evidence.
-- When an ACP client sends an image prompt, a vision-capable model receives the image. A text-only model with a
-  configured vision fallback receives a persisted attachment reference and can inspect it with `see_image`.
-
-## Historical Stage 1 Cross-Capability Acceptance
-
-- An unauthorized Telegram user cannot start or mutate the configured RunWield Session.
-- One authorized operator completes the required FEATURE journey from Telegram through a Verified Plan.
-- At least one structured interaction is completed through OpenAB's generic elicitation support.
-- Plannotator Feedback or approval resumes the waiting Session without Telegram account linking.
-- Restarting OpenAB and `wld acp` between settled turns preserves the Telegram-to-session mapping and conversation.
-- A forced interruption during execution preserves the workflow and automatically repairs internal state. It continues
-  toward publication or deliberate user abandonment without discarding work or blindly replaying side effects.
-- Live cancellation settles the Runtime turn and delivers final mapped updates before a new turn starts.
-- RunWield remains usable by other conforming ACP clients without requiring OpenAB-specific behavior.
-- The integration passes against a pinned OpenAB commit associated with an open upstream PR.
+**Target.** Claim full ACP v1 compliance only after more than one client demonstrates the required
+behavior for every advertised capability. This includes negotiation, authentication, notifications,
+usage, cancellation, and support for MCP servers over standard input and output. Qualify each capability
+independently of the Telegram journey. Advertise optional features only when supported.
 
 <a id="8-out-of-scope-for-stage-1"></a>
 
 ## Scope beyond personal client integration
 
-Discord and other OpenAB-supported chats are already supported. Separate future scope includes:
-
-- Multiple Telegram users, groups, topics, or concurrent project routing.
-- A RunWield-owned multi-platform chat gateway.
-- A permanent private OpenAB fork.
-- Native Telegram transport in RunWield core.
-- OpenAB-owned branches or worktrees for RunWield execution.
-- Telegram-native Plan editing, Feedback, or approval that replaces Plannotator.
-- Full RunWield slash/CLI command parity in Telegram.
-- Media and attachment parity beyond what the validated ACP prompt path supports.
-- Transparent replay of an interrupted model request, command, or tool side effect.
-- Full ACP v1 compliance or stdio MCP server support before Stage 2.
-- Workspace UI session-adapter work.
+Multi-user Telegram access, groups, topics, concurrent routing across Projects, and richer media remain
+outside the single-operator workflow. A RunWield chat gateway and native Telegram transport are deferred.
+Browser review remains the place to edit and approve Plans. Full CLI parity in chat is outside scope.
 
 <a id="9-risks-and-guardrails"></a>
 
 ## Risks and Guardrails
 
-| Risk                                                               | Guardrail                                                                                                                                                                                        |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **OpenAB is pre-1.0 and may change quickly.**                      | Pin the passing version or commit and maintain black-box compatibility coverage.                                                                                                                 |
-| **Experimental ACP elicitation may evolve.**                       | Negotiate the capability, pin the tested ACP/SDK baseline, and isolate changes in the interaction adapters. Use a namespaced RunWield extension only if generic elicitation proves insufficient. |
-| **Public Telegram webhook ingress expands attack surface.**        | Validate webhook authenticity, use explicit Telegram allowlists, and expose only the required route through HTTPS.                                                                               |
-| **Shared Plan URLs can be forwarded.**                             | Treat them as capability links under the Shared Plan server's existing authorization and expiry policy; do not conflate them with Telegram identity.                                             |
-| **Automatic ACP permission approval could authorize unsafe work.** | Confirm RunWield emits no permission requests in Stage 1, document the limitation, and pursue deny-by-default upstream handling before relying on the method.                                    |
-| **A crash leaves ambiguous partial side effects.**                 | Preserve partial work, explain what is uncertain, and offer informed recovery choices without blind repetition.                                                                                  |
-| **OpenAB's process-per-thread model may not scale efficiently.**   | Measure process and memory costs for the single-operator workflow. Preserve RunWield's multi-session Session Host for other clients.                                                             |
-| **Reference-client accommodations could leak into core.**          | Keep OpenAB-specific transport behavior outside RunWield; core changes must improve standard ACP or adapter-neutral Runtime semantics.                                                           |
+Only an authorized operator can control the chat workflow. A forwarded Shared Plan link grants only
+the permissions of that link, subject to its expiry. Chat identity alone never grants review access.
+A missing response, disconnect, or delivery failure cannot count as an answer or approval.
 
 <a id="10-future-work-unlocked"></a>
 
 ## Future Work Unlocked
 
-- Validate Slack and Discord through the same OpenAB ACP core.
-- Add richer IDE integrations through conforming ACP clients.
-- Let the owner start, resume, or monitor the same Sessions across Workspace, ACP, and TUI.
-- Add richer ACP session discovery, configuration, and workflow-specific presentation without weakening standard
-  fallbacks.
-- Run multiple chat-backed Hosted Sessions in one RunWield process when the chosen host can exploit that architecture.
+Future clients can offer richer IDE controls, Session discovery, and workflow views while retaining
+ordinary text and browser interactions for clients without those features.
 
+<a id="historical-stage-1-cross-capability-acceptance"></a>
 <a id="11-references"></a>
 
 ## References
 
-- ACP implementation audit: `docs/acp-implementation-details.md`
-- SessionRuntime architecture decision: `docs/adr/010-session-runtime-sibling-adapters-and-acp.md`
-- File-backed Session continuity: `docs/adr/014-file-authoritative-session-bundles.md`
-- SessionRuntime and ACP MVP Work Record: `docs/work-records/2026-07-17-sessionruntime-and-acp-v1-stdio-mvp.md`
-- OpenAB: <https://github.com/openabdev/openab>
-- ACP v1 extensibility: <https://agentclientprotocol.com/protocol/v1/extensibility>
-- ACP elicitation RFD: <https://agentclientprotocol.com/rfds/elicitation>
+The [ACP implementation audit](../acp-implementation-details.md) records protocol details, compatibility
+evidence, and remaining gaps. The [original ACP Work Record](../work-records/2026-07-17-sessionruntime-and-acp-v1-stdio-mvp.md)
+covers the first integration. See the [Telegram trial criteria](../acp-implementation-details.md#why-openab-was-the-reference-client)
+for the original scope of the OpenAB evaluation.
