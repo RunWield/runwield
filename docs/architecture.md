@@ -256,6 +256,22 @@ branch, launches Claude, and delivers text, thinking, steering, and terminal sta
 The [native Session MCP turn](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-mcp-turn.md) serves eligible RunWield
 tools, records their calls and results in the same Session, and accepts terminating workflow results.
 
+### Claude CLI tool request limits
+
+For RunWield-owned Sessions, the [Claude CLI MCP bridge](../packages/session-runtime/mcp/turn/claude-bridge.ts)
+checks each request before queuing a tool call or recording its arguments. RunWield Connect uses a
+separate MCP server.
+
+| Input | Maximum | How the bridge measures it |
+| --- | --- | --- |
+| HTTP request body | 1 MiB | 1,048,576 bytes, including streamed bodies |
+| Arguments for one tool call | 256 KiB | 262,144 UTF-8 bytes of serialized JSON |
+| Array elements and object members | 4,096 | Count each value, including containers, across all arguments. Exclude the root object. |
+| Nested containers | 16 levels | The root object is at depth zero. |
+
+An oversized body receives HTTP 413. Arguments over any limit receive an MCP invalid-parameters
+error. The bridge accepts later requests after either rejection.
+
 ### Flow map, one path at a time
 
 | Workflow                            | Inbound path                                                                                                                                                                                                  | Core path                                                                                          | Outbound event or result                                                                                                                       | Consumer action                                                                 |

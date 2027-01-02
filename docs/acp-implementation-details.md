@@ -13,6 +13,39 @@ This owner confirmation covers the original integration journeys. It does not es
 target selection or keep the execution process alive on restart. Current requirements live in the
 [ACP PRD](prd/runwield-acp-protocol-prd.md).
 
+## Why OpenAB was the reference client
+
+RunWield chose [OpenAB](https://github.com/openabdev/openab) to exercise a complete personal workflow
+over chat. One ACP integration could reach several channels while RunWield kept planning, execution,
+and verification consistent with the TUI. Building a separate gateway or a native Telegram transport
+could wait until a channel needed something an existing client could not provide. The
+[shared runtime decision](adr/010-session-runtime-sibling-adapters-and-acp.md) explains why ordinary
+clients should work without depending on a particular chat bridge.
+
+The original Telegram trial covered one authorized operator. It tested whether a chat could carry
+progress and questions while Plannotator handled review. Keeping approval in the browser let the
+operator use existing Shared Plan permissions without linking a Telegram account to RunWield.
+The trial called for authenticated webhook delivery and an explicit list of allowed operators.
+
+**What counted as evidence.** For a gap that needed a generic OpenAB change, the original plan accepted
+a passing test against a documented, reviewed commit with an open upstream pull request. That let the
+team evaluate compatibility without waiting for a merge or maintaining a private fork. In particular,
+[interviews gained a chat fallback](work-records/2026-09-24-conversational-pair-checkpoints-and-acp-interview-chat-fallback.md)
+that required no OpenAB change. The original trial asked the operator to finish a verified change,
+answer a structured question, and return a browser decision to the waiting Session. It also covered
+restart between turns, cancellation, and preserving interrupted work. The audit records the evidence
+for each capability separately.
+
+**Permission boundary.** The initial review flagged that OpenAB could automatically grant a tool
+permission. RunWield does not send ACP `session/request_permission` requests. The reference workflow
+uses questions and browser decisions instead. Before relying on client permission requests, verify
+that the operator has to grant access explicitly and unanswered requests grant nothing.
+
+The broader [ACP v1 conformance target](prd/runwield-acp-protocol-prd.md#advertised-acp-conformance)
+requires independent evidence across clients. The original design references were
+[ACP extensibility](https://agentclientprotocol.com/protocol/v1/extensibility) and
+[the elicitation proposal](https://agentclientprotocol.com/rfds/elicitation).
+
 ## Current Session discovery and reattachment
 
 The CLI advertises `loadSession: true` and `sessionCapabilities.list`, `resume`, `close`, and `delete`. The reusable

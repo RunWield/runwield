@@ -121,7 +121,7 @@ test("the registry loads Guide with discovery, docs and image tools but no gener
     assert(!def.tools.includes("triage_report"));
 });
 
-test("CORE-PLAN-10: Guide can read current saved status without Plan write authority", async () => {
+test("CORE-PLAN-12: Guide can read current saved status without Plan write authority", async () => {
     const guide = await agentRegistry.get(AGENTS.GUIDE);
 
     assert(guide.tools.includes("read_plan"));

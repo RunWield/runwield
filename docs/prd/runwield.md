@@ -85,24 +85,13 @@ another network machine. Native mobile apps are deferred. These are targets, not
 
 ### RunWield Connect
 
-**RunWield Connect** is the plugin ecosystem that brings RunWield planning, verification, recovery, Work Records, and
-memory into external agent hosts such as Claude Code, Codex, OpenCode, and Pi. It begins with first-party plugins built
-and compatibility-tested by RunWield.
+**RunWield Connect** lets users keep their coding agent and add RunWield planning, verification, recovery,
+Work Records, and Project memory. Users can stay in their host for the entire workflow. They choose Connect
+for each request, and the host keeps the conversation and makes every model call.
 
-The external host remains the user's interface and makes every model call. RunWield Core supplies the durable workflow
-authority and local operations on demand. A user explicitly activates Connect for an individual request; installing a
-Connect plugin must not alter ordinary host behavior.
-
-Connect is a first-class way to use RunWield, not a deliberately weakened trial of Core or Workspace. Its detailed
-requirements live in [runwield-connect-prd.md](runwield-connect-prd.md). That document retains **attached mode** and
-**Attached Workflow** as internal architectural terms while using RunWield Connect as the public product name.
-
-The Claude Code FEATURE Preview has recorded live acceptance with explicit source and permission limits. The Codex
-adapter targets desktop and CLI through the native `$wld:run` skill and the same Core coordinator; both surfaces
-remain unqualified for a complete live workflow. Installation, continuation across hosts, and qualification evidence belong to
-the [Connect capabilities](runwield-connect-prd.md#capability-requirements) and the
-[Codex guide](../user-documentation/connect-codex.md). Available source code does not imply published package or Stable
-release availability.
+Claude Code offers a FEATURE Preview for Planned Changes. The Codex desktop app and CLI await full workflow
+qualification. OpenCode and Pi are future targets. See the [Connect PRD](runwield-connect-prd.md) for supported
+capabilities and host limitations.
 
 When RunWield Core owns the Session and invokes another harness non-interactively, such as Claude Code through
 `claude -p`, that harness is an **Execution Backend** alongside Pi. Execution Backends are Core
@@ -253,7 +242,7 @@ refactor, maintenance, or documentation.
 
 Detailed owners: [Core request routing](runwield-core-prd.md#request-routing),
 [Product Planner and technical handoff](runwield-core-prd.md#product-planner-and-technical-handoff),
-[Retained local prototype storage](runwield-core-prd.md#retained-local-prototype-storage-and-tooling),
+[Local Plan prototypes](runwield-core-prd.md#local-plan-prototypes),
 [Plan review](runwield-core-prd.md#plan-review), and
 [Epic decomposition and hold](runwield-core-prd.md#epic-decomposition-and-hold). Workspace owns
 [Product Review and technical handoff](runwield-workspace-prd.md#product-review-and-technical-handoff) and

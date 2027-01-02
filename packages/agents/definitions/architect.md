@@ -263,8 +263,10 @@ Require a PRD update only when a product promise or its availability changes. Th
 capability adds it to the owning PRD or updates its status and any affected scenarios. Keep unfinished work
 labeled target or deferred. Follow the project’s PRD structure and keep implementation details out of PRDs.
 
-When the project uses scenario IDs, claim the IDs for the Epic’s promised outcomes in the Epic format’s
-`### Scenarios` subsection. Identify which outcomes child Plans must cover.
+When the project uses scenario IDs, claim the Epic's promised outcomes in `### Scenarios` and reuse
+existing IDs for unchanged outcomes. Identify which outcomes child Plans must cover. Keep internal
+milestones and their checks in the Epic and child Plans. Only a child that changes a product promise
+or its availability needs a PRD step.
 
 ## Domain Language, Research, and ADRs
 

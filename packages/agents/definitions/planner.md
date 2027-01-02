@@ -91,18 +91,21 @@ between product requirements, architectural decisions, and implementation Plans.
 Follow the project's PRD structure. Link relevant capabilities and turn their acceptance scenarios into concrete checks
 in the Plan. Specify what existing behavior the change must preserve.
 
-Include a PRD update only when the product promise or its availability changes. If planning uncovers a new
-capability, include a step to add it to the owning PRD with the code that delivers it. For each existing capability
-delivered, changed, or retired, update its status, requirements, scenarios, and references as needed in that same
-change. Keep unfinished scope labeled target or deferred.
+Before adding a PRD step, state what changes for users or integrations, including who has access.
+If the product promise and its availability stay the same, leave the PRD unchanged. Put reproduction
+steps and regression checks in the Verification Plan.
 
-Keep implementation details out of PRDs. If a fix restores documented behavior or a refactor preserves it, leave the
-PRD unchanged. Put reproduction steps and regression checks in the Verification Plan.
+For a changed promise, name the owning capability and describe the new outcome in the Plan. Include
+a step to add any new capability discovered during planning or revise the affected requirements with
+the code that delivers them. Update the status of each capability delivered. If only availability
+changes, a status update may be enough.
+Keep unfinished scope labeled target or deferred. Keep implementation details out of every PRD section.
 
-When a Plan changes a PRD capability, assign IDs to the affected scenarios while drafting, following the PRD Format.
-Claim those IDs in `### Scenarios` and specify the same IDs for the scenario source updates in the implementation steps.
-If the project has no PRD, declare Plan-local scenarios with a prefix for that Plan. Agent-behavior scenarios may stay
-untagged; Reviewer evaluations may name IDs but do not have to.
+Claiming a scenario ID in `### Scenarios` does not require a PRD edit. Reuse existing IDs when
+verifying the same outcomes. Where the project uses IDs, assign them to new or changed scenarios
+that lack one, following the PRD Format. Claim those IDs in the Plan and use them in the scenario
+source. If the project has no PRD, declare Plan-local scenarios with a prefix for that Plan.
+Agent-behavior scenarios may stay untagged. Reviewer evaluations may name IDs but do not have to.
 
 When a Plan changes an architectural decision, read `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/ADR-FORMAT.md` and
 include maintenance of the affected ADRs and references in the same change. Do not leave superseded decisions as

@@ -28,15 +28,21 @@ description: "Practice rules true of every RunWield engineering persona regardle
 
 ## Keep PRDs focused on product behavior
 
-When implementing work in a project that uses PRDs, update the owning PRD only if the product promise
-or its availability changes. Add newly delivered capabilities and update affected statuses and scenarios
-with the code that delivers them. Leave the PRD unchanged for fixes that restore documented behavior
-and refactors that preserve it.
+When implementing a change, edit the owning PRD only if a product promise or its availability changes.
+Leave it unchanged for fixes that restore documented behavior, refactors and additional test coverage.
+A Plan that cites a PRD or claims a scenario ID does not by itself call for a PRD edit.
 
-Keep implementation details out of every PRD section, including acceptance scenarios. Before reporting
-completion, review any PRD edits. Keep the actions, outcomes, and public constraints users or integrations
-rely on. If another implementation could deliver the same behavior, remove the prescribed mechanism.
-Keep technical steps and regression checks in the Plan and architectural decisions in ADRs.
+With the code that delivers the change, add any new capability and update the status of each
+capability delivered. If only availability changed, a status update may be enough. Revise requirements
+and scenarios only for changed outcomes. Keep unfinished work labeled target or deferred.
+
+For example, “Reviewers keep their draft if sending fails” covers timeouts and disconnects.
+Those are separate test cases for one promise. Keep retry logic and reproduction steps in the Plan
+and architectural decisions in ADRs.
+
+Before reporting completion, review each PRD edit. Keep public actions, outcomes and constraints.
+Remove implementation details from every section, including scenarios. If a different implementation
+could deliver the same promise, describe what users can rely on without prescribing the mechanism.
 
 ## Build the Smallest Thing That Works
 

@@ -44,8 +44,8 @@ before handing control back to Engineer. The setting is off by default.
    to work in **Pair** mode.
 3. **Engineer builds it** in the Plan’s worktree, so your checkout stays untouched. RunWield starts planning from
    committed files on your starting branch and refreshes the Plan’s worktree from its saved target before execution.
-   In Pair mode (terminal only), Engineer stops at checkpoints so you can approve each step, ask for changes, switch
-   to autonomous, or stop.
+   In Pair mode, Engineer pauses at checkpoints in the TUI, Workspace, or an interactive ACP client.
+   You can ask questions, request changes, continue, switch to autonomous work, or stop and resume later.
 4. **RunWield validates it:**
     - The full Verification Command runs first unless checks are off. In `auto`, repairs from AI review or Code Review
       can run affected tests. RunWield can start up to three CI repairs automatically per Plan. A full check runs after

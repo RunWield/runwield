@@ -348,9 +348,8 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
 
 **Planned targets (Q1 team/multiplayer collaboration):**
 
-- **Shared Prototypes / Interactive Decision Artifacts:** include sealed Plan prototypes in Shared Plan Spaces so
-  teammates can view and annotate the same visuals.
-- **Decision Provenance:** record who answered or decided each question or trade-off and when across Revisions.
+- **Shared prototypes.** Teammates can view and annotate the same Plan prototypes in a Shared Plan Space.
+- **Decision history.** Teammates can see who answered each question or decided each trade-off and when, across Revisions.
 
 **Acceptance scenarios:**
 
@@ -739,13 +738,10 @@ desktop. Users can show or hide Plan details and edit the full Markdown body. St
 the user’s preferred width. Code Review remembers the choice of split or unified view in that browser.
 See [Plan Review document defaults](../design-system.md#plan-review-document-defaults).
 
-**Requirement: Review intent before execution details.** When reviewing a Plan with canonical execution sections
-(`Expected Change Surface`, `Reuse Opportunities`, `Implementation Steps`, `Verification Plan`), those sections start
-collapsed with item counts and note badges while overview sections (`Context`, `Objective`, `Approach`, `Edge Cases &
-Considerations`) stay open. Reviewers can expand any section individually or toggle all execution sections at once.
-Selecting a review note or jumping from Contents expands the target section automatically. Open Plan Questions pin near
-the top of the review with a live count of unanswered defaults so reviewers see every open choice before approving.
-Printing includes the full expanded document.
+**Review intent before execution details.** The overview starts open. Execution sections start
+collapsed with item and note counts. Reviewers can expand or collapse them individually or together.
+Choosing a note or a Contents entry opens the relevant section. Printing includes the entire Plan.
+See [Plan Review readability](../design-system.md#plan-review-readability-and-layering).
 
 **Requirement: Navigate a review.** Plan Review offers Contents and Versions. In Code Review, users can
 open **List options** in the Files panel to group files by kind or browse the ungrouped tree. Grouping
@@ -780,8 +776,9 @@ to the ordinary diff. When a preview or analysis is unavailable, reviewers can s
 or binary summary and give feedback.
 
 **Requirement: Discuss changes in the review.** During Plan review and validation-time Code Review, users can
-ask questions, edit annotations, and choose which notes, answers, attachments, and suggested edits to share.
-Unsent feedback stays available. Users can still submit feedback when chat is unavailable.
+ask questions, suggest changes in comments, edit annotations and choose which notes, answers and
+attachments to share. Unsent feedback stays available. Users can still submit feedback when chat is
+unavailable. [Suggesting code by editing the diff](runwield-core-prd.md#code-review-gate) is unimplemented.
 
 Replies and revisions appear in the same conversation. Users can follow repairs and checks without losing
 their place in Code Review. The updated diff appears in the review, and Workspace identifies any guidance
@@ -791,7 +788,8 @@ that describes an earlier version.
 revision, Workspace warns the user before approval. They can ask Planner or Architect to update the Plan,
 approve the current text, or keep reviewing.
 
-**Requirement: Answer Plan Questions in context.** Users can answer questions where they appear in the Plan.
+**Answer Plan Questions in context.** Open questions stay prominent during review. Reviewers can
+see how many questions still use the default answer and respond to each one in the Plan.
 Recommendations are visible and remain unselected until the user chooses them. Users can send answers across
 a Sequence together without sending other drafts. Answers survive a refresh of the same revision.
 
@@ -915,21 +913,22 @@ secrets and credentials out of documents, Session Transcripts, repository artifa
 
 ### Retained Local Prototype Review
 
-**Requirement: Inspect and annotate local prototypes in the browser.** When a reviewed Plan has active prototypes,
-Plan Review offers a `Prototype` view that renders each sealed HTML revision in a self-contained sandbox. Reviewers
-can switch prototypes, revisions, screens, and states (when declared), toggle between `Interact` and `Annotate` modes
-on desktop, keyboard, and narrow screens, and queue element-level feedback without storing comments in the Plan Store
-or Plan share server. Queued annotations carry the exact prototype, revision, screen or state context, and target
-element back into Planner conversation and approval handoff, while excluded notes stay out of approval.
+**Try a prototype and comment on it.** Reviewers can open [local prototypes](runwield-core-prd.md#local-prototypes-for-plans-and-sessions)
+from Session artifacts before a Plan exists or from **Prototype** mode in Plan Review. They can choose
+a revision, switch screens and states when available, and use **Interact** and **Annotate** with a
+keyboard or on a narrow screen.
 
-Session-scoped prototypes (created before a Plan exists, such as in Ideator) open from Session artifacts in the same
-sandboxed interactive viewer with revision, screen, and state switching, `Interact` and `Annotate` modes, and an
-action to send formatted annotation feedback directly back to the active Session.
+**Keep feedback tied to what the reviewer saw.** Each note identifies the revision, screen, state
+and selected element or text. Users can send Session feedback directly to the active conversation.
+In Plan Review, they can send notes to the planning Agent or include them with approval. Excluded notes
+stay private. Comments stay out of saved and shared Plans.
 
-**Acceptance scenario:** Switching to `Prototype` mode renders the sealed HTML in a self-contained sandbox, switches
-screens and states cleanly, carries queued annotations into Planner conversation and approval handoff, and drops
-excluded notes from approval. Opening a Session-scoped prototype from Session artifacts lets the user interact,
-annotate elements, and send feedback back to the Session.
+**Acceptance scenarios**
+
+- I try a prototype during an Ideator conversation, annotate a button and send the note back to
+  Ideator without creating a Plan.
+- I comment on an error message and then open a newer revision. When I send the note to Planner,
+  Planner sees the message and screen state from the revision I annotated.
 
 ### Product Review and Technical Handoff
 

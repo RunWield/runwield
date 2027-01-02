@@ -89,284 +89,156 @@ behavior.
 
 **Scenario ID prefix:** `CORE-TUI`.
 
-**Scope and maturity:** Current baseline. The TUI is the primary interactive Core client. Core owns command meaning;
-each surface owns which commands it offers and how it presents questions.
+The TUI is Core's primary interactive client. Commands have the same meaning wherever they are available.
 
-**Requirement: Keep follow-ups with the active specialist.** New Sessions start with **Router**. After Router hands off
-to a specialist, that specialist stays the active root Agent for follow-up messages. Accepted task completion settles
-the Agent turn and its transcript writes before Core releases the Session, so the next message is accepted on its first
-submission.
+**Stay with the active Agent.** New Sessions start with Router. After a handoff, follow-ups go to
+the specialist until the user switches Agents or starts another workflow. The conversation shows
+which Agent took over. The selected Agent keeps the conversation history and works in its own role,
+including after resume or [compaction](#compaction-and-image-context).
 
-Users can:
+| Command | What it does |
+| --- | --- |
+| `/new` | Start a fresh Session with Router. |
+| `/agent router` | Route the next request in the current Session. |
+| `/resume` | Reopen a saved conversation. |
+| `/load-plan <plan>` | Continue work on the named Plan. |
 
-- use `/new` to start a fresh routed Session;
-- use `/agent router` to route the next message in the same Session;
-- use `/resume` to resume a chat Session;
-- use `/load-plan <plan>` to resume a Plan workflow.
+Command completion suggests Plans from the current Project. An exact name opens with one Enter,
+even when a longer name shares its prefix. Unavailable or unknown commands show an error.
+[Background Task](#background-tasks) results leave the draft and active Agent intact and never
+run as commands.
 
-**Requirement: Agent selection replaces active instructions.** Switching Agents keeps the conversation history and
-gives the model the selected Agent's system instructions and tools. Earlier Agents' instructions remain history only,
-including after Session resume. A successful change to a different Agent produces one conversation notice.
-Every provider request carries one leading system prompt from the active Agent session, including follow-ups,
-tool continuations, and resumed Sessions. Historical system messages cannot replace it. Agent definitions own role
-instructions; triage handoffs carry the user request and routing facts without assigning a role in conversation text.
-Periodic reminders, workflow handoffs, delegation briefs, tool results, Skills, and prompt templates must not assign
-or reassert an Agent identity. They carry task instructions, facts, and outcomes; Agent definitions own role behavior.
-An Agent definition may include a **Compaction reminder** section. Core projects that section alongside compacted
-context from the active system prompt, without storing a role assignment in the conversation summary.
+**Know where edits go.** In a local Git Session, Engineer works in the checkout where the Session
+started, including a linked worktree. Selecting Engineer alone leaves the branch unchanged and
+starts no work. A routed Quick Fix runs and validates there. Planner and Architect keep their
+[planning edits](#plan-authoring-and-external-adoption) separate. Before an Agent works in a
+different checkout, the TUI names the Agent, the destination and where earlier edits remain.
 
-**Acceptance scenarios:** After an INQUIRY handoff to Guide, selecting Engineer and asking it to act sends Engineer's
-system prompt and tools. After a planning handoff to Planner, selecting Operator sends Operator's system prompt and
-tools. Earlier handoff instructions and replies remain conversation history. These guarantees hold on subsequent
-requests and after resume, including when stale system messages reach the provider dispatch boundary.
-Long-lived conversations preserve the user's request on the sixth and later turns without inserting role reminders.
-Slicer and delegated requests retain their artifact or brief context without duplicating their system role; Plan
-review results report the outcome without declaring the Agent's role finished or forbidding future replies.
+**Steer during a handoff.** The incoming Agent receives each message once, in order, with text
+and images intact. If the switch fails, the previous Agent, checkout, workflow and pending messages
+stay available. Canceling the Session cancels the handoff and clears pending messages.
 
-**Requirement: Keep edits in their checkout when switching Agents.** In a local Git Session, selecting Engineer
-returns to the checkout where the user launched the Session, including a linked worktree. RunWield does not switch
-its branch or start a Quick Fix just because the user selects Engineer. A new routed Quick Fix uses the same launch
-checkout for edits and validation. Planner and Architect use the eligible [planning checkout](#plan-authoring-and-external-adoption)
-for the same work. Before the incoming Agent acts, a checkout change names the Agent, its destination, and where the
-previous edits stay. A failed switch keeps the previous Agent, working directory, and workflow.
+**Resume a conversation.** Users can read the selected Session's complete saved history in order,
+through the last response. Reopening it never repeats earlier requests or tool actions.
 
-**Acceptance scenarios:**
+**Acceptance scenarios**
 
-- **CORE-TUI-11:** After planning from a linked checkout, Engineer reads and edits the launch files through direct
-  selection or Quick Fix routing. Only the routed Quick Fix starts a workflow and validates there. The checkout notice
-  appears before Engineer acts and does not repeat on the next turn.
-- **CORE-TUI-12:** Planner and Architect see the same planning edits before and after a switch to Engineer. Engineer's
-  edits stay in the launch checkout. A role change within the same checkout needs no checkout notice. If the planning
-  checkout is missing, RunWield names the path and does not create a replacement.
+- I switch from Guide to Engineer and resume the Session later. Engineer can act on our earlier
+  discussion and receives my first follow-up after the task finishes.
+- **CORE-TUI-11** I start in a linked worktree and switch from planning to Engineer. I see where
+  Engineer will work before any edits. A Quick Fix uses that worktree for both edits and checks.
+- **CORE-TUI-12** I return to Planner. My planning edits are still there and Engineer's changes
+  remain in the original checkout. If the planning checkout is missing, I see which path is unavailable.
+- I send a correction and an image during a handoff. The new Agent receives both in order.
 
-**Requirement: Preserve steering through an Agent handoff.** When a workflow event starts a handoff, Core settles the
-outgoing Agent turn before the replacement Agent starts provider work. Steering Messages sent from that point go to the
-replacement Agent once, in order, with their text and images intact. Core reports a message as consumed when
-the replacement Agent receives it. If replacement setup fails, the previous Agent stays active and
-keeps the pending messages. Canceling the Session clears pending messages and ends the handoff.
+**Follow work in the sidebar.** Users can see the current stage, pending decisions, checks, repairs
+and delivery result from planning through publication. The sidebar distinguishes AI review from human
+Code Review. During repair, the failed check stays visible. **Answer agent** shows the pending
+question until the user answers or cancels it on any surface. Shortcuts let users reopen reviews
+and resume saved work.
 
-**Requirement: Commands are commands.** A leading slash that resolves to an available command runs that command.
-Disabled or unknown commands fail visibly. A fully typed `/load-plan <plan>` opens that exact Plan with one Enter.
-Completion suggests partial names from the active Session's Project. The Agent receives Background Task results as
-information, preserving the unsent draft and the active specialist. These results never run as commands.
+Closing a panel or reopening the Session preserves progress. Each new workflow starts with its own
+progress. The sidebar shows completion once RunWield confirms delivery to the configured target,
+even when the user still needs to merge the Plan Branch or open a pull request.
 
-**Requirement: Restore complete saved conversation history.** Resuming a Session renders its saved history in
-order through the final saved message, once per event, across any number of replay pages. Replay shows the transcript
-without running saved requests or tools. Each Session's replay delivers only its own history.
+After successful publication in a live Session, the conversation keeps the result. Users can choose
+**Start a new session**, **Load a Plan** in a fresh Session, or **Quit**. Escape keeps the current
+Session open for follow-up.
 
-**Requirement: Show workflow progress in the sidebar through delivery and resume.** The sidebar follows planning,
-clarification, Plan review, implementation, the **Verification Command**, AI review, repair, Code Review, publication,
-and completion. Each stage shows its status once. A running repair stays the current stage, with its failed check
-visible. **Answer agent** and its question detail appear while a question is
-pending and clear as soon as the user answers or cancels it on any surface. TUI shortcuts reopen review or resume saved
-work.
+**Open Project documents.** In terminals that support links, users can open Markdown files mentioned
+by an Agent in a read-only browser reader. It shows the current document, contents, title, type,
+Project-relative path and local images. Users can open and close tabs independently. If a file is
+unavailable or the terminal lacks link support, the reference stays readable as text.
 
-Validation progress and the latest settled checkpoint survive panel dismissal and Session reopening. Newer phases and
-confirmed completion always take precedence over older checkpoints. A new workflow starts with fresh progress. Confirmed
-delivery to the configured target completes the sidebar; the onward merge or PR is the owner's responsibility.
+The reader can only show files from the current Session's Project. Links stop working when the
+Session is replaced or the TUI exits.
 
-Delivery cards label the automatic review **AI Code Review**, the user's review **Code Review**, the configured check
-**Verification Command**, integration **Merge worktree**, and the owner's manual check **User verification**.
+**Name a Session.** Continuing work through `/load-plan` names the Session after the Plan's title
+or saved name. Browsing Plans leaves the name unchanged. An unnamed Session takes the name of the
+Prompt Template or Skill that starts work. The sidebar and terminal title reflect a rename immediately.
+The terminal title shows `W. <session title>` for a named Session and `W.` otherwise.
 
-**Requirement: Offer the next Session action after delivery.** After confirmed Plan publication, the TUI removes the
-review and publishing panel and keeps the outcome in the conversation. When the workflow settles, a focused selection
-offers **Start a new session**, **Load a Plan**, or **Quit**. Load a Plan opens a fresh Session with the Plan picker.
-Escape keeps the current Session for follow-up. The menu appears only for live, successful completion.
+**Report activity to compatible terminals.** Terminals such as Rex can use OSC 7501 to show when
+an Agent is working, needs a decision or has finished. Users can disable these reports.
 
-**Requirement: Open mentioned Project documents.** In hyperlink-capable terminals, Agent messages link existing
-Project-relative Markdown files to a read-only local reader, with their visible labels intact. The reader shows the
-current file with its title, type, and path, supports several tabs, and serves only the current Session's Project.
-Other terminals show the plain paths.
+**Work in a long conversation.** Users can scroll during live updates and press Escape to interrupt
+the Agent. Returning focus or pressing Ctrl+L redraws the screen without losing the draft, reading
+position, pending question or running work. Ctrl+O toggles visible tool groups. Long output shows
+the beginning and end and indicates how much was omitted.
 
-The TUI lazily registers its reader on the process review host for concurrent tabs. Each request checks canonical
-Project containment and reads current content, including local images. Session replacement rotates the token and Project
-together; old links fail closed. TUI disposal revokes the reader registration. The host stops when its last registration
-leaves. Close affects only the linked tab, with manual-close guidance if the browser blocks closure. Known document types
-keep their labels and Work Record notices; other Markdown uses **Document**.
+On macOS, selecting text in the fullscreen TUI or using `/copy` copies to the system clipboard,
+even without OSC 52 support. A failed copy shows an error. Exiting restores the shell and preserves
+its history. Errors remain visible if the TUI fails to start or exits unexpectedly.
 
-**Requirement: Identify the Session in the terminal title.** The sidebar and terminal title show the same current
-Session Name. Named Sessions use `W. <session title>` with no hyphen. Unnamed Sessions use `W.`. RunWield sanitizes
-Session Names before display.
+**Acceptance scenarios**
 
-**Acceptance scenarios:**
+- I answer a question in Workspace. The TUI clears **Answer agent** immediately.
+- I close Code Review and return later. The sidebar shows the pending review and I can reopen it
+  without repeating completed checks.
+- I open a document in two tabs, close one and reload the other. I see my latest edits.
+  When I switch Sessions, the old links no longer open the document.
+- **CORE-TUI-NAME-1**, **CORE-TUI-NAME-2** My Session keeps its name through execution, repair and resume.
+- **CORE-TUI-NAME-3** I rename a Session. Both the sidebar and terminal title update immediately.
+- **CORE-TUI-STATUS-1** My terminal receives `working` with the Agent's name, `blocked` with
+  `kind=permission` for Plan review or `kind=question` for a question, and `done` when the turn ends.
+- **CORE-TUI-STATUS-2** Resuming an idle Session reports `idle`.
+- **CORE-TUI-STATUS-3** With `terminalStatus` set to `false`, my terminal receives no activity reports.
+- I press Ctrl+L while the Agent works. The conversation and my unsent draft remain visible.
 
-- **CORE-TUI-NAME-1** When a named Session starts an execution or repair segment, the sidebar and terminal title keep
-  the same name, including after resume.
-- **CORE-TUI-NAME-2** When I resume a Session whose name is saved only in an earlier segment, the sidebar shows that name.
-- **CORE-TUI-NAME-3** When I rename a live Session, the sidebar and terminal title show the new name without a restart.
+**Identify Plan activity by title.** The TUI groups routine Plan reads and draft saves. Users can
+expand the group with Ctrl+O to see the Plan name and ID. Review requests stay separate and expanded
+so users can open the review directly. When the title is unavailable, the name or ID identifies
+the Plan when possible.
 
-**Requirement: Name Sessions when work starts.** When a user chooses to continue work on a saved Plan through
-`/load-plan`, use the Plan's first level-one heading as the Session Name. If there is no level-one heading, use the
-saved Plan name. When a Prompt Template or Skill starts work in an unnamed Session, use the resolved template or Skill name.
-Only Agents available through `/agent` can call `set_session_name`. Workflow-only Agents and isolated Subagents cannot
-call the tool.
+**Acceptance scenarios**
 
-**Acceptance scenarios:**
-
-- Given a saved Plan, choosing Resume planning, Execute Plan, or Continue validation and publication sets the Session
-  Name to the Plan title. Browsing or canceling the Plan menu leaves the name unchanged.
-- Given an unnamed Session, invoking a Prompt Template or Skill sets its Session Name. A Skill alias uses the Skill's
-  declared name. An existing Session Name stays unchanged.
-
-**Requirement: Report Agent activity to the terminal.** The TUI reports the current Session's status through OSC 7501.
-Terminals such as Rex can show when the Agent is working, needs input, or has finished. The terminal controls how the
-status appears.
-
-**Acceptance scenarios:**
-
-- CORE-TUI-STATUS-1: When the Agent starts work, the terminal receives `working` with the Agent's display name. A Plan
-  review reports `blocked` with `kind=permission`, and an Agent question reports `blocked` with `kind=question`.
-  The terminal receives `done` after the live turn finishes.
-- CORE-TUI-STATUS-2: Attaching to a resumed idle Session leaves the terminal showing `idle`.
-- CORE-TUI-STATUS-3: With `terminalStatus` set to `false`, the TUI sends no activity reports.
-
-**Requirement: Copy selected TUI text on macOS.** Selecting text in the fullscreen TUI copies it through the native
-clipboard command, shared with `/copy`. RunWield reports copy failure when the command fails. Copying does not depend
-on the terminal accepting OSC 52 clipboard writes.
-
-**Acceptance scenario:** Given selected TUI text on macOS, copying writes that text to the native clipboard. If the
-clipboard command fails, the TUI reports failure instead of “Copied!”.
-
-**Requirement: Keep the terminal responsive.**
-
-- Returning focus to the terminal or pressing Ctrl+L repaints the screen and keeps the draft, scroll position, active
-  interaction, and running turn.
-- Ctrl+O toggles the tool groups in the current viewport. Each expanded block shows up to 500 lines, keeping the start
-  and end and counting the omitted middle lines.
-- Long conversations stay responsive during live updates. Scrolling moves the viewport while the Agent works, and
-  Escape interrupts the turn.
-- After a Session replacement, the view follows the new Session from its next frame.
-- The busy activity string stays stable through one busy period, changes with the Agent, and falls back to
-  `Working...`.
-- Exiting the TUI restores the shell without leaving the input or its borders behind. Existing shell history stays
-  intact.
-
-**Acceptance scenarios:**
-
-- Given an Agent cites `(README.md)`, an exact backticked path, or a relative Markdown link to an existing file,
-  clicking opens that current file with Contents, title, type, and Project-relative path. Two tabs work independently;
-  reload shows edits, and Close does not revoke the reader. Replacing the Session rejects old links; exiting revokes
-  reader access without stopping other reviews on the host.
-- Given a missing file, an escaping symlink, or a terminal without hyperlink support, Agent text stays readable and no
-  local reader URL is printed.
-- Given a new conversation, when the user submits a request, Router triages it; after a handoff, follow-ups stay with
-  the specialist.
-- Given Operator reports accepted task completion, when the user sends a follow-up, Operator receives it once on the
-  first submission.
-- Given a Session handled by Router and Ideator, when the user selects Engineer, the model receives Engineer's
-  instructions and tools with the conversation intact, including after resume.
-- Given Router has emitted a Triage Report, when the user sends messages before the specialist is ready, the specialist
-  receives each message once, in order.
-- Given a fully typed Plan name that is a prefix of a longer Plan name, one Enter opens the typed Plan.
-- Given a Session named `Fix routing`, the terminal title is `W. Fix routing`; an unnamed Session shows `W.`.
-- Given more than 200 saved events, terminal resume shows the final response.
-- Given a pending question, when the user answers it on either surface, **Answer agent** disappears at once; a new
-  question restores it. A running shell command shows progress without **Answer agent**.
-- Given a canceled Code Review, the sidebar shows review as paused and its continuation reopens review without
-  repeating completed checks.
-- Given finished delivery, when the user dismisses the panel and reopens the Session, completion is intact. For older
-  Sessions, the sidebar reads confirmed completion from the current Plan.
-- Given an Agent cites an existing file as a path, inline code, or relative Markdown link, clicking opens the current
-  file; links from a replaced Session stop working.
-- Given erased terminal contents, returning focus or pressing Ctrl+L restores the input and conversation.
-- Given tool groups inside and outside the viewport, Ctrl+O toggles only the visible groups.
-- Given a visible input, quitting or interrupting the TUI restores the shell without copying the input or its borders
-  into terminal history.
-- Given a failing CLI command that never opened the TUI, its error remains visible in the shell and the launcher
-  emits no terminal reset. Given a crash while the TUI is active, the launcher restores the terminal and shows the
-  recent error output on the shell screen.
-
-**Requirement: Show Plan tool calls by title.** After a read or draft save finishes, the TUI shows the Plan title in
-its tool group. The title comes from the first H1 in the Plan body or, if there is no H1, from the Plan name. Ctrl+O
-expands the group to show the Plan name and ID. Review calls stay separate and expanded. Failed calls and older
-Session results without a title keep their name or ID in the header, if available.
-
-**Acceptance scenarios:**
-
-- CORE-TUI-PLAN-BLOCK-1: Given an Agent reads a Plan whose body starts with `# Show Plan titles`, when `read_plan`
-  finishes, its grouped one-line row reads `Read Plan: Show Plan titles`.
-- CORE-TUI-PLAN-BLOCK-2: Given an Agent saves a Plan draft, the call appears as a one-line row in the tool group
-  with header `Save Plan draft: <title>`. After Ctrl+O, the body shows `Saved <name> (<id>)` and the Hash.
-- CORE-TUI-PLAN-BLOCK-3: Given an Agent submits a Plan for review, the block is standalone and expanded, with
-  header `write_plan · Review Plan: <title>` and the review link in the body.
-- CORE-TUI-PLAN-BLOCK-4: Given a resumed Session with earlier Plan reads and saves, replay shows the same title
-  headers as the live turn.
+- **CORE-TUI-PLAN-BLOCK-1**, **CORE-TUI-PLAN-BLOCK-2** I can tell which Plan the Agent read or saved
+  by its title and expand the activity for details.
+- **CORE-TUI-PLAN-BLOCK-3** I can open the review link without expanding the routine activity.
+- **CORE-TUI-PLAN-BLOCK-4** I see the same Plan titles when I resume the Session.
 
 ### Agent mascots
 
-**Scope and maturity:** Current TUI and Workspace baseline.
+**Recognize the active Agent.** The TUI and Workspace use the same [Agent mascots](../design-system.md#agent-mascots).
+The mascot reflects the current Agent and activity. Delegated work keeps the parent Agent's identity.
+Animation pauses while the Agent answers, waits for input or is idle. Mascots respect reduced motion
+and adapt to small screens. The Agent's name and status remain readable without animation.
 
-**Requirement: Recognizable Agent activity across surfaces.** TUI and Workspace show the same monochrome W mascot with
-role animations:
+**Choose whether to show mascots.** Mascots are on by default. Users can toggle them immediately
+in TUI `/settings` or set `mascot` to `false` to hide them in both interfaces. Project preferences
+override personal settings. After a manual edit, use `/reload` in the TUI or reopen Session options
+in Workspace.
 
-- Init and Router use Base. Custom named Agents use Base.
-- Guide carries the direction sign; Operator rocks a lever; Architect builds three blocks; Reviewer reads a scroll.
-- Slicer uses Planner; all Engineer variants use Engineer.
-- Delegated Agents use their parent's mascot, including through nested delegation.
-- Recorder and Tester stay invisible.
+**Acceptance scenarios**
 
-Mascots animate during live busy work, pause for owner input or idle, and hold an answering pose when assistant text
-arrives. Ideator's filled bulb means an observed answer. The written Agent identity and status stay visible. Reduced
-motion, hidden tabs, unmounting, and terminal disposal stop the animation. The TUI centers the mascot in the sidebar
-above the Agent label; short or narrow terminals show a compact still face.
-
-**Requirement: Owner-controlled visibility.** The `mascot` setting is on by default; `mascot: false` hides it in TUI
-and Workspace, with project settings taking precedence. The TUI `/settings` menu toggles the global setting at once;
-manual edits apply in the TUI after `/reload` and in Workspace when Session options are loaded. Hiding the mascot keeps
-the written identity, conversation, and input.
-
-**Acceptance scenarios:**
-
-- Given an Agent change, the mascot changes to that Agent's prop; a delegated invocation keeps its parent's mascot.
-- Given a busy turn, the mascot animates until an answer, an owner wait, or settlement, and restarts when work resumes.
-- Given Code Review approval or skip, publication clears the selected Agent. The TUI shows Base and the default
-  working text, not the previous repair Agent. A real publication repair turn shows its own Agent while it runs.
-- Given a terminal resize, the mascot stays centered and the conversation and composer stay usable.
-- Given `mascot: false`, the rail, compact dock, and Workspace composer show no mascot; toggling back restores it.
-- Given a manual settings edit, reloading an active or deferred TUI Session, or reopening Session options in
-  Workspace, applies the new visibility with the Project override still in effect.
+- I switch Agents. The mascot changes with the Agent and pauses when I need to answer a question.
+- I hide the mascot or narrow the terminal. I can still identify the Agent, read the conversation
+  and type a message.
 
 ### Request routing
 
-**Scope and maturity:** Current baseline.
+**Match the work to the request.** Router explains the type of work, its complexity and why it
+chose the Agent who will help. Only a Planned Change or Project requires a Plan.
 
-**Requirement: Match planning and checks to the request.** Router emits one **Routing Intent**:
+| Routing Intent | What the user can do |
+| --- | --- |
+| `INQUIRY` | Ask Guide a question and optionally save the answer as Markdown or a single-page HTML document. |
+| `IDEATION` | Explore ideas and shape product direction with Ideator. |
+| `OPERATION` | Ask Operator to perform a repository or environment task that requires no code changes. |
+| `QUICK_FIX` | Have Engineer make and [check a bounded code change](#execution-validation-and-recovery) without a Plan. |
+| `PLANNED_CHANGE` | Review a Plan with Planner before implementation. |
+| `PROJECT` | Design an Epic with Architect and divide it into independently deliverable Plans with Slicer. |
 
-- `INQUIRY`: Guide answers. Guide saves the answer as Markdown or single-page HTML when the user asks.
-- `IDEATION`: Ideator explores and shapes product direction.
-- `OPERATION`: Operator performs a direct non-code repository or environment task.
-- `QUICK_FIX`: Engineer implements bounded code work with Mechanical Validation. Engineer can end a turn in plain text
-  for user feedback or verification, and can pass `noRepoChanges: true` on `task_completed` to skip Mechanical
-  Validation when no tracked or non-ignored repository files changed. See [checkout selection after planning](#tui-conversation).
-- `PLANNED_CHANGE`: Planner prepares planned executable work. Work Kind (`BUG_FIX`, `FEATURE`, `REFACTOR`,
-  `MAINTENANCE`, `DOCUMENTATION`) records its nature.
-- `PROJECT`: Architect and Slicer shape Epic-scale work.
+A Planned Change keeps its Work Kind so users can distinguish bug fixes, features, refactors,
+maintenance and documentation.
 
-Only `PLANNED_CHANGE` and `PROJECT` produce Plans. After enough discovery, Router explains the chosen type of work, its
-complexity, and its rationale, then hands off once to the responsible specialist.
+**Acceptance scenarios**
 
-**Requirement: Accept only current Routing Intents.** RunWield rejects `FEATURE` in either Triage Report routing field
-and leaves the workflow waiting for a valid report. `FEATURE` remains a Work Kind for `PLANNED_CHANGE`. When the Plan
-store reads or imports older Plan files with `classification: FEATURE`, it interprets the classification as
-`PLANNED_CHANGE` and preserves any separately recorded Work Kind.
-
-**Requirement: Evaluate routing against fixed repository context.** Router benchmark rows can pin a full commit hash.
-Each pinned row sees that commit's files in a temporary worktree that the run removes at the end; the owner's checkout
-stays as it is. Rows without a pin use the current checkout. An invalid pin records a row error, and later valid rows
-still run. Result files keep the pin, and resume evaluates a row again when its pin changes. A pin fixes tracked files;
-conversation history, global settings, memory, and external sources are separate evaluation inputs.
-
-**Acceptance scenarios:**
-
-- When the user asks how code works, Guide answers; when they ask for bounded code work, Engineer implements it with
-  Mechanical Validation.
-- When a request needs planned implementation, Planner prepares a Planned Change; when it needs coordinated independent
-  deliveries, Architect and Slicer shape an Epic. A planned bug keeps the `BUG_FIX` Work Kind.
-- A Triage Report with `FEATURE` in either routing field triggers no handoff. A new report with
-  `routingIntent: PLANNED_CHANGE` and `workKind: FEATURE` hands off to Planner. An older Plan file with
-  `classification: FEATURE` still loads as a Planned Change.
-- Given rows pinned to different commits, Router sees each row's committed files, and the dirty checkout stays
-  unchanged, including after row failures or timeouts.
+- I ask why a test fails. Guide explains the failure. When I ask for a small fix, Engineer makes
+  the change and follows the Project's validation policy.
+- A bug fix needs a Plan. Planner prepares a Planned Change and identifies the work as a bug fix.
+- A migration needs several independent deliveries. Architect and Slicer help me plan the Epic
+  and review the proposed children.
 
 ### Projects, Plans, and Work Records
 
@@ -412,6 +284,11 @@ overwriting it. A user can take over immediately after a crash.
 
 #### Plan identity and contents
 
+The Project's Plan Store keeps one current version of each Plan outside the repository, with its
+approval and [delivery evidence](#delivery-and-publication). Users see the same saved text and status
+across Sessions, interfaces, branches and worktrees. An older edit cannot overwrite newer work.
+Archived Plans are read-only.
+
 Each new or imported Plan gets a stable ID. Users can find a Plan by name or ID and edit the Markdown
 in their preferred editor. If a sibling already has the same name, RunWield keeps both Plans and adds
 a suffix such as `-2` to the new name. Renaming a Plan preserves its ID, associated Sessions, worktree, Work Records
@@ -455,92 +332,70 @@ work and dependencies. Associated Sessions and Work Records remain available aft
 By default it keeps both and removes B’s dependency on A. Choosing cascade deletes all three.
 Neither choice removes unrelated work or A’s prerequisites.
 
-**Requirement: Remove obsolete Plans during planning.** Planner and Architect use `write_plan` and the target's
-stable ID in the current Project. `delete` accepts only an active draft with no children, dependents, or unpublished
-work. `archive` moves an active non-draft without changing its status or evidence. `verify_and_archive` requires
-explicit User Verification and the user's nonblank note. It records completion on the selected Plan only and keeps
-existing validation and publication evidence. It cannot replace RunWield Verification. Cleanup respects Plan writers
-and does not offer takeover, cascade, or discard. It reports which Plans moved or were deleted.
+**Remove obsolete Plans during planning.** Planner and Architect can delete an unused draft with
+no children, dependents or unpublished work. They can archive a Plan that has left draft without
+changing its status or delivery evidence. Users can also verify and archive a selected Plan with
+an explicit decision and a note. This keeps existing verification and publication evidence.
+Planning cleanup respects active editors, leaves unrelated work intact and reports what changed.
 
 ### Plan review
 
-**Scope and maturity:** Current baseline.
+**Discuss a saved Plan.** Users can open and annotate draft, approved and ready Plans. Planner
+handles Planned Changes and Sequences. Architect handles Epics. Questions leave the Plan and its
+status unchanged. Users can review revisions in the same conversation. Stopping a reply keeps the
+review open. Canceling the review ends it.
 
-**Requirement: Review a saved Plan in one conversation.** Users can open and annotate a draft, approved, or ready
-Plan. They discuss Plans and Sequences with Planner and Epics with Architect. Asking a question leaves the text and status
-unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
-Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
+**Read, save and review separately.** Agents can inspect a Plan without taking over editing, save
+a draft quietly or submit the saved work for review. Reading a child identifies its parent.
+Reading an Epic or Sequence shows its active children in order.
 
-**Requirement: Read, save, and review separately.** Agents use `read_plan` (directly or from `codemode` on Pi) to inspect
-a saved Plan without claiming a writer or changing the Session. Native `read_plan` lists an Epic's or Sequence's
-children with their status and order, and names a child's parent. Agents use `write_plan` directly to save a draft
-quietly. Only `write_plan` with `mode: "review"` opens review. It saves supplied changes first, or reviews the existing
-Plan as saved. Cleanup does not open review or start execution.
+**Choose what approval starts.** Before approval, users can see the intended Git target and whether
+the work will merge there or stay on a Plan Branch for them to merge. A Sequence shows the selected
+child's delivery choice. Projects without Git omit branch and merge details.
 
-**Acceptance (CORE-PLAN-READ-1):** An Epic has three children. When the Agent reads the Epic with `read_plan`, it sees
-all active children in order, with their IDs, titles, and statuses. It does not need to open the Plan Store folder.
+- **Approve & Run** starts the work when it is ready.
+- **Approve for Later** saves approval and waits for the user to start work.
+- **Approve & Slice** opens the approved Epic with Slicer to plan its children.
 
-**Acceptance:** A Sequence has three drafts. Planner deletes the obsolete leaf by ID, then submits group review.
-The review shows the two remaining children in order. The parent keeps its saved evidence. The deleted draft does not
-appear in the active list or the archive.
+Approval applies to the work and delivery choices shown. If either changes during review, RunWield
+keeps the user's edits and asks for a fresh decision. The next Agent receives any remaining
+[review feedback](runwield-workspace-prd.md#browser-plan-review-and-workflow).
 
-**Requirement: Choose what approval starts.** RunWield checks readiness and explains any blockers.
+**Approve the whole Sequence.** Each child runs separately.
+**Approve & Run** starts only the selected child. If a dependency is missing or incomplete, RunWield
+keeps the approval, identifies the blocker and waits.
 
-- **Approve & Run** starts the approved work once it is ready.
-- **Approve for Later** leaves the work waiting for the user to start it.
-- **Approve & Slice** starts planning the Epic’s children with Slicer. Each child runs separately.
+An active, approved Sequence becomes **RunWield Verified** when it has at least one child and RunWield
+has verified every child. If all children are complete and the user verified any of them, the
+Sequence shows **All children complete**. Closing a child without verification leaves the Sequence
+incomplete. The parent needs no separate validation, publication or Work Record.
 
-For a Sequence, approval covers the whole group. **Approve & Run** starts only the selected child. If a dependency
-of the execution candidate is incomplete or missing, RunWield saves approval, reports the dependency and its state,
-and does not dispatch.
-Review feedback still waiting at approval goes to the next Agent. See
-[Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
+**Return to planning.** Users can send ready Plans and held Sequences back to Planner or ready Epics
+back to Architect. In `/load-plan`, **Return to planning** asks for confirmation, returns the work
+to draft and requires fresh approval. Existing children, progress and completed work stay intact.
+Users can also resume held work or an existing draft. The Agent explains the saved work and waits
+for the user's direction before editing. See [replanning after implementation](#recovery-actions).
 
-**Requirement: Complete a Sequence from its child results.** An approved, active Sequence becomes RunWield Verified
-when it has at least one child and every current child is RunWield Verified. The parent does not run validation,
-publish, or create a separate Work Record. If any child is User Verified and all children are complete, show
-**All children complete** without awarding the parent RunWield Verification. Closing a child without verification
-counts toward neither result.
+**Return to review.** In the same Session, `/plan-review` returns to the open review. When the
+Session is idle, the command reopens the last Plan presented for review or explains why the Plan
+is unavailable.
 
-**Acceptance (CORE-PLAN-SEQ-1, CORE-PLAN-SEQ-2, CORE-PLAN-SEQ-3):** Verifying the last child saves the parent's Verified
-status. Opening or listing an already-finished Sequence saves the same result without rerunning a child. A Sequence
-with a User Verified child or a child closed without verification does not become RunWield Verified.
+**Record Plan Questions at approval.** Browser approval records each answer beside its question.
+If the user leaves a question open, the Plan identifies the recommended default or says Engineer
+will decide when no default exists. The same rules apply to every Plan in a Sequence.
 
-**Requirement: Show delivery before approval.** Next to the approval controls, show the intended Git target and
-whether RunWield merges the finished work there or leaves a Plan Branch for the user to merge. Show the selected
-child’s policy in a Sequence. Non-Git work does not show a branch or a merge promise. Opening a review does not
-create a checkout or reserve a landing branch.
+**Acceptance scenarios**
 
-**Requirement: Act only on the work shown.** If the Plan or its displayed delivery policy changes during review,
-RunWield preserves the user’s edits and asks for a fresh decision. For a Sequence, this includes a child being added, removed,
-changed or taken over. A stale answer cannot approve part of the group or start the selected child.
-
-**Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
-keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
-
-**Requirement: Return work to planning.** Users can send a ready Plan or a held Sequence back to Planner, or a ready
-Epic back to Architect. In `/load-plan`, **Return to planning** covers ready Plans, held Plans without
-execution, implemented Planned Changes that are not yet published, and started Planned Changes with no recorded
-worktree. It asks first, then opens the draft. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
-their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect. When a user
-resumes or returns to planning, the Agent's first reply explains the Plan before asking what to do next. The Agent waits
-for the user's answer before editing.
-
-**Acceptance (CORE-PLAN-RESUME-1):** A user chooses **Resume planning** for a saved draft child. The Agent's first reply
-summarizes the purpose, status, and place in the Epic, including the parent and the other children's statuses. It points
-out open or stale details, recommends a next step, and asks one focused question without editing the Plan.
-
-**Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
-return, they can continue editing the draft Epic without restarting any child’s work.
-
-**Requirement: Return to a review.** Users can leave a review open and return later in the same Session.
-`/plan-review` returns to the open review. In an idle Session, it reopens the most recently presented Plan
-for a new decision or explains why the Plan is unavailable.
-
-**Requirement: Record Plan Questions at approval.** When a user approves a Plan in the browser, RunWield
-records each answer beside its question. For an unanswered question, RunWield labels the answer as a
-recommended default. If there is no default, the Plan says the question remains unanswered and Engineer
-will decide. The same rules apply to every Plan in a Sequence.
+- **CORE-PLAN-READ-1** I ask about an Epic. The Agent can identify each active child's title, ID
+  and status in order without starting a review.
+- Someone changes a child's requirements while I review a Sequence. I can review the updated group
+  before any child starts.
+- **CORE-PLAN-SEQ-1**, **CORE-PLAN-SEQ-2** RunWield verifies the last child. I can see the Sequence
+  is verified when I return, without running any child again.
+- **CORE-PLAN-SEQ-3** I verify one child myself. When the rest finish, I see **All children complete**
+  and can tell which child I verified.
+- **CORE-PLAN-RESUME-1** I resume a draft child. Planner explains its purpose, current status and
+  place in the Epic before I decide what to change.
 
 #### Approval and Plan Deviations
 
@@ -548,8 +403,7 @@ Approval covers the meaning of the Plan text the user reviewed. Changes to forma
 attachments, or run settings alone leave approval intact. RunWield uses the current run settings.
 
 During review, users can compare an Agent’s latest revision with the immediately preceding draft.
-Approval ends that comparison. Users review external edits directly. The Plan Store keeps one current
-Plan with its approval and [delivery evidence](#delivery-and-publication). Users cannot restore earlier drafts.
+Approval ends that comparison. Users review external edits directly. They cannot restore earlier drafts.
 
 If approved work changes materially, RunWield pauses for confirmation. `/load-plan` and execution ask the same question.
 Accepting records a [Plan Deviation](#plan-deviations) and makes the revised requirement the basis for future work. Declining stops work and
@@ -564,131 +418,52 @@ asks about the latest text before continuing.
 
 **Scenario ID prefix:** `CORE-PLAN`.
 
-**Scope and maturity:** Current. Users can write and edit Plans without a Git repository.
+**Plan from committed code.** Planner starts a standalone Plan from the committed code on the
+starting branch. Architect starts a new Epic from its [target branch](#epic-decomposition-and-hold).
+Uncommitted edits in the user's checkout stay separate. Planning work survives a branch switch,
+a restart and the move from draft to [review](#plan-review). In a Project without Git, users plan
+against the current Project files.
 
-**Scenario ID prefix:** `CORE-PLAN`.
+With [`wld remote`](#remote-connection), users can plan and review on their laptop without a local
+clone. Execution and publication happen on the remote Project. Saved Plans and searchable Work
+Records remain on the laptop, where users can read them while the remote host is offline.
 
-**Requirement: One current version of each Plan.** The Project’s Plan Store keeps Plans outside the repository.
-Users see the same Plans, edits, and status in every Session and interface, regardless of branch or worktree.
-The store keeps the saved ID and lifecycle status separate from the Markdown body. Agents can read a Plan
-without opening review.
+**Review a practical Plan.** Generated Plans make the main risks, implementation steps and
+verification steps easy to find. They use the Project's language to explain affected domain rules,
+who owns them and how to verify them. For consequential architectural decisions, Architect explains
+the evidence, trade-offs, assumptions and cost of changing direction.
 
-**Requirement: Plan from committed code.** Before the first planning turn in a Git Project, RunWield opens a separate
-checkout. For a new standalone Plan, Planner starts from committed code in the branch where the user started,
-including a linked worktree. Architect starts a new Epic from its default target. Staged, unstaged, and untracked
-changes in the launch checkout do not enter planning. The first draft save links the planning checkout to the saved Plan.
-Review keeps the same checkout and preserves planning changes. Non-Git planning uses the current Project files.
+**Import Markdown as a draft.** Users can [import a file](../user-documentation/workflows.md#import-one-markdown-file)
+or a folder into the current Project, optionally including archived Plans. No RunWield metadata is
+required. Imported Plans start as drafts and need fresh approval. The original files stay intact.
+Users can move or delete them without losing their saved Plans. Reimporting the same path preserves
+saved edits and decisions. An Epic imported with its children stays together.
 
-**Acceptance (CORE-PLAN-10):** Starting or selecting Planner opens the planning checkout before the first file tool
-runs. From a linked checkout, Planner sees its committed files and saves the launch branch as the Plan target unless
-another target is configured or specified. `/agent` keeps the conversation history.
+**Browse without starting work.** Users and Agents can read a saved Plan or check its progress
+without editing the Plan, opening review or starting execution. An unreadable Plan leaves other Plans
+available. RunWield explains when it cannot access the [Plan Store](#plan-identity-and-contents).
 
-**Acceptance (CORE-PLAN-11):** Review opens with the same checkout on `plan/<plan-name>` for a change or
-`epic/<epic-name>` for an Epic, unless the user names another Epic branch. The checkout keeps its committed, staged,
-and unstaged planning work. The launch checkout stays unchanged, and the temporary branch is removed.
+In `/load-plan`, users see each Plan's title, kind, status and next useful action for the current
+Project. They can inspect an Epic or Sequence, choose a child and see which dependencies prevent
+execution. Reordering children preserves their dependencies. Canceling a selection changes nothing.
 
-**Acceptance: Keep reading the same code after a branch switch.** A user starts planning on `feature/login` and switches
-their checkout to `main`. After RunWield restarts, Planner still reads the committed login code and any edits made in
-the planning checkout. The user can save the draft and approve it for later without losing that checkout.
+**Ask Guide about status.** Guide reports the saved Plan's ID and current status, including whether
+it is archived. If the request is ambiguous, Guide asks for the ID or points to `wld plans list`.
+If Guide cannot verify the status in the current Project, it says so.
 
-**Acceptance: See saved edits across Sessions.** A user saves an edit in Workspace and opens the Plan from
-another worktree on a different branch. They see the latest text and status without a Git commit or merge.
+**Acceptance scenarios**
 
-**Acceptance: Protect a changed Plan.** If a Plan changes after a user opens it in Workspace or an Agent reads it,
-a stale edit cannot overwrite it. The user or Agent must read the latest text first. Archived Plans reject edits.
-After a rename or archive, users must reopen the Plan before acting on it.
+- **CORE-PLAN-10** I start Planner in a linked worktree with uncommitted edits. Planner sees the
+  committed code and defaults to my starting branch for delivery. My edits stay untouched.
+- **CORE-PLAN-11** I switch branches and later open the Plan for review. I can continue with the
+  original code and my planning changes on the Plan or Epic branch. No temporary branch remains.
 
-**Requirement: Keep other Plans available.** If one Plan is damaged, users can still open the others.
-If personal Plans are unavailable, RunWield explains the problem without opening a repository copy.
-
-**Requirement: Use personal Plans with a remote Project.** A developer connects through `wld remote` to a Project
-they’ve never cloned onto their laptop. They can write and review a Plan from the laptop, execute it against the
-remote Project, and publish to the chosen target there. Their Plan and searchable Work Record stay with their
-laptop account. Users can read their saved Plans on the laptop while the remote host is offline.
-
-**Acceptance: Resume remote execution after a disconnect.** After a disconnect, the user can resume the same execution
-when RunWield confirms the account, Project, repository, and execution attempt match. If any differ, RunWield leaves
-the saved work on both machines untouched.
-
-**Acceptance: A connection drops during a save.** Users can check which changes were saved before
-trying again. If the edit also affects source files, RunWield preserves independent changes and
-reports conflicts. A different checkout cannot silently take over unfinished work.
-
-**Requirement: Import selected Plans.** Users can import one Markdown file they wrote or received.
-No RunWield metadata is required. Only that file becomes a draft in the selected Project, with a new saved ID.
-The original stays intact. Old IDs and statuses in the Markdown remain part of the body and do not set the
-saved ID or status. The saved Plan remains available after the original is moved or deleted. Importing the
-same path again keeps the existing Plan, edits and decisions.
-
-Users can also import a folder, optionally including archived Plans. Importing an Epic and its children
-together keeps them together. A previously imported Plan keeps its location. Selecting an archived file
-within the Project keeps it archived. After a single-file import, users can open the saved Plan directly.
-
-**Upgrading from 0.15.0.** Finish pending work before upgrading. Users
-[run `wld import` once per Project](../user-documentation/workflows.md#upgrading-from-0150) to copy repository
-Plans and Work Records and bring folder-based memories into the Project ID collection. Users can preview
-the import and retry without duplicating unchanged data. The originals stay in place. Plans start as drafts.
-Approval, execution progress and publication status do not transfer. On interactive startup, a Project with
-no active or archived Plans shows the import reminder once. New Projects can skip the import.
-
-**Requirement: Browse Plans without changing them.** Users can list Plans, read a Plan, or check its progress
-without changing the Plan or Project, importing files, or starting work. A new Project shows an empty list.
-If RunWield can’t read the saved Plans, it explains why. For [Guide inquiries](#request-routing) about Plan
-status, Guide reads the current Project’s Plan Store by stable saved ID and cites the saved ID and status.
-Guide identifies archived Plans as archived. If the saved ID is unclear, Guide asks for it or points the user
-to `wld plans list`. If Guide cannot read the saved Plan, it says it cannot verify the status.
-
-**Acceptance (CORE-PLAN-10):** After importing an Epic whose Markdown says `ready_for_work`, a user asks Guide
-about the new saved ID. Guide reports that ID and `draft` without changing the Plan or opening review.
-The import preserves the original Markdown.
-
-**Acceptance (CORE-PLAN-11):** When a user gives only a retired ID with no matching saved Plan in the current
-Project, Guide says it cannot verify the status. Guide does not report a status from the repository, imported
-front matter, or retired workflow records. The lookup creates no Plan or Project.
-
-**Requirement: Generated Plans are easy to read.** Generated Plans are easy to scan, explain important risks,
-and provide precise implementation and verification steps. Users can reorder child Plans without breaking their
-relationships.
-
-**Requirement: Domain reasoning fits the user's project.** For changes that affect domain behavior, Architect and
-Planner identify the relevant concepts, identities, rules, owners, consistency needs, and external translations in the
-project's own language and conventions. Architect sets the relationships and trade-offs; Planner carries the affected
-rules into implementation and verification. The depth follows the change's needs and risk. This works for any
-software type and language with the project's existing artifacts and architecture.
-
-**Requirement: Architectural commitments are supported by evidence.** During Epic design, Architect explains each
-consequential commitment, the cost of changing direction later, and the assumptions that could invalidate it. It
-recommends a path from available evidence and focused experiments, justifies added flexibility, and records the
-conditions for reconsideration. Routine choices receive brief treatment; individual ADRs follow the project's policy.
-
-**Acceptance scenarios:**
-
-- When a user opens `/load-plan`, the picker lists the current Project’s top-level Plans. Each row shows the
-  first level-one heading (or Plan name), the kind (Epic, Sequence, or Planned Change), and the status in
-  plain language. The title fills the available space and ends with `...` when shortened.
-- The picker and command suggestions show failed, implemented, and reviewed Plans first. Ready Plans come
-  next, followed by drafts, approved work, work in progress, verified work, closed work, and Plans on hold.
-  Within each status, Epics and Sequences come before Planned Changes. Each group sorts by title.
-- Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
-  Project as it was.
-- The Plan menu lists the next useful step first, so Enter continues the Plan. Ways to review and inspect it come
-  next, then **Return to planning** and resetting the worktree. **Stop or finish this Plan** comes last and holds Hold,
-  User Verified, Close, and Archive. A lone choice appears directly in the menu. Drafts do not offer User Verified. An
-  unfinished worktree reset comes first because the user must confirm it before work can continue.
-- Inspecting a worktree, or canceling the child picker, the stop choices, or a question the menu asks, returns to the
-  Plan's menu with nothing changed. Resuming a held Plan asks first only when RunWield has a warning to show.
-- An Epic in progress lists its children before integration review until every child is complete or closed.
-- When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
-  previous Project, even if the names match.
-- Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and
-  verification item is exact.
-- When a user reorders an Epic’s children, the Plan picker reflects the new order and existing dependencies
-  remain intact.
-- Given a change to domain rules, the Epic or Plan names their owners and consistency needs and carries them into
-  verification in the project's conventions.
-- Given a consequential architectural choice, the Epic names affected dependencies, lasting effects, and what changing
-  direction would involve. A proposed experiment states its observable result, its effect on the recommendation, and
-  whether its code is disposable.
+- **CORE-PLAN-12** I import an Epic whose text says it is ready for work. Guide reports its new
+  saved ID and draft status without changing the Epic.
+- **CORE-PLAN-13** I give Guide an old ID with no matching Plan in this Project. Guide explains
+  that it cannot verify the status. No Plan or Project is created.
+- I ask for a change to a business rule. The Plan explains who owns the rule, what changes
+  for users and how to verify the new behavior.
 
 ### Canonical document delivery to external hosts
 
@@ -728,156 +503,100 @@ See [dependencies](#dependencies-and-concurrent-execution) and
 
 **Scenario ID prefix:** `CORE-EPIC`.
 
-**Scope and maturity:** Current baseline. Automatic Epic publication is target scope in
-[Epic Branch Publication Workflow](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/epic-branch-publication-workflow.md).
+**Plan an Epic in smaller changes.** With **Approve & Slice**, users work with Slicer to decide
+what to deliver first, how to divide the work and which children depend on others. **Write a draft**
+saves the proposed child Plans for review. Users can pause and resume the discussion. Once they
+finalize the breakdown, they can plan, review, approve and deliver each child independently.
 
-**Requirement: Deliver independent children and preserve paused work.** An Epic is a larger outcome whose child Plans
-ship independently. After Epic approval, Slicer discusses boundaries, dependencies, priorities, and a useful MVP with
-the user. **Write a draft** saves reviewable children; finalization makes child selection available. Each child gets its
-own review and approval. The conversation can pause and resume. `load-plan` offers the right planning, decomposition,
-child selection, execution, or recovery action and explains unfinished dependencies. `wld plans` shows Epic progress and
-child status separately from standalone Plans. While a child's publication is pending, loading the parent Epic shows
-that state and offers the child's publication continuation. Changed child scope after an Epic revision needs the user's
-review. See [Plan review](#plan-review) for returning an Epic to Architect.
+Planner works out the details of each child before it starts. Users can move work between
+unstarted children or split out a new draft. Changing an approved child's scope returns it to draft
+for review. Started children keep their scope. Revising the breakdown preserves other edits,
+Work Kind, progress and delivery choices. See [Plan review](#plan-review) for revising the Epic itself.
 
-**Requirement: Continue planning after approval.** Approve & Slice opens Slicer in the same Session
-with the approved Epic, its existing children and the user’s review feedback. After an interruption,
-the user can continue the same discussion without repeating approval or creating duplicate children.
-If the Epic was renamed, users can reopen it under its new name. Another Plan with its former name
-stays untouched.
+**Follow progress.** `wld plans` shows Epic progress and the status of each child. With `load-plan`,
+users can inspect any child, continue the next eligible one or finish a pending delivery. RunWield
+explains when dependencies or unclear ordering prevent it from choosing the next child.
 
-**Requirement: Preserve existing child Plans.** Revising an Epic’s breakdown preserves each child’s saved edits,
-Work Kind, progress, and delivery choices unless the user changes them.
+**Choose the Epic target.** Architect starts from the branch the user chooses. Otherwise, it uses
+the Project target or, if none is set, the repository's default branch. The Epic's integration
+branch defaults to `epic/<epic-name>`. Users can name a different integration branch.
 
-**Requirement: Integrate the Epic’s code.** An Epic starts from the repository default branch or the configured
-Project target, unless the user specifies an Epic target. RunWield uses `epic/<epic-name>` as the integration branch
-unless the user names a different branch. Slicer and the Integration Gate reuse the Epic checkout. Each child opens
-on its own `plan/<child-name>` branch from the Epic branch and delivers back to the Epic branch. To target a different
-branch, detach the child into a standalone Plan. Integration review and the Integration Gate Report show confirmed
-child deviations and their sources. RunWield reviews the combined changes before the user merges the Epic branch.
+Each child starts from the Epic branch on its own `plan/<child-name>` branch and delivers back
+to the Epic. Later children can build on earlier deliveries. To deliver elsewhere, detach the child
+as a standalone Plan. Users can see which children reached the Epic branch and which they
+verified themselves.
 
-**Requirement: Browse an Epic and its children.** Users see the saved children in order, with their current
-status. The first option in the child list opens the actions for the next incomplete child, skipping verified and closed
-children. If the order is unclear, users can still open individual children and RunWield explains why
-automatic continuation is paused.
+**Review the combined result.** Once all included children are **Verified** or **User Verified**,
+the Integration Gate checks the combined work against the approved Epic and confirmed
+[Plan Deviations](#plan-deviations). It runs the full Verification Command unless Project checks
+are off. Integration review covers the combined changes and Integration Notes from child reviews.
+The user's [Code Review settings](#code-review-gate) apply. Approval covers the reviewed commit.
+New commits require another review.
 
-**Requirement: Prepare code when work starts.** Each child gets its own checkout at its target before Planner first
-reads code. Unoverridden Sequence children use the saved common target. First execution refreshes the child’s
-checkout against its target, including earlier children’s published changes. RunWield preserves unpublished work.
+The Integration Gate Report shows the reviewed commit, checks run or skipped, findings and whether
+a person or AI approved the result. It includes the review round and each scenario's result,
+supporting tests and source Plans. Users can open the report from the Session or with
+`wld plans report <epic>` and revisit the children's [Manual QA checklists](#manual-qa-checklist).
 
-**Acceptance:** After child A publishes and its checkout is removed, child B’s Planner can read code introduced by A
-when both use the same target. Engineer continues in B’s checkout.
+**Resolve integration findings.** RunWield proposes a repair child for problems found in the first
+two reviews. Later reviews check open findings and look for regressions. From the third review
+onward, users can plan another repair, pause with the report saved or take over in Code Review if
+Project checks passed or were off. Unresolved findings remain visible.
 
-**Requirement: Children are slices, and their boundaries can move.** A child moves the Epic forward; it need not be a
-finished feature by itself. Planner plans each child just before it runs and can reshape any unstarted sibling: move
-scope in or out, or split a new draft. A reshaped sibling that was approved returns to draft. Started and validated
-children keep their scope. Planner asks the user to resolve conflicts with existing requirements or started work.
+While planning repairs, the owner can defer or decline findings and give a reason for each decision.
+The Integration Gate Report and Epic Work Record retain these decisions. Later reviews leave those
+findings closed. Deferring a finding creates no follow-up Plan. If no code changes are needed, the
+owner can [verify the repair child](#validation-id-prefix-core-val) before the Epic continues.
 
-Each child’s review judges that child’s work in the context of the Epic. Reviewers can leave Integration Notes
-on the Epic for the final review. Readers can see which child each note or confirmed deviation came from.
+Users can retry integration review while repair Plans are still drafts. Started repairs must finish
+first. A retry preserves the user's edits to repair drafts.
 
-**Requirement: An Epic finishes through its integration gate.** Once all included children are Verified
-or User Verified, RunWield checks the combined code against the approved Epic. It runs the full Verification Command unless Mechanical Validation is off. It then runs an integration
-review of the whole diff and Code Review according to the user’s settings. The reviewer request and report identify
-skipped Project checks. A setup failure pauses the gate without
-saving a report or creating a repair child. A pass marks the Epic reviewed for that commit.
+**Deliver the Epic.** Users can merge the reviewed Epic branch themselves or open a pull request.
 
-The gate builds a scenario table at the Epic branch head. Each row shows the result, matching tests or files, and every
-source that claims the ID: the Epic or an included child. The Integration Reviewer uses an Epic claim with `no tagged test`
-as a place to look, like an Integration Note. A missing tag alone does not block review. The reviewer reports a finding
-if the Epic outcome is missing or broken, or if a tagged test does not exercise its scenario. Later rounds verify prior
-findings and check the repair for regressions without another scenario sweep.
+**Planned — Epic publication.** Owners can publish a verified Epic when ready. RunWield validates the
+combined changes against the current target, handles conflicts and confirms delivery. Publication
+requires an explicit owner decision.
 
-Each run that reaches integration review saves an Integration Gate Report on the Epic. The report names the checked
-commit and shows Project checks, the integration review round and result, Code Review, and the scenario table. A new
-report replaces the previous one. After a pass, the Session shows a message with a link to the report. Users can also
-run `wld plans report <epic>`.
+**Hold and resume.** Users can put a Plan **On hold** with an optional reason and resume from its
+previous stage. Holding an Epic pauses work on its children. Holding one child leaves the parent
+and siblings active. Listings distinguish held work from active and finished work.
+**Resume from hold** warns about missing or changed work. **Reset status to draft** preserves the
+Plan text and lets users keep unmerged work. Discarding work requires confirmation.
 
-Integration review and the Integration Gate Report list confirmed Epic and child deviations, including the source,
-changed requirement, replacement, and reason when available. The reviewer names each affected Epic outcome and the
-source in an advisory. Defects and missing work against the revised requirements remain findings.
+**Acceptance scenarios**
 
-**Requirement: Let the owner defer or decline integration findings.** While planning a repair child, the owner can
-confirm several finding decisions at once, with a reason for each. RunWield saves them on the Epic. Later review
-rounds ask for verdicts only on open findings and keep owner-decided findings closed. The Integration Gate Report
-and Epic Work Record list the decisions. RunWield does not create a follow-up Plan for deferred findings. If no
-findings remain, Planner can submit the repair child for review as a Plan that needs no repository changes. The
-gate waits for the child to finish, including a [no-change completion](#workflow-completion-and-automatic-recovery).
-
-Users can follow each finding from the first review through repair. Later reviews explain which
-findings remain open and whether the changes introduced regressions. A new commit on the Epic branch
-needs another review. Earlier findings and the review count stay visible.
-
-Before the third review, findings lead to a draft repair child. From the third review onward, the
-user can plan another repair, take over the whole review in Code Review if Project checks passed or were off, or
-pause with the report saved. The report distinguishes human approval from AI approval and keeps
-unresolved findings visible. A change request in Code Review starts repair without asking twice.
-
-If only unstarted repair drafts block the Epic, users can retry integration review. A successful retry
-closes the drafts it checked and records why. Drafts edited during review stay open. New findings update
-the latest repair draft and preserve the author’s other edits. Started repairs must finish before retry.
-Users can merge the reviewed Epic branch or open a pull request. They can reopen the children's saved
-[Manual QA checklists](#manual-qa-checklist).
-
-**Requirement: Hold and resume.** **On hold** means paused and resumable. A held Plan keeps its previous stage and an
-optional reason. **Resume from hold** checks for relevant changes or missing work, then resumes, warns, or offers
-recovery choices. **Reset status to draft** keeps the Plan body and offers to keep unmerged work; deleting work needs
-confirmation. Holding an Epic pauses access to its children and keeps their statuses; resume the parent before working
-on a child. A child held on its own stays held after the parent resumes. Holding one child leaves its parent and
-siblings active. Listings show held work separately from active and finished work.
-
-**Acceptance scenarios:**
-
-- A user adds a child to an Epic in one Session. Another Session sees the new child immediately, even before
-  any code has been published.
-- If the order of two children is unclear, the user can inspect either child. Automatic continuation
-  waits for the user to resolve the order.
-- A user resumes planning after an interruption. Slicer returns to the open question and preserves
-  existing children. Choosing a draft child opens Planner.
-- A child passes validation but publication fails. The Epic waits until delivery succeeds or the user
-  verifies the child. The child’s publication result remains visible in either case.
-- After a child ships, the next child on the same target starts with those changes.
-- A user retries integration review. If the review finds more problems, RunWield updates the existing
-  repair draft and keeps the user’s other edits. If the review passes, the Epic shows the reviewed commit.
-- **CORE-EPIC-1** Given an Epic whose children claim scenarios, when the Integration Gate runs, then the Epic report
-  lists each claimed scenario’s result at the Epic head commit with every source that claims it.
-- **CORE-EPIC-2** Given an Epic scenario with no tagged test, when the Integration Reviewer reviews, then the gate does
-  not block for that reason alone.
-- **CORE-EPIC-3** Given a gate pass, when the run ends, then the user sees the pass message and can open the Integration
-  Gate Report.
-- **CORE-EPIC-4** Given two open integration findings, when the owner confirms in Planner that one is deferred,
-  the next review needs a verdict only on the other. The deferred finding stays closed even if the reviewer names it.
-- **CORE-EPIC-5** Given a Planner Session for an Epic child, when the owner confirms an Epic requirement replacement,
-  the Epic stays approved and the next integration review receives the old and new text.
-- **CORE-EPIC-6** Given a delivered child with a confirmed deviation, the integration review and report name the
-  child and show the old and new requirement. The reviewer checks the revised requirement.
-- **CORE-EPIC-7** Given an Epic with deferred and won't-fix findings, its Work Record lists each decision and reason
-  under **Deferred findings**.
-- A user puts a child on hold, then pauses and resumes the parent. The child stays on hold.
-- **CORE-EPIC-8** When Architect starts a new Epic from a feature checkout without an explicit target, the Epic starts
-  from the repository default branch or configured Project target. No temporary branch remains after review assigns the
-  Epic branch.
-- **CORE-EPIC-9** When Planner opens an Epic child, including a draft with a stale target, the child opens directly on
-  its own Plan Branch from the Epic branch without creating a temporary branch. RunWield delivers the child to the Epic.
-- **CORE-EPIC-10** When an Epic child specifies another target or delivery branch, RunWield uses the Epic branch until
-  the child is detached into a standalone Plan.
+- I resume planning with Slicer and see my existing children and review feedback. After one child
+  ships, the next child on the same target can use its changes.
+- **CORE-EPIC-1**, **CORE-EPIC-2** The Epic and a child claim the same scenario. I can see both
+  sources and the result. A missing test tag alone does not block review.
+- **CORE-EPIC-3** The Integration Gate passes. I can open the report from the Session and see
+  which commit passed.
+- **CORE-EPIC-4**, **CORE-EPIC-7** I defer one finding and decline another. The next review focuses
+  on the remaining issues. The Epic Work Record lists my decisions and reasons under **Deferred findings**.
+- **CORE-EPIC-5**, **CORE-EPIC-6** I approve a change to an Epic requirement while planning a child.
+  The Epic stays approved. The reviewer checks the revised requirement. For a change approved only
+  on a child, the report names the child and shows the original and revised requirements.
+- **CORE-EPIC-8** I start an Epic from a feature branch without choosing a target. Architect uses
+  the Project target or the repository default. No temporary branch remains after review.
+- **CORE-EPIC-9** I open a child draft that names an outdated target. The child starts directly
+  from the Epic branch on its own Plan Branch and delivers back to the Epic.
+- **CORE-EPIC-10** I choose another target for a child. The new target applies only after I detach
+  the child as a standalone Plan.
+- I hold one child, then pause and resume the Epic. That child stays on hold.
 
 ### Execution, validation, and recovery
 
-After approving a Plan, I can run the work, follow validation, and see whether delivery finished. I can
-resume interrupted validation from a saved Core Session or an external host.
+Users can run an approved Plan, follow validation and see whether delivery finished. They can
+resume interrupted work from a saved Core Session or through RunWield Connect.
 
-A Quick Fix can start without a Plan. Engineer makes the change and RunWield runs Mechanical Validation when repository
-files changed, unless checks are off. Auto runs affected tests when available, using the checkout before Engineer
-starts as the baseline. Earlier user edits do not add tests. If a full check fails, the next check after repair is full.
-Engineer may end a turn in plain text without calling `task_completed` to present a root-cause diagnosis
-and proposed fix before editing, share an exploratory artifact for feedback, ask the user to verify something only they
-can check, or ask a question; RunWield keeps the Session with Engineer without labeling that pause a blocker. When a Quick Fix touches no tracked or non-ignored repository files (for
-example, only gitignored artifacts or external config), Engineer may call `task_completed` with `noRepoChanges: true` to
-skip Mechanical Validation.
-See [Agent checkout selection](#tui-conversation) for the Quick Fix directory and [Session continuity](#session-continuity)
-for the checkout checks on resume.
-If delivery stops, RunWield recovers automatically when possible and explains any decision the user needs to make.
+**Quick Fixes.** Engineer can investigate, propose a fix, share an experiment or ask for feedback
+without starting validation. A Quick Fix needs no Plan. When Engineer finishes a change to
+repository files, RunWield applies the Project's [validation policy](#validation-id-prefix-core-val).
+Changes confined to ignored files or external settings can skip Project checks. If a full check
+fails, the next check after repair is also full.
+See [checkout selection](#tui-conversation) and [Session continuity](#session-continuity).
+
+**Planned work.** Users can follow the change from approval through delivery.
 
 ```mermaid
 graph TD
@@ -907,954 +626,509 @@ graph TD
 
 #### Workflow completion and automatic recovery
 
-**Confirm delivery or preserve a way to continue.** RunWield carries an accepted delivery workflow to confirmed
-publication unless I choose to abandon it. If an approved Git Plan changes no repository files, I can confirm
-completion as User Verified without publication. A Project without Git completes verification in place. Failed checks,
-retry limits, internal errors, canceled turns, and pauses preserve my work and the next step. If I abandon the
-workflow, RunWield keeps unmerged work unless I authorize deletion or cleanup can finish without losing it.
+**Keep unfinished work available.** RunWield continues toward [confirmed delivery](#delivery-and-publication)
+unless the user abandons the work. A pause, failure or interruption preserves the work and the next
+decision. Abandoning a workflow preserves unpublished work unless the user authorizes its deletion.
 
-**Repair a rejected implementation checkpoint in the execution checkout.** In Core or through Connect, RunWield
-sends the Git hook output to the Repair Engineer in the same checkout. The Plan stays in progress until the checkpoint
-succeeds. RunWield retries the checkpoint after each repair and starts CI and AI review after success. If the repair
-limit is reached, RunWield asks before starting another repair.
+Users can open a Plan by ID to see saved progress without starting work or contacting a remote.
+They can read the Plan from another client or [take over the work](#one-writer-per-plan).
+A missing checkout or unreadable Plan leaves unrelated Plans available.
 
-**Repair rejected publication commits where they ran.** RunWield sends a rejected source seal to CI repair in the
-execution checkout. After the fix, RunWield runs validation and review again. For a rejected staging merge,
-reintegration, or conflict-repair seal, the Engineer gets the Git hook output in the saved staging checkout.
-RunWield preserves the merge parents and retries publication within the existing repair limit.
+**Resume safely.** RunWield recovers automatically when it can confirm what finished. Before retrying
+an interrupted edit or publication, it checks whether the action already succeeded. Users can resume
+an implementation or repair in the same Session and checkout, including a Quick Fix. On unchanged
+work, validation resumes from the last completed step. Earlier results and approvals stay available.
 
-**Repair failed worktree setup in the checkout where it ran.** In Core and Connect, RunWield gives the Repair
-Engineer the setup command and output. RunWield retries setup after the repair. The Plan stays ready until startup
-setup succeeds. After two automatic startup repairs, I can allow another repair, edit the Project command, or stop.
-If I stop, a later start in Core or Connect asks me to confirm or correct the command and keeps my changes.
-If startup setup moves Git history, RunWield keeps the checkout and asks me to edit the command or stop.
-For staging, RunWield keeps a rejected setup's merge state and retries within the publication repair limit.
-If staging setup moves Git history or changes the conflict stages, RunWield saves the checkout and rebuilds staging.
-It gives one repair turn for this failure and pauses if setup moves history or changes the conflict stages again.
+If RunWield needs a decision, it explains what happened, what it preserved and what each choice will
+do. Users can inspect detailed diagnostics. When a command is necessary, RunWield supplies the
+command with the values for that Project.
 
-**Validate new execution edits in the same run.** If an edit outside a Git hook changes the execution worktree,
-RunWield checks the updated candidate in the same run. It does not reuse CI results, AI review, or Code Review approval
-from the previous candidate. If a repair report, Reviewer response, or Code Review answer arrives for the previous
-candidate, RunWield ignores the answer and validates the new candidate in the same call. If CI changes the worktree
-again after one automatic retry, RunWield pauses.
+**Handle setup and Git hook failures.** Core and Connect use the failure output to repair the work.
+If setup still fails after two automatic repairs at the start of execution, users can authorize
+another repair, correct the [setup command](#execution-worktrees-and-preparation) or stop. Git hooks
+still apply when Project checks are off. A rejected commit must be fixed before delivery.
 
-**Open saved progress and continue the same work.** I can open a Plan by ID and see its saved execution,
-validation, and publication status without changing the Plan or checking a remote. I can read the Plan
-from another client or [take over the work](#one-writer-per-plan). A missing worktree can pause execution
-while the Plan and other saved work remain available.
+**Reconnect to remote work.** Project edits remain on the server. Personal saves and Session history
+remain on the laptop. On reconnect, RunWield reports what finished and what remains uncertain.
+Users choose whether to continue. See [Remote connection](#remote-connection) and
+[remote Session saves](#laptop-owned-remote-session-saves).
 
-**Resume the work that was approved.** RunWield resumes an interrupted execution or repair in the Session and
-checkout where it was left. When Validation Repair Engineer stops for input during interactive Plan validation, my
-next message goes to the same Engineer with the repair conversation and tool results. I can reply again after I reopen
-the same Session. Reopening alone does not rerun the check or send the repair instructions again. If the checkout or
-branch changed unexpectedly, RunWield preserves the work and explains what I can do next. A saved implementation or
-repair report can finish that same work after restart.
-If RunWield cannot tell which work a report belongs to, the report and changes remain available and execution
-pauses for my decision. This also applies to named Quick Fix Plans. When Engineer stops a Quick Fix repair
-with a blocker, I can continue the repair. Mechanical Validation runs before any optional
-[Manual QA checklist](#manual-qa-checklist) starts.
-
-**Recover automatically where possible.** RunWield fixes its own internal problems and resumes from the last
-completed step, preserving user content, approvals, and permissions. Opening saved progress leaves work as
-saved. If RunWield cannot verify that an action finished or that work is safe to replace, it keeps the work and
-reports what remains uncertain. It checks the result of an interrupted edit or publication before attempting
-the action again. Detailed diagnostics are available on request.
-
-**Give the user a concrete choice when needed.** When RunWield needs an outcome decision or an external
-prerequisite, it explains what happened, which work is safe, what the user can do, and what Retry will continue.
-If the user needs to run a command, RunWield provides the command with the actual values. The workflow stays
-open while it waits.
-
-**Recover after disconnect.** Remote edits and Project work remain on the server. Completed personal saves and
-Session history remain on the laptop. Reconnecting restores the saved context, checks what finished remotely,
-and reports what is still uncertain. I choose whether to continue. If delivery is confirmed for the current
-work, my next ordinary turn returns to the Project and the last selectable Agent unless I choose another.
-If I ended execution before disconnecting, reopening respects that choice. A Session that never entered
-execution keeps its chosen directory and Agent. See [Laptop-owned remote Session saves](#laptop-owned-remote-session-saves)
-and [Remote connection](#remote-connection).
-
-**Continue delivery from an external host.** After accepted Semantic Review, RunWield Connect resumes through
-the configured Code Review, recording, and publication steps. Confirmed Git delivery earns Verified. When I
-approve work in a non-Git Project, the host records the work before verification completes in place. A restart
-preserves completed decisions and work through validation, Code Review, recording, publication, and cleanup.
-Connect uses the external host for repairs and Work Records and needs no RunWield model preset. An external host can
-suggest manual checks in its conversation after delivery, except for Epic repair Plans. Core's
-[Manual QA checklist](#manual-qa-checklist) setting does not control Connect suggestions.
-See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-verification-outcomes) and
-[Connect Preview acceptance](runwield-connect-prd.md#preview-acceptance) for availability.
+**Continue through Connect.** Users can resume validation, Code Review, recording and publication
+without repeating completed decisions. Connect uses the host for repairs and Work Records without
+requiring a RunWield model preset. See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-verification-outcomes)
+and [Connect Preview availability](runwield-connect-prd.md#preview-acceptance).
 
 **Acceptance scenarios**
 
-- If two clients try to start the same Plan, only the current writer proceeds. An independent Plan can still start.
-- If a Project moves and the worktree is unavailable, I can open saved work and start other Plans.
-- If validation stops and the checked files still match, retry resumes at the saved step. A material change to the
-  code reruns the checks and Semantic Review before a new Code Review decision.
-- If a failed check leaves Validation Repair Engineer waiting for a decision, I can ask an ordinary question and
-  reopen the same Session to answer it. The Engineer sees the earlier exchange. One accepted report resumes validation
-  for that repair. A message or a report from a different repair does not advance validation.
-- If the landing branch advances during publication repair, RunWield keeps the accepted resolution and merges the new
-  commits into it. A clean merge continues to publication without repeating validation or review. If new conflicts
-  occur, RunWield resumes repair in the same staging checkout with the earlier resolution preserved.
-- If the network drops after delivery may have finished, reconnect reports what RunWield can confirm before I retry.
-  A report from earlier work cannot finish a newer execution.
-- If all automatic retries fail, the Session shows the cause, the work it preserved, and the next available action.
+- I reopen a Session while Engineer is waiting for input. I can see the earlier failure and answer
+  the question. Opening the Session alone starts no work.
+- I lose my connection during publication. On reconnect, I can see whether the change reached its
+  destination before I decide to retry.
+- I stop after setup fails. When I return, I can correct the command without losing my changes.
 
 #### Execution worktrees and preparation
 
 **Scenario ID prefix:** `CORE-EXEC`.
 
-**Execute approved work in isolation.** Approved Git work starts from **Ready for Work** in an isolated worktree.
-Existing changes in the user's checkout stay in place. First execution reuses the Plan's planning checkout, refreshes
-the saved target, and keeps local-only or local-ahead target commits. Only commits made since the planning base replay
-onto the refreshed target. Pending files and their staging state stay intact. A conflict or failed refresh leaves
-execution unstarted. RunWield takes the baseline after refresh and setup; reopening a started execution keeps its
-original baseline.
+**Run approved work in isolation.** When a Git Plan is **Ready for Work**, RunWield prepares an
+isolated worktree using the latest changes from the chosen target. It preserves local commits,
+planning edits and the user's staged and unstaged work. If the changes conflict, RunWield explains
+what needs attention before execution can start.
 
-**Prepare the worktree before Agent work.** RunWield runs the Project's configured worktree setup command, or a
-command the user confirms, before the first commit that runs the Project's Git hooks. If hooks exist and there
-is no command, RunWield asks for a command or confirmation that setup is unnecessary. RunWield remembers that
-choice and any correction for future worktrees. After a setup repair, RunWield can use a command edited in that
-checkout if the Project already has a nonempty approved command. A command from the repository cannot replace a
-missing approval or an explicit skip. If preparation fails or is canceled before first execution, the Plan stays
-ready. The worktree and setup output remain available for retry. After recreation, resuming retries unfinished
-setup without asking to recreate the worktree again. Resuming a prepared worktree reuses its setup. RunWield records
-only the edits made by setup and includes them in the next commit. Earlier user edits remain available for implementation.
+New planning, execution and Tutorial worktrees inherit local Project settings, the domain glossary
+and RunWield's Git ignore rules, including uncommitted changes. RunWield reports conflicts with the
+target branch. Validated Init changes and RunWield settings changes ship with the work.
 
-**Carry the Project's setup into new worktrees.** New planning, execution, and Tutorial worktrees carry the
-primary checkout's uncommitted Project settings, domain glossary, and RunWield-managed Git ignore rules.
-RunWield merges compatible changes from the target branch and reports conflicts before creating a worktree.
-A reused worktree keeps its own setup. Validated Init output and RunWield's settings changes land with
-the work. Unrelated user edits and staging stay intact, including if local publication stops midway.
+**Approve worktree setup.** Users can confirm or correct the Project's setup command independently
+of the Verification Command in Init. If the Project uses Git hooks and the user hasn't made a choice,
+RunWield asks for a command or lets the user skip setup. RunWield remembers the choice for future
+worktrees. A repository setting alone cannot authorize setup or override a decision to skip it.
 
-**Pick up the same worktree after an interruption.** If the worktree is still available, RunWield keeps the same
-attempt, baseline, and files. Before first execution, RunWield can restore a missing planning checkout without
-asking. After an interrupted SSH worktree replacement, opening the Plan can recover the replacement once RunWield
-confirms it is safe. Missing code does not prevent opening or editing the saved Plan.
+Planning can proceed without installing dependencies. Approved setup finishes before Engineer starts
+and before Git hooks need those dependencies. If setup fails or the user cancels, the Plan stays
+ready. Users can inspect the output and retry with their work intact.
 
-**Ask before recreating a started execution's worktree.** When the user resumes execution in `wld` and the worktree
-is missing, RunWield shows the path, warns that it cannot recover uncommitted changes, and says whether it found
-commits it can keep. **Yes** is the default. RunWield recreates the worktree, keeps verified commits or starts from
-the saved baseline, and continues in a new attempt. The approval and review baseline stay. Earlier completion and
-validation results no longer apply. **No** or closing the question leaves the Plan and repository unchanged. If
-RunWield cannot verify that recreation is safe, it reports the problem without changing the files.
+**Resume interrupted work.** Users can resume in the same files without repeating completed setup.
+The saved Plan remains editable even if its worktree is missing. Before execution starts, RunWield
+can restore a missing planning worktree automatically. Once work has started, `wld` asks before
+recreating a missing worktree. It shows the path, explains which commits it can recover and warns
+that it cannot recover uncommitted changes.
 
 **Acceptance scenarios**
 
-- I can confirm the Verification Command and worktree setup independently during Init. I can reopen Init to
-  complete a missing choice. A corrected setup command leaves the Verification Command and other settings intact.
-- Opening a draft child or refreshing its planning context preserves saved planning edits without requiring
-  dependency setup or Git hooks. Execution preparation and implementation commits run the Project's hooks.
-- If a Git hook needs dependencies, the approved setup finishes before that hook runs and before Engineer starts.
-- If a checkout has local edits before execution, I can start the approved work in isolation and keep those edits.
-- **CORE-EXEC-23** Given a started Plan whose worktree is missing, when I execute it and accept the default answer,
-  then RunWield recreates the worktree, keeps the commits it can verify, and continues execution as a new attempt.
-- **CORE-EXEC-24** Given a started Plan whose worktree is missing, when I decline to recreate it, then the Plan and
-  repository stay unchanged and I can choose again later.
-- If I have approved planned work in a non-Git Project and setup is interrupted, I can resume in the same files.
-  [Connect isolated implementation](runwield-connect-prd.md#isolated-implementation)
+- I start a Plan with edits in my primary checkout. Engineer works separately and my edits stay intact.
+- **CORE-EXEC-23** I agree to recreate a missing worktree. RunWield keeps my Plan approval and any
+  recoverable commits. The restored work must pass validation again.
+- **CORE-EXEC-24** I decline or dismiss the question. The Plan and repository stay unchanged and I
+  can decide later.
+- In a non-Git Project, I can resume interrupted setup in the same files.
+  See [Connect isolated implementation](runwield-connect-prd.md#isolated-implementation).
 
 #### Plan deviations
 
-[Approval and Plan Deviations](#approval-and-plan-deviations) describes how users confirm or decline
-changes to the saved Plan after approval.
+**Confirm changes to approved work.** During Pair or autonomous execution and repairs, the owner
+can review the original requirement, its proposed replacement and an optional reason. A change
+requires [explicit confirmation](#approval-and-plan-deviations). If the owner cancels or the host
+cannot ask, the approved requirement stays in effect. A decision applies only to the version shown.
 
-**Record a change during execution.** Plan Engineer, Frontend Engineer, and Validation Repair Engineer can propose
-a Plan Deviation during an active execution in every collaboration style and Execution Backend, including in a
-resumed or compacted Session. I confirm the requirement being replaced, its replacement, and an optional reason.
-The saved decision applies in execution, Semantic Review, and Work Records. Closing the prompt or canceling leaves
-the approved requirement in place. If the Plan or execution changes while the prompt is open, RunWield asks for a
-current decision. If the host cannot ask for confirmation, the turn stops and the work stays available.
-A uniquely quoted requirement can go to confirmation even if the saved Plan wraps the text differently. If the quote
-cannot identify one passage, RunWield returns the saved Plan text so the Agent can correct the quote without searching
-the Plan Store.
+**Choose which Plan changes.** In native RunWield, Planner and execution Agents can propose a change
+to the parent Epic while working on a child. The owner can decide on requirement changes and
+integration findings together. A deviation approved for a child stays with that child and leaves
+the Epic's requirements unchanged.
 
-**Record a change on the parent Epic.** In native RunWield, Planner can use `record_plan_deviation` for the current
-Plan's parent Epic without an active execution. Execution Agents can also select that target. The owner can confirm a
-requirement replacement, one or more finding decisions, or both in one prompt. RunWield uses the saved parent and
-checks the Epic and parent relationship again before saving. The default target remains the active execution Plan.
-
-**Show child deviations with Epic evidence.** Each confirmed deviation stays on its source Plan. Integration review,
-the Integration Gate Report, and the Epic Work Record list the child deviations. RunWield leaves the Epic body unchanged.
+**Use the revised requirement.** Confirmed changes guide execution, review and Work Records.
+The [Integration Gate](#epic-decomposition-and-hold) report and Epic Work Record identify the
+source Plan of each child deviation. The report shows the original and revised requirements and
+any reason the owner supplied.
 
 **Acceptance scenarios**
 
-- Given Pair or autonomous execution, a request to replace an approved requirement prompts for confirmation.
-- CORE-PLAN-DEV-1: A unique quote with different line wrapping prompts me to confirm the saved passage on the first call.
-- CORE-PLAN-DEV-2: A paraphrased or ambiguous quote does not prompt me. The Agent gets the saved text for a retry.
-- Given a restored execution or repair Session, I can confirm a deviation and see it after reopening the Plan.
-- If the Plan changes again while I decide, my answer only applies to the Plan I saw.
-- If confirming a child deviation is interrupted, retry keeps one saved entry on the child. The Epic reads that entry
-  for integration review and reporting. A standalone Plan or a Sequence child keeps its own entry.
+- **CORE-PLAN-DEV-1** I can see exactly which approved requirement would change and compare it
+  with the proposed wording.
+- **CORE-PLAN-DEV-2** A proposal could refer to two requirements. RunWield waits until the intended
+  requirement is clear before asking me to approve the change.
+- I reopen a child Plan after a repair. I can see the change I approved and which requirement
+  the reviewer will check.
 
 <a id="validation"></a>
 
 #### Validation (ID prefix: CORE-VAL)
 
-**Check the change against the approved Plan.** Workflow Validation applies the Project’s Mechanical Validation policy, then
-reviews the change against the approved Plan. The Plan shows whether implementation finished and whether
-validation passed. Failed checks and review findings go to a repair Agent in the execution worktree.
-See [Semantic review and repair](#semantic-review-and-repair-id-prefix-core-rev).
+**Check the approved work.** The Plan shows whether implementation finished and whether validation
+passed. RunWield applies the Project's Mechanical Validation policy, then runs
+[AI review](#semantic-review-and-repair-id-prefix-core-rev) against the approved Plan. Edits to the
+work require fresh checks and any required review decisions. [Delivery and publication](#delivery-and-publication)
+covers the exception for recorded Git hook and setup changes.
 
-**Confirm the Verification Command once.** Validation reuses the command confirmed during Init or an earlier
-validation across worktrees, repairs, and resumed Sessions. If checks are enabled and there is no command for the checkout or Project,
-RunWield asks and remembers the answer. A full-Project command chosen during planning stays with the Plan.
-A new user choice replaces a saved command. Discovery fills in missing settings and preserves confirmed
-commands, including their shell syntax and checkout-specific fixes.
+**Confirm the Verification Command once.** Users can confirm or correct the command during Init
+or validation. If checks are enabled and no command is available, RunWield asks and remembers the
+answer across worktrees, repairs and resumed Sessions. A Verification Command chosen during planning stays
+with the Plan.
 
-**Choose which checks run.** Agents run focused checks and report the commands and results. RunWield uses
-`mechanicalValidation` from the primary checkout, with a Project setting taking precedence over a personal setting.
-I can ask for a full run earlier. Outside managed work, the Agent runs the Project’s checks.
+**Choose which checks run.** Project settings override personal preferences for
+[`mechanicalValidation`](../user-documentation/settings.md#mechanical-validation). Users can request
+a full check early.
 
-| Mode             | Mechanical Validation                                                                                                                                                                                                                                                                                                                   |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auto` (default) | Run the full Verification Command for the first Plan check, after a failed Plan check, and at the Epic Integration Gate. For Quick Fixes and Plan review repairs, run affected tests when available. Review repairs compare against the last passing full check. An independent change to the candidate requires a new full Plan check. |
-| `full`           | Always run the full Verification Command. An invalid setting also uses this mode.                                                                                                                                                                                                                                                       |
-| `off`            | Skip Project checks without asking for a command. Review and delivery continue.                                                                                                                                                                                                                                                         |
+| Mode | What runs |
+| --- | --- |
+| `auto` (default) | Full checks for the first Plan validation, independent changes to the implementation, repairs after a failed Plan check and the Epic Integration Gate. Quick Fixes and repairs requested in AI review or Code Review use affected tests when available. |
+| `full` | The full Verification Command every time. RunWield also uses this mode for an invalid setting. |
+| `off` | Skip Project checks without asking for a command. Review and delivery continue. |
 
-For affected tests, RunWield substitutes the selected files for `{tests}` in `affected_tests_command`. When selection
-or command preparation fails, including when this setting is absent, RunWield runs the full Verification Command and
-shows why. Cymbal may miss tests affected by callbacks or dynamic calls. An affected run can pass even when a test it
-did not select would fail. See [Mechanical Validation settings](../user-documentation/settings.md#mechanical-validation).
+Affected tests can miss regressions outside the selected files. RunWield includes tests tagged with
+the Plan's claimed scenario IDs. If it cannot select or run affected tests, it explains why and runs
+the full command.
 
-**Confirm a Git Plan with no repository changes.** When Engineer reports completion and the execution worktree has no
-repository changes, RunWield shows the report and asks whether the Plan is complete. **Mark verified** records User
-Verified with the owner's confirmation and the report. RunWield skips Project checks, AI review, Code Review, and
-publication. The Delivery Report shows which steps did not run. RunWield records a Work Record if automatic recording is
-enabled and continues an Epic as for other completed children. RunWield cleans up the worktree and owned branch when
-cleanup is safe. A cleanup warning does not change the Plan's status.
+**Confirm completion without code changes.** If an approved Git Plan produces no repository changes,
+RunWield shows Engineer's report and asks the owner to decide.
 
-**Send follow-up to Engineer** resumes the work without using an automatic repair or review allowance. When Engineer
-reports again, RunWield checks for changes. **Come back later**, cancellation, or a host that cannot ask leaves the Plan
-Implemented with the saved question. RunWield checks for changes again before accepting an answer. If files changed,
-RunWield discards the answer and runs normal validation. Saved Quick Fix Plans and non-Git Plans keep their usual paths.
+- **Mark verified** records **User Verified**. The Delivery Report shows that Project checks, AI review,
+  Code Review and publication were skipped. Automatic recording and Epic continuation still apply.
+- **Send follow-up to Engineer** continues implementation without spending a repair or review round.
+- **Come back later** leaves the Plan **Implemented** until the owner decides.
 
-**Keep complete validation output available.** Users can read the end of the latest output and open
-the full log. They can also inspect earlier runs. If the log cannot be saved, RunWield shows the available output
-and reports the problem while keeping the actual check result.
+**Limit automatic repairs.** Each executable Plan, including each Epic child, gets three automatic
+CI repairs, separate from its three automatic AI review rounds. With checks enabled, RunWield runs
+the full Verification Command after each CI repair, including the last one. Once the automatic repairs
+run out, a failed check [requires a decision](#recovery-actions). Editing the work or reopening the
+Plan does not reset either limit.
 
-**Show what the repair verified.** After the final edit, Validation Repair Engineer reruns the checks that
-failed and focused checks for the repair. Its report gives the commands and results, identifies unverified
-items, and identifies RunWield’s pending check. A timeout or interruption is reported as incomplete
-evidence. If I ask for more help after the automatic repairs end, Engineer sees my instructions and the
-latest failure and commit, when available.
+**Show what ran.** Users can see the commands and results, read the latest output and open full
+logs for current and earlier runs. A repair report identifies what Engineer checked, what remains
+unverified and which checks are pending. A check that cannot start shows as failed. Interrupted
+validation shows as paused. If a log cannot be saved, users see a warning and the available output.
 
-**Report current results.** The status and Delivery Report distinguish a full pass, an affected pass with its test
-file count, and a skipped check. A check that cannot start reports failure. Skipped tests remain skipped. RunWield
-only uses test results from the current run. Interrupted validation shows as paused. After restart, saved checks keep
-their results and validation resumes on unchanged work. Code repairs use the check selected by the Project setting.
+Status and the Delivery Report distinguish full checks, affected checks with the number of test
+files, and skipped checks. AI review and the report show current evidence for each claimed scenario.
+Missing test tags are visible and allow delivery to continue. A test that claims a scenario without
+exercising it blocks AI review.
 
-**Show evidence for claimed scenarios.** RunWield checks each claimed Scenario ID against tests at the checked
-commit. Affected runs also include test files tagged with claimed IDs. AI review and the Delivery Report show matching
-fresh JUnit results. Without individual results, only a passing full check can report `tagged; suite passed`.
-RunWield reports a missing tag, and delivery can continue. A test that carries the ID without exercising the scenario
-makes a false evidence claim that blocks AI review.
+**Keep the Delivery Report with the Plan.** After publication, users can see the validated and
+delivered commits, check results and logs, review decisions, findings by round and the Work Record
+outcome. `wld plans report <plan>` remains available after cleanup. Add `--json` for structured results.
 
-**Ask before doing more automatic repair work.** Each executable Plan, including each Epic child, gets three
-CI repairs automatically. When enabled, the full check after a CI repair runs, even after repair three or a user-approved
-extra repair. If the check still fails after the allowance runs out, RunWield saves the failure and asks before
-another repair. The [Recovery actions](#recovery-actions) apply in a live Session and when reopening the Plan or
-resuming without a Session. A changed candidate must pass a new check. Changing files does not restore allowances.
-If RunWield cannot start a repair, it retries the handoff once. The handoff retry does not count as a CI repair.
-If both attempts fail, RunWield keeps the failed check and work, explains why the repair could not start, and offers
-**Resume repair**.
-
-**Keep validation counts with the implementation.** Plan metadata records completed full or affected checks,
-CI repairs started, full and short AI reviews accepted, and AI repairs started. Review rounds record the numeric
-findings for that round. Missing commands, operational interruptions, skips, rejected verdicts, Code Review
-revisions, and publication repairs do not add to these counts. A completed command with a nonzero exit or timeout
-counts as one run. The counts survive Session changes, retained-work replanning, reapproval, publication, and
-archive or restore. A successful destructive reset that returns the Plan to draft clears the counts. A pending or
-failed reset retains them. Counts do not depend on optional [Usage recording](#usage-measurement-and-export-id-prefix-core-usage).
-
-**Keep the Delivery Report with the Plan.** After RunWield confirms publication, the Session shows the Delivery Report.
-The report records the checked candidate, the delivered commit, the review decisions, Mechanical Validation results
-and log paths, and the Work Record outcome. The report shows the same totals and per-round findings as Plan metadata,
-including after a Code Review takeover. Use `wld plans report <plan>` after the worktree is removed. Add `--json`
-to print the structured counts and saved evidence. A report failure preserves Plan counts and does not stop confirmed
-delivery.
+The [Usage reports](#usage-reports) section defines which checks, reviews and repairs count. Plan
+totals remain available even when usage recording is off. A reporting failure leaves the counts and
+confirmed delivery intact.
 
 **Acceptance scenarios**
 
-- **CORE-VAL-1** Given a Plan that claims a scenario and a passing test named with its ID, and JUnit results at
-  `test_results_path`, when validation passes, then the Delivery Report shows `test passed` with the test name.
-- **CORE-VAL-2** Given no configured results, when the full Verification Command passes, then a tagged scenario shows as `tagged; suite passed`.
-- **CORE-VAL-3** Given a claimed scenario without a tagged test, when validation passes, then the report shows
-  `no tagged test` and delivery continues.
-- With checks enabled and no configured Verification Command, validation asks once. Repairs and resumed validation reuse the choice,
-  which remains in Project settings after worktree removal.
-- When Validation Repair Engineer reports a completed code repair, RunWield applies the Project’s check policy. If the
-  check fails, the workflow stays in repair. For a publication conflict, RunWield checks the staged merge before
-  publishing. A repair report does not make a check pass or grant permission to publish.
-- If a long validation run fails, I can find the complete log from progress and Delivery Evidence. The repair
-  Agent can read the same log, including early errors that are outside the preview.
-- If two CI runs fail with different errors, Engineer follow-up uses the latest failure and includes my instructions.
-- If the checks passed before a restart and the files are unchanged, validation resumes at Semantic Review.
-- **CORE-VAL-7** After the third automatic CI repair completes, the check still runs, including after a restart.
-  A pass advances to the next gate. A failure saves the result and asks before repair four.
-- **CORE-VAL-4** When I load an Implemented child with an exhausted failed check, Validate shows its saved choice
-  before running CI or starting an Agent. Dismissal keeps the decision. Typed retry does not approve more work.
-- **CORE-VAL-5** Continue sends the latest saved failure; follow-up sends it with my instructions. The repair gets
-  its full check. The same answer cannot start two repairs, and an answer for a changed candidate cannot start a repair.
-- **CORE-VAL-8** When I resume validation and the recorded local target and its upstream configuration are missing,
-  RunWield can restore the branch from its same-name `origin` tracking ref if a fresh fetch confirms the branch still
-  contains the recorded target commit. The saved worktree stays intact. A stale tracking ref alone does not let
-  validation continue.
-- **CORE-VAL-23** When a Git hook rejects the implementation checkpoint in Core or Connect, the Repair Engineer
-  receives the hook output in the saved execution checkout. RunWield retries the checkpoint before CI or AI review.
-  If the repair limit is reached, RunWield offers the existing repair choices and preserves the work, even when
-  Project checks are off.
-- **CORE-VAL-24** When a repair report or review answer arrives for a candidate that changed, RunWield does not use the
-  answer and runs validation on the new candidate in the same call.
-- **CORE-VAL-6** Retained work keeps its counts through reapproval, publication, archive, restore, and report
-  failure. The report matches Plan metadata. An interrupted reset retains the counts; a destructive reset that
-  finishes in draft clears them.
-- **CORE-VAL-9** When the Verification Command fails after Engineer reports completion, RunWield starts the repair in
-  a new segment without asking me. The full command runs again after the repair.
-- **CORE-VAL-10** When the repair handoff fails once, RunWield retries it and starts the repair. The retry does not use
-  a CI repair.
-- **CORE-VAL-11** When the repair handoff fails twice, RunWield pauses validation and explains the reason. The TUI
-  does not show a send failure or restore the submitted draft. **Resume repair** starts the saved repair.
-- **CORE-VAL-12** Given `auto`, a valid `affected_tests_command`, and a Plan whose full check passed, when an AI review or Code Review repair completes, then RunWield runs only tests affected since the full check and tests that carry the Plan's claimed scenario IDs.
-- **CORE-VAL-13** Given `auto`, when a full or affected Plan check fails, then the check after the CI repair runs the full Verification Command, including after a restart.
-- **CORE-VAL-14** Given `auto` and a valid `affected_tests_command`, when Engineer completes a Quick Fix or its repair, then RunWield runs affected tests, including new untracked test files. Files the user changed before the Quick Fix started do not add tests.
-- **CORE-VAL-15** Given `auto`, when RunWield cannot select or run affected tests, then it runs the full Verification Command and shows the reason.
-- **CORE-VAL-16** Given `off` and no Verification Command, when a Plan is validated, then RunWield does not ask for or run a command. AI review and delivery continue, the Delivery Report says `Skipped`, and the count of completed checks stays the same.
-- **CORE-VAL-17** Given `full` and a valid `affected_tests_command`, when any check runs, then RunWield runs the full Verification Command.
-- **CORE-VAL-18** Given `auto`, when the Epic Integration Gate runs, then it runs the full Verification Command. Given `off`, the integration review continues and its request and report say that Project checks did not run.
-- **CORE-VAL-19** Given a Plan that waits after failed CI repairs, when I set `mechanicalValidation` to `off` and resume, then validation continues to AI review without another check or repair. An edit to the setting in the execution worktree alone has no effect.
-- **CORE-VAL-20** When Engineer completes an approved Git Plan without changing repository files, RunWield asks me
-  once with the completion report. My confirmation records User Verified without checks, reviews, or publication.
-- **CORE-VAL-21** If I come back later or RunWield restarts before I answer, the Plan stays Implemented. Continuing
-  validation returns the same question without running checks or starting an Agent.
-- **CORE-VAL-22** If repository files change before RunWield saves my answer, the answer does not verify the Plan.
-  RunWield validates the updated work as usual.
+| User outcome | Scenario IDs |
+| --- | --- |
+| I can see whether a named test passed, the suite passed without individual results, or no test carries the scenario ID. | **CORE-VAL-1**, **CORE-VAL-2**, **CORE-VAL-3** |
+| The check after the third automatic CI repair fails. I can return later, authorize another repair or send instructions with the latest failure. | **CORE-VAL-4**, **CORE-VAL-5**, **CORE-VAL-7** |
+| Replanning or archiving preserves my validation totals. A completed destructive reset clears them. | **CORE-VAL-6** |
+| If my local target branch disappears, RunWield can restore it from a remote copy that still contains the original target commit. Otherwise it pauses and preserves my work. | **CORE-VAL-8** |
+| A failed check starts an automatic repair while I have repairs left. If the repair cannot start, I see why and can choose **Resume repair** without losing a repair allowance. | **CORE-VAL-9**, **CORE-VAL-10**, **CORE-VAL-11** |
+| In `auto`, a review repair runs affected tests. If the Plan check fails, the next CI repair gets a full check. | **CORE-VAL-12**, **CORE-VAL-13** |
+| In `auto`, a Quick Fix runs affected tests, including new tests. Earlier unrelated edits do not expand the selection. If selection fails, I see why the full check ran. | **CORE-VAL-14**, **CORE-VAL-15** |
+| With `full`, I always get a full check. With `auto`, the Epic Integration Gate still runs the full check. With `off`, I can resume a failed Plan and proceed to review with checks marked skipped. | **CORE-VAL-16**, **CORE-VAL-17**, **CORE-VAL-18**, **CORE-VAL-19** |
+| I defer confirmation of a Plan with no changes. When I return, I can mark it User Verified. If files changed, RunWield validates them instead. | **CORE-VAL-20**, **CORE-VAL-21**, **CORE-VAL-22** |
+| A Git hook rejects my change. RunWield uses the error to repair it and validates the revised code. An earlier review cannot approve the new work. | **CORE-VAL-23**, **CORE-VAL-24** |
 
 #### Manual QA checklist
 
-Core can suggest manual checks today. Automated Tester execution and QA Environment Profiles remain deferred.
-[Automated QA proposal](automated-qa-prd.md)
+**Generate Manual QA checklist** is off by default. Users can
+enable it in [`/settings`](../user-documentation/settings.md#manual-qa-checklist) globally or per
+Project. The Project choice takes precedence. Checklists draw on the Plan's manual checks when
+available. [Automated QA and QA Environment Profiles](automated-qa-prd.md) remain deferred.
 
-**Give the owner concrete manual checks.** Automatic generation is off by default. In
-[/settings](../user-documentation/settings.md#manual-qa-checklist), I can turn on **Generate Manual QA checklist**
-for all Projects or for this Project. An explicit Project choice takes precedence. When on, Core shows a short
-unchecked checklist after a Quick Fix passes or skips Mechanical Validation, or a standalone Plan finishes verified delivery.
-The checklist uses the Plan's manual checks first when available. I can reopen a saved checklist from the Session
-with generation off.
+When enabled, users receive a checklist after a Quick Fix passes or skips Project checks, or after
+verified delivery of a standalone Plan. Epic checklists stay with the Epic, one per delivered child
+except Integration Gate repair Plans. Users can reopen saved checklists and their edits after
+disabling generation or restoring an archived Epic.
 
-**Keep Epic checks together.** When generation is on, Core saves a checklist attachment for each delivered Epic child
-except repair Plans created by the Epic Integration Gate. Repair Plans still run Project checks, AI review, and Code
-Review under the usual settings. A retry preserves the saved checklist, including any edits, and creates no duplicate.
-Saved checklists stay with the Epic through archive and restore. Turning generation off keeps saved attachments available.
-
-**Keep advice and validation results clear.** The checklist suggests checks I can perform. Successful validation,
-verified delivery, Work Records and Epic continuation do not depend on generating or using a checklist. If generation
-fails, Core shows a warning and keeps the successful result.
+Checklist generation and completion are optional. A failure produces a warning and leaves validation,
+delivery, Work Records and Epic progress intact. Connect hosts can independently suggest manual
+checks after delivery, except for Epic repair Plans.
 
 **Acceptance scenarios**
 
-- With no preference, a Quick Fix passes its checks and returns to Engineer. A standalone Plan or Epic child finishes
-  verified delivery with a Delivery Report and no QA turn. Work Record eligibility does not change.
-- I turn generation on for all Projects and off for this Project. A delivered child here adds no checklist and the Epic
-  continues. A Project without an override inherits On and gets a checklist after verified delivery.
-- I turn generation off after receiving a checklist. I can still open the saved Session entry or Epic child attachment.
-- **CORE-VAL-25** Given Manual QA generation is on, when a repair Plan from the Epic Integration Gate finishes
-  verified delivery, then Core starts no Manual QA turn and saves no checklist. The Epic can continue.
+- I enable checklists globally and disable them for one Project. That Project stops generating
+  checklists. I can still open earlier ones in the Session or Epic.
+- **CORE-VAL-25** A repair Plan from the Epic Integration Gate finishes its usual checks and reviews.
+  The Epic continues without adding a manual checklist for that repair.
 
 #### Code Review gate
 
-**Offer Code Review before publication.** By default, RunWield offers Code Review after automated
-validation. Users can change this preference. When offered a review, I can open it, skip it, or close
-the offer to come back later. Closing or canceling an open review, including with Escape, keeps the implementation,
-checks, and review pending. Retry or `load-plan` reopens the review with a working link.
+**Requirement: Choose whether to review before publication.** By default, RunWield offers Code Review
+after automated validation. Users can open the review, skip it, or return later. In `/settings`,
+users can make review mandatory or choose **Never**. Guided Review supports **Auto**. Project
+preferences override global preferences. Users can also set the default trust level for Projects.
 
-**Keep the conversation with the reviewed change.** I can ask Engineer a question, request an edit, or do both.
-If the Git patch stays the same, Code Review reopens with the same diff, decision status, and CI results. If Engineer
-changes the patch, RunWield shows **Changes requested** and resets approval. After repair completes, RunWield runs
-CI and reopens Code Review with the new diff and the existing conversation. This repair path proceeds from CI to
-Code Review. A blocker keeps repair pending and keeps my changes. The live review URL stays the same through
-these rounds until approval.
+The TUI shows **Waiting for Code Review** with a link to the pending review, including after resume.
+Users can still type messages and run commands such as `/plan-review`. Closing the review leaves the
+work and check results intact. Users can reopen it with Retry or `load-plan`. The TUI shows the
+decision when review ends.
 
-In a non-Git Project, even a question follows the repair-and-check flow. Feedback from a review surface
-without chat also follows that flow. See [Standalone code review](#standalone-code-review) for `wld review`.
+**Requirement: Discuss the change before deciding.** Users can ask Engineer questions and request
+edits in the review. In Git Projects, an answer that leaves the code unchanged preserves the checks
+and approval status. An edit marks the review **Changes requested** and resets approval. Users see the revised
+diff and fresh check results alongside the existing conversation. Agreed scope changes require a
+confirmed [Plan Deviation](#plan-deviations).
 
-**Apply the user's decision to the displayed code.** On browser reload, the review shows the current patch.
-Approval or feedback from an older page applies only while its patch still matches. If the checkout is
-unavailable or the patch changed, RunWield keeps review open and asks me to reload. Scope changes agreed in
-chat need a confirmed [Plan Deviation](#plan-deviations).
+In a Project without Git or a review without chat, even a question triggers another round of
+checks.
 
-**Reach the live review from the terminal.** The TUI shows **Waiting for Code Review** and a clickable link
-once the review is ready, including on resume or when the browser does not open automatically. The message
-input stays available during Plan and Code Review. Immediate commands such as `/plan-review` work while the
-review waits. Ordinary messages queue until the turn can accept them. The validation progress and results
-card returns when review ends, and the review card shows the outcome.
+**Requirement: Apply decisions only to the reviewed code.** If the code changes or RunWield cannot
+verify the checkout, the review stays open. RunWield asks the user to refresh before deciding.
+Closing the review leaves approval pending and sends no draft feedback.
 
-**Change review policies in settings.** In `/settings`, I can set Code Review and Guided Review at Project or
-global scope and set the global default Project trust preference. Project overrides take precedence. Guided
-Review offers **Auto**, and Code Review's `none` setting appears as **Never**.
+**Acceptance scenarios:**
 
-**Acceptance scenarios**
+- A user closes Code Review. The Plan stays **Reviewed** and `load-plan` offers the pending review again.
+- Engineer explains a change without editing it. The user can approve immediately. After a requested
+  edit, the user reviews the updated code and checks before approving.
+- A reviewer has two tabs open. After an edit, the older tab cannot approve the previous version
+  for publication.
 
-- With default settings, I can skip Code Review or leave it pending. Setting Code Review to `always` requires it.
-- If I close a Code Review, the Plan stays **Reviewed**. Resuming with `load-plan` offers review again.
-- If the patch changes while two browser tabs show the review, only the refreshed tab showing the current patch
-  can submit a decision.
-- If Engineer answers a question without changing the patch, the same patch reopens and approval is still
-  available. If Engineer changes the patch, the same link shows the new diff after fresh checks.
-- If I request a scope change in chat and cancel the Plan Deviation prompt, the approved scope still applies.
+**Suggest code by editing the diff (unimplemented).** Reviewers should be able to edit the diff
+in standalone and Workspace Code Review and send the proposed code as feedback without changing
+Project files. The experimental **Edit code to suggest** option should be off by default and
+unavailable in Guided Review.
+
+**Target scenario.** A reviewer proposes a replacement for a line and adds a comment. They can
+send both together or discard the proposed code and keep the comment.
 
 #### Delivery and publication
 
 **Scenario ID prefix:** `CORE-PUB`.
 
-**Deliver validated work and confirm where it landed.** RunWield reports which commit it validated, which
-branch received it, and whether publication finished. I can check whether the validated commit reached the
-chosen branch. Until then, I can see that validation passed and delivery is pending. After confirmation,
-the result stays visible even if the branch or worktree is removed. A new execution has its own
-delivery status. A non-Git Project shows the result of verification in place.
+**Choose where the work lands.** A standalone Planned Change targets the starting branch unless the
+user or Project chooses another. Automatic merge is off by default. Users can change it in
+`wld settings`. Project settings take precedence over personal preferences.
 
-**Choose where a standalone Planned Change lands.** Automatic merge into the target branch is off by
-default. I can change it in `wld settings`. Project settings take precedence over personal settings.
-For a new standalone change, the starting branch is the intended target unless the user or Project names another branch.
-RunWield remembers the target even if the user switches branches. A legacy ready Plan that has no saved target or
-planning checkout keeps its earlier target fallback.
+- **Off.** RunWield publishes to `plan/<plan-name>` and reports **Ready for your merge/PR**, showing
+  both the Plan Branch and the intended target.
+- **On.** RunWield publishes directly to the intended target.
 
-- **Off.** RunWield publishes to `plan/<plan-name>`. The completion report says **Ready for your merge/PR**
-  and shows both the Plan Branch and the intended target.
-- **On.** RunWield publishes to the target branch.
+Switching branches or changing preferences leaves delivery choices for work in progress intact,
+including on retry. New work uses current preferences. Managed SSH uses the laptop's personal
+preferences. A non-Git Project can remember separate approvals for planned work and Quick Fixes.
 
-Retry keeps the selected landing branch. Confirmed publication to that branch makes the Plan **Verified**.
-Epic children deliver to the Epic branch. A Sequence child can specify a different target from its parent. If I merge
-a reviewed Epic myself, I can ask RunWield to verify the reviewed commit on the final target and generate the Epic
-Work Record. Browsing the
-Plan picker leaves publication status as saved.
+[Epic children](#epic-decomposition-and-hold) deliver to the Epic branch. A Sequence child can
+have a different target from its parent. Users who merge a reviewed Epic themselves can ask
+RunWield to confirm the reviewed commit reached the final target and generate the Epic Work Record.
 
-**Keep delivery choices with the work.** RunWield remembers the delivery choices for work already in
-progress. New work uses current preferences. In managed SSH, personal preferences come from the laptop.
-A non-Git Project can remember approval for planned work and for Quick Fixes separately.
+**Confirm delivery.** Users can see which commit passed validation, which branch received the work
+and whether delivery is still pending. RunWield marks the Plan **Verified** after confirming
+publication to the chosen branch, including its upstream when applicable. The result remains available
+after cleanup. A new execution has its own delivery status. Non-Git Projects verify work in place.
 
-**Target: Publish optional document copies.** Users can choose whether to include a Plan or Work Record
-with the code they deliver. They continue to edit the saved Project’s documents. RunWield preserves any
-independent edits to the destination and reports conflicts.
+**Target: Publish optional document copies.** Users can include a copy of the Plan or Work Record
+with the code and continue editing the original in the saved Project. RunWield preserves independent
+edits to the destination and reports conflicts.
 
-**Name the files that block publication.** If staged or working changes in the checkout holding the local
-target block delivery, RunWield lists the paths and pauses without changing those files or the branch.
-After delivery, that checkout shows the published work, even if it is another worktree. If publication
-requires a conflict repair, RunWield continues verification and publication once the repair is accepted.
-If the repository publishes the selected branch to an upstream, RunWield confirms delivery there.
+**Protect local work.** If local changes block publication, RunWield lists the affected paths and
+pauses without changing those files or the branch. Users can resolve conflicts and retry without
+losing accepted resolutions. After delivery, the checkout for the receiving branch shows the
+published work.
 
-**Publish after successful Git hook edits.** This rule covers implementation checkpoints, source seals, clean staging
-merges, repair reintegration, conflict-repair seals, and approved worktree setup. Before RunWield finishes a clean staging
-or reintegration merge with `git commit`, it runs the Project's `pre-merge-commit` hook, and `git commit` then runs
-`pre-commit`. A conflict-repair seal runs `pre-commit` only. RunWield publishes the adjusted commit with the same parents
-and records the changed files and both trees in the publication receipt. Files that commit hooks leave, before or after
-the commit, are part of the recorded Hook Adjustment. RunWield adds these files without running the hooks again.
-RunWield does not repeat CI or AI review or ask for new Code Review approval for a recorded Hook Adjustment.
+**Account for changes after review.** RunWield honors Project Git hooks. A successful hook or
+[approved setup command](#execution-worktrees-and-preparation) can change the code that ships.
+RunWield records the affected files as a **Hook Adjustment**. These changes can ship without
+another CI run, AI review or Code Review approval. Other edits require fresh validation. If a
+hook rejects a commit, RunWield reports the reason and validates the repair.
 
-**Prepare staging before a publication commit.** RunWield uses the Project's approved
-[worktree setup](#execution-worktrees-and-preparation) in the staging checkout before a merge commit or a repair
-handoff that can commit. Preparation in the execution checkout does not prepare staging. A retry reuses completed
-setup in staging when the landing tip is unchanged. RunWield restores staged resolutions when setup unstages them,
-even if another path is still in conflict.
-RunWield combines compatible setup edits with publication and asks for a conflict resolution when edits overlap and
-cannot be combined. Cancellation preserves the checkout. Publication skips setup and setup prompts when it can
-fast-forward, confirm delivery, or publish an existing commit.
+**Clean up after delivery.** By default, RunWield removes the delivered Plan's worktree and merged
+local branches. It keeps the receiving branch, including a Plan Branch that the user will merge.
+Set `cleanupMergedWorktrees` to `false` to keep Plan worktrees and branches.
 
-**Save stray staging files and continue publication.** RunWield saves files outside a recorded resolution before
-resetting its publication checkout. This includes files left in staging after a fast-forward. It reports where it saved
-the files and continues in the same run. RunWield keeps recorded resolutions and leaves the user's landing checkout
-untouched by staging recovery. If the landing branch moves before RunWield publishes a saved staging merge, a retry
-merges the reviewed source onto the new tip.
+RunWield protects local edits and unpublished commits, including work in submodules. It explains
+what it kept, where and why. Cleanup problems leave the Plan **Verified**. `wld plans doctor`
+lists remaining worktrees and branches for active and archived Plans without changing files.
+`wld plans doctor --repair` respects the cleanup preference, skips Plans in use and removes only
+what is safe to delete.
 
-**Remove worktrees and merged branches after delivery.** RunWield removes a delivered Change's worktree and
-merged local branches when `cleanupMergedWorktrees` is `true` (the default). RunWield keeps the landing branch.
-When automatic merge is off, the standalone Plan Branch stays available for my merge or pull request. Set
-`cleanupMergedWorktrees` to `false` to keep the worktree and branches. This setting does not prevent staging cleanup.
-
-**Preserve local work during cleanup.** RunWield keeps anything it cannot confirm is safe to remove and reports its
-location and why it stayed. Ignored setup files outside submodules do not block cleanup. Local edits, ignored files,
-and unpublished commits in submodules block cleanup. Cleanup problems do not change a Verified result.
-
-**Check and repair old delivery leftovers.** `wld plans doctor` reports leftovers from active and archived delivered
-Changes without changing files. `wld plans doctor --repair` removes safe leftovers and skips Plans in use. Both
-commands respect `cleanupMergedWorktrees` for Plan worktrees and branches.
-
-**Continue in the right checkout.** After publication, follow-up messages go to Engineer in the primary
-checkout, including after a Session restart. If an active parent Epic has a next step, the Epic determines
-which Agent responds. A renamed primary checkout can still receive follow-up commands when RunWield
-confirms the connection to the delivered work. If RunWield cannot identify the checkout or confirm
-delivery, it reports the checkout as unavailable and keeps the Session history.
+**Continue after delivery.** Users can resume the Session and ask Engineer to work in the primary
+checkout, even after cleanup. An active Epic can continue with its next step. If RunWield cannot
+identify the checkout or confirm delivery, it explains the problem and keeps the conversation.
 
 **Acceptance scenarios**
 
-- With automatic merge off, a standalone Plan shows its Plan Branch and intended target after delivery.
-  With automatic merge on, the validated commit lands on the intended target.
-- If I change delivery settings during publication, a retry keeps the choices I already made.
-  The next publication uses the new settings.
-- If the target checkout has blocking edits, I see the paths and can address them and retry without losing
-  the edits. Publication to a separate Plan Branch can proceed while unrelated edits remain in the primary checkout.
-- **CORE-PUB-10** When publication needs a merge commit, the repository's commit hook can use dependencies
-  installed by the approved command in the staging checkout.
-- **CORE-PUB-11** When setup fails with a resolution already staged, I can retry setup and publish the same resolution
-  with its original merge parents. I do not need to resolve or stage the files again.
-- **CORE-PUB-12** When publication can fast-forward, confirm delivery, or publish an existing commit, RunWield
-  does not run staging setup or ask for a setup command.
-- **CORE-PUB-13** After confirmed delivery, ignored setup files alone do not leave a staging checkout behind.
-- **CORE-PUB-14** After confirmed delivery, clean initialized submodules do not block staging cleanup, even if
-  they are still at an earlier published pin. RunWield keeps staging if a submodule has local edits or commits
-  that are not reachable from its remote-tracking refs.
-- **CORE-PUB-15** After confirmed delivery of an Epic child or an automatically merged standalone Plan, RunWield removes
-  its clean worktree and merged branches. The landing branch stays.
-- **CORE-PUB-16** After confirmed delivery of a standalone Plan with automatic merge off, RunWield removes its clean
-  worktree and keeps the Plan Branch available for my merge or pull request.
-- **CORE-PUB-17** When `cleanupMergedWorktrees` is `false`, confirmed delivery leaves the Plan worktree and branches in place.
-- **CORE-PUB-18** If the worktree or a submodule has local work that delivery or the submodule remote does not contain,
-  RunWield keeps the worktree, reports its location, and leaves the Plan Verified.
-- **CORE-PUB-19** `wld plans doctor` lists delivered leftovers without changing files. With `--repair`, RunWield removes only the safe ones.
-- **CORE-PUB-20** When setup unstages a resolved path while another path is still in conflict, RunWield restores the
-  staged resolution.
-- **CORE-PUB-21** When startup setup needs a command in Connect, including after I stop at the repair limit, RunWield
-  asks me to confirm or correct the command and keeps my changes.
-- **CORE-PUB-22** When RunWield finishes a clean staging or reintegration merge, it runs the Project's
-  `pre-merge-commit` hook before the commit and `pre-commit` during it. A rejection from either hook starts a staging
-  repair with the hook output. Edits from either hook are recorded in the Hook Adjustment.
-- **CORE-PUB-23** When a commit hook reformats and re-stages files during publication, RunWield publishes the commit,
-  records the adjusted files, and does not run validation again.
-- **CORE-PUB-24** When a commit hook leaves unstaged edits, RunWield adds them to the same commit with the same parents
-  and does not run the hooks again.
-- **CORE-PUB-25** When a commit hook rejects a publication commit, RunWield sends the hook output to repair in the
-  checkout where the hook ran. RunWield does not report a merge conflict for a hook rejection.
-- **CORE-PUB-26** When a hook leaves stray files in the staging checkout, RunWield saves them at a reported location
-  and continues publication in the same run.
-- **CORE-PUB-27** When the approved setup command changes files, RunWield records the change and continues.
-  When setup fails, a repair turn gets the setup output.
-- **CORE-PUB-28** When a hook leaves files in staging after a fast-forward publication, RunWield saves them at a
-  reported location, publishes without them, and removes the staging checkout.
-- **CORE-PUB-29** When the landing branch moves after RunWield saved a staging merge that it did not publish, the retry
-  merges again onto the new tip and publishes, or starts a conflict repair.
-- If I reopen a Plan after confirmed delivery and cleanup, the publication result remains available.
-- If files remain after worktree cleanup, I can find the saved files at the reported location.
-- If a reviewed worktree has been removed after delivery, a resumed Session can run follow-up commands in
-  the primary checkout.
+| User outcome | Scenario IDs |
+| --- | --- |
+| I can confirm or correct setup in Connect without losing work. My hooks have the dependencies they need. Publishing an existing commit skips setup. | **CORE-PUB-10**, **CORE-PUB-12**, **CORE-PUB-21** |
+| If setup fails, I keep my conflict resolutions. If the target advances, RunWield includes the new work or asks me to resolve conflicts. | **CORE-PUB-11**, **CORE-PUB-20**, **CORE-PUB-29** |
+| A hook or approved setup reformats files. I can see which files changed without another approval request. | **CORE-PUB-23**, **CORE-PUB-24**, **CORE-PUB-27** |
+| A hook rejects the commit. RunWield identifies the hook failure and checks the fix before delivery. | **CORE-PUB-22**, **CORE-PUB-25** |
+| Publication leaves extra files outside the delivered change. Delivery continues and I can find those files at the reported location. | **CORE-PUB-26**, **CORE-PUB-28** |
+| After delivery, I can merge my Plan Branch or open a PR. If I enabled automatic merge, the work is already on the target. I can opt out of automatic cleanup. | **CORE-PUB-15**, **CORE-PUB-16**, **CORE-PUB-17** |
+| Setup dependencies alone do not prevent cleanup. If a submodule contains unpublished work, I can still find it and use `wld plans doctor` to inspect what remains. | **CORE-PUB-13**, **CORE-PUB-14**, **CORE-PUB-18**, **CORE-PUB-19** |
 
 See [Remote connection](#remote-connection) for remote setup and cleanup, and
 [Workflow completion and automatic recovery](#workflow-completion-and-automatic-recovery) for interrupted delivery.
 
 #### Recovery actions
 
-**Choose how to recover the Plan.** When I load an in-progress, failed, or implemented Plan, RunWield offers
-the applicable actions. I can continue validation, reset to the starting point, reopen for review, or resolve a
-merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays reviewed and I can retry
-publication.
+**Choose how to continue.** Opening an unfinished Plan shows the actions available for that work.
+Users can resume validation, resolve a merge conflict, reopen review or reset the Plan. If a push
+fails, the Plan stays **Reviewed** and the user can retry publication.
 
-**Continue from the saved validation decision.** If the current check already failed and no automatic repair remains,
-RunWield asks before running CI or dispatching an Agent. **Continue validation** sends the saved failure to Engineer.
-**Send follow-up to Engineer** asks for instructions and sends them with that failure. **Come back later**, Escape,
-a blank follow-up, or an unsupported answer starts no work. Reopen the Plan to return to the decision. Ordinary chat
-and typed resume commands cannot approve more work. If RunWield detects changed files, it checks the updated work
-before sending any failure to Engineer.
+**Decide whether to repair again.** When the automatic CI repairs run out, RunWield shows the latest
+failure and waits for an explicit choice. Asking a question or reopening the Plan authorizes no work.
 
-**Replan without losing the implementation.** For an implemented Plan, including a child, I can return
-the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review
-keeps the current worktree, commits, staged and unstaged changes, and untracked files. If the recorded worktree
-is missing or on another branch, RunWield stops before changing the Plan. Later turns, including after
-a restart, stay in that worktree. If no worktree was recorded, the
-confirmation says so and existing files stay as they are. Approve & Run resumes with the
-newly approved Plan and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
-was open. An explicit reset or abandonment ends that execution. A later approval leaves the abandoned
-execution and its saved work alone.
+- **Continue validation** allows one more CI repair and its check using the saved failure.
+- **Send follow-up to Engineer** adds the user's instructions to that failure.
+- **Come back later** or dismissing the question preserves the decision for later.
 
-**Confirm a reset before discarding work.** I can reset an in-progress or implemented Plan, including a
-child, to its starting point and return it to draft for fresh approval. RunWield names the affected
-checkout and asks me to confirm.
-If the checkout changes before I confirm, RunWield asks again. A reset clears the prior execution's
-validation and publication status. Validation counts clear only when a destructive reset finishes in draft. If the reset stops partway through, the Plan shows the pending reset
-until I confirm a retry. The primary checkout, ignored files, and other worktrees stay intact.
+Once CI passes, users can also [take over from AI review](#semantic-review-and-repair-id-prefix-core-rev)
+when automatic review rounds run out.
 
-**Validate updated code before publication.** If the code changes before integration, RunWield runs new
-checks and asks for any required review decisions again. It keeps prior repair work and publication
-history. If the code is unchanged, publication can continue from where it stopped. When publication may
-already have happened, RunWield checks the result before retrying.
+**Replan without losing work.** Users can return an implemented Plan, including an Epic child, to
+draft with Planner. The current worktree, commits and uncommitted files stay intact. **Approve & Run**
+continues with the revised Plan and validates the work again.
 
-**Keep unrelated Plans available.** A missing checkout or unreadable Plan pauses the affected action and
-RunWield reports what is unavailable. It keeps the affected Plan's ID and saved work so I can retry when
-the source is available. Other Plans remain available to browse and run. Continuing existing work does not
-depend on remote branches for unrelated Epics. An archived Plan without unfinished work does not require
-publication recovery.
+**Confirm a destructive reset.** RunWield identifies the affected checkout and asks before discarding
+implementation work. A completed reset returns the Plan to draft for fresh approval and clears its
+validation results, counts and publication status. The primary checkout, ignored files and other
+worktrees stay intact. If reset stops partway through, users can see what remains and decide whether
+to retry.
 
 **Acceptance scenarios**
 
-- If the host stops just before implementation finishes, I can reopen the Plan and recover the same work.
-  Implementation is accepted only once the changes are saved. A report from an earlier attempt cannot complete the current one.
-- If an Engineer or validation repair Session is interrupted, the next reply can continue in the same
-  worktree after a restart or Session compaction.
-- If a user approves a revised Plan with committed and uncommitted repairs, both remain available in the
-  same worktree.
-- If an unpublished change has been rewritten, a retry validates the new changes. If a push may already have
-  succeeded, RunWield confirms publication before retry or cleanup.
-- If the evidence for a missing Plan is unavailable, RunWield reports the problem while preserving the saved
-  work. A separate Plan stays available to browse and validate.
+- I reopen a failed Plan and ask Engineer to address the latest error with my instructions.
+  Engineer receives both.
+- I revise an Epic child with committed changes and unfinished repairs. Both are available when
+  I approve the revised Plan.
+- I decline a reset. My implementation and validation results remain available.
 
 <a id="semantic-review-and-repair"></a>
 
 ### Semantic review and repair (ID prefix: CORE-REV)
 
-**Scope and maturity:** Current baseline. The Code Review offer and cancellation rules are in the
-[Code Review gate](#code-review-gate).
+**Scope and maturity:** Available in Core and RunWield Connect. The [Code Review gate](#code-review-gate)
+covers human review before publication.
 
-**Requirement: Resolve concrete findings through independent review.** AI review evaluates the change against the
-approved Plan and finds concrete correctness, regression, and security defects. It inspects the actual change, covers
-the material requirements, and reports every supported blocker. Reasonable interpretations of ambiguous requirements
-pass with an advisory. Maintainability and style observations stay advisory.
+**Check the change against the approved Plan.** An independent Reviewer checks whether the change
+meets the approved requirements and looks for defects, regressions and security issues. Blocking
+findings explain what fails and why. Reviewer treats style, maintainability and reasonable
+interpretations of ambiguous requirements as advisory. Final advisories stay with the
+delivered Plan, separate from approved requirements.
 
-Review also judges whether the change's tests would catch a plausible wrong implementation: whether assertions pin
-behavior, whether the named boundaries are exercised, and whether a fake bypasses the product-owned code path. A
-finding names the concrete wrong implementation that would still pass. Mechanical validation proves that tests ran. A
-repair that weakens a test to resolve a finding is a repair-introduced regression.
+Reviewer also checks whether the tests would catch a concrete defect. A blocking finding about a test
+identifies an incorrect behavior that would still pass. Weakening a test to make a finding disappear
+is a regression.
 
-**Requirement: Keep Reviewer active when AI review pauses.** In a live Session, an interrupted AI review keeps Reviewer
-as the active Agent. The next message resumes the review and supplies any new direction. Reviewer accepts steering
-while it runs. It keeps prior context and diff reads only for the same candidate and review round. An accepted
-review decision returns control to the validation workflow.
+**Review the proposed work.** In Git Projects, AI review, Engineer and Code Review compare the same
+committed and uncommitted work against the intended delivery target. Changes made only on the target
+stay out of the review. If RunWield cannot verify the comparison, it explains why and pauses.
 
-**Requirement: Review one proposed branch patch.** For Git execution, review sees the branch's proposed change relative
-to its recorded target branch: committed, staged, unstaged, and untracked work, with target-only changes excluded. The
-same full patch supplies AI review, repair context, and Code Review, including after reload. Optional reads in AI review
-leave the patch unchanged. Before-file text uses the same comparison base. Review follows the publication target's
-selected remote, not a stale local branch; local-only delivery uses the local target. A recorded remote target cannot
-silently become a local comparison if its remote is unavailable.
-A missing target, missing execution commit, or unrelated history is a recoverable comparison failure.
-Review patches use one fixed format, independent of user Git settings for prefixes, colors, external diff programs, and relative paths.
+Reviewer must examine the complete change under review before approving or rejecting it. During a full
+review, users can inspect files labeled **Inherited change**. Reviewer may skip changes that came
+unchanged from the default branch. Conflict resolutions, subsequent edits and changes of uncertain
+origin still require review.
 
-**Requirement: Read the change before deciding.** The Reviewer receives the approved Plan. Rounds one and two read the
-full diff; round two also verifies earlier findings. A later round reads a repair diff when one is available for the
-candidate; otherwise it reads the full diff. A full review must cover every changed file except those labeled
-**Inherited change**. RunWield adds the label only when Git proves that the file change came unchanged from a merged
-parent already on the Project's default branch. RunWield checks the origin tracking ref if it exists, or the local
-default branch otherwise. If RunWield cannot prove a change is inherited, the change stays required. Reading an
-inherited change is optional, and `review_diff show` still returns its full diff. Repair reviews require every file in
-the repair diff. Each round assesses every open issue. An approval or rejection with unread required parts returns
-those parts and the instructions to read them in the same review. A non-empty patch with no readable file headers stops
-the review with a clear reason before a Reviewer runs; it does not count as an empty change and cannot receive approval.
-Reading new required diff bytes does not spend the repeated protocol-error allowance; the cumulative model-turn limit
-still applies.
-In a live Session, an unchanged candidate keeps its Reviewer conversation and read receipts in the same validation
-generation and round. A changed candidate starts a fresh review context without restoring the automatic allowance.
-An unfinished Engineer repair remains with Engineer.
+**Resume or steer a review.** Users can give Reviewer new instructions while review is running or
+resume an interrupted review in the same Session. If the proposed change stays the same, Reviewer
+keeps its progress. Changes to the code or to what the comparison includes require fresh
+[validation](#validation-id-prefix-core-val). Renaming the Plan leaves the review intact.
 
-**Requirement: Distinguish repair claims from confirmed fixes.** Issue states are `new`, `fix claimed`,
-`fix confirmed`, and `fix rejected`. Each finding keeps its identity across rounds, with open and resolved items
-visible. Repair completion claims a fix for each supplied issue; independent review confirms or rejects each claim
-with a reason. Only confirmed fixes close issues. States and reasons survive recovery in the temporary ledger. In an
-accepted round, each blocking issue counts once: new, still failing, or reopened after a confirmed fix. Still failing
-and reopened findings are recurring. Confirmed fixes and advisories do not add to either count. A full review reads the
-required full diff, regardless of round number. A short review reads the required repair diff.
+**Verify fixes independently.** Users can follow each finding across rounds and see which issues
+remain open. Engineer receives the feedback, comments, images and discussion in the same Session
+and can ask for clarification. Later reviews focus on the repairs, regressions and all open findings.
+A finding closes only after Reviewer confirms the fix. If a fix falls short, Reviewer explains why
+under the original finding.
 
-**Requirement: Focused repair.** Semantic and Code Review repairs run with focused, fresh context in the same Session
-and Plan workflow, including for Frontend Engineer work. Feedback, annotations, images, and prior Code Review
-conversation reach the Agent; unclear references lead to a clarification question. A Git-backed Code Review conversation
-turn can end with a plain-text reply without a repair completion signal. It records no repair-start evidence. The
-[Code Review gate](#code-review-gate) uses patch identity to distinguish a reply from a repair and requires a confirmed
-[Plan Deviation](#plan-deviations) for scope changes; non-Git in-place turns always use repair.
+See [Usage reports](#usage-reports) for how RunWield counts review rounds, repairs and findings.
 
-**Requirement: Hand the decision to the user after automatic rounds.** Each executable Plan gets three automatic
-AI reviews and their repairs, separate from the three automatic CI repairs. Once CI passes and the AI allowance is
-spent, I can choose **Continue validation**, **Send follow-up to Engineer**, **Open code review**, or **Come back later**.
-One Continue permits up to one extra CI repair, one extra AI review, and its repair. RunWield uses each stage's automatic
-allowance first. Remaining permission survives a restart but does not stack with a new choice. A repeated over-limit
-operation requires another choice. Engineer follow-up approves only the requested repair and its check. Code Review
-can take over from AI review only after CI passes. Subsequent Code Review changes go through CI and return to Code
-Review without restarting AI review. The [Code Review gate](#code-review-gate) still applies.
+**Choose what happens after automatic review.** Each executable Plan gets three automatic AI review
+rounds and their repairs, separate from the three automatic CI repairs. When automatic review runs
+out and CI has passed, users can choose among four actions.
 
-**Requirement: Useful advisories.** Final nonblocking advisories go with the delivered Plan as labeled
-post-validation context, once. Review quality is judged by useful convergence and escaped defects.
+- **Continue validation** authorizes up to one more AI review and its repair, plus one additional
+  CI repair if needed. Further rounds beyond those limits require another decision.
+- **Send follow-up to Engineer** authorizes the requested repair and its check.
+- **Open code review** puts the user in charge. After each requested edit, RunWield runs the
+  configured checks and returns to the same Code Review. Users can request further changes
+  without a round limit or another automatic AI review.
+- **Come back later** preserves the work and the pending choice.
 
-**Acceptance scenarios:**
+**Acceptance scenarios**
 
-- **CORE-REV-7** Extra CI permission does not spend automatic AI reviews. Extra AI work does not spend automatic
-  CI repairs. If both allowances are spent, one Continue covers one extra operation of each kind. Restart keeps
-  the unused permission. A repeated extra operation needs a new choice. After passing CI, Code Review can take over.
-- **CORE-REV-8** Accepted full and short rounds save their required scopes. A new issue counts once on entry;
-  subsequent rejections count as still failing or reopened under the same ID. An accepted approval with no blockers
-  records zero findings. Rejected or replayed verdicts, confirmed fixes, and advisories add no blocking findings.
-- **CORE-REV-9** When the local target branch commits and diverges from the recorded upstream execution base while
-  sharing Git history, validation and all review surfaces (including AI review, repair context, Code Review, and
-  before-file reads) compare against the common ancestor closer to execution `HEAD`, excluding both upstream and
-  local-only target commits without pausing or changing local branches. Unrelated target histories still stop review
-  with a recoverable comparison error.
-- **CORE-REV-10** Given a full review of a candidate that merges commits already on the default branch, and a file
-  change that matches the imported parent's change exactly, the Reviewer sees the file labeled as an Inherited change.
-  The Reviewer can read it, and RunWield accepts a verdict without reading it.
-- **CORE-REV-11** Given the same merge with a conflict resolution and edits made after the merge, a verdict with
-  unread bytes in those files returns their read commands, and the review continues until they are read.
-- **CORE-REV-12** Given a merged parent that is not on the default branch, a missing default-branch ref, or a failed
-  inherited-change check, every changed file stays required, and non-merge candidates keep their current coverage.
-- Given a missing Plan requirement, the finding stays visible through repair until the Reviewer confirms the fix.
-- Given user Git settings that change diff prefixes, colors, external diff output, or relative paths, review lists every
-  changed file with its repository path. The same coverage rules apply.
-- Given a non-empty review patch with no readable file headers, the review round stops with a clear reason and no
-  Reviewer approval is recorded.
-- Given an unread diff chunk, a verdict attempt returns its path and read command; the review continues and completes
-  after every required chunk is read.
-- Given a Reviewer that reads new required diff chunks between plain-text replies, review continues past the protocol
-  correction limit without accepting a verdict before coverage is complete.
-- Given a provider disconnect or Stop during AI review, the live Session still shows Reviewer. `continue` or a new
-  instruction resumes review with prior context and diff reads. Steering during the resumed turn reaches Reviewer.
-  A changed candidate does not reuse earlier diff reads.
-- Given a round-one rejection, round two checks the whole implementation and earlier findings; later rounds check open
-  issues and repair regressions, including in a fresh process.
-- Given an incomplete fix, review records `fix rejected` with a reason under the same issue; a later confirmed fix
-  closes it.
-- Given a finding about unchanged target content, repair reports it as already satisfied with evidence, and review can
-  confirm it.
-- Given a test that would pass with a plausible wrong implementation, review reports a blocking finding that names it;
-  weak but honest assertions stay advisory.
-- Given target work imported after execution started, the patch shows only the branch's own changes.
-- Given a retained worktree and a local target behind the selected remote target, all review surfaces exclude work already
-  delivered to that remote and retain every committed and uncommitted proposal. Before-file text matches that patch.
-- Given a missing required remote target, a missing target branch, or unrelated histories, review stops with a recoverable
-  comparison failure instead of substituting a stale local branch.
-- Given a delivery target edit while Attached Semantic Review is pending, the old inspection and report are rejected
-  when their evidence is stale. Restarting review offers the current target's patch, and reading and approving that patch
-  advances to Code Review.
-- After the automatic rounds, when the user chooses Code Review and Engineer completes a requested patch change,
-  checks run and the same Code Review conversation reopens; automatic AI review does not resume.
-- Given a Git-backed Code Review question, a plain-text answer with no patch change reopens review without repair
-  evidence or another CI run, as specified by the [Code Review gate](#code-review-gate).
-- Given an edit that stops on a blocker, the prior approval is invalidated and the repair stays pending with its blocker;
-  review does not reopen over unfinished work.
-
-**Requirement: Suggest code by editing the diff.**
-
-The Reviewer receives the actual approved Plan content. Rounds one and two must read the complete diff for every changed
-file. Round three onward must read the complete repair diff and assess every open issue; those rounds do not rediscover
-unrelated defects in the original change. Both approving and rejecting require complete coverage of the relevant diff.
-An incomplete decision returns the unread file chunks and instructions for reading them, in the same review context.
-Listing files, rereading one chunk, or reading the wrong diff scope cannot satisfy coverage. Coverage proves that the
-code was supplied to the Reviewer, not that the judgment is correct.
-
-**Acceptance: Edits during Semantic Review.** Approval records the candidate supplied to the Reviewer. An edit
-made while the Reviewer is still working requires revalidation before Code Review or publication.
-If the checkout changes after the final review check, publication verifies the new Git checkpoint against the approved
-candidate before it can use that checkpoint.
-If the same worktree checkpoint later records only RunWield's own Git ignore update, the saved review remains valid
-when its original tree and the exact update can be verified.
-
-**Acceptance: Retry an interrupted Git checkpoint.** A pending receipt keeps its original target. On retry,
-RunWield checks the committed files against the accepted review and any recorded Hook Adjustment. If a publication
-hook commits adjusted files, RunWield records the adjustment and keeps the original review approval. If the source
-seal hook rejects the commit, the pending receipt retains its target and RunWield sends the work to CI repair.
-RunWield checks and reviews the repair as a new candidate in the same validation run.
-
-**Requirement: Bind saved human approval to the current candidate.**
-
-Attached Code Review uses the shared page and the project's `codeReview` mode (`none`, `ask`, or `always`). Core saves
-its pending wait with the candidate diff hash. Approval must match the current hash; changed code cannot use stale
-approval. In Core and Attached, a saved reviewed candidate that changes before approval returns to Mechanical
-Validation, configured CI, and Semantic Review before a new Code Review. Revalidation compares the patch against the
-Plan's current delivery target, as Semantic Review and Code Review do. Changing the target triggers revalidation when
-it changes the patch. An edited branch uses its own configured remote or explicit local target. A saved remote ref
-prevents silent fallback to a local checkout when the Plan still targets that branch. Plan-only edits such as a new
-title preserve review. Before a publication reservation exists, the saved checkpoint can identify the candidate only when its Plan and attempt match an attached execution checkout in the
-admitted repository. If RunWield cannot verify that checkout, it keeps Code Review closed. Publication requires its own
-reservation. Older checkpoints without candidate identity keep their existing continuation behavior until the next
-Semantic Review. Submitted Feedback becomes a `human_feedback` repair action for a fresh host worker. Core reruns
-configured re-verification before a new human review round. The host owns repair reasoning, not review gates.
-
-**Acceptance scenarios: Saved Attached Code Review.**
-
-- **Revision-safe conversation:** Given an open Code Review that receives a newer saved diff, the page sends the
-  displayed revision with the next conversation turn or decision. The same token URL stays usable; stale tabs remain
-  rejected.
-- **Diff-bound approval:** Given a saved human review and a changed candidate, Core rejects the old approval and does
-  not publish. A fresh process restores the pending review without inventing a decision.
-- **Changed candidate re-verification:** Given a reviewed candidate that changes before approval, the next validation
-  run reruns Mechanical Validation, configured CI, and Semantic Review before presenting a new Code Review, in Core
-  and Attached. A checkpoint whose attempt cannot be verified keeps Code Review paused.
-- **Feedback re-verification:** Given submitted human Feedback, a fresh host worker repairs it. Core reruns configured
-  re-verification, then presents the repaired diff in a new Code Review round before publication.
-
-**Requirement: Distinguish repair claims from confirmed fixes.**
-
-Issue states are `new`, `fix claimed`, `fix confirmed`, and `fix rejected`. Accepted repair completion claims a fix for
-each supplied open issue. Independent review confirms or rejects each claim; rejection retains the issue identity and
-explains what is still wrong. Only confirmed fixes close issues. These states and rejection reasons survive recovery.
-Metrics separately distinguish first-round findings, defects missed in the original change, repair-introduced defects,
-and existing issues still open. Origin is Reviewer attribution for diagnosis, not a new issue state or proof of cause.
-
-Semantic and human-feedback repairs receive focused, fresh context in the same user-visible Session and Plan workflow.
-Human feedback, annotations, and images must survive the handoff. Unclear references require clarification, not guesses.
-Repair is about correctness; it does not introduce Pair design checkpoints.
-
-After three automatic rounds and their repair/checks, users choose another verification round or Human Code Review.
-Choosing human review transfers the decision to the user: feedback triggers repair and CI, then returns to human review.
-No automatic round limit ends a human-driven review. A stalled Reviewer or repair Agent can be nudged in its existing
-conversation with progress preserved; every pause explains what continuing will do.
-
-When Code Review is offered, users can open it, skip it, or close the prompt to come back later. Closing keeps the
-review pending and preserves the Plan and its implementation without publishing. Loading the Plan again with `load-plan`
-and continuing validation offers the same choice again. If the reviewed code changed, validation runs again first.
-
-Canceling an open Code Review, including Escape in the terminal, leaves approval pending. Cancellation status text and
-unsubmitted draft fields never become revision feedback, approval, or counted review/revision receipts. The UI clearly
-states that review is pending and offers Retry or Plan resume; reopening presents a current working review link.
-Previously completed checks and the implementation remain available. Explicitly submitted feedback still starts repair
-and records the corresponding review decision and revision, followed by checks and another Code Review.
-
-The round limit bounds automatic review effort, not workflow life. The user can continue toward publication or
-deliberately abandon; an exhausted or stalled review cannot become an automatic terminal outcome. Internal dispatch,
-lock, and bookkeeping failures use [automatic workflow recovery](#execution-validation-and-recovery), not another review
-decision for the user.
-
-Final nonblocking advisories may accompany the delivered Plan as clearly labeled post-validation context, never new
-approved requirements or a full review diary. Revalidation must not duplicate them. Review quality is judged by useful
-convergence without more escaped defects, not approval rate alone.
-Code Review settings provide an experimental **Edit code to suggest** switch, off by default. There is no announcement
-or first-run prompt. When enabled, Edit is available in the all-files diff on both standalone and Workspace review
-pages, one file at a time, but not in Guided Review. Finished edits become suggestion annotations in the feedback. The
-browser never writes project files. The before text comes from the shared proposed-branch comparison; Workspace reads
-the execution worktree, not the primary checkout.
-
-**Acceptance scenarios:**
-
-- Given the switch is off, opening Code Review shows no Edit control or announcement dialog.
-- Given the switch is on, editing a modified or added file and clicking Suggest creates an annotation per changed
-  region. Feedback includes the suggested code and the project files remain unchanged.
-- Given a comment made on selected text during editing, discarding the edit keeps the comment and restores the diff.
-- Given a Workspace review whose worktree differs from the primary checkout, the editor shows the worktree text.
-- Given Guided Review, its diffs have no Edit control. Plan Review settings do not show the switch.
-- Given an unavailable review comparison, the diff still renders and Edit shows its unavailable reason.
+- **CORE-REV-7** I use all three automatic AI reviews. My unused CI repairs remain available.
+  If both limits are reached, I can authorize one more round of each or take over after CI passes.
+- **CORE-REV-8** Engineer reports a fix. Reviewer explains why the problem remains. I can follow
+  the same finding until Reviewer confirms the fix and see if it reopens later.
+- **CORE-REV-9** My target branch advances while I work. Reviewers see my committed and uncommitted
+  changes without unrelated changes from the target.
+- **CORE-REV-10** A merge brings in an unchanged file from the default branch. I can inspect it as
+  an **Inherited change** even if Reviewer skips it.
+- **CORE-REV-11**, **CORE-REV-12** I resolve a conflict and edit an imported file. Reviewer must
+  examine those changes and any changes RunWield cannot confirm are inherited.
+- The tests pass even though the implementation accepts an invalid input. Reviewer names the input
+  and explains which expected behavior the tests missed.
 
 ### Standalone code review
 
-**Scope and maturity:** Current local CLI behavior. Standalone Code Review works without a Plan and leaves Plan
-lifecycle and Delivery Evidence as they are. The validation gate is owned by
-[Execution, validation, and recovery](#execution-validation-and-recovery).
+**Scope and maturity:** Users can review local work from the CLI without a Plan. Standalone review
+leaves Plan status and Delivery Evidence unchanged. The [Code Review gate](#code-review-gate)
+covers review during validation.
 
-**Requirement: Review three local sources.**
+**Requirement: Choose what to review.** `wld review` shows staged, unstaged, and untracked changes.
+`wld review <branch>` shows changes on a local branch. `wld review <PR or MR URL>` opens a pull
+or merge request for the current repository. RunWield explains repository mismatches and how to
+sign in to the Forge when needed.
 
-- `wld review` compares HEAD with staged, unstaged, and untracked changes.
-- `wld review <branch>` compares a local branch with its merge base against the current checkout.
-- `wld review <PR or MR URL>` compares the fetched head with the merge base of its target branch. The URL must match a
-  remote of the current checkout. A missing or signed-out Forge CLI produces the `gh auth login` or `glab auth login`
-  command.
+**Requirement: Discuss and revise the code.** Reviewers can ask Engineer questions, send feedback,
+and request edits in a resumable Session. Uncommitted changes stay in the current checkout. Branch
+and Forge reviews keep edits separate from the user's working changes. Reviewers can reload local
+edits or refresh a PR or MR from the Forge. Decisions apply only to the version the reviewer saw.
 
-**Requirement: Discuss and edit without a Plan.** The Code Review page provides Guided Review and chat with Engineer.
-The Guided Review details button (eye icon) opens a status panel at any time. The panel shows the pre-run LLM-call
-disclosure and available run details. It opens when generation starts and closes on success. One saved Engineer Session
-serves the review and can be resumed. Branch and PR reviews create or reuse a review worktree at the first Engineer
-request; uncommitted review uses the current checkout. Users direct Engineer commits and pushes.
+**Requirement: Choose how to finish.**
 
-**Requirement: Refresh the selected Git source.** Reload reads the latest local patch from the current checkout,
-selected branch, or existing review worktree, according to the review source. A PR or MR without a review worktree
-continues to show the fetched head until Forge refresh updates it. RunWield checks the displayed patch and Git pair
-before accepting a decision. Source reads use that pair without creating a review worktree; see
-[Workspace review](./runwield-workspace-prd.md#browser-plan-review-and-workflow) for the shared reader and its fallbacks.
+- For a PR or MR, **Post comments** sends feedback without approving. **Approve** sends the comments
+  and approval. General notes, file comments, line comments, and images keep their context. RunWield
+  preserves unsent drafts if the code changes or posting fails. It flags outdated comments and
+  guidance. Retrying skips confirmed uploads and comments. If the outcome is uncertain, the
+  reviewer can check the Forge before retrying.
+- For a local branch, reviewers can send feedback to Engineer.
+- For uncommitted changes on a branch, **Approve & Commit** authorizes committing and pushing the
+  reviewed work. The action is unavailable in detached HEAD. If the push fails, the user can retry
+  with the existing commit.
 
-**Requirement: Source-specific actions.**
+Closing a review publishes nothing. RunWield preserves local edits and unpushed commits and tells
+the user where to find them. [Commit and push authorization](#work-protection) applies throughout.
 
-- **PR or MR review:** Post comments submits a neutral review; Approve submits annotations and approval. Global notes
-  become the review body; file and line comments keep their scope and side. RunWield uploads only pictures owned by
-  the review through GitHub repository attachments or GitLab project Markdown uploads. Posting requires credentials
-  that the Forge accepts for uploads. A failure leaves the draft open and never submits a text-only substitute.
-  An active retry reuses confirmed uploads and skips confirmed submissions. If the Forge could not confirm the result,
-  the reviewer checks the Forge before retrying. Posting is available while the reviewed comparison matches the PR
-  head. If the head moves, the review refreshes, keeps unsent drafts, and marks old line anchors and guide prose stale.
-  A clean review worktree fast-forwards; local work and rewritten history stay with a recovery reason.
-- **Branch review:** Engineer feedback.
-- **Uncommitted review:** Approve & Commit. Operator follows the bundled commit rules, commits, and pushes, setting
-  `origin HEAD` as upstream when needed. RunWield confirms a clean tree, a new HEAD, and upstream equality. A failed
-  push keeps the commit; a retry publishes it without another commit. Detached HEAD disables the action.
+**Requirement: Request guidance or draft review comments.** In standalone review, users start
+Guided Review or **Run AI Review** explicitly. RunWield discloses the additional model call before
+it starts. Users can follow progress, cancel, and inspect the model, elapsed time, usage, and cost
+when available.
 
-**Requirement: Draft annotations with AI review.** Standalone Code Review offers a manual **Run AI Review** control
-beside Guided Review. It discloses the additional LLM call, supports cancellation, and shows elapsed time, model,
-usage, and cost when available. The disclosure and details appear in a status panel that opens when the run starts.
-The toolbar details button (eye icon) opens the panel at any time. The run uses the bundled `review` skill (including
-project overrides), not Semantic Review, with sequential Standards, Spec, and Tests passes. It finds the spec without
-asking; without a spec, it grades no invented requirements. Findings become ordinary editable, deletable annotations labeled **AI review**, with their axis
-and blocking or advisory severity in the text. Line annotations must fit a diff hunk on the cited side; other findings
-fall back to file or general annotations and retain their cited location. On success, the panel closes. Reopen the
-panel to see per-axis counts and the spec source, or a report that the review found no issues. Reruns replace only
-unedited AI annotations. Results from an older patch add nothing. Validation-time Code Review does not offer this
-control.
+**Run AI Review** uses the bundled Review Skill or the Project's override. It checks standards,
+requirements, and tests. If no specification is available, it reports that gap and skips the
+requirements check. Reviewers can see which specification informed the review, finding counts by
+category, or confirmation that the review found no issues. This action is available only in
+standalone Code Review.
 
-**Requirement: Protect review work.** Closing the review publishes nothing. On completion, cancellation, or
-interruption, RunWield closes its Sessions and removes only its own clean worktrees whose HEAD equals upstream. Dirty
-or unpushed work stays, and RunWield reports its path and branch. Engineer starts after checkout setup completes. The
-terminal prints the review link, progress, result, cleanup outcome, and Engineer Session ID.
+Reviewers can edit, delete, or send **AI review** annotations as ordinary comments. Each finding
+identifies its category, location, and whether it is blocking or advisory. Rerunning replaces only
+unedited AI annotations. Results for an older version of the code cannot add comments.
 
 **Acceptance scenarios:**
 
-- Given staged, unstaged, and untracked edits, `wld review` shows all three. Guided Review starts only when the
-  owner clicks its toolbar button, not when review opens or the diff refreshes, regardless of diff size.
-- Given an edit after `wld review` opens, a reload shows the edit and approval from an earlier tab is rejected.
-- Given a local branch, review opens without a worktree; an Engineer request creates one and the next diff includes its
-  edits.
-- Given a PR in a matching remote, Post comments and Approve reach the Forge; a foreign repository is rejected.
-  In a checkout or linked worktree, a repository mismatch prints a concise error and exits with code 1, without a
-  stack trace or runtime-crash recovery advice.
-- Given a moved remote head, posting keeps unsent drafts, marks old line anchors and Guided Review stale, and protects
-  local edits and commits.
-- Given an authorized upload, each picture appears in its own comment. Given an upload failure or a partial GitLab
-  post, the reviewer can remove or retry unsent work without repeating confirmed uploads or comments.
-- Given failed checkout setup, an unchanged unused worktree is removed and the next Engineer request retries; changes
-  made during the failed setup stay protected.
-- Given a review worktree created after the page opened, later Guided Review jobs use that worktree.
-- Given uncommitted work, Approve & Commit succeeds after the commit and upstream checks pass; a push retry completes
-  approval with the existing commit.
-- Given review exit, clean created checkouts at upstream are removed, and dirty, unpushed, reused, and primary
-  checkouts remain.
-- Given an AI finding on a changed line, its annotation keeps the file, line range, and old or new side. A cited line
-  outside the hunks becomes a file annotation; an unchanged file becomes a general annotation with the cited location.
-- Given generated annotations, the owner can edit or delete them. Post comments and Approve keep their text, position,
-  and side; Send to Engineer includes the remaining annotation text, including axis and severity.
-- Given a rerun, owner annotations and edited AI annotations remain; unedited AI annotations are replaced.
-- Given a patch change during a run, completion reports an older diff and adds no annotations.
-- Given no discoverable spec, AI review reports no spec and makes no Spec findings against invented requirements.
-- Given a compiled review command and a different `wld` installation on PATH, AI review and Guided Review use the
-  running executable, not the other installation. Explicit provider command overrides remain available.
-- Given malformed output or provider failure, the job reports an error and the owner can rerun it.
-- Given validation-time Code Review, Run AI Review is absent; existing validation and Guided Review remain available.
+- A PR changes while a reviewer drafts a line comment. The reviewer can see the new code and
+  revisit the outdated comment before posting.
+- An image upload fails. The draft stays open with the image attached. RunWield does not publish
+  a text-only substitute.
+- A reviewer edits an AI finding, writes a comment, and reruns AI review. Both comments remain
+  as the reviewer left them.
+- A reviewer closes a branch review after Engineer makes edits. The edits remain available and
+  nothing is pushed.
 
 ### Frontend engineering and pair execution
 
-**Scope and maturity:** Current baseline across TUI, Workspace, and ACP.
+**Scope and maturity:** Pair execution is available in the TUI, Workspace, and ACP. Hosts that
+cannot pause for feedback run the Plan autonomously.
 
-**Requirement: Let the user steer visible increments.** Frontend Engineer owns work whose main outcome is visual or
-interactive, including supporting backend changes in the same slice. Users can configure its model separately. Planner
-sets outcomes, behavior, key states, accessibility, responsive expectations, and design references, and leaves visual
-treatment open when user taste is part of the work.
+**Requirement: Plan visual and interactive changes.** Frontend Engineer handles changes whose main
+outcome is visual or interactive, including supporting backend work. Users can choose its model
+separately. The Plan describes expected behavior, key states, accessibility, responsive layouts,
+and design references. Users can refine visual choices during execution.
 
-Pairing is optional. The Plan's recommendation and the host's capability select Pair or autonomous work;
-noninteractive hosts work autonomously. In Pair mode, the execution Agent implements a coherent observable increment,
-reports it in the normal conversation, and ends the turn. The user can ask questions while implementation stays
-paused, request a revision, continue,
-switch to autonomous work, or stop with work preserved, through the normal composer. Iteration keeps the same
-workflow, execution Agent, worktree, tools, attempt, and conversation. A checkpoint does not switch Plan Engineer to
-the Quick Fix Engineer.
+**Requirement: Let the user steer the work.** Users can choose Pair or autonomous execution.
+In Pair mode, the Agent pauses after each visible improvement. The checkpoint report explains
+what changed, shows evidence, identifies problems, and suggests the next step. The TUI shows
+the full report in the conversation.
 
-**Requirement: Readable checkpoint reports.** Reports use Markdown with bold section titles and blank lines between
-sections, with evidence, diagnostics, and proposed next increments in separate sections. The TUI shows reports
-rendered and expanded.
+Users can ask questions while work stays paused, request a revision, continue, switch to autonomous
+execution, or stop and resume later. Only a subsequent user reply can authorize more work or accept
+the final result. Reloading or compacting the conversation preserves the pending checkpoint.
+Refinements continue with the same Agent in the same conversation. Material changes to scope
+return to planning.
 
-**Requirement: Only a later user turn resolves a checkpoint.** A typed checkpoint resolution based on a later genuine
-user turn resumes implementation or authorizes completion. Final approval uses the same report-and-reply flow. Reload
-and compaction keep the active checkpoint. Material scope changes return to planning; ordinary refinements continue.
-
-**Requirement: Validation stays in force.** Both styles verify in a real browser when one is available and follow the
-project's existing tests. A new browser test framework needs an explicit Plan decision. Workflow Validation runs after
-Pair feedback as usual. Passive metrics measure revision cycles, completion, and checkpoint fatigue without screenshots
-or feedback text.
+**Requirement: Verify the result in either mode.** Both modes use the Project's tests and verify
+browser behavior in a real browser when available. Adding a browser test framework requires a Plan
+decision. After the user accepts the final Pair checkpoint, the usual [validation](#validation-id-prefix-core-val)
+still applies.
 
 **Acceptance scenarios:**
 
-- Given Pair on TUI, Workspace, or ACP, when an increment is ready, its report ends the turn and the conversation
-  accepts questions, revisions, continuation, autonomous switching, or Stop.
-- Given a report with evidence, diagnostics, and a next increment, the TUI shows it rendered and expanded.
-- Given a Plan Engineer checkpoint, Plan Engineer stays active while waiting for feedback and after continuation.
-- Given an open checkpoint, only a later accepted user turn resolves it.
-- Given a final increment, Workflow Validation starts after the user accepts it and the Agent submits completion again.
-- Given a stopped Pair execution, work and workflow state stay available for a later resume.
-- Given a noninteractive host, the same Plan runs autonomously and validates normally.
+- A user asks why a layout changed. The Agent answers and waits. The user requests a revision
+  and sees the revised layout at the next checkpoint.
+- A user stops at a checkpoint and resumes later. Their work and the pending decision are still
+  available.
+- A user accepts the final change. RunWield validates the work before delivery.
 
 ### Theme selection
 
@@ -1884,353 +1158,216 @@ theme activates only its theme content. See the [theme reference](../user-docume
 
 ### Project context and initialization
 
-Users can open a saved Project before it contains any Plans. The
+**Scope and maturity:** Project context and Init are available today. A concise Project Brief and
+further code search and impact analysis improvements are planned.
+
+**Requirement: Recognize the Project.** Users can open a Project before it has any Plans. The
 [Project identity rules](#project-identity) apply across CLI, TUI, Workspace, Connect, and ACP.
+Opening the same Project from two clients, subfolders, or linked worktrees gives users the same
+saved work. Each Session works in the folder the user chose.
 
-Project context and Init are available today. A shorter Project Brief and further code-intelligence improvements
-are planned. Opening a remote connection alone creates neither an initialized Project nor a saved Session. See
-[Remote connection](#remote-connection) for supported setups.
+**Requirement: Confirm work in sensitive folders.** When a user starts local CLI or TUI work in
+their home folder, a filesystem root, or a system directory, RunWield shows the path and asks
+“System or home folder detected. Continue?” **Quit** is the default. Canceling stops startup before
+any Project work or Session creation. **Continue** applies only to this launch. Noninteractive
+commands require an explicit `--allow-system-directory` acknowledgment.
 
-**Requirement: Confirm home and system folder use.**
+RunWield skips automatic Init, Tutorial, and starter offers in these folders. Users can still
+request Init or the Tutorial and review the usual consent prompts.
 
-Before local project CLI dispatch or direct TUI startup, RunWield warns “System or home folder detected. Continue?” with
-the selected path and Continue/Quit choices. Quit is the default; cancellation stops before project work or Session
-creation. The policy matches the current account home, filesystem roots, and a fixed cross-platform system-directory
-list by exact normalized or canonical equality. Symlink aliases match; ordinary descendants and similarly named folders
-do not. Consent applies only to the same inspected directory in this invocation, not a persistent trusted-folder
-setting.
+**Requirement: Keep remote history with the right Project.** SSH aliases for the same account,
+host, and Project open the same history. When a changed address or host key makes a match uncertain,
+RunWield shows the possible matches and asks before reusing history. For a changed key, users see
+both fingerprints. RunWield remembers the choice. Canceling stops startup without saving a choice.
 
-Noninteractive project commands refuse with nonzero status and stderr guidance unless a leading
-`--allow-system-directory` flag acknowledges the directory. This flag does not consume piped request input, change
-`--continue`, or bypass Init's file consent. Help, version, global commands, Workspace services, ACP, MCP, and remote
-connections retain their existing behavior. This warning is consent, not a security sandbox or universal unsafe-path
-detector.
-
-Opening a subdirectory or linked worktree opens the same Project. If two clients open a new Project at the
-same time, both find it under the same ID. A different repository opened at a previously used path must meet
-the same [Project matching rules](#project-identity) before it can access the saved Project.
-
-Running `wld` directly in an SSH shell uses that account's saved Sessions. With an explicitly mounted
-personal Plan Store, the user can open the matching laptop Project's Plans and Work Records. Moving the remote
-checkout preserves its saved Sessions when RunWield can match the Project. A different repository in the old
-location cannot open those Sessions.
-
-With `wld remote`, users access their laptop's Plans, Work Records, and Sessions. Commands and Git changes run
-on the remote host. A dropped connection leaves saved work available on the laptop. See
-[Session continuity](#session-continuity) for saved remote history.
-
-**Requirement: Keep project knowledge correctly scoped.** Keep the remote project locator separate from execution cwd.
-
-Laptop history identifies a remote project by exact host identity plus its canonical remote project root. Host identity
-uses the effective hostname, user, and port from OpenSSH configuration and the verified host key fingerprint. The typed
-SSH alias is a display label, not identity. Aliases with all the same values reuse identity. A partly matching identity
-asks once before the TUI opens: with the same root and user, either the non-null fingerprint matches but the hostname or
-port changed, or the hostname and port match but the fingerprint changed. The question lists each matching saved project.
-A key change shows both fingerprints and states that OpenSSH accepted the new key. Yes reuses the selected saved
-project's identity, history, and Memory key. No keeps a distinct target. Both answers are saved. Cancellation or invalid
-input stops startup without saving an answer. A different user, root, or address together with a different key never
-asks and never reuses history. If OpenSSH reports a host certificate but no stable host key fingerprint, the fingerprint
-is `null`; exact matching then uses hostname, user, port, and that `null` value. Two `null` fingerprints do not prove a
-shared key. A change between `null` and a known fingerprint at the same address requires confirmation. OpenSSH host
-verification still applies. A failed SSH handshake cannot establish identity; its diagnostic remains visible even if
-SSH closes the resolver request pipe before reading it.
-
-The root is remote `primaryRoot`, then `gitRoot`, then `cwd` when the preceding value is absent. A worktree shares its
-primary checkout's project identity; each Session stores execution cwd separately. Neither temporary personal mount
-paths nor laptop paths identify the project. Local history surfaces do not treat a remote root as a laptop directory.
-Records without a remote locator remain local. Remote Memory binding is separate from Session identity and follows
-[project knowledge](#project-context-and-initialization). A confirmed host uses the saved project's Memory key and any
-existing collection binding.
-
-**Remote project locator acceptance scenarios:**
-
-- Given two remote hosts with same-named folders, their Session project identities remain distinct. Two aliases with
-  the same effective hostname, user, port, fingerprint, and project root reuse history without a question.
-- Given a saved DNS target and an IP target with the same user, root, and host key, Yes reuses the saved project's
-  Sessions and Memory collection. A later IP connection does not ask again.
-- Given a changed key at the same hostname and port, the question shows both fingerprints. No keeps history separate,
-  and a later connection with that identity does not ask again.
-- Given a different user or root, no confirmation appears and history stays separate, even with a matching host key.
-- Given a host-verification failure before SSH reads the resolver request, startup rejects with the SSH diagnostic,
-  not a request-pipe error, and establishes no host identity.
-- Given a remote worktree, its history belongs to the primary checkout's project while tools use its own execution cwd.
-- Given a certificate connection without a reported stable fingerprint, an exact hostname, user, port, and `null`
-  fingerprint match reuses its host identity. A different hostname cannot match on `null` fingerprints alone; a change
-  between `null` and a known fingerprint at the same address asks for confirmation.
-
-- Given an exact home or listed system directory, when project startup begins, no project work starts before Continue.
-  Quit, Escape, Ctrl-C, and cancellation stop startup. A later process asks again.
-- Given Continue, automatic Init, Tutorial, and empty-folder starter offers are absent and their stored markers are
-  unchanged. Explicit Init and Onboard remain available with their normal consent.
-- Given an ordinary descendant such as `~/projects/app`, `/opt/app`, or `/tmp/app`, startup keeps its normal offers.
-- Given piped `guided-review` input at home, startup refuses before reading it unless the leading acknowledgement is
-  supplied.
-
-**Requirement: Preserve useful project facts and retrieve relevant context.**
-
-- **Mnemoteca:** project/global persistent memory for preferences, project facts, and critical context. The Memory tool,
-  core injection, and local `/sleep` share one collection resolver. Git worktrees and subfolders use the main checkout’s
-  collection; existing main-checkout names stay unchanged.
-- **Init:** `wld init` / `/init` explores the project, confirms verification setup, writes context, stores memories, and
-  records initialization. It does not search for fake test seams or require a test-seam risk report; that audit is an
-  explicit bundled `/test-seams` Prompt Template invocation.
-- **Sleep:** `wld sleep` / `/sleep` runs local memory and context cleanup prompts. Remote `/sleep` is deferred and
-  reports that it is not available without a backup, Agent switch, or Memory operation.
-- **Cymbal:** external semantic/structural code intelligence for search, symbol lookup, impact analysis, tracing, and
-  related code queries.
-  [Native capability ownership](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-capabilities.md)
-- **Snip:** optional, fail-open filtering of command output into compact diagnostics. RunWield wraps only an eligible
-  leading plain command, preserving shell syntax, exit status, and output destinations under the Snip filtering contract.
-  Unsupported constructs, live expansions, and stderr redirections pass through unchanged.
-- **Project context:** `docs/domain-language.md`, memories, settings, and Plan files provide durable project knowledge.
-
-**Requirement: Read and update the same local memories.** Remote recall, store, delete, and core injection
-use the authenticated laptop service. Writes are acknowledged after Mnemoteca completes; retries keep one request id.
-Only the bound collection and global scope are available. Personal Memory requires no server-side Mnemoteca binary. The
-remote key is the lower-case resolved SSH hostname, user, port, and primary project root, without the host key. A
-confirmed host uses the saved project's collection binding. The default collection is the admitted Project ID.
-The laptop independently verifies it before serving remote Memory. With no saved binding, an exact folder-name match to a local Session project asks whether it
-is the same project. Yes shares the local resolver’s collection; No keeps the normal remote
-collection. Several matches are listed separately. Either answer is saved before opening the TUI, and reconnect does not
-ask again. A Memory collection without a local Session project never triggers a question. Shared Memory does not merge
-Sessions. [Work Record search](#work-records) includes changes another host saved to the same Project.
-With managed SSH, a save reports success once the change is saved on the laptop.
-
-**Remote Memory acceptance scenarios:**
-
-- A same-project Yes answer makes a local memory available remotely and a remote store available locally before
-  disconnect.
-- A No answer or no local namesake creates a separate collection. Reconnect reuses the saved binding. Without a local
-  namesake, no question appears.
-- A repeated write request adds one memory. A request for another project’s collection is refused.
-- Given global and selected project memories, remote recall returns the correct scopes. A successful store or delete
-  is visible locally before disconnect.
-- Given unrelated same-named remote folders, their project memories remain distinct unless the user selects shared
-  project memories.
-- A core memory stored from the main checkout appears in a worktree prompt. Remote `/sleep` starts no backup, Agent
-  switch, or Memory operation.
-
-**Requirement: Discover and retain both project commands during Init.** Init discovers repository-supported verification
-and fresh-worktree setup candidates, asks the user to confirm each (including no setup required), and saves them in
-`.wld/settings.json` through one tool that accepts either command or both. Omitted commands remain unchanged. Discovery
-must not run installers. Init cannot claim completion until both choices are saved. Explicit `/init` may run again for
-an older initialized project whose setup command is missing.
-
-**Requirement: Init asks before it writes project files.** Before Init starts its Agent or writes files, it asks
-permission and lists `.wld/settings.json` (project settings, Verification Command, and worktree setup command),
-`docs/domain-language.md`
-(project glossary), and `.gitignore` (managed runtime ignore rules), and discloses internal state, indexing, and
-project memories. This applies to CLI Init, `/init`, startup, and Tutorial entry. Init runs on surfaces that can show
-this confirmation; elsewhere it stops and explains. Accepting continues. Declining or
-canceling stops Init with its files as they were and tells the user to run `/init` later.
-
-**Requirement: Keep memory current and subordinate to project authority.** Agent memory keeps current durable
-decisions, preferences, constraints, rationale, and reusable lessons. Agents store a durable lesson when one exists and
-keep routine bookkeeping such as release dates, commit hashes, PR inventories, test counts, and completion receipts out
-of memory. Historical detail stays when it explains a current decision. Proposed work stays labeled as proposed.
-
-Core Memories are strong guidance; other Memories are useful, non-authoritative context. Neither overrides the user,
-current project documentation, the applicable Plan, or code as evidence of implemented behavior. The user decides
-intent, docs and Plans define requirements and scope, and code shows what is implemented. Agents resolve memory
-conflicts against those authorities and treat current implementation as context for requested changes, not a veto.
-
-Sleep applies the same policy: it corrects outdated guidance, removes routine bookkeeping, and keeps useful decisions
-and lessons, stating the current rule directly. Cleanup keeps a backup and deletion manifest, verifies replacements
-before it removes source memories, and leaves unrelated memories unchanged.
-
-**Requirement: Glossaries follow the project.** A project can keep one glossary for several contexts or a map of
-separate glossaries. Agents discover model boundaries from behavior, terminology, and ownership.
-
-**Requirement: Efficient, accurate code tools.** Failed edits report the underlying error, and Agents retrieve the
-source they need. Agents can request up to five known source or outline reads at once; results keep request order and
-each reports its own success, failure, and truncation within a shared response limit. Agents request narrower reads
-for truncated content. Failed code queries report failure; a successful empty query reports success.
+Running `wld` in an SSH shell uses that account's Sessions. [Managed remote connections](#remote-connection)
+use the laptop's [remote Session history](#laptop-owned-remote-session-saves). Connecting alone
+neither initializes a Project nor saves a Session.
 
 **Acceptance scenarios:**
 
-- Given an existing project, when Init completes, the glossary and saved facts provide terminology and context for
-  later work.
-- Given a fresh project, Init lists the three files and their purposes before it writes or starts a model turn.
-  Declining leaves the files as they were and suggests `/init`.
-- Given a routine release or successful test run, the Agent stores at most a reusable lesson from it.
-- Given a Memory that conflicts with the user, current docs, the Plan, or code, the Agent follows the authority and
-  corrects the memory.
-- Given a superseded or mixed Memory, Sleep keeps a verified current lesson and the backup keeps the old record.
-- Given a glossary map, Agents follow its links regardless of code layout.
-- Given batched reads where one target is missing, the successful results stay visible in request order.
-- Given a shell loop, conditional, function, group, heredoc, or stderr redirection, Snip leaves the command unchanged.
-- Given an eligible leading command followed by a pipeline or `&&`/`||` chain, Snip wraps only that command, runs it
-  once, preserves its exit status and output destinations, and leaves the rest of the shell program unchanged.
+- A user continues in their home folder and sees no setup offers. Starting in an ordinary Project
+  under that folder still offers setup.
+- A user moves a remote checkout. RunWield recognizes the same Project and preserves access to its
+  Sessions. A different repository at the old path cannot open them.
+- Two unrelated servers have folders with the same name. Each keeps its own Session history.
 
-**Target: concise project briefing.** Compressed project context where it is useful, without filling every prompt.
-Future code-intelligence work addresses demonstrated gaps in finding code, understanding dependencies, and assessing
-change impact.
+#### Project knowledge and Memory
+
+**Requirement: Recall the right memories.** Mnemoteca keeps Project memories separate from global
+preferences. A Project's checkouts, worktrees, and subfolders share its memories. Remote users can
+read, save, and delete memories on the laptop for the selected Project and global scope.
+
+When a remote folder matches the name of a local Project with saved Sessions, users can share
+that Project's memories or keep them separate. RunWield remembers the choice. Sharing
+memories leaves each Project's Sessions separate.
+
+**Requirement: Keep guidance current.** Agents remember decisions, preferences, constraints,
+rationale, and reusable lessons. They distinguish proposals from decisions and omit routine
+bookkeeping. Core Memories carry extra weight. When a memory conflicts with current evidence,
+Agents correct it. The user decides intent, current documentation and Plans define scope, and
+the code shows what the product does today.
+
+Users can run `wld sleep` or `/sleep` locally to update stale guidance and remove obsolete memories.
+Cleanup keeps a backup and leaves unrelated memories intact. Remote `/sleep` is deferred.
+
+**Requirement: Use the Project's terminology.** Agents follow the Project's glossary or its map of
+domain-specific glossaries, even when the code is organized differently.
+
+**Requirement: Find and understand code.** Agents use Cymbal to search code, find symbols, trace
+dependencies, and assess the impact of a change. Users and Agents can distinguish an empty search
+result from a failed query. Reads identify missing or incomplete results, and failed edits explain
+the cause. Optional Snip filtering shortens command output while preserving command behavior,
+exit status, and output destinations.
+
+**Acceptance scenarios:**
+
+- A user shares memories between a local and a remote Project. A decision saved remotely is
+  available on the laptop before disconnecting. Reconnecting keeps the sharing choice.
+- A command in the current Plan supersedes an old memory. The Agent follows the Plan and corrects
+  the memory.
+- An Agent asks for several files. One is missing. The Agent gets the other files and can tell
+  which read failed.
 
 #### Init offers (ID prefix: CORE-INIT)
 
-**Requirement: Offer Init once per Project.** Startup and the Tutorial share the same Init decision. RunWield records
-an answer for the Project ID, so the decision applies in all checkouts and subfolders of that Project. Successful
-Init also ends automatic offers. RunWield leaves old directory-based Init decisions in place and ignores them. An
-existing Project can receive one new offer.
+**Requirement: Offer Init once per Project.** Startup and the [Tutorial](#tutorial) share the
+user's decision across the Project. Answering the offer or completing Init ends automatic offers.
+Users can still run `wld init` or `/init` explicitly.
 
-An answer to the offer does not grant permission to write files or mark Init complete. If the primary checkout has no
-nonempty glossary or still needs a setup command, the user can run `/init` or `wld init` without another automatic
-offer. If no Project ID is available, RunWield can ask in the current Session without creating a Project to save the
-answer.
+**Requirement: Ask before changing Project files.** Before starting the Init Agent or writing
+files, RunWield asks for permission and explains which files it may create or change.
+
+- `.wld/settings.json` holds Project settings, the Verification Command, and worktree setup.
+- `docs/domain-language.md` records the Project's terms and concepts.
+- `.gitignore` keeps RunWield's runtime files out of Git and preserves unrelated rules.
+
+The prompt also explains that RunWield keeps workflow state, indexes the codebase, and saves
+Project memories. If the user declines or cancels, Init leaves the files unchanged and explains
+how to run `/init` later. If the interface cannot ask for consent, Init stops and explains why.
+
+**Requirement: Confirm how to prepare and verify the Project.** Init inspects the Project without
+running installers. Users confirm the Verification Command and how to prepare a new worktree,
+including whether it needs any setup. Init saves both choices before reporting completion.
 
 **Acceptance scenarios:**
 
-- **CORE-INIT-3:** Given an eligible Project, when I decline Init at startup or in the Tutorial, then neither asks
-  again in another Session, subfolder, or linked worktree of that Project.
-- **CORE-INIT-4:** Given an old path record or a different Project at the same path, when I open a Project with a new
-  ID, then it inherits neither offer nor completion. The original ID keeps its decisions across locations.
-- **CORE-INIT-5:** Given successful Init, when I open a worktree, then RunWield recognizes completion using the primary
-  checkout’s glossary. If that glossary is missing or empty, I can run Init explicitly without another automatic offer.
-- **CORE-INIT-6:** Given I accept the Init offer but refuse permission to write files, when I reopen the Project, then
-  Init remains incomplete and available explicitly without another offer.
+- **CORE-INIT-3:** A user declines Init at startup in a worktree. Neither startup nor the Tutorial
+  asks again in any checkout or subfolder of that Project.
+- **CORE-INIT-4:** The Init decision follows a Project when it moves. A different Project at the
+  old path gets its own offer and starts without the previous Project's completion status.
+- **CORE-INIT-5:** A linked worktree recognizes completed Init. If the main checkout's glossary is
+  missing or empty, the user can rerun Init without another automatic offer.
+- **CORE-INIT-6:** A user accepts the offer but declines file changes. Init stays incomplete.
+  The user can run it manually without another automatic offer.
 
 ### Tutorial
 
-**Scope and maturity:** Current TUI baseline. Workspace-native Tutorial controls are deferred.
+**Scope and maturity:** Available in the TUI. Workspace Tutorial controls are deferred.
 
-Home and classified system folders are not eligible for automatic offers, even after Continue.
+**Requirement: Let users choose a guided first change.** After model setup, RunWield offers the
+Tutorial once in an eligible new Session, including in an empty Project. Before users choose
+**Start** or **Skip**, the offer names the Project and explains that the Tutorial uses the
+configured model to make a real change. Users review the Plan before implementation, and the
+usual checks and delivery approvals apply. The [Init offer](#init-offers-id-prefix-core-init)
+remains a separate decision.
 
-**Requirement: Offer an optional guided first change.** On one eligible new TUI Session, RunWield offers a Tutorial
-after model setup and the Init decision. The offer shows the current project and states that starting makes a real
-project change, uses the configured model, needs Plan Review, and keeps normal checks and delivery approvals. Start and
-Skip are explicit choices. The offer and Skip use no model and save no Session, Plan, or file; a separately accepted
-Init writes its own files. Skip or cancellation turns off automatic offers for this user in all projects. `/onboard`
-and interactive `wld onboard` stay available and show the same consent first; non-interactive `wld onboard` exits
-without work. An Empty Project Directory receives the same offer after model setup. After Start, the optional Init
-step follows the shared [Init offer rule](#init-offers-id-prefix-core-init) before Tutorial discovery.
+Viewing or skipping the offer uses no model and saves no Session, Plan, or Project file.
+Skipping or canceling the offer ends automatic Tutorial offers across all Projects for that user.
+Users can still start with `/onboard` or interactive `wld onboard`. Both ask for consent.
+Noninteractive `wld onboard` exits without starting work.
 
-**Requirement: Teach through a real workflow.** After Start, Planner inspects a bounded area and suggests up to three
-small changes; in an Empty Project Directory, up to three small starter projects. The selected change uses the normal
-Plan Review, execution, checks, AI review, optional Code Review, delivery, and Work Record generation. Teaching messages
-follow real workflow events and have no workflow authority. A RunWield Verified and published change receives the
-Tutorial recap; other outcomes keep their own labels. At the Plan Review checkpoint, the user can continue with
-guidance, continue without it, or cancel. Guidance state survives execution and repair transcript rollover; on resume,
-RunWield asks before it restores guidance.
+**Requirement: Guide a real change.** After **Start**, Planner suggests up to three small
+improvements or, for an empty folder, starter projects. Planner waits for the user to choose
+a suggestion or propose their own change before drafting a Plan. At [Plan Review](#plan-review),
+users can continue with guidance, continue without it, or cancel. RunWield asks before restoring
+guidance when the user resumes a Session.
+
+**Requirement: Show what the user accomplished.** Users see a recap once the change is
+RunWield Verified and published. They can revisit it when they reopen the Session. Other outcomes
+keep their actual status.
 
 **Acceptance scenarios:**
 
-- Given an eligible new TUI Session, the offer shows the warning and project path; Skip returns to ordinary input and
-  ends automatic offers everywhere.
-- Given a permanent Skip, `/onboard` still shows the warning before setup, Init, or model work.
-- Given an Empty Project Directory, Start leads Planner to offer up to three starter projects before any Plan or file.
-- Given Start and a selected improvement, one draft Plan enters Plan Review with its normal meanings.
-- Given Init's placeholder Verification Command, teaching identifies it as a placeholder.
-- Given confirmed RunWield Verified publication, the recap uses the Plan, Work Record, and review artifacts; reopening
-  the Session restores the recap from delivery evidence.
-- Given a completed Tutorial, the [next-step menu](#tui-conversation) appears at the input area.
+- A user skips the Tutorial in one Project. Another Project offers Init independently. The user
+  can still run `/onboard` and see the warning before starting.
+- A user chooses a starter project in an empty folder and reviews the draft Plan before any
+  implementation begins. Guidance identifies a placeholder Verification Command.
+- After verified publication, the user sees the recap and [next-step menu](#tui-conversation).
 
 ### Compaction and image context
 
-**Scope and maturity:** Current baseline. Long-run resilience is target scope in
-[Session Context Resilience](session-context-resilience-prd.md).
+**Scope and maturity:** Compaction and image inspection are available today. Removing a Session's
+images when the user deletes it is planned. [Session Context Resilience](session-context-resilience-prd.md)
+covers further work on long conversations.
 
-**Requirement: Keep useful conversation context.** `/compact` summarizes a growing conversation, with optional emphasis
-instructions. Automatic compaction relieves context pressure. Engineer-family Agents compact early, at 60% of the
-context window or 120,000 tokens, whichever comes first; other Agents use the configured threshold. Users see progress,
-completion, failure, and whether input is needed; Escape cancels. Compaction keeps the goal, constraints, decisions,
-progress, relevant file context, recent activity, and saved [Named Invocation](#agent-and-skill-customization)
-expansions. Failed or canceled compaction leaves the work available and reports its real outcome.
+**Requirement: Continue a long conversation.** RunWield summarizes the conversation automatically
+as it approaches the model's limit. Engineering Agents compact earlier. Users can run `/compact`
+and say what to emphasize. RunWield shows progress, asks for input when needed, and
+reports the outcome. Users can cancel with Escape. A cancellation or failure keeps their work
+available. If a request still exceeds the model's capacity, RunWield explains how to proceed.
 
-After compaction, RunWield adds a Plan or Epic re-anchor for supported Agents when their artifact is available.
-Other Agent IDs receive no Plan or Epic re-anchor.
-[Native Pi hooks](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
+After compaction, users can continue with the same goal, constraints, decisions, progress, relevant
+files, recent activity, and the full text of saved [Named Invocations](#agent-and-skill-customization).
+The active Agent's **Compaction reminder** applies when defined, including after resume.
+Switching Agents replaces the previous reminder with the new Agent's guidance.
 
-Temporary turns that must preserve the existing history check capacity before dispatch, including the turn's
-instructions and supported attachments. If the turn exceeds the model window, RunWield explains the capacity limit
-and how to proceed. [Native prompt compaction](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md#native-prompt-compaction)
+**Requirement: Understand an image.** Models that support images can inspect them directly. For
+text-only models, users can choose a [vision fallback](../user-documentation/settings.md#visionfallback).
+The active preset's choice takes precedence over the global choice. Users see which model describes
+the image. If setup is missing, RunWield explains how to fix it and keeps the draft and previews.
 
-**Requirement: Images reach the model.** Vision-capable models receive images directly. With a text-only model, users
-can select a vision fallback globally or in a model preset; the preset takes precedence. Users see which model describes
-the image. Missing fallback setup explains the fix and keeps typed text and image previews, including after a model
-change before Send. Standalone releases resize images cleanly. See [vision fallback
-settings](../user-documentation/settings.md#visionfallback).
+Agents can use `see_image` to inspect a Project image or a Session attachment. Descriptions include
+readable text, what the image shows, and any uncertainty. Resuming a Session restores access to
+its attachments.
 
-**Requirement: Paste clipboard images on demand.** In the TUI, Ctrl-V reads a clipboard image only when the user presses
-it. RunWield does not read or watch the clipboard while idle, including across focus changes, Session replacement,
-and concurrent Sessions. If an explicit paste finds no image, the composer shows "No image in clipboard" until the next
-input or a successful image paste. The composer accepts edits while the clipboard read runs. Enter waits for the paste
-so the message can include the image. Editing the draft cancels the pending send. A clipboard read that finishes after view
-disposal adds no preview or attachment and requests no render. Keyboard help lists Ctrl-V for image paste.
-
-**Requirement: Agents can inspect images.** The Agent can ask `see_image` about a saved Session attachment or a
-referenced project image. Descriptions include readable text, visual state, and uncertainty. Resumed Sessions keep
-access to their own attachments. **Target:** deleting a Session also removes its images.
+**Requirement: Paste an image on request.** The TUI reads the clipboard only when the user requests
+a paste. Keyboard help lists Ctrl-V for images. Users can keep typing during a paste. Enter waits
+for the image before sending, and further edits cancel the pending send. If Ctrl-V finds no image,
+the composer shows “No image in clipboard” until the next input or successful paste.
 
 **Acceptance scenarios:**
 
-- Given an Engineer-family Agent with a 128,000-token window, its early threshold is 76,800 tokens; with 200,000 tokens
-  or more, it is 120,000.
-- Given a temporary isolated Claude CLI turn that must preserve history, the complete RunWield instructions and
-  conversation sent to Claude CLI count toward the capacity limit, including messages saved before a Pi compaction.
-  RunWield reports an oversized turn before launching Claude CLI. An attached image receives the existing
-  unsupported-attachment guidance.
-- Given a successful compaction, the resumed Session keeps its goal, decisions, constraints, Named Invocation expansion,
-  and progress, and Pair checkpoints stay available.
-- Given linked checkouts with different settings, resuming a saved Session without a runnable historical model uses
-  that Session's admitted checkout for the fallback model window and compaction threshold. Canceling leaves the saved
-  Session untouched. If the saved checkout is unavailable, RunWield reports it before offering compaction or opening
-  the Session. An execution or repair Session whose checkout was released after verified publication continues in
-  the registered Project.
-- Given compacted context, an Agent's **Compaction reminder** from its current system prompt accompanies the summary
-  on model requests, including after Session resume. Switching Agents replaces that reminder with the selected
-  Agent's reminder, or removes it when none is defined. The stored summary stays unchanged and reminders do not
-  accumulate across requests. Uncompacted conversations receive no reminder outside the system prompt.
-- Given a saved Session with an Agent ID that has no supported re-anchor, the first model request after compaction
-  continues without a Plan or Epic pointer, even if the Session retains a Plan name.
-- Given a text-only model and no fallback, sending an image shows setup guidance and keeps the message and preview.
-- Given a resumed Session with saved images, its own attachments stay available.
-- Given a standalone release, resizing an image produces a valid image at the requested size.
-- Given several idle TUI Sessions on macOS, no clipboard process starts until the user presses Ctrl-V.
-- Given a slow image paste, typed text appears before the clipboard read finishes. Pressing Enter sends the draft with
-  the image when the read finishes, unless the user continues editing.
-- Given Ctrl-V with no image available, the composer shows "No image in clipboard"; the next input clears it.
-- Given a clipboard image read that finishes after view disposal, no preview, attachment, or render is added.
+- A user resumes a compacted Session and continues the same Plan with their decisions and Pair
+  checkpoints intact. Switching to an Agent without a reminder drops the previous Agent's reminder.
+- A user attaches an image, then switches to a text-only model without a vision fallback.
+  The user can correct the settings and send the original draft without reattaching the image.
+- A user pastes an image, presses Enter, then edits the draft before the paste finishes.
+  The updated draft and image stay in the composer until the user sends them.
 
 ### Image generation
 
-**Scope and maturity:** Current through OpenRouter and Codex. The OpenCode Responses route is
-experimental.
+**Scope and maturity:** OpenRouter and Codex support image generation in local Sessions.
+OpenCode Responses support is experimental. Image generation is unavailable in remote Sessions.
 
-**Requirement: Generate images with a user-selected model.** Users set `imageGeneration.model`, with optional supported
-`thinkingLevel` and `temperature`, globally, per project, or in a model preset. The conversation model can be any
-model.
+**Requirement: Choose how to generate images.** Users choose an [image generation model](../user-documentation/settings.md#imagegeneration)
+independently of the conversation model, including in Claude CLI conversations. The active preset
+overrides Project settings, which override global settings. Users can choose thinking level and
+temperature where supported. Changing models uses the new model's controls. RunWield explains
+unsupported choices.
 
-- **Pi image models** use the existing provider configuration and authentication.
-- **`codex-cli/<model>`** and **`openai-codex/<model>`** use the local Codex runtime's ChatGPT sign-in. RunWield finds
-  Codex on PATH or in the ChatGPT desktop app on macOS.
-- **`opencode/<model>`** uses a Responses model with hosted image-tool access.
+OpenRouter uses the user's provider credentials. Codex uses the signed-in ChatGPT subscription
+for both `codex-cli/<model>` and `openai-codex/<model>`. OpenCode requires access to a Responses
+model with image generation. RunWield never switches providers or billing methods on failure.
 
-Each request uses the configured provider and billing route. Unsupported controls are reported. A model change starts
-from that model's own controls. A failed request does not switch providers.
+**Requirement: Create or edit an image without overwriting files.** With image generation enabled,
+file-writing Agents, Agents explicitly given `create_image`, Guide, and write-capable delegates can
+generate images. Guide keeps its usual document editing limits. Read-only delegates cannot generate
+images. Users can supply Project images or Session attachments as references.
 
-**Requirement: Produce a reusable project image with truthful success.** `create_image` takes a prompt, a required new
-output path, and optional project or Session image references. File-writing Agents, write-capable delegates, Agents
-that declare the tool, and Guide can use it; Guide keeps its docs-only editing tools. Read-only delegates work
-without it. Claude CLI Agents receive it through MCP. Success means one decoded image
-is saved at the new path in the format its extension names. The result names the model, path, format, and dimensions,
-with a preview for image-capable callers; a text-only conversation model receives the metadata, and the image stays
-available to `see_image`. Existing files and inputs stay unchanged, including a destination that appears during
-generation, and paths stay within the project
-or Session. Failures, text-only output, malformed bytes, cancellation, and timeouts report failure and publish no file.
+Each successful request saves one new Project image in the requested format. RunWield reports the
+model, path, format, and dimensions. Models that support images receive a preview. Text-only models
+can inspect the result with `see_image`. Existing files and reference images stay unchanged.
+Failed or canceled requests leave no new file.
 
 **Acceptance scenarios:**
 
-- Given an image-capable Pi model, an Agent creates an image at its path; a later edit uses that file and saves a new
-  image, leaving the source intact.
-- Given configured image generation, Guide and write-capable delegates create requested images.
-- Given a signed-in Codex runtime, image generation uses the selected model and effort; an API-key account is
-  rejected.
-- Given Codex installed only in the macOS ChatGPT app, image generation starts it; given no Codex, the tool reports
-  setup guidance.
-- Given a Claude CLI conversation, the MCP tool accepts Session attachments and returns the saved path and preview.
-- Given an existing or escaping destination, generation is rejected and existing files stay unchanged.
-- Given a canceled request, the generation stops and no file appears.
-- Given a destination created while generation runs, that file stays and the tool reports failure.
+- A user asks Guide to edit a Session attachment for a document. Guide saves a new image
+  in the Project. The original attachment remains available.
+- A user selects Codex with only an API key. RunWield explains the ChatGPT sign-in requirement
+  and leaves the selected provider unchanged.
+- Another file appears at the requested destination during generation. RunWield keeps that file
+  and tells the user the image could not be saved there.
 
 <a id="work-records"></a>
 
@@ -2374,320 +1511,194 @@ control package installation scripts.
 Package update trust policy and reconciliation of historical code-extension consent remain deferred. Existing
 unrestricted or filtered code-extension registrations are preserved, not relabeled as historical consent.
 
-**Requirement: Customize tools while keeping workflow capabilities.** A definition names tools individually with
-`tools`, by group with `toolSets` (`read`, `write`, `docs`, `shell`, `web`), or both; the highest layer that sets
-either key defines the list. The `read` set includes `git_status` and `git_diff` alongside the other read-only
-inspection tools. An Agent with neither key in any layer is conversation-only. Required workflow tools stay
-available. An unknown set name fails with source-specific guidance. `delegate_agent_read` and `delegate_agent_write`
-grant one delegation mode each. Guide saves ordinary Markdown or single-page HTML documents on explicit request.
-Guide generates [images](#image-generation) when configured. Plans, ADRs, and Work Records stay with their own workflows.
+#### Agent tools and Codemode
 
-**Requirement: Compose authorized tools with Codemode.** Pi-backed Agents can include `codemode` across TUI,
-Workspace, and ACP. When Codemode is active, authorized `code_*`, `web_*`, and `git_*` tools are callable only from
-scripts. The prompt's available tools list names them and points to their TypeScript declarations in `<codemode>`.
-The default inline budget is 3,000 estimated tokens. A budget of `0` uses namespace discovery with `api()`.
-Successful calls to these tools return typed results to scripts and readable text to direct callers. Failed calls
-reject in scripts with the tool's error message.
+**Requirement: Choose what an Agent can do.** Users can grant individual tools, [tool sets](../user-documentation/customization.md#tool-sets)
+(`read`, `write`, `docs`, `shell`, and `web`), or both. A Project tool list replaces the personal
+list, and a personal list replaces the bundled one. RunWield identifies unknown groups and explains
+how to correct them. Agents without tools can still converse. Required workflow tools stay available.
+Users can grant read-only and write-capable delegation separately.
 
-`codemode.mode` defaults to `"on"`. `"only"` moves other script-callable tools out of direct model requests as well.
-`"off"`, an Agent tool list without `codemode`, or an external CLI backend keeps the authorized inspection tools
-available directly. Resolve `mode` and `inlineBudget` independently: active preset's Agent override, base Agent
-override, active preset, project, global, then defaults.
+On request, Guide can save Markdown or single-page HTML documents and [generate images](#image-generation)
+when configured. Plans, ADRs, and Work Records follow their own workflows.
 
-Scripts discover only callable tools and retain normal validation and guards. `read_plan` is callable from scripts on
-Pi; `write_plan` and other workflow decisions stay direct. Delegates retain parent tool restrictions and do not inherit
-root MCP connections. Connect retains host-owned model and tool execution.
+**Requirement: Limit shell commands.** Users can [restrict the commands an Agent can run](../user-documentation/customization.md#limiting-shell-commands)
+through RunWield, including background commands. A delegate needs its parent's permission to use the
+shell and cannot exceed the parent's restrictions. When RunWield blocks a command, it explains why,
+lists the allowed commands, and tells the Agent how to report the blocker. An allowed command can still
+have side effects. External CLI backends control their own shells.
 
-Successful script stores follow Session branches and resume. Failed scripts discard pending stores, retain partial
-output, and do not roll back completed effects. Cancellation and worker admission preserve capacity until actual exit.
-Non-chat model calls use configured credentials and retain model-attributed usage without double counting. Source and
-standalone packaged execution must both run the actual upstream worker and WASM.
-[Native Pi hooks](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
+**Requirement: Combine authorized tools in scripts.** Pi Agents can use [Codemode](../user-documentation/customization.md#codemode)
+in the TUI, Workspace, and ACP. In the default `on` mode, Agents use authorized code, web, and Git
+tools through scripts. In `only` mode, Agents must also use scripts for every other tool that
+supports them. In `off` mode, Agents call tools directly. Users can override the mode for a
+Project, preset, or Agent.
 
-**Acceptance scenarios:**
+Scripts can discover and use only authorized tools. A script can read a Plan with permission.
+Submitting a Plan and making workflow decisions still require direct calls. Delegates keep the
+parent's restrictions. [Connect](runwield-connect-prd.md) leaves tool execution to the host.
 
-- **CORE-CODEMODE-1:** A default Pi Agent with Codemode lists its authorized code, web, and Git tools only for
-  scripts, provides all 17 inline declarations when authorized, and keeps them available to eligible delegates.
-  A budget of `0` lists these namespaces without inline declarations.
-- **CORE-CODEMODE-2:** An Agent without Codemode or using the Claude CLI backend sees its authorized inspection
-  tools as direct tools, without a Codemode-only pointer.
-- **CORE-CODEMODE-3:** A Session with an effective preset mode of `"off"` starts without Codemode and exposes its
-  authorized inspection tools directly. Agent overrides and inline budgets resolve independently.
-- **CORE-CODEMODE-4:** Scripts receive typed results from authorized code, web, and Git tools without parsing text.
-  Errors reject with the tool's message. Direct calls retain readable text.
-- **CORE-CODEMODE-5:** Tools excluded from an Agent's list are absent from its system prompt's tool lists and script
-  discovery and cannot run from a script.
-- Given authorized reads, one script combines parallel results and returns a filtered answer with nested activity.
-- Given a restricted Agent, scripts cannot discover or execute excluded writes, shell calls, or workflow decisions.
-- Given trusted MCP tools, root replacement and live discovery retain one connection and current authorization.
-- Given a successful store, resume reads it and a branch before the store does not; failed scripts add no store values.
-- Given cancellation or a queued deadline, no queued tool runs and later scripts can use released capacity.
-- Given an auxiliary model call, configured credentials are used and its actual model receives one usage record.
-- Given a relocated executable without checkout access, a script can invoke a local tool and return its result.
-
-**Requirement: Limit shell commands per Agent.** `bashAllowedCommands` limits the shell commands an Agent starts through
-RunWield; shell access itself comes from the Agent's tools. Lists add up across layers, `[]` allows no commands, and
-`null` resets a definition to unrestricted. A delegate's limit always includes its parent's restriction, and a
-delegate has shell access only when its parent has it. Guide and read delegates have inspection defaults; read
-delegates also inspect PRs, MRs, issues, and repositories through `gh` and `glab`. The same check applies to foreground
-and background shell starts. A denial states the reason, the allowed commands, and how to report a blocker. This is a
-best-effort workflow guard for RunWield's own shell tools. See
-[customization](../user-documentation/customization.md#agents) and the
-[native tool interface](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-file-shell-tools.md#bash-options-and-shared-policy).
-
-**Requirement: One Skill catalog.** Core uses one catalog for listing, model advertising, and invocation, in this order:
-
-1. project `.wld/skills`
-2. project `.agents/skills`
-3. home `~/.wld/skills`
-4. home `~/.agents/skills`
-5. bundled skills
-
-Project and home `.wld` skills can replace bundled skills. An `.agents` skill with a bundled skill's name or alias is
-left out of the catalog. With external skills
-disabled, the catalog uses project `.wld`, home `.wld`, and bundled skills. The bundled `review` Skill reviews a
-user-selected PR or change against project standards, the requested behavior, and test strength; it complements the
-workflow Reviewer.
-
-**Requirement: Test authoring earns its coverage.** The bundled
-[write-tests Skill](../../packages/bundled-assets/skills/write-tests/SKILL.md) guides Agents to establish expectations from requirements,
-journeys, bugs, or contracts independently of implementation, then test meaningful module interfaces, Golden journeys,
-and robustness with real internal machinery. The guidance applies to any target repository, using that repository's
-terminology, test stack, fixtures, and validation workflow without requiring RunWield-specific infrastructure.
-Agents may skip a new test that adds no meaningful protection, briefly
-explaining why and identifying existing coverage when relied upon. This does not waive required validation or an
-explicit user request. During requested pruning, important behavior retains protection through an appropriate
-interface before its sole existing test is removed. Debugging establishes a failing reproduction before the fix and
-verifies that the fix makes it pass; an existing test can supply that reproduction. These are authoring instructions,
-not an automated quality gate or a claim that the existing test portfolio has been audited.
-
-**Acceptance scenarios: Test contribution.**
-
-- Given a trivial delegation change already covered by a meaningful contract test, the Agent adds no duplicate test
-  and explains the existing protection.
-- Given an uncovered recovery requirement, the Agent uses a deliberately broken fixture, runs real recovery machinery,
-  and checks preservation and the observable recovery outcome against that requirement.
-- Given a confirmed bug, the Agent reproduces it with a failing existing, extended, or new test before fixing it, then
-  verifies the same expectation passes. An infeasible automated reproduction is reported as a coverage gap.
-- Given a pruning request and a weak test that alone protects an important behavior, the Agent replaces that protection
-  through a meaningful interface before removing the weak test.
-
-**Requirement: Portable skills install independently.** Guide, Ideator, Review, and Write Tests are available from
-[RunWield/skills](https://github.com/RunWield/skills) without downloading Core. They work in other coding agents and
-projects without requiring RunWield-specific tools. Core maintenance detects changes to the portable skills, their
-supporting documents, and the source definitions they adapt, so maintainers review wording drift before accepting it.
-Write Tests retains the same instructions in its public and bundled packages, except for the relative license path.
-RunWield includes the bundled package without a separate public Skills installation.
+Users can resume a Session with values saved by successful scripts. Earlier branches keep their own
+values. If a script fails, its partial output remains available, completed actions stand, and
+unsaved values are lost. Canceling a queued script prevents it from running. Additional model
+calls use the configured account. [Usage reports](#usage-measurement-and-export-id-prefix-core-usage)
+count each call once against the model that handled it.
 
 **Acceptance scenarios:**
 
-- A user installs the portable skills from their dedicated repository without installing Core.
-- A user lists `RunWield/skills`, finds `write-tests`, and installs only that Skill into a project without Core or
-  another required Skill package. TDD guidance is optional.
-- The public Write Tests instructions diverge from the bundled copy outside the license-path adjustment; the catalog
-  parity check fails even if the sync hashes have been accepted.
-- A user runs `/skill:write-tests check the recovery contract` from an installed executable with a clean HOME and no
-  public checkout. Core selects the bundled Skill, expands its current instructions, and keeps the extra instruction.
-  Package qualification checks the extracted instruction and license bytes against the runtime sources.
-- A source definition or portable skill changes; the synchronization check fails and names the files requiring review.
-- A new supporting document or unintended published skill is detected; validation reports it rather than silently
-  accepting a stale inventory.
+- A user limits Operator to read tools. Operator keeps the tools required for its workflow.
+- A read-only delegate can inspect pull requests and issues with authorized forge commands. It cannot
+  run a command its parent cannot run.
+- **CORE-CODEMODE-1:** A Pi Agent using the default mode combines authorized code, web, and Git
+  searches in one script and returns a filtered answer.
+- **CORE-CODEMODE-2:** An Agent without Codemode or using Claude CLI can call its inspection tools directly.
+- **CORE-CODEMODE-3:** A user turns Codemode off in a preset. Agents using that preset call tools
+  directly unless an Agent override changes the mode.
+- **CORE-CODEMODE-4:** A script can filter structured results. Direct callers get readable output.
+  Both receive an explanation when a tool fails.
+- **CORE-CODEMODE-5:** A user removes a tool from an Agent. The Agent's scripts can neither discover
+  nor run it.
 
-**Requirement: Named Invocations keep their full expansion.** Skill and Prompt Template invocations inject full
-instructions when invoked and reach the active model with the current Agent's instructions and tools. The saved
-expansion stays available through follow-ups, compaction, and resume. Prompt Templates display rendered content; Skills
-display their compact invocation. Built-in command names take precedence on every surface.
-TUI, ACP, and Workspace use the same discovery and selection. The proposed desktop client will use the same contract.
-Core checks the execution's selected checkout against its Project and uses that checkout for listing and invocation.
-An existing execution keeps its own command context when another execution saves or rolls over. Explicit reopen reads
-saved context. Managed SSH also verifies the personal resource roots.
-After verified publication releases the execution checkout, named invocations use the admitted primary checkout
-while the original attempt's delivery remains verified on its target.
+#### Skills and Prompt Templates
 
-**Requirement: Prompt Templates behave as typed messages with optional Session settings.** Core submits a rendered
-Prompt Template through the ordinary user-message path. Its optional Agent, model, and thinking settings persist for
-follow-ups and resume; omitted settings inherit from the Session. A new Session without selections uses Operator.
-Invalid settings fail before submission. A template that requests a different Agent during an unfinished workflow
-offers **Open in new session** or **Cancel**; the original workflow Session stays resumable. Clients that cannot show
-the choice explain how to run the template in a new Session. Model or thinking changes
-alone keep the workflow owner.
+**Requirement: Find and run Skills.** Users can browse the [Skill catalog](../user-documentation/customization.md#skills)
+and run a Skill with `/skill:<name>`. Project Skills take precedence over personal Skills. At each
+level, RunWield Skills take precedence over external Skills. Users can disable external Skills.
+Only Project and personal RunWield Skills can replace bundled Skills.
 
-**Requirement: Bundled maintenance prompts.** `/commit` groups, commits, and pushes pending changes. It checks staged
-changes for conflict markers before committing. If the configured upstream has new commits, it fetches and rebases
-from a clean working tree, verifies each conflict resolution, and retries the push without forcing it. `/release` runs the
-repository's release workflow and asks its release choices as structured questions, on clients that support them,
-before any release command. `/code-optimizer` improves
-maintainability. `/test-seams` runs with Engineer as an advisory audit of tests that replace product-owned behavior:
-it reports concrete locations, ownership evidence, uncertainty, and real fixture alternatives, and asks the user's
-disposition before it records findings. An empty result is a bounded observation, not a clean bill of health.
+Agents can discover the Skills available to them. Skills reserved for explicit user requests
+remain available in the user catalog and stay out of the Agent's list.
 
-**Requirement: Trusted MCP tools.** Users configure optional stdio MCP servers once and call their tools from any root
-Agent, including after handoffs and Session continuation. ACP-supplied servers are Session-scoped, and each Session's
-servers are independent of other Sessions. Delegated and validation Agents keep their own tool ceilings. Results keep
-text, images, structured output, and server errors, and progress reaches the active surface. Tool-list changes reach the
-next model request, and root Agents can list and read server resources. A call canceled while queued never runs. MCP
-adds prompt context only for tools in use. MCP failures leave the Session usable with redacted diagnostics. `/mcp` shows
-server status and `/mcp reconnect <server>` reconnects. CLI tools remain the preferred integration path; see
-[customization](../user-documentation/customization.md).
+**Requirement: Use Skills independently.** The bundled Review Skill reviews a change the user
+selects. [Write Tests](../../packages/bundled-assets/skills/write-tests/SKILL.md) helps Agents
+write meaningful tests for the Project. Users can also install Guide, Ideator, Review, or Write
+Tests individually from [RunWield/skills](https://github.com/RunWield/skills) and use them in
+other coding agents without installing RunWield.
 
-**Requirement: Bound external CLI bridge input.** The authenticated loopback MCP bridge accepts at most 1 MiB
-(1,048,576 bytes) per HTTP request and 256 KiB (262,144 UTF-8 bytes of serialized JSON) per tool call's arguments.
-Argument validation accepts at most 4,096 array elements and object members across the tree, counting container-valued
-members too. The root object is excluded from that count. Nested containers can be at most 16 levels below the root.
-These limits apply before tool validation, execution, queuing, or payload recording. Oversized HTTP bodies return
-413; over-budget arguments return an invalid-parameters error without recording their payload. Rejection leaves the
-bridge usable. Authentication, Origin checks, request cancellation, call serialization, lifecycle gates, and bodyless
-GET/SSE and DELETE requests retain their normal behavior.
+**Requirement: Keep Named Invocations available across interfaces.** The TUI, Workspace, and ACP
+offer the same Skills and Prompt Templates for the selected checkout. The planned desktop client
+will follow the same rules. Built-in commands take precedence over custom commands with the same
+name. Users see the command for a Skill and the resulting message for a Prompt Template. The full
+instructions remain available through follow-ups, compaction, and Session resume.
 
-**Acceptance scenarios: External CLI bridge input.**
+Each execution uses its own checkout's commands. After verified publication removes that checkout,
+the Session can use the Project's primary checkout while publication remains verified. RunWield
+refuses commands from a different Project or a replacement checkout it cannot verify.
 
-- Given an authenticated request body larger than 1 MiB, with Content-Length or streamed without it, the bridge returns
-  413 before parsing or recording the payload; a later valid request succeeds.
-- Given arguments above the byte, element, or nesting limit, the bridge rejects them without tool execution, Session
-  messages, mirrored payloads, or runtime tool events, including when a lifecycle gate is closed or steering is pending.
-- Given a wide array of empty containers or an object with container-valued members, each element or member counts
-  toward the 4,096 limit. Arguments exactly at each limit still execute.
-- Given multibyte text, the argument byte limit measures UTF-8 bytes. A valid GET/SSE or DELETE request still reaches
-  MCP dispatch without receiving an artificial body.
+**Requirement: Keep the user's workflow intact.** A Prompt Template can select an Agent, model, or
+thinking level. These choices persist through follow-ups and resume. Omitted settings inherit the
+Session's choices. A new Session without an Agent selection uses Operator. RunWield explains invalid
+settings before sending the message.
 
-**Requirement: Run MCP servers on their owning machine.** Personal definitions come from the laptop, not the remote
-user’s home. Personal servers run on the laptop with home cwd, minimal inherited environment, and configured environment
-values. Project servers run remotely with the Session execution cwd after normal safety, whole-entry replacement, and
-disable checks. Unsafe project files and files whose Git index or ignore rules cannot be verified do not suppress
-valid personal entries. Personal executable definitions,
-arguments, and configured secrets are not sent as remote configuration. One remote Session-owned Pi integration handles
-both origins, including discovery, naming, resources, live updates, progress, results, cancellation, and reconnect.
-`/mcp` shows each server’s real status and `laptop` or `remote`; `/mcp reconnect <server>` restarts its owning transport
-without a model request. Server output can contain secrets; forwarding does not filter arbitrary output.
+If a template would switch Agents during an unfinished workflow, users can choose
+**Open in new session** or **Cancel**. Clients that cannot offer the choice explain how to start
+a separate Session. The original workflow remains resumable. Changing only the model or thinking
+level keeps the current Agent.
 
-Personal home cwd is not a sandbox or a selected checkout. Relative commands and file arguments resolve there. Remote
-MCP roots and tool paths pass unchanged, not translated or copied to laptop files. Shared Memory does not map files,
-branches, or worktrees or change cwd. Use project configuration for servers that need remote project files, or
-server-supported absolute arguments for deliberate laptop-checkout access.
-
-**Remote MCP acceptance scenarios:**
-
-- Given personal and project MCP tools, a root turn calls their actual laptop and remote processes and receives native
-  results. Root Agent handoffs retain access; Delegated and isolated Agents inherit none. Shared local Memory does not
-  change personal home cwd.
-- Given project replacement or disable of a personal name, the personal process never starts. A replacement uses only
-  the project executable, arguments, and configured environment. Failed startup or empty inventory leaves the root
-  eligible for later discovery or reconnect without a model request.
-- Given revocation during personal MCP discovery, the laptop withholds a catalog whose admission ended during its
-  configuration read. The remote Session rejects any catalog that arrives after its connection was disposed, even
-  when a new connection has already attached.
-- Given an ignored project file whose index cannot be checked, the Session skips the project file and retains the
-  personal definition. A fresh resolution after the Git check recovers applies the safe project replacement.
-- Given an admitted cooperative personal call, cancellation reaches the laptop through native notifications. A queued
-  cancellation dispatches no call; a non-cooperative server can finish an already accepted external effect.
-- Given loss or Session disposal, owned laptop processes, pending starts, and transport streams close, pending calls
-  fail, and final shutdown awaits cleanup. Reconnect uses a new transport without replaying failed sends or uncertain
-  calls; another Session’s servers remain usable.
+**Requirement: Provide maintenance prompts.** RunWield includes `/commit` and `/release`. Releases
+follow the repository's own policy. [Releasing wld](../releasing.md) defines RunWield's policy.
+`/code-optimizer` helps users make existing code easier to read and maintain. `/test-seams`
+reviews tests that replace product behavior and asks before recording its recommendations.
 
 **Acceptance scenarios:**
 
-- Given a project definition with `toolSets: [read]` over Operator, the Agent has read tools plus Operator's workflow
-  tools; `toolSets: [reed]` fails and names the valid sets.
-- Given a restricted parent, a delegate's shell commands stay within the parent's limit.
-- Given a read delegate with authenticated forge CLIs, it lists and views PRs, MRs, diffs, and issues.
-- Given a project `.agents` Skill, the catalog selects it before home skills; a project `.wld` Skill can replace a
-  bundled one.
-- Given a Skill or Prompt Template invocation, its full expansion reaches the model and survives follow-up and resume.
-- Given different definitions of the same command in the primary and execution checkouts, each execution lists and runs
-  the definition from its selected checkout. Another execution's saves or rollover do not change that selection.
-- Given a selected checkout that now belongs to another Project, or a replacement worktree at the same path and branch,
-  Core refuses its commands. An older conversation view alone does not block submission.
-- Given a new segment without saved execution ownership, the previous segment's execution checkout does not supply its
-  commands.
-- Given verified publication removed the execution checkout, the same Session lists and runs commands from the
-  admitted primary checkout. This applies when the execution has its own transcript segment and when the planning
-  segment recorded the execution checkout. An older Session that only recorded the worktree attempt can still use
-  the primary checkout when its committed Plan association and current publication receipt identify that attempt.
-  If the target was rewound, the checkout belongs to another Project, or the saved association is ambiguous, Core
-  refuses its commands.
-- After installation, `/skill:review` reviews a user-selected change.
-- Given `/test-seams`, Engineer reports findings with evidence and alternatives and asks before recording them.
-- Given `wld /commit` without settings, it runs with Operator's configured model and thinking level.
-- Given `/commit` rebases onto upstream and hits a conflict, Operator lists the marker locations, resolves each hunk,
-  and checks the staged resolutions before continuing. It retries the push without forcing it.
-- Given `/release` while Planner is discussing a change, the user chooses a new Session or Cancel; the planning
-  conversation stays resumable.
-- Given `/release` from a Router Session, the release choices appear as a structured interview; canceling it leaves
-  the repository as it was.
-- Given configured MCP servers, root Agent handoffs keep the tools; a failing server leaves the Session usable with a
-  redacted warning.
-- Given a server announces new tools, the next root request includes them.
+- A user runs `/skill:show-me` from the catalog even though the Agent's list omits it.
+- A user runs `/skill:write-tests` with instructions for a specific change. After resuming the
+  Session, the Agent still has the Skill's instructions and the user's request.
+- Two checkouts define the same command differently. Each Session lists and runs its own version.
+- A user cancels a template that would switch Agents while planning. The user can continue the
+  original conversation with the same Agent and settings.
+
+#### MCP tools
+
+**Requirement: Use trusted servers throughout a Session.** Users can [configure MCP servers](../user-documentation/mcp.md)
+and use their tools and resources across Agent handoffs and Session resume. New tools become available
+on the next request. Servers supplied by an ACP client belong to that Session alone. Delegates and
+isolated Agents do not inherit the main Agent's connections.
+
+Users see progress, results, and server errors. RunWield preserves text, images, and structured results.
+A server failure leaves the Session usable and shows a redacted diagnostic. Server output itself can
+contain secrets. Users can check status with `/mcp` and reconnect with `/mcp reconnect <server>`.
+
+**Requirement: Reject excessive input safely.** When Claude CLI sends an oversized request or excessively
+complex arguments, RunWield explains the rejection without running the tool or recording the submitted
+content. The Session can still accept valid calls.
+
+**Requirement: Keep remote tools on the right machine.** In a [remote Session](#remote-connection),
+personal MCP servers run on the laptop and Project servers run on the remote host. Users can see
+each server's location and status. A trusted Project definition can replace or disable a personal
+server with the same name. An unsafe Project configuration leaves the personal definition in effect.
+RunWield keeps personal server configuration and credentials on the laptop. Personal tools can
+access the laptop account's files. Sharing Memory does not give them a copy of the remote checkout.
+
+Canceling a queued call prevents it from running. A server may finish an action it already accepted.
+Reconnecting does not repeat calls whose outcome is unknown or disrupt other Sessions.
+
+**Acceptance scenarios:**
+
+- A user switches Agents after a server adds a tool. The new Agent can use it without restarting
+  the Session. A delegate still has only its own permissions.
+- Claude CLI submits a request that exceeds the limit. The tool does not run, and the user can
+  continue with a smaller request in the same Session.
+- A remote Project replaces a personal server. The user sees the replacement marked as remote
+  in `/mcp`. Reconnecting it leaves servers in other Sessions available.
 
 #### Built-in Git inspection tools (ID prefix: CORE-GIT)
 
-**Scope and maturity:** Current. When Codemode is active, `git_status` and `git_diff` are script-only and return
-typed objects. Other Sessions expose them directly. Direct status and summary calls retain compact JSON text;
-direct patch calls retain unified diff text and notices.
+**Requirement: Inspect the current checkout without changing it.** The `read` tool set includes
+`git_status` and `git_diff`. Users can remove either tool from an Agent. The same permissions
+apply in [Codemode](#agent-tools-and-codemode). Semantic Review and Integration Review use
+`review_diff` as their sole source of changes.
 
-**Requirement: Read-only structured Git status and diff inspection.** Core provides `git_status` and `git_diff` as
-built-in, read-only Custom Tools that run Git directly without a shell against the Session execution `cwd` (including
-linked Worktrees), with `--no-pager`, `--no-optional-locks`, `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, and
-`GIT_NO_LAZY_FETCH=1`. Both tools are customizable through the `read` Toolset and layered Agent Definition overrides,
-not protected workflow tools. `review_diff` stays the sole diff authority for Semantic Review and Integration Review.
-`router`, `manual-qa`, and both review subagents exclude `git_status` and `git_diff`.
+**Requirement: See the state of the working tree.** Agents can see the current branch or detached
+commit, differences from the upstream branch, operations in progress, conflicts, staged and unstaged
+changes, and untracked files. Agents can filter by path and see when the list is incomplete.
 
-- `git_status` returns compact JSON with branch, OID, detached/unborn state, upstream ahead/behind counts, active Git
-  operation (`merge`, `rebase`, `cherry-pick`, `revert`, `bisect`, or `null`), conflicted paths, staged and unstaged
-  entries, and untracked paths capped at `maxUntracked` (default `200`, max `1000`) with `untrackedTotal` and
-  `untrackedTruncated`.
-- `git_diff` uses deterministic diff flags (`--no-color`, `--no-ext-diff`, `--no-textconv`, `--no-relative`,
-  `--src-prefix=a/`, `--dst-prefix=b/`) across `unstaged`, `staged`, `all` (falling back to Git's empty tree hash on an
-  unborn `HEAD`), and `range` (accepting a commit, ref, `a..b`, or `a...b`).
-- `git_diff` in `summary` mode (default) returns compact JSON file statuses, line counts (`null` for binary files),
-  rename/copy `oldPath`, and totals without skipping default generated files.
-- `git_diff` in `patch` mode skips default lockfile and generated-artifact patterns unless `includeGenerated: true` or
-  the path matches an explicit `paths` entry; explicit `exclude` patterns always apply. Output is bounded by a 2 MiB
-  internal capture cap and paged by UTF-8 `offsetBytes` and `maxBytes` (default `32768`, range `256..65536`), with
-  concise notices for skipped files, excluded files, byte window, next `offsetBytes`, and omitted files after a cut.
-- Both tools reject NUL bytes, leading `-` options on `target` endpoints and pathspecs, `target` outside
-  `scope: "range"`, missing `target` on `scope: "range"`, non-Git directories, and unresolvable revisions with
-  explicit error results.
+**Requirement: Compare changes.** Agents can inspect staged, unstaged, or combined changes and compare
+revisions. Summaries show affected files, renames, and line counts where available. Patches omit
+lockfiles and generated files by default. Agents can request them explicitly or exclude paths.
+RunWield explains omissions and shows how to continue reading a long patch.
 
 **Acceptance scenarios:**
 
-- **CORE-GIT-1:** Given a repository with a tracking upstream, an active merge conflict, staged and unstaged changes,
-  and untracked files above `maxUntracked`, `git_status` returns valid JSON reporting the branch, upstream counts,
-  `operation: "merge"`, grouped entries, path filter support, `untrackedTotal`, and `untrackedTruncated: true`.
-- **CORE-GIT-2:** Given unstaged, staged, committed range, binary, renamed, and unborn-`HEAD` changes, `git_diff` in
-  `summary` mode returns valid JSON with accurate statuses, numeric counts, `null` binary counts, `oldPath`, and
-  totals.
-- **CORE-GIT-3:** Given custom repo diff config (`diff.noprefix`, `color.diff`, `diff.external`), edits to `bun.lock`
-  and source files, and a small `maxBytes`, `git_diff` in `patch` mode produces deterministic unified diff headers,
-  skips `bun.lock` with a notice unless overridden by `includeGenerated: true` or explicit `paths`, and pages cleanly
-  by UTF-8 byte offsets with truncation notices.
-- **CORE-GIT-4:** Given a non-Git directory, an unknown revision, or option-like inputs such as `--output=/tmp/x`,
-  `git_status` and `git_diff` return `isError: true` with an error message rather than an empty success payload.
-- **CORE-GIT-5:** `toolSets: [read]` expands to include `git_status` and `git_diff`; `ai-reviewer` and delegated
-  read/write subagents receive them; `router`, `manual-qa`, and Semantic/Integration Review subagents exclude them;
-  Codemode scripts receive typed objects directly and respect Agent tool restrictions; direct calls keep their JSON
-  status and summary text, and the Claude CLI MCP bridge keeps both exact names without `runwield_` aliasing.
-- **CORE-GIT-6:** A layered Agent Definition override can remove `git_status` and `git_diff`, and both tools inspect
-  the Session's linked Worktree `cwd` rather than the host process `cwd`.
+- **CORE-GIT-1:** During a merge, an Agent sees which files conflict, which changes are staged,
+  and whether the list of untracked files is incomplete.
+- **CORE-GIT-2:** An Agent compares revisions and sees a renamed file's old and new names.
+  The summary includes binary files without inventing line counts.
+- **CORE-GIT-3:** A change includes source code and a lockfile. The summary includes both.
+  The patch explains the omitted lockfile, and the Agent can request it.
+- **CORE-GIT-4:** An Agent asks for an unknown revision or inspects a folder outside Git.
+  The error explains why the comparison failed. An empty comparison means no changes.
+- **CORE-GIT-5:** An Agent with read access can inspect changes through its authorized tools.
+  Removing Git access also removes it from scripts.
+- **CORE-GIT-6:** An Agent working in a linked worktree sees that worktree's changes even when
+  the primary checkout has different edits.
 
 ### Models and providers
 
 **Scenario ID prefix:** CORE-MODEL.
 
-**Scope and maturity:** Current baseline with explicitly labeled future tuning questions. Remote requests use laptop
-model execution; the tested provider/platform matrix and unsupported CLI backends are listed in
-[Remote connection](#remote-connection).
+**Scope and maturity:** Model selection, presets, and provider sign-in are available today.
+[Remote connections](#remote-connection) use the laptop's models. A user setting for prompt-cache
+warming is deferred.
 
-**Requirement: Change models without losing Session or workflow context.** Users choose models and providers while the
-Session and workflow stay the same. The selected model and its requirements are visible across clients.
+**Requirement: Change models without losing work.** Users can switch models and providers while
+keeping the same Session and workflow. Clients show the selected model and its access requirements.
+A manual `/model` choice applies to the current Agent. Users can set models per Agent or use a
+default. The same [model preferences](../user-documentation/settings.md#resolution-order) apply
+when preparing an invocation and when running it. Validation Repair Engineer inherits Engineer's
+model and thinking level unless configured separately.
 
-**Requirement: Curated model presets.** Core bundles `codex`, `claude-codex`, `claude`, `claude-opus`, `opencode`,
-`gemini`, and `gemini-codex` with visible model assignments and access requirements. Preset names put the planning
-provider first and the execution provider second. A preset that uses the same provider for both uses one name;
-`claude-opus` distinguishes the all-Opus preset from the `claude` mix. Users select a preset in `/settings` or set
-`activeModelPreset`. A project preset replaces a personal preset with the same name, and a personal preset replaces a
-bundled one. Users can copy a bundled definition into settings to customize it. If no project or personal preset uses
-the old name, a saved `codex-claude` selection opens `claude-codex` and `claude-mixed` opens `claude`. Updates leave
-personal and project settings intact, and bundled presets remain selectable if their readable copies cannot be written.
+**Requirement: Choose and customize presets.** Users can select a preset in `/settings` or set
+`activeModelPreset`. The bundled choices are `codex`, `claude-codex`, `claude`, `claude-opus`,
+`opencode`, `gemini`, and `gemini-codex`. The selector shows each preset's models and access
+requirements. In a two-provider name, the planning provider comes first and the execution provider
+second. The `claude-opus` preset uses Opus throughout, while `claude` mixes Claude models.
+
+Users can copy a bundled preset to customize it. For the same name, a Project preset replaces
+the entire personal preset, and a personal preset replaces the bundled one. Updates preserve
+customizations. If RunWield cannot save a selection, it explains the failure and leaves the
+original settings intact.
 
 **Requirement: OpenAI speed.** When signed in to OpenAI or Codex, users can choose Standard, Fast, or Ultrafast in
 `/settings` for all Projects, including in an SSH Session. The next request uses the new choice without a reload. An
@@ -2696,82 +1707,45 @@ use more of a ChatGPT plan. RunWield uses the fastest available speed up to the 
 used, and shows one notice per model and speed change when it uses a slower speed. The request keeps the chosen model,
 provider, and billing method.
 
-**Preset selection acceptance scenario:** Given unreadable or malformed personal settings, selecting or clearing a
-personal preset reports the failed save and leaves the original settings file intact.
+**Requirement: Connect a provider.** Users can sign in through Pi, discover OpenAI-compatible
+models with `/models`, or configure local and custom providers in `models.json`. OpenAI supports
+browser sign-in for subscriptions and API keys for API access. Saved sign-ins persist across
+Sessions and restarts. Sign-in leaves existing Codex credentials intact. If RunWield cannot read
+saved credentials, it reports the problem without replacing them.
 
-**Requirement: Flexible model configuration.**
+**Requirement: Refresh the model catalog.** In the local TUI, users can open `/model` and select
+**Refresh catalog** or press Ctrl+R to find new models without restarting. The picker keeps the
+search text. If refresh fails, users see the problem and can still select previously listed models.
 
-- RunWield stores model and auth configuration in its own settings paths and migrates older Pi configuration once.
-- Users override models per Agent, with Agent, default, and provider resolution rules. A manual Session selection
-  applies to the current Agent. Resolving an invocation in advance uses the same Project preferences and provider
-  eligibility as an interactive turn.
-- Validation Repair Engineer uses Engineer's model and thinking level when it has none of its own.
-- Pi-authenticated providers, OpenAI-compatible discovery through `/models`, and local or custom providers through
-  `models.json` are supported.
-- OpenAI subscription sign-in creates one private installation UUID in `~/.wld/device-id` on first use. Later sign-ins
-  reuse it across Sessions and launches. API-key login does not create it; existing Codex credentials stay unchanged.
-- Claude CLI is available as `claude-cli/sonnet`, `claude-cli/opus`, `claude-cli/haiku`, and `claude-cli/fable`.
-- Vision fallback covers text-only models.
-- Prompt-cache warming stays off; a user-facing warming setting is deferred.
-- The local TUI model picker offers an explicit catalog refresh that enables network access and bypasses Pi's cache.
-  Normal picker opening remains cache-based. Refresh keeps the search text and updates the list in place. Errors and a
-  15-second timeout keep cached models selectable and show the failure. Remote catalogs remain laptop-owned.
+**Requirement: Recover from temporary provider failures.** RunWield retries temporary interruptions
+to Pi requests according to the [retry settings](../user-documentation/settings.md#retry). Users
+see retry progress and can cancel. RunWield keeps partial output and never repeats completed
+tool actions during a retry. If retries run out or the user needs to act, RunWield explains the cause and next
+step. The [Session](#session-continuity) and [workflow](#workflow-completion-and-automatic-recovery)
+remain available.
 
-**Catalog refresh acceptance scenario:** Given a fresh cached catalog and a newly published model, the user opens
-`/model` and selects **Refresh catalog** or presses Ctrl+R. The model appears without restarting the Session or
-upgrading Pi. If the provider fails
-or the refresh times out, the picker shows the failure, keeps the search text, and retains the cached choices.
+**Requirement: Use Claude CLI in a RunWield Session.** Users can choose `claude-cli/sonnet`,
+`claude-cli/opus`, `claude-cli/haiku`, or `claude-cli/fable` with their Claude CLI sign-in.
+RunWield explains any missing setup and keeps the transcript, workflow, resume, and replay
+available. [RunWield Connect](runwield-connect-prd.md) covers conversations owned by an external host.
 
-**Acceptance scenario:** Given a fresh installation, OpenAI subscription sign-in reaches the browser authorization
-prompt with a valid agent host UUID. Repeating sign-in after a restart uses the same UUID; another installation uses
-its own UUID. An unreadable or invalid saved identity reports a storage error without replacing it or credentials.
+Users can steer Claude during a turn, including while it uses tools. Steering Messages stay pending
+until received and appear once in history. Up recalls the latest pending message. Escape stops
+the turn and recalls pending messages.
 
-**Requirement: Recover from temporary model-service failures.** Pi-backed requests retry temporary connection,
-rate-limit, and server failures, including `Unexpected EOF`, under the [retry
-settings](../user-documentation/settings.md#retry) (by default three retries after 2, 4, and 8 seconds). Completed tools
-run once, and partial output and diagnostic evidence are kept. Notices show failures, scheduled retries, and exhaustion
-in plain language; saved history shows a neutral notice. Authentication, quota, invalid-request, and context-overflow
-failures get a clear notice and the user decides. Cancellation stops retries quietly. Exhaustion ends the current model
-attempt and states how to try again; [Session continuity](#session-continuity) and [workflow
-recovery](#workflow-completion-and-automatic-recovery) keep the Session and workflow.
+**Requirement: Use the laptop's model connection for remote work.** Remote Sessions use the laptop's
+available models and existing provider sign-in. Sign-in and renewal happen on the laptop. If the
+connection is unavailable, model requests stop. RunWield cannot fall back to another model connection.
+Setup leaves private keys and provider credentials on the laptop. The
+[remote access warning](#remote-connection) still applies.
 
-**Requirement: CLI Execution Backends.** Claude CLI runs inside a RunWield Session, and RunWield
-keeps the transcript, workflow, resume, and replay. Setup uses the installed CLI and its own sign-in; the first turn
-reports missing executables or sign-in with the backend's setup action. History shows the RunWield-visible activity
-of each backend. RunWield Connect is the separate mode in which an external host owns the conversation; see the
-[Connect PRD](runwield-connect-prd.md).
-
-**Requirement: Keep authenticated model execution local.** Remote project tools run on the server; supported model
-requests, authentication, provider callbacks, and OAuth renewal run in the laptop runtime with the existing sign-in.
-Renewal updates laptop credentials. Setup does not copy provider credentials, private SSH keys, or the whole laptop
-environment to the server. Incompatibility must be explained before the affected turn starts, without a model,
-provider, or billing substitution. Trusted remote hosts still have broad laptop-account access through standard SFTP,
-including credential-bearing files in the full `.wld` mount. Local model execution is not credential confinement.
-
-**Requirement: Use only the explicitly installed laptop model connection in a remote context.** Normal model consumers
-must use the credential-free laptop catalog and runtime after connection setup. Before setup, during setup, after a
-setup failure, and after connection cleanup, they must fail closed, not load mounted or remote-local model credentials.
-Provider authentication and catalog mutations remain laptop-owned. Ordinary remote turns use this installed connection;
-it must not fall back to another model runtime.
-
-**Composition acceptance scenario:** Given an active personal mount and an authenticated laptop control connection, when
-Core installs the connection, normal model consumers see the laptop's available Pi models and send requests through its
-runtime. When setup fails or the connection is cleared, those consumers cannot fall back to local model setup.
-
-**Remote conversation acceptance scenario:** Given a Pi provider authenticated only on the laptop, when a remote Agent
-uses the model for a remote project edit, the laptop runtime sends the authenticated request without a second
-sign-in or a model substitution. The trusted server can still access laptop-account files via SFTP; this is not
-confinement. OAuth renewal, when needed, updates only laptop credentials.
+**Remote conversation acceptance scenario:** A user signed in only on the laptop asks an Agent to
+edit a remote Project. The Agent uses the selected model without a second sign-in. Renewing
+the sign-in updates only the credentials on the laptop.
 
 **Remote compatibility acceptance scenario:** Given an incompatible provider or path-dependent integration, the Session
 reports the specific limit before the affected turn, without silently substituting a provider or billing method,
 omitting required tools, or moving project operations to laptop files.
-
-- **Claude CLI steering:** Text Steering Messages reach the active Claude CLI turn, including turns with only native
-  tools. Each message stays pending until Claude acknowledges it, then enters history once. Up recalls the latest
-  pending message; Esc recalls pending messages and stops the turn.
-  Future and open questions: provider-specific prompt or temperature tuning where it materially improves behavior, and
-  provider support documented in terms of current configuration.
 
 **Acceptance scenarios:**
 
@@ -2787,297 +1761,128 @@ omitting required tools, or moving project operations to laptop files.
   available. A slower-speed notice reaches the remote Session when needed.
 - **CORE-MODEL-6:** A saved `codex-claude` or `claude-mixed` selection opens `claude-codex` or `claude` respectively
   without a settings write. If the user has a preset under the old name, that preset still takes precedence.
-- When the user changes a model, the Session and workflow stay the same and the model is visible across clients.
-- Given no personal or project presets, Model Presets lists all seven bundled choices with their models and required access.
-- Given a personal preset with a bundled name, the personal definition takes effect in full.
-- Given `Unexpected EOF` followed by a successful retry, the user sees the interruption and retry progress, then the
-  answer, with completed tools kept.
-- Given retries run out, the notice states the retry count and how to try again; history stays available.
-- Given an authentication or quota failure, the user sees a clear notice for that failure.
-- Given Validation Repair Engineer without its own model, repair uses Engineer's model and thinking level.
-- Given a CLI backend without its executable or sign-in, the first turn shows that backend's setup action.
-- Given an active Claude CLI turn, text steering reaches Claude before its next model step and appears once in history.
-- Given Claude CLI finishes its response and closes stdout with steering still pending, RunWield settles the turn and
-  keeps the unacknowledged steering available for the next turn.
+- A user switches models mid-Plan. The new selection is visible across clients, and the user
+  continues the same work.
+- A provider interrupts a reply after an Agent edits a file. RunWield shows retry progress and
+  finishes the reply without repeating the edit.
+- A Claude CLI turn ends while a Steering Message is pending. The user can still use that
+  message on the next turn.
 
 ### Installation and updates
 
-**Scope and maturity:** Current Linux/macOS shell installation and Candidate release baseline. The public macOS tap
-provides RunWield and Mnemoteca packages. Windows releases and checks, including WinGet manifest preparation and
-submission, are paused by owner decision. Existing Windows assets and runtime code remain available. Runtime layout
-changes during upgrades follow [Work protection](#work-protection).
+**Scope and maturity:** Users can install RunWield as a standalone binary on Linux and macOS with the
+shell installer. Homebrew offers Stable releases on Apple Silicon and Intel Macs. Homebrew users set up
+the Mnemoteca model and browser when they first use those features.
 
-Remote runtime preparation follows the [qualified matrix and scope](#remote-connection).
+Windows releases, checks, and WinGet publication are paused. Existing Windows x64 releases remain
+available. Public documentation distinguishes available packages from paused or pending listings.
 
-**Requirement: Install through a shell installer or a package manager.** Users install RunWield as a standalone binary
-with the shell installer or through the public `gandazgul/tap/wld` macOS formula. The retained packaging capability
-includes the `Gandazgul.RunWield` WinGet package for Windows x64. `wld update` and `wld upgrade` update shell installs and print the
-package-manager command for package-managed installs. Public docs distinguish available packages from paused or pending
-listings.
+**Requirement: Choose how to update.** For shell installs, `wld update` and `wld upgrade` let users
+install the latest Stable release, opt into a Candidate with `--rc`, or choose a specific version.
+For Candidate updates, Enter accepts the displayed default. Declining or dismissing the prompt cancels
+before download. Users can skip confirmation with `--yes`.
 
-For a `wld remote` development bundle, build the launcher and Linux artifacts explicitly from the same unchanged
-checkout and compiler. A connection never compiles on demand or substitutes a released binary for
-a missing development artifact. The launcher verifies matching build/protocol identity, human-readable `VERSION`, and
-artifact checksum, then privately stages and preflights the executable on the remote host. An interrupted stage is
-repaired on a later connection. It does not run the personal installer, change the remote profile or a package-managed
-installation, or start a personal profile.
+For Homebrew and WinGet installs, both commands show how to update through the package manager.
+If a package is missing a required tool, RunWield explains how to repair it. On Windows, users who
+installed the executable directly get instructions for reinstalling it. Upgrade protections follow
+[Work protection](#work-protection).
 
-Homebrew:
+**Requirement: Preserve independently managed tools.** The shell installer updates the tools it
+manages and leaves the user's own installations alone. Publishing a RunWield update to Homebrew leaves
+Mnemoteca and other independently maintained packages unchanged.
 
-- `gandazgul/tap/wld` for macOS Apple Silicon and Intel, and an independent `gandazgul/tap/mnemoteca`;
-- package dependencies for Mnemoteca, Cymbal, Ketch (from Homebrew Core), agent-browser, and Git;
-- Mnemoteca model setup and browser setup as first-use actions;
-- Stable package installs update through the package manager; Candidate and exact-version installer options apply to
-  shell installs.
-
-WinGet (retained packaging capability; publication and checks paused):
-
-- Windows x64 ZIP assets with `wld.exe`, package metadata, helper executables, and license notices;
-- pinned helper URLs and SHA-256 values, with Git for Windows as a package dependency;
-- bundled helpers available to RunWield and its child processes, with the global `PATH` unchanged;
-- model and browser payloads downloaded to per-user locations at first use;
-- `https://runwield.dev/privacy/` as the package `PrivacyUrl`;
-- Stable manifests only. Automatic submission to `microsoft/winget-pkgs` is paused until the owner resumes it; while
-  paused, releases prepare manifest artifacts.
-
-**Requirement: Preserve independent Homebrew packages.** A RunWield release changes only its own formula and package
-metadata. It qualifies against the tap's existing Mnemoteca formula, verifies the installed dependency version against
-the manifest, and preserves independently owned formula bytes and manifest values. Publication uses the same tap base
-that passed qualification. A concurrent update rejects the ordinary push; recovery takes a fresh snapshot and repeats
-qualification without changing released asset bytes. Candidate checks use disposable copies and never update the Stable
-tap. Source prevention and a repair of previously published dependency metadata are separate outcomes.
-
-**Requirement: Honor the displayed Candidate update default.** For shell installs, `wld update --rc` and
-`wld upgrade --rc` accept Enter at `[Y/n]` as Yes, and `y` or `yes` in any case. Any other answer, including
-end-of-input, cancels before download. `--yes` skips the question.
-
-**Requirement: Find Bash on Windows.** Native Windows Agent Bash commands use `shellPath` when it is set. Otherwise
-RunWield finds system-wide and per-user Git for Windows, custom Git installations whose `cmd` directory is on `PATH`,
-and Bash on `PATH`. A missing Bash is reported as an installation prerequisite.
-
-**Requirement: Isolate Candidate stabilization from feature work.** Maintainers cut RC1 from an explicitly confirmed
-commit and stabilize later Candidates on the series' Release Branch with reviewed release fixes, while feature work
-continues on `main`. Stable promotion uses the exact tested Candidate.
-
-**Requirement: Qualify packages before publication and keep published bytes.** Candidate and Stable releases pass
-native Linux/macOS archive and macOS Homebrew package checks before GitHub publication; a failed or timed-out check blocks
-publication. Candidate checks leave Stable channels unchanged. Package recovery keeps the released tag and asset bytes,
-verifies the existing assets, and resumes package publication. Missing or inconsistent assets stop publication.
-Workspace runtime packaging waits for the final server manifest and its imports; it does not bundle an intermediate
-manifest placeholder. Unix archives include the source license notice; new MIT release publication rejects a missing
-or incorrect notice while recovery preserves already published bytes.
+**Requirement: Run Agent commands with Bash on Windows.** Agents use the user's configured `shellPath`
+or find an installed Bash. If Bash is missing, RunWield explains what to install.
 
 **Acceptance scenarios:**
 
-- Given a Homebrew-owned `wld`, `wld update` prints `brew upgrade gandazgul/tap/wld`; given a WinGet-owned `wld`, it
-  prints `winget upgrade --id Gandazgul.RunWield --exact`.
-- Given a standalone Unix install, `wld update` uses the tag-pinned shell installer.
-- CORE-INSTALL-1: Given existing helper files in the shell install directory, rerunning the installer replaces them
-  with the versions pinned in `install.sh`, even if newer upstream releases exist.
-- CORE-INSTALL-2: Given a helper symlink in the shell install directory, or a helper available only on `PATH`, the
-  installer keeps the existing helper unchanged.
-- Given a loose Windows executable, `wld update` gives Windows package guidance.
-- Given missing helpers in a package install, RunWield tells the user to repair the package.
-- Given a new Homebrew install, Ketch comes from Homebrew Core.
-- Given a tap with an independently updated Mnemoteca package and stale or absent local dependency inputs, a RunWield
-  release updates only wld and its owned metadata; Mnemoteca and unrelated content remain unchanged.
-- Given an installed Mnemoteca version that differs from the qualified manifest, the package check fails.
-- Given a tap update after qualification, publication rejects the stale attempt without overwriting remote content.
-  A retry qualifies a fresh snapshot and preserves the independent update.
-- Given a source fix for dependency ownership, public repair remains pending until the separate verified tap change
-  reaches its remote branch.
-- Given a release while Windows publication is paused, it publishes only Linux/macOS assets, runs no Windows jobs,
-  and prepares no WinGet manifests. Existing Windows releases remain unchanged.
-- Given an available Candidate, Enter or Yes starts the update; No or Ctrl-D cancels it.
-- Given Git under `%LOCALAPPDATA%/Programs/Git`, an Agent creates a branch through Bash without `shellPath`.
-- Given RC1, the Candidate tag and new Release Branch point to the same committed source.
-- Given feature work on `main` and a fix on the Release Branch, the next Candidate contains the fix and excludes the
-  feature work.
-- Given a tested Candidate and an advanced Release Branch, Stable uses the tested commit.
-- Given a failed package check, no GitHub Release is created.
-- Given a new MIT release archive with a missing or incorrect license notice, publication is blocked.
-- Given an Astro server entry whose manifest is still being written, Workspace runtime packaging waits for the final
-  manifest before it invokes the bundler.
-- Given Stable assets published and a failed tap publication, recovery reuses the verified assets and the tag.
-- Given a native Windows package check, the packaged Agent creates a Git branch and the Dashboard stream completes.
+- A Homebrew user runs `wld update` and sees the Homebrew upgrade command. RunWield leaves the
+  installed version unchanged.
+- A user with a shell installation requests a Candidate update and dismisses the prompt. No download starts.
+- CORE-INSTALL-1: After a user reinstalls RunWield, its managed tools match the selected release.
+- CORE-INSTALL-2: Rerunning the shell installer leaves a tool installed separately by the user unchanged.
+- A RunWield release preserves an independent update to Mnemoteca in the same Homebrew tap.
 
-**Requirement: Prepare RunWield automatically.** Supply the remote runtime and helpers privately. A matching local Linux
-artifact beside the launcher takes priority, including for release-tagged launchers. Otherwise, released launchers
-obtain their exact VERSION-tagged Linux archive. Development launchers use `bin/remote-build/wld-launcher` with adjacent matching GNU target files and
-`.build.json` files. Both supply pinned `cymbal` and `ketch` binaries and MIT notices privately; no system helper
-installation or remote personal installer is required. Mnemoteca runs on the laptop.
+**Requirement: Publish the release that passed verification.** Maintainers can stabilize a Candidate
+while feature work continues independently. Testing a Candidate leaves Stable unchanged. When maintainers
+promote a Candidate, Stable includes exactly the changes they tested.
 
-The laptop checks the server before cache access, downloads, or transfers. Servers need glibc Linux x86-64 or ARM64,
-`python3`, `sshfs`, `fuse3`, a usable `/dev/fuse` character device, writable private cache storage, and OpenSSH with
-terminal allocation, TCP forwarding, and Unix-socket forwarding. Git is optional for a non-Git directory. Unsupported
-systems fail explicitly; missing packages receive distribution-specific install guidance.
-
-Verified release archives and helper archives with their notices stay in laptop `~/.cache/runwield/remote/`, outside the
-personal mount. A verified current VERSION replaces older laptop runtime versions. Server executables stay under
-`~/.cache/runwield/runtime/<buildId>/<triple>/<binary-sha256>/`; helpers stay under
-`~/.cache/runwield/helpers/<name>/<version>/<triple>/<archive-sha256>/`. Server entries are retained across versions.
-Preparation verifies, repairs, and reuses these private entries. The supervisor checks helper digests and puts private
-helper directories first on its process tree's `PATH`. Profiles, system packages, and `/usr/local/bin` are unchanged.
-A warm laptop can reconnect or populate an empty server cache without GitHub or server internet access. The remote
-view does not check for launcher updates; the laptop owns its runtime version.
-
-**Requirement: Gate releases on native SSH packaging.** Before publication, both Linux native-package checks connect the
-candidate archive through real SSH and SSHFS, read a remote-only file through a synthetic model turn, and confirm
-laptop-owned history and owned-process cleanup. A qualification-only branch dispatch cannot publish or promote assets.
-The tested platform/provider matrix is defined in [Remote connection](#remote-connection).
+Candidate and Stable releases must pass verification before publication. Published files stay unchanged,
+even if maintainers need to finish publishing a package later.
 
 **Acceptance scenarios:**
 
-- Given a matching development bundle and a supported remote Linux host, connecting transfers or reuses a verified
-  executable, mounts the laptop personal root, and opens the normal remote TUI for conversation turns. It does not
-  initialize a remote personal profile or create a saved Session before the first message.
-- Given a supported host without RunWield but with its system prerequisites, connection prepares the runtime and
-  helpers without profile copying, a remote provider login, or changes to profiles or package-managed installations.
-  Subsequent connections use verified laptop caches even without GitHub access or a populated server cache.
-- Given a missing or mismatched artifact, incompatible executable, or missing remote prerequisite, connection fails with
-  the cause rather than compiling, using another version, or starting a Session. A later attempt can repair an
-  interrupted private staging file without overwriting a package-managed install.
-- Given an unpublished release tag and a matching local bundle, connection uses that bundle without a release download.
-- Given a damaged private helper at runtime startup, startup stops with reconnect guidance. Reconnect repairs it
-  without a system installation.
+- A maintainer fixes a Candidate while a new feature lands on `main`. The next Candidate includes
+  the fix and excludes the unrelated feature. Promoting it to Stable preserves that choice.
+- A package fails verification. Users continue to receive the last published release.
 
 ### Remote connection
 
-**Scope and maturity:** Connected remote development for an individual developer with an existing laptop RunWield setup
-and SSH access to a trusted development server. The qualified live combination is **macOS arm64 laptop → Fedora Server
-x64 (`sct`), `openai-codex/gpt-5.6-luna` through Pi**. Linux ARM64 remote runtimes are supported through the native SSH
-release gate with a **synthetic provider**, not a real-provider ARM64 journey. Other glibc distributions with the stated
-prerequisites are expected to work but are untested. This matrix does not qualify other providers or laptop platforms.
-[Qualification evidence](https://github.com/RunWield/runwield/blob/45b2519efcd0b3f96f299a6c3efb572fc835fbff/docs/plans/remote-ssh-development/manual-qa.md#third-owner-packet-drop-and-real-saved-continuation-2026-10-30)
-keeps original build identities, affected-path reruns, historical failures, and remaining validation limits separate.
-It is not publication or proof that every recovery path is mature.
+**Scope and maturity:** An individual developer can use `wld remote` from an Apple Silicon Mac to
+work on a trusted Linux server over SSH. RunWield supports glibc Linux on x86-64 and ARM64. End-to-end
+testing with a live model provider covers Fedora Server on x86-64. Other Linux distributions and live
+provider use on ARM64 remain unverified.
 
-**Included:** Remote TUI, folders or home, automatic private runtime setup, laptop personal data, remote project tools,
-local browser review, connected-only work, and saved Session resume. There is no second personal setup or saved remote
-personal profile. Personal ownership follows [customization](#agent-and-skill-customization),
-[models](#models-and-providers), [Memory and project identity](#project-context-and-initialization), and
-[Session continuity](#session-continuity); project files, project settings, Git, worktrees, and execution runtime stay on the execution host. Remote source entering prompts or review is not a synchronized laptop checkout.
+Windows laptops, the Claude CLI backend, remote ACP, remote `/sleep`, browser review launched directly
+on the server, and hosted Workspace registration are unsupported. Remote development does not include
+multi-user collaboration, source synchronization, or moving a local Session to a different checkout.
 
-**Use the personal Plan Store over SSH.** With an explicitly mounted personal store, users can run `wld`
-in an SSH shell and use the same Plans and Work Records as on the laptop. Users can approve a Plan or save a
-Work Record over SSH and find it locally without a laptop checkout. `wld wr retry` and `wld wr read` work
-through the mounted store. If the mount is missing or disconnects, RunWield reports the problem and preserves
-saved work. Users can retry after reconnecting to the same store. A recording retry keeps the same Work Record ID.
-[Plan Store decision](../adr/017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
+**Requirement: Explain what the server can access.** At connection, RunWield warns users to connect
+only to a trusted server. The server can access files available to the laptop account, including
+credentials and files outside RunWield. Keeping personal data on the laptop does not limit that access.
 
-The individual SSHFS trial supports one writing machine at a time.
+**Requirement: Open the requested location.** Users can connect with an SSH alias or hostname and
+their existing SSH settings. `wld remote <host>` opens the remote account's home. Adding `:<directory>`
+opens the requested remote folder, even outside a Git repository. The TUI shows the host and directory
+and adapts when the user resizes the terminal. If the location is missing or inaccessible, RunWield
+explains why without creating the folder or opening a different one.
 
-**Not included:** Unattended execution, source synchronization, a required laptop checkout, multi-user collaboration,
-remote ACP clients, migration of an existing local Session to another checkout, automatic installation of every project
-dependency, or hostile-server isolation. **Deferred/unsupported:** Windows laptops, the Claude CLI backend, remote `/sleep`, remote ACP, direct server browser review (`wld review`, `wld plans ui`), and hosted
-Workspace registration. Remote `/sleep` reports its limit without maintenance; see
-[project context](#project-context-and-initialization).
+**Requirement: Prepare the remote environment automatically.** RunWield sets up the version that
+matches the laptop without changing the server's existing installations or shell profile. A development
+build requires its matching bundle. Users can reconnect with previously downloaded tools even when
+neither machine can reach the download service. If setup cannot proceed, RunWield identifies the
+incompatibility or missing prerequisite and explains what the user can do.
 
-```sh
-wld remote sct:~/my-awesome-project
-wld remote sct
-wld remote sessions
-```
+**Requirement: Use the laptop's personal setup.** Users keep their [personal settings](#agent-and-skill-customization),
+[model sign-in](#models-and-providers), [Memory](#project-context-and-initialization), and
+[Session history](#laptop-owned-remote-session-saves) on the laptop. No second profile or sign-in is
+required. Users can read saved history offline with `wld remote sessions` and resume after reconnecting.
 
-The last command reads laptop history without SSH; connect and use `/resume` to continue. See
-[Session continuity](#session-continuity) for images, history, and saved workflow continuation.
+**Requirement: Use the same Plans and Work Records.** Users can [plan and review remote work](#projects-plans-and-work-records)
+without a laptop checkout. In a separate SSH shell, users can also connect `wld` to their laptop's
+Plan Store. This option supports one machine writing to the store at a time. If the store becomes
+unavailable, RunWield reports the problem and preserves saved work. Users can retry after reconnecting.
 
-**Requirement: Open the requested remote location.** `wld remote <host>[:<directory>]` uses OpenSSH aliases or hostnames
-and preserves configured user, key, port, jump-host, and host-verification behavior. The default is the remote account’s
-home. Relative paths and `~` refer to that account. Paths are data, not shell commands. The remote TUI shows host and
-canonical directory. Git is optional; a symlink or worktree resolves canonically. An invalid or inaccessible target
-fails clearly without creating it or silently using another directory. Project identity follows the
-[remote project locator](#project-context-and-initialization), separate from execution cwd.
+**Requirement: Work in the remote Project.** Project files, settings, and Git operations stay on the
+server. Users can plan, implement, validate, review, and publish there under the usual
+[delivery](#execution-validation-and-recovery) and [work protection](#work-protection) rules.
+Users supply project dependencies and remote Git access. RunWield does not configure remote Git
+to use the laptop's credentials.
 
-**Requirement: Use the connected terminal size.** The remote TUI uses the laptop terminal's full width and height at
-startup. Resizing the terminal updates the remote layout without reconnecting.
+**Requirement: Review remote work in the laptop browser.** [Plan Review](#plan-review) and
+[Code Review](#code-review-gate) show the remote work and return feedback and decisions to the same
+Session. Closing the browser leaves the review pending. Users can reopen it from the TUI without
+reconnecting. Guided Review uses the remote checkout. Opening links from the remote TUI does not
+give the server access to unrelated services on the laptop.
 
-**Acceptance scenario:** Given a 180-column, 54-row terminal, the remote TUI uses that size. When the terminal changes
-to 212 columns and 62 rows, the connected TUI updates to that size.
-
-**Connection prerequisites:** Follow [automatic private runtime preparation](#installation-and-updates), which owns
-exact version/build/protocol/checksum checks, prerequisites, caches, and staging repair. A release uses its exact
-VERSION archive; a development launcher needs an explicit matching bundle, never on-demand compilation.
-
-**Requirement: Disclose broad laptop-account access.** At connection, warn that stock SFTP allows a trusted remote host
-broad access to files permitted by the laptop account, not just the mounted full `~/.wld`, which includes credentials.
-A private mount and Agent instructions express intended scope, not a sandbox, credential confinement, hostile-server
-isolation, or forensic erasure. [Personal-resource edits](#agent-and-skill-customization) use laptop files directly.
-Installed tools and project-owned state can remain on the server after exit, but no separate saved personal profile is
-required there.
-
-**Requirement: Complete normal Core work remotely.** Reads, edits, shell commands, code search, builds, tests, planning,
-isolated execution, validation, repair, and publication use the remote project and environment, not a shell-only path
-with other tools operating on the laptop. Apply normal [delivery](#execution-validation-and-recovery) and
-[work-protection](#work-protection) rules. Permissions and external prerequisites still apply. RunWield does not supply
-laptop Git credentials to remote Git or implicitly configure their use. Broad trusted-host SFTP file access still
-applies; this is not credential confinement.
-
-**Requirement: Review remote work locally.** Plan and Code Review show actual remote artifacts in the laptop browser
-and return decisions to the same live Session without manual tunnels or a public review server. One loopback forward in
-the main SSH connection reaches the remote host through its private `review.sock`. Closing the browser leaves review
-pending and SSH connected. TUI actions reopen the same URL, including the Code Review sidebar action. The common
-[Plan Review](#plan-review) and [Code Review](#code-review-gate) rules own conversation, revisions, approval, token
-authorization, and revision-safe decisions.
-
-TUI links and artifact actions use the remote `BrowserPort` through authenticated `/browser/open`. It permits this
-connection’s review origin and public HTTP/HTTPS links, not other laptop services. Expanded files and diffs, images,
-uploads, and polling reach the remote review host. Built-in Guided Review runs in memory in the remote view with the
-remote worktree and laptop model bridge; it creates no saved remote Session. An explicit
-`RUNWIELD_GUIDED_REVIEW_COMMAND` keeps its configured remote subprocess behavior. A successful custom command may
-close unused prompt input; preserve its output rather than report a broken pipe. Failed commands retain their exit
-failure and diagnostic output. Built-in jobs still require complete prompt delivery.
-
-**Requirement: Do not continue unattended.** Normal exit stops the remote TUI and active RunWield-owned work.
-Unexpected laptop or network loss stops new work and cancels owned active processes when detected, without requiring a
-final laptop stop request. No detached Agent or Agent-started server continues or restarts automatically. The supervisor
-tracks descendants, including detached subprocesses and adopted orphans after a forced TUI kill, independently of a
-blocked save thread. Unrelated processes must survive. Laptop MCP shutdown and no-replay semantics follow
-[customization](#agent-and-skill-customization); uncertain edits and publication follow
-[workflow recovery](#workflow-completion-and-automatic-recovery).
-
-**Cleanup limits:** Instant network-loss detection and rollback of completed effects are not promised. Cleanup covers
-process descendants, not work handed to another service (`systemd-run`, a container daemon, `at`, an existing `tmux`
-server, or a remote API), or work under another user. The supervisor must remain alive: SIGKILL or the out-of-memory
-killer can leave work running. A descendant that survives the cleanup deadline is reported as termination unconfirmed,
-not success. Exited adopted orphans can appear as `<defunct>` until connection end; the supervisor does not reap
-Bun-owned child statuses. A best-effort stop request alone does not establish connected-only operation. Interrupted
-setup preserves profile, project files, and verified caches; a reconnect repairs private staging. A stalled kernel mount
-operation can leave a sealed private root after its live mount is detached; RunWield does not claim uncertain directory
-removal as completed cleanup.
+**Requirement: Stop work when the connection ends.** Remote work requires a live connection.
+RunWield stops its Agents and their work when the user exits or it detects a disconnect.
+Reconnecting never restarts that work automatically. Unrelated processes keep running.
+Detection can take time. RunWield reports any work it cannot confirm has stopped.
+Completed changes remain in place, and work handed to an external service may continue.
+The user decides when to [resume saved work](#workflow-completion-and-automatic-recovery).
 
 **Acceptance scenarios:**
 
-- Given an SSH alias and an existing directory, connection shows the canonical remote directory and the broad
-  laptop-account access notice. Reads, edits, and commands use remote files, not a same-named laptop folder.
-- Given a remote home outside Git, omitting the path opens that home without inventing a repository. Connection and an
-  empty composer create no saved Session; [Session continuity](#session-continuity) owns first-message persistence.
-- Given a missing path, denied SSH access, missing `python3`, unsupported OS/CPU, incompatible executable, or mismatched
-  artifact, startup fails with the cause and no target creation or fallback. Unsupported servers fail before artifact
-  access; prerequisite guidance precedes transfer. [Installation](#installation-and-updates) owns private staging repair.
-- Given warm verified caches or a damaged private helper, reconnect reuses or repairs private entries without system
-  installation or a profile change; it can populate an empty server cache without GitHub access.
-- Given a remote-only project, the user completes planning, browser review, isolated execution, validation, AI review
-  and any repair, Code Review, and confirmed publication without a laptop checkout or a second personal setup. Every
-  project effect and validation command runs remotely; laptop Session history records the results. Advertised supported
-  combinations must pass the data-scope, wrong-machine, review, provider, and disconnect scenarios, not just chat.
-- Given Plan or Code Review, the laptop browser shows remote content and sends approval or feedback to the same
-  Session. Browser close and TUI reopen preserve the pending wait and URL. Conversation and revision keep that URL;
-  explanation alone keeps reviewed content unchanged, while changed content produces a revision.
-- Given remote Code Review, expanded files, images, uploads, and polling reach the remote host. In-memory Guided Review
-  reads its remote worktree through the laptop model and creates no saved remote Session.
-- Given a custom Guided Review command that closes stdin before consuming a large prompt, a successful exit preserves
-  its output, while a failed exit reports its diagnostic. Built-in review jobs reject incomplete prompt delivery.
-- Given a non-Git home or missing project build dependencies, ordinary non-Git behavior or specific prerequisite
-  guidance applies. RunWield neither invents a repository nor validates on the laptop.
-- Given an active Agent, a long-running owned subprocess, and an Agent-started server, normal exit stops them and
-  retains saved work. No background Agent or server remains active.
-- Given normal exit during a healthy personal-mount storage check, shutdown lets the bounded check settle before
-  unmounting and removes the private mount root without reporting cleanup uncertainty. A timed-out kernel request
-  still keeps the sealed root and reports cleanup uncertainty.
-- Given abrupt laptop or network loss, detected loss stops owned work without a final client message, including
-  detached descendants and orphans of a force-killed TUI. Unrelated server processes remain running. Unconfirmed
-  termination is reported honestly within the cleanup limits above.
+- A developer connects to a server without RunWield installed, sees the laptop-access warning,
+  and opens the requested Project using their existing model sign-in.
+- A developer approves a Plan in an SSH shell connected to the laptop's Plan Store. Back on the
+  laptop, the same Plan shows the approval.
+- A developer edits a remote Project, runs its tests, reopens Code Review on the laptop, and
+  approves publication. A same-named folder on the laptop stays unchanged.
+- A connection drops while an Agent runs a server. Once RunWield detects the loss, it stops
+  the Agent and its server. The developer's other services keep running, and the saved Session
+  remains available on the laptop.
 
 ### Work protection
 
@@ -3088,6 +1893,10 @@ including after a move. Project settings, agents, skills, and prompts stay with 
 access to their saved Sessions, unpublished work, attachments, credentials, and backups. If RunWield cannot open
 the saved Project, it reports the affected path and preserves existing files.
 If one Plan is unreadable, RunWield identifies it and keeps the other Plans available.
+
+**Requirement: Respect commit and push authorization.** Agents commit or push changes only when
+explicitly requested by the user or as part of an authorized RunWield delivery workflow.
+Repository instructions alone cannot grant that permission.
 
 **Requirement: Preserve user work and require deliberate destructive actions.** Users keep control of their work
 through reviewed intent, isolated execution, recoverable baselines, validation, independent review, optional Code
@@ -3401,8 +2210,8 @@ which tools and commands ran, their order, duration, and outcome. They distingui
 cancellation, and unfinished work. Delegated work and Background Tasks stay linked to the work that started them.
 
 **Requirement: Keep work content private.** Measurements exclude prompts, file contents, diffs, tool results,
-credentials, images, review comments, and annotation text. Shell activity shows command categories without
-arguments or paths. Memory activity shows the action and scope without the stored content.
+credentials, images, Pair feedback, review comments, and annotation text. Shell activity shows command
+categories without arguments or paths. Memory activity shows the action and scope without the stored content.
 
 **Requirement: Record review decisions.** For each Code Review decision, RunWield records the AI and human
 review rounds, whether AI approved the work or a person took over, whether reviewers gave feedback, and the
@@ -3608,25 +2417,32 @@ failures. If an export stops before RunWield learns the result, the delivery sho
   permanently rejected ones alone.
 - The owner revokes consent or clears history while a measurement is pending. RunWield never sends it.
 
-### Retained Local Prototype Storage and Tooling
+<a id="retained-local-prototype-storage-and-tooling"></a>
 
-**Requirement: Retain local interactive prototypes on Plans and Sessions.** Planning Agents can attach, revise, list,
-inspect, and retire self-contained local HTML prototypes without changing repository files. Prototypes attached to a
-Plan can be product visuals (reviewed as part of Product Agreement) or technical decision artifacts (for Planner and
-Architect, which do not reopen an accepted Product Agreement). Prototypes can also be attached directly to an active
-Session before a Plan exists (such as during Ideator exploration) and appear in the Session's artifacts. Multi-screen
-and multi-state navigation are optional; single-view artifacts require no extra structure.
+<a id="local-plan-prototypes"></a>
 
-Prototypes stay isolated to their owning Project, Session, or Plan family (a child Plan may read its parent's
-prototypes, never another Plan's). Identical resubmissions are deduplicated, stale concurrent updates and paths
-outside the workspace are rejected, and Plan prototypes survive rename, archive, and restore, are removed when the
-Plan family is deleted, and stay excluded from Git commits, delivery copies, and Plan sharing.
+### Local prototypes for Plans and Sessions
 
-**Acceptance scenario:** Attaching a local HTML prototype seals a revision, deduplicates identical resubmissions,
-rejects stale updates or paths outside the workspace, and excludes prototypes from Git commits, delivery copies, and
-shared Plans. Adding or updating a technical prototype on a product-origin Plan leaves the accepted Product Agreement
-intact. Attaching a prototype without a Plan links it to the active Session so the user can open it from Session
-artifacts.
+Users can explore an idea with an interactive prototype before a Plan exists. For example,
+Ideator can create a prototype in the active Session. Users can reopen it from Session artifacts
+and [send feedback](runwield-workspace-prd.md#retained-local-prototype-review) to that Session.
+
+Planning Agents can create, list, revise, inspect and retire local prototypes without changing
+repository files. A prototype can show a single view or several screens and states.
+
+- **Product decisions.** The owner reviews product visuals as part of the Product Agreement.
+- **Technical decisions.** Planner and Architect can explore technical choices without reopening
+  an accepted Product Agreement.
+
+**Keep revisions available.** Users can revisit earlier revisions after renaming, archiving or
+restoring a Plan. Deleting the Plan family removes its prototypes.
+
+**Keep prototypes local.** A Session prototype stays with that Session. Only the owning Plan and
+its direct children can access a Plan prototype. Git commits, delivery copies and shared Plans
+exclude prototypes.
+
+**Acceptance scenario.** The owner restores an archived Plan and can compare the original checkout
+screen with its revision. Someone opening a shared copy of the Plan sees neither version.
 
 ### Product Planner and Technical Handoff
 
@@ -3641,7 +2457,7 @@ distinguishes what works today, what needs new work or a scope decision, what an
 rules out, and what remains uncertain. The owner decides the trade-offs.
 
 **Requirement: Hand off the accepted draft.** In [Product Review](runwield-workspace-prd.md#product-review-and-technical-handoff),
-the owner accepts the current Product Agreement and its active prototype revisions and chooses Planner
+the owner accepts the current Product Agreement and its active product visuals and chooses Planner
 or Architect. The Plan stays a draft. The chosen Agent receives the agreement, prototypes, feasibility
 findings, decisions, and open questions. Feedback queued for immediate handoff goes to that Agent.
 RunWield keeps raw review comments out of the saved Plan and shared copies.
@@ -3653,7 +2469,7 @@ standalone Planned Change with no children into an Epic while keeping the same P
 The owner can approve work or start Epic decomposition only after the chosen Agent submits a matching
 technical Plan for [Plan review](#plan-review).
 
-Changing the agreement or its active prototype revisions reopens Product Review. Earlier acceptances
+Changing the agreement or its active product visuals reopens Product Review. Earlier acceptances
 remain available. New work waits for fresh product acceptance, technical submission, and approval.
 Work already running can continue unless RunWield cannot verify the product history.
 
@@ -3665,7 +2481,7 @@ Work already running can continue unless RunWield cannot verify the product hist
   agreement and chooses Architect. Architect starts in the same Session with the accepted revision. The Plan stays a draft.
 - The owner chooses Architect, who turns the draft into an Epic. The owner can find the accepted
   agreement on the same Plan and review the Epic before any children start.
-- The owner revises a prototype after acceptance. Product Review reopens, and the earlier acceptance
+- The owner revises a product visual after acceptance. Product Review reopens. The earlier acceptance
   cannot authorize new work on the revised design.
 
 <a id="4-current-local-workspace-surface"></a>
