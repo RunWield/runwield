@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, readdir, stat, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { openPlanStore } from "@runwield/plan-store";
@@ -119,6 +119,43 @@ test("CORE-WR-5: laptop search requires authentication and independently verifie
             const receipt: { requestId: string; error: string } = await unavailable.json();
             assert.equal(receipt.requestId, input.requestId);
             assert.match(receipt.error, /requires mnemoteca/);
+
+            const executable = join(bin, "mnemoteca");
+            await writeFile(
+                executable,
+                `#!/bin/sh
+printf '%s' "$$" > "$0.pid.tmp"
+/bin/mv "$0.pid.tmp" "$0.pid"
+while [ ! -f "$0.release" ]; do /bin/sleep 0.01; done
+`,
+                { mode: 0o700 },
+            );
+            const pending = search(input);
+            try {
+                const startDeadline = AbortSignal.timeout(3000);
+                const pidFile = Bun.file(`${executable}.pid`);
+                while (!(await pidFile.exists())) {
+                    startDeadline.throwIfAborted();
+                    await Bun.sleep(10);
+                }
+                const pid = Number(await pidFile.text());
+                assert(pid > 1);
+                service.requestShutdown();
+                const deadline = AbortSignal.timeout(1500);
+                const response = await Promise.race([
+                    pending,
+                    new Promise<never>((_, reject) => {
+                        deadline.addEventListener("abort", () => reject(new Error("Search did not stop on shutdown")), {
+                            once: true,
+                        });
+                    }),
+                ]);
+                assert.equal(response.status, 403);
+                assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+            } finally {
+                await writeFile(`${executable}.release`, "");
+                await pending;
+            }
         } finally {
             await service.close();
             if (originalPath === undefined) delete process.env.PATH;

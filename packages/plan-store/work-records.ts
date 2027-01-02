@@ -68,9 +68,11 @@ export function records(storage: StorageAdapter, projectId: string) {
             return record;
         });
     }
-    async function list(all = false) {
+    async function list(all = false, signal?: AbortSignal) {
+        signal?.throwIfAborted();
         if (!(await entries()).length) return [];
-        const documents = await storage.runExclusive("work-records", history);
+        const documents = await storage.runExclusive("work-records", history, signal);
+        signal?.throwIfAborted();
         return all ? documents : documents.filter(current);
     }
     function write(input: WriteWorkRecord) {
@@ -116,12 +118,19 @@ export function records(storage: StorageAdapter, projectId: string) {
             return record;
         });
     }
-    async function search(query: string, all = false) {
+    async function search(query: string, all = false, signal?: AbortSignal) {
         const trimmed = query.trim();
         if (!trimmed) throw new Error("Enter a Work Record search query.");
-        const allRecords = await list(true);
+        const allRecords = await list(true, signal);
         if (!allRecords.length) return [];
-        return searchWorkRecordIndex(projectId, trimmed, allRecords, all);
+        const ids = await searchWorkRecordIndex(projectId, trimmed, allRecords, all, signal);
+        if (!ids.length) return [];
+        // Ranking can outlast a prune or visibility change. Read the saved records again.
+        const byId = new Map((await list(all, signal)).map((record) => [record.id.toLowerCase(), record]));
+        return ids.flatMap((id) => {
+            const record = byId.get(id.toLowerCase());
+            return record ? [record] : [];
+        });
     }
     function move(ref: string, archived: boolean) {
         return storage.runExclusive("work-records", async () => {

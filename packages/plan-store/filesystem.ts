@@ -454,12 +454,13 @@ export function filesystemStorage(
             if (writer.id !== id) throw new Error(`Writer ID does not match Plan ${id}`);
             await atomicWriteTextFile(path, `${JSON.stringify(writer)}\n`);
         },
-        async runExclusive(key, operation) {
+        async runExclusive(key, operation, signal) {
             const locks = join(controlPath, "locks");
             await mkdir(locks, { recursive: true });
             const lock = openNativeFileLock(join(locks, `${createHash("sha256").update(key).digest("hex")}.lock`));
             try {
-                await lock.lock(true);
+                await lock.lock(true, signal);
+                signal?.throwIfAborted();
                 return await operation();
             } finally {
                 lock.close();

@@ -17,13 +17,21 @@ async function fixture() {
     return { folder, project, workRecords, collection: `${project.id}:work-records` };
 }
 
+async function waitForFile(path: string) {
+    const deadline = AbortSignal.timeout(3000);
+    while (!(await Bun.file(path).exists())) {
+        deadline.throwIfAborted();
+        await Bun.sleep(10);
+    }
+}
+
 async function mnemoteca(...args: string[]) {
     const result = await captureForegroundProcess("mnemoteca", { args, cwd: getCwd() });
     if (!result.success) throw new Error(new TextDecoder().decode(result.stderr));
     return new TextDecoder().decode(result.stdout);
 }
 
-function withLoggedMnemoteca<T>(folder: string, exercise: (log: string) => Promise<T>, malformed = false) {
+function withLoggedMnemoteca<T>(folder: string, exercise: (log: string) => Promise<T>, beforeCommand = "") {
     return withProcessGlobalTestLock(async () => {
         const path = process.env.PATH;
         const real = Bun.which("mnemoteca");
@@ -35,7 +43,7 @@ function withLoggedMnemoteca<T>(folder: string, exercise: (log: string) => Promi
         const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
         await writeFile(
             executable,
-            `#!/bin/sh\nprintf '%s\\n' "$1" >> ${quote(log)}\n${malformed ? `if [ "$1" = search ] && [ ! -f ${quote(log + ".seen")} ]; then\n  touch ${quote(log + ".seen")}\n  printf 'malformed'\n  exit 0\nfi\n` : ""}exec ${quote(real)} "$@"\n`,
+            `#!/bin/sh\nprintf '%s\\n' "$1" >> ${quote(log)}\n${beforeCommand}\nexec ${quote(real)} "$@"\n`,
         );
         await chmod(executable, 0o700);
         process.env.PATH = `${bin}${delimiter}${path ?? ""}`;
@@ -71,15 +79,31 @@ async function documentIds(collection: string, file: string) {
     );
 }
 
+test("R2-7: repeated Markdown link definitions do not shift Summary boundaries", () => {
+    const summary = "Complete summary.\n\n[ref]: /three\n\nFinal paragraph.";
+    const body = `[ref]: /one\n[ref]: /two\n\n## Summary\n${summary}\n\n## Notes\nOutside.`;
+    expect(workRecordSummary(body)).toBe(summary);
+});
+
 test("CORE-WR-5: searches separate words in the saved summary and catches changes from disk", async () => {
     const { project, workRecords } = await fixture();
-    const first =
-        "---\r\nsource: example\r\n---\r\n#  Storage   fix\r\n\r\n## sUmMaRy\r\nA kestrel follows a mountain route.\r\n\r\nMore detail.\r\n## Notes\r\nSeparate notes.";
+    const summary = [
+        "A kestrel follows a mountain.",
+        "",
+        "```md",
+        "## Notes",
+        "Sample text.",
+        "```",
+        "",
+        "The route continues.",
+    ].join("\r\n");
+    const first = `---\r\nsource: example\r\n---\r\n#  Storage   fix\r\n\r\n## sUmMaRy\r\n${summary}\r\n## Notes\r\nSeparate notes.`;
     const saved = await workRecords.write({ name: "storage-fix", body: first });
     const query = "kestrel route";
     expect((await workRecords.search(query)).map(({ id }) => id)).toEqual([saved.id]);
     expect(workRecordTitle(first, saved.name)).toBe("Storage fix");
-    expect(workRecordSummary(first)).toBe("A kestrel follows a mountain route.\r\n\r\nMore detail.");
+    expect(workRecordSummary(first)).toBe(summary);
+    expect((await workRecords.search("continues")).map(({ id }) => id)).toEqual([saved.id]);
     expect(workRecordSummary("# A\n\n## Result\nLegacy text\n## Notes\nOther")).toBe("Legacy text");
     expect(workRecordSummary("# A\n\nBare text")).toBe("Bare text");
     const edited = "# Storage fix\n\n## Summary\nOcelots cross the plateau.";
@@ -126,7 +150,13 @@ test("CORE-WR-5: synchronizes changes in place and preserves current result slot
         expect((await readFile(log, "utf8")).match(/^import$/gm)).toHaveLength(1);
         const before = await documentIds(collection, join(folder, "before.jsonl"));
         const added = await workRecords.write({ name: "added", body: "Kumquat" });
+        await workRecords.write({ name: "also-added", body: "Nectarine" });
+        const previousCommands = (await readFile(log, "utf8")).length;
         expect((await workRecords.search("kumquat")).map(({ id }) => id)).toEqual([added.id]);
+        const commandsForNewRecords = (await readFile(log, "utf8")).slice(previousCommands).trim().split("\n");
+        expect(commandsForNewRecords.filter((command) => command === "list" || command === "import")).toEqual([
+            "import",
+        ]);
         await workRecords.write({ id: added.id, body: "Clementine" });
         expect((await workRecords.search("clementine")).map(({ id }) => id)).toEqual([added.id]);
         await workRecords.archive(otherArchived.id);
@@ -162,6 +192,72 @@ test("CORE-WR-5: synchronizes changes in place and preserves current result slot
             name.endsWith(".lock"),
         ),
     ).toBe(true);
+});
+
+for (const change of ["archived", "pruned"] as const) {
+    test(`CORE-WR-5: search drops a hit ${change} while ranking`, async () => {
+        const { workRecords, folder } = await fixture();
+        const saved = await workRecords.write({ name: "herbs", body: "Chervil" });
+        const all = change === "pruned";
+        if (all) await workRecords.archive(saved.id);
+        const gate = join(folder, "bin", "mnemoteca");
+        await withLoggedMnemoteca(
+            folder,
+            async () => {
+                const results = workRecords.search("chervil", all);
+                try {
+                    await waitForFile(`${gate}.ranking`);
+                    if (all) {
+                        const expected = await workRecords.previewPrune(0, 0);
+                        expect(await workRecords.prune(0, { expected, keepLast: 0 })).toEqual([saved.id]);
+                    } else await workRecords.archive(saved.id);
+                } finally {
+                    await writeFile(`${gate}.release`, "");
+                }
+                expect(await results).toEqual([]);
+            },
+            `if [ "$1" = search ]; then
+  touch "$0.ranking"
+  while [ ! -f "$0.release" ]; do sleep 0.01; done
+fi`,
+        );
+    });
+}
+
+test("CORE-WR-5: canceled search stops waiting for another search to finish importing", async () => {
+    const { workRecords, folder } = await fixture();
+    const saved = await workRecords.write({ name: "herbs", body: "Chervil" });
+    const gate = join(folder, "bin", "mnemoteca");
+    await withLoggedMnemoteca(
+        folder,
+        async () => {
+            const importing = workRecords.search("chervil");
+            let waiting: Promise<Error | undefined> | undefined;
+            try {
+                await waitForFile(`${gate}.importing`);
+                const controller = new AbortController();
+                const reason = new Error("Search canceled");
+                waiting = workRecords.search("chervil", false, controller.signal).then(
+                    () => undefined,
+                    (error: Error) => error,
+                );
+                await waitForFile(`${gate}.contending`);
+                // Let the tags subprocess exit so the request reaches the held index lock.
+                expect(await Promise.race([waiting, Bun.sleep(100).then(() => "pending")])).toBe("pending");
+                controller.abort(reason);
+                expect(await Promise.race([waiting, Bun.sleep(1500)])).toBe(reason);
+            } finally {
+                await writeFile(`${gate}.release`, "");
+                await waiting;
+                expect((await importing).map(({ id }) => id)).toEqual([saved.id]);
+            }
+        },
+        `if [ "$1" = import ]; then
+  touch "$0.importing"
+  while [ ! -f "$0.release" ]; do sleep 0.01; done
+fi
+if [ "$1" = tags ] && [ -f "$0.importing" ]; then touch "$0.contending"; fi`,
+    );
 });
 
 test("CORE-WR-5: concurrent initial searches index each record once", async () => {
@@ -215,13 +311,27 @@ test("CORE-WR-5: repairs duplicate hits and malformed results without changing m
                 "search",
             ]);
         },
-        true,
+        `if [ "$1" = search ] && [ ! -f "$0.seen" ]; then
+  touch "$0.seen"
+  printf 'malformed'
+  exit 0
+fi`,
     );
     expect(await mnemoteca("list", "--name", project.id, "--tag", "core", "--format", "plain")).toBe(memory);
-    const unrelated: { results: string[] } = JSON.parse(
-        await mnemoteca("search", "--name", project.id, "--format", "json", "--", "tarragon"),
+    const memoryMatches: { results: string[] } = JSON.parse(
+        await mnemoteca(
+            "search",
+            "--name",
+            project.id,
+            "--format",
+            "json",
+            "--fts-only",
+            "--no-rerank",
+            "--",
+            "tarragon",
+        ),
     );
-    expect(unrelated.results).toEqual([]);
+    expect(memoryMatches.results).toEqual([]);
 });
 
 test("CORE-WR-5: saving still works when the search executable is missing", async () => {

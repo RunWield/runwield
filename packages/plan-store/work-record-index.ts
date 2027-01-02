@@ -53,15 +53,16 @@ export function configureRemoteWorkRecordSearch(connection: RemoteConnection): (
     };
 }
 
-async function remoteSearch(projectId: string, query: string, all: boolean): Promise<string[]> {
+async function remoteSearch(projectId: string, query: string, all: boolean, signal?: AbortSignal): Promise<string[]> {
     const connection = remoteConnection;
     if (!connection) throw new Error("Remote Work Record search requires the laptop service.");
     const requestId = randomUUID();
+    const timeout = AbortSignal.timeout(120_000);
     const response = await fetch(`http://127.0.0.1:${connection.port}/work-records/search`, {
         method: "POST",
         headers: { Authorization: `Bearer ${connection.credential}`, "Content-Type": "application/json" },
         body: JSON.stringify({ requestId, projectId, query, all }),
-        signal: AbortSignal.timeout(120_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         redirect: "error",
     });
     const receipt: RemoteReceipt | null = await response.json().catch(() => null);
@@ -104,7 +105,7 @@ const tagsFor = (doc: IndexDocument) => [doc.locator, doc.digest, doc.visibility
 class RepairableIndexError extends Error {}
 class MissingCollection extends RepairableIndexError {}
 
-function localIndex(collection: string, records: WorkRecord[]) {
+function localIndex(collection: string, records: WorkRecord[], signal?: AbortSignal) {
     const documents = records.map(indexDocument);
     const expected = new Set(documents.map(({ id }) => id));
 
@@ -116,9 +117,11 @@ function localIndex(collection: string, records: WorkRecord[]) {
                 cwd: getCwd(),
                 args,
                 stdinText,
+                signal,
                 timeoutMs: 110_000,
             });
         } catch (error) {
+            signal?.throwIfAborted();
             if (error instanceof Error && isMissingExecutableError(error)) {
                 throw new Error("Work Record search requires mnemoteca on PATH.", { cause: error });
             }
@@ -146,7 +149,8 @@ function localIndex(collection: string, records: WorkRecord[]) {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         const lock = openNativeFileLock(join(dir, `${sha256(dbScope + "\0" + collection)}.lock`));
         try {
-            await lock.lock(true);
+            await lock.lock(true, signal);
+            signal?.throwIfAborted();
             return await operation();
         } finally {
             lock.close();
@@ -213,11 +217,18 @@ function localIndex(collection: string, records: WorkRecord[]) {
             if (contentIds.has(id)) duplicate = true;
             contentIds.add(id);
         }
+        const additions: IndexDocument[] = [];
+        const changed: IndexDocument[] = [];
+        for (const doc of documents) {
+            if (!tags.has(doc.locator)) additions.push(doc);
+            else if (!tags.has(doc.digest)) changed.push(doc);
+        }
         return {
             empty: !locators.length,
             duplicate,
             removed: locators.filter((tag) => !expected.has(tag.slice(LOCATOR.length))),
-            changed: documents.filter((doc) => !tags.has(doc.locator) || !tags.has(doc.digest)),
+            additions,
+            changed,
         };
     }
 
@@ -233,12 +244,18 @@ function localIndex(collection: string, records: WorkRecord[]) {
 
     async function reconcile(): Promise<void> {
         const initial = changes(await readTags());
-        if (!initial.empty && !initial.duplicate && !initial.removed.length && !initial.changed.length) return;
+        if (
+            !initial.empty &&
+            !initial.duplicate &&
+            !initial.removed.length &&
+            !initial.changed.length &&
+            !initial.additions.length
+        )
+            return;
         await withLock(async () => {
-            const { empty, duplicate, removed, changed } = changes(await readTags());
+            const { empty, duplicate, removed, changed, additions } = changes(await readTags());
             if (duplicate) return repair();
             if (empty) return append(documents);
-            const additions: IndexDocument[] = [];
             try {
                 for (const locator of removed) {
                     const id = await documentId(locator);
@@ -271,12 +288,18 @@ function localIndex(collection: string, records: WorkRecord[]) {
 
     async function search(query: string, all: boolean): Promise<string[]> {
         await reconcile();
+        const ftsOnly = /^(1|true|yes|on)$/i.test((process.env.MNEMOTECA_FTS_ONLY ?? "").trim());
+        // Give keyword and semantic scores equal weight. A vector-only hit needs at least 0.5 cosine similarity.
+        const ranking = ftsOnly
+            ? ["--fts-only", "--no-rerank"]
+            : ["--fusion", "vector-bm25", "--bm25-weight", "0.5", "--threshold", "0.25", "--no-rerank"];
         const args = [
             "search",
             "--name",
             collection,
             "--format",
             "json",
+            ...ranking,
             "--limit",
             String(LIMIT),
             ...(all ? [] : ["--tag", CURRENT]),
@@ -330,15 +353,10 @@ export async function searchWorkRecordIndex(
     query: string,
     allRecords: WorkRecord[],
     all: boolean,
-): Promise<WorkRecord[]> {
+    signal?: AbortSignal,
+): Promise<string[]> {
     const ids = remotePersonalResourcesActive()
-        ? await remoteSearch(projectId, query, all)
-        : await localIndex(`${projectId}:work-records`, allRecords).search(query, all);
-    const byId = new Map(allRecords.map((record) => [record.id.toLowerCase(), record]));
-    return ids
-        .flatMap((id) => {
-            const record = byId.get(id.toLowerCase());
-            return record && (all || current(record)) ? [record] : [];
-        })
-        .slice(0, LIMIT);
+        ? await remoteSearch(projectId, query, all, signal)
+        : await localIndex(`${projectId}:work-records`, allRecords, signal).search(query, all);
+    return ids.slice(0, LIMIT);
 }
