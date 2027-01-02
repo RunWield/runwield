@@ -214,6 +214,8 @@ export interface ReopenProductReviewInput {
 export class PlanReviewConflict extends Error {}
 
 export type { PlanCleanup, PlanCleanupReceipt } from "./management.ts";
+export { workRecordTitle, workRecordSummary } from "./work-records.ts";
+export { configureRemoteWorkRecordSearch } from "./work-record-index.ts";
 export type { WriteWorkRecord, PendingProposal } from "./work-records.ts";
 export type { WorkRecordProposal } from "./adapter.ts";
 
@@ -1586,7 +1588,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         advance,
         ...management(project, storage, find, readPlan, assertWriter, availableName),
     };
-    const workRecords = records(storage);
+    const workRecords = records(storage, project.id);
     return { plans, workRecords };
 }
 

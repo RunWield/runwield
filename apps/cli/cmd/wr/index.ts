@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { readWorkRecordSources, type WorkRecord } from "@runwield/plan-store";
+import { readWorkRecordSources, workRecordSummary, type WorkRecord } from "@runwield/plan-store";
 import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
 import { inspectLocalPlanStore, openLocalPlanStore, parseStoreArgs } from "../plans/local-store.ts";
@@ -8,23 +8,38 @@ import type { WorkRecordCommandOptions } from "./maintenance.ts";
 
 export type { WorkRecordCommandOptions } from "./maintenance.ts";
 
-function printRecords(records: WorkRecord[]): void {
+function recordLabel({ archived, supersededBy, id, name }: WorkRecord): string {
+    return `  ${name} (${id})${archived ? " [archived]" : ""}${supersededBy ? ` [superseded by ${supersededBy}]` : ""}`;
+}
+
+function searchMatch(record: WorkRecord): string {
+    return [
+        recordLabel(record),
+        ...(record.completionMode ? [`    completionMode: ${record.completionMode}`] : []),
+        `    sourcePlans: ${record.planIds.join(", ") || "none"}`,
+        `    Summary:\n${workRecordSummary(record.body).replace(/^/gm, "      ")}`,
+    ].join("\n");
+}
+
+function printRecords(records: WorkRecord[], format = recordLabel): void {
     if (!records.length) {
         console.log("[RunWield] No Work Records found.");
         return;
     }
     console.log("[RunWield] Work Records:");
-    for (const record of records.toSorted((left, right) => left.name.localeCompare(right.name))) {
-        const archived = record.archived ? " [archived]" : "";
-        const superseded = record.supersededBy ? ` [superseded by ${record.supersededBy}]` : "";
-        console.log(`  ${record.name} (${record.id})${archived}${superseded}`);
-    }
+    for (const record of records) console.log(format(record));
 }
 
 export async function runWorkRecordsCommand(argv: string[], options: WorkRecordCommandOptions = {}): Promise<void> {
     const subcommand = argv[0] && !argv[0].startsWith("-") ? argv[0] : "list";
     const rest = argv[0] === subcommand ? argv.slice(1) : argv;
-    const helpArgs = subcommand === "retry" && rest[0] === "--" ? [] : rest;
+    const separator = rest.indexOf("--");
+    const helpArgs =
+        subcommand === "retry" && rest[0] === "--"
+            ? []
+            : subcommand === "search" && separator !== -1
+              ? rest.slice(0, separator)
+              : rest;
     if (helpArgs.includes("--help") || helpArgs.includes("-h") || subcommand === "help") {
         printCommandHelp("wr");
         return;
@@ -66,7 +81,8 @@ export async function runWorkRecordsCommand(argv: string[], options: WorkRecordC
             if (!store) return printRecords([]);
             const { workRecords } = store;
             const all = Boolean(parsed.all);
-            printRecords(subcommand === "search" ? await workRecords.search(query, all) : await workRecords.list(all));
+            if (subcommand === "search") return printRecords(await workRecords.search(query, all), searchMatch);
+            printRecords((await workRecords.list(all)).sort((left, right) => left.name.localeCompare(right.name)));
             return;
         }
         case "archive":

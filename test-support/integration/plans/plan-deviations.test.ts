@@ -52,5 +52,5 @@ test("only accepted changes appear in delivery evidence, in the order the user a
     match(record.body, /Add Windows\.[\s\S]*Remove macOS\./);
     equal(record.body.includes("stale answer"), false);
     equal(record.completionMode, "user_verified");
-    equal((await workRecords.search("Remove macOS."))[0].id, record.id);
+    equal((await workRecords.search("Windows support"))[0].id, record.id);
 });

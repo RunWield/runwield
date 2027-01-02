@@ -9,6 +9,9 @@ import {
     type StorageAdapter,
     type WorkRecordProposal,
 } from "./adapter.ts";
+import { searchWorkRecordIndex } from "./work-record-index.ts";
+
+export { workRecordTitle, workRecordSummary } from "./work-record-markdown.ts";
 
 export interface WriteWorkRecord {
     id?: string;
@@ -27,7 +30,7 @@ export interface PendingProposal {
     reason: string;
 }
 
-export function records(storage: StorageAdapter) {
+export function records(storage: StorageAdapter, projectId: string) {
     const entries = async () => [
         ...(await storage.list("work-record", false)),
         ...(await storage.list("work-record", true)),
@@ -114,8 +117,11 @@ export function records(storage: StorageAdapter) {
         });
     }
     async function search(query: string, all = false) {
-        const needle = query.toLowerCase();
-        return (await list(all)).filter((record) => (record.name + "\n" + record.body).toLowerCase().includes(needle));
+        const trimmed = query.trim();
+        if (!trimmed) throw new Error("Enter a Work Record search query.");
+        const allRecords = await list(true);
+        if (!allRecords.length) return [];
+        return searchWorkRecordIndex(projectId, trimmed, allRecords, all);
     }
     function move(ref: string, archived: boolean) {
         return storage.runExclusive("work-records", async () => {

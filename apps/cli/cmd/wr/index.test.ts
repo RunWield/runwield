@@ -167,3 +167,37 @@ test("Work Record folder imports preserve identity, status, and source Plans and
     await run(root, ["import", folder], 1);
     assert.deepEqual(await destination.workRecords.get(record.id), record);
 });
+
+test("CORE-WR-5: CLI search shows full ranked results while list sorts by name", async () => {
+    const root = await mkdtemp(join(getHomeDir(), "work-record-cli-ranked-"));
+    try {
+        const { workRecords } = openPlanStore(await projects.open(root));
+        const planId = crypto.randomUUID();
+        const earlier = await workRecords.write({
+            name: "alphabetical",
+            body: "Mentions an orchard among several topics.",
+        });
+        const best = await workRecords.write({
+            name: "top-result",
+            body: "# Orchard\n\n## Summary\nThe orchard grows fruit.\n\nA second paragraph.\n\n## Notes\nExcluded notes.",
+            planIds: [planId],
+            completionMode: "verified",
+            proposals: [{ recordId: earlier.id, reason: "Replaced" }],
+        });
+        await workRecords.decide(best.id, earlier.id, "confirm");
+        await workRecords.archive(best.id);
+        const { stdout } = await run(root, ["search", "orchard", "--all"]);
+        assert(stdout.indexOf(best.id) < stdout.indexOf(earlier.id), stdout);
+        assert(stdout.includes(`${best.name} (${best.id}) [archived]`));
+        assert(stdout.includes(`${earlier.name} (${earlier.id}) [superseded by ${best.id}]`));
+        assert(stdout.includes("completionMode: verified"));
+        assert(stdout.includes(`sourcePlans: ${planId}`));
+        assert(stdout.includes("Summary:\n      The orchard grows fruit.\n      \n      A second paragraph."));
+        assert(!stdout.includes("Excluded notes."));
+        const list = (await run(root, ["list", "--all"])).stdout;
+        assert(list.includes(best.id) && list.includes(earlier.id));
+        assert(list.indexOf(earlier.id) < list.indexOf(best.id));
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
