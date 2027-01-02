@@ -96,6 +96,10 @@ Use `plan_prototype` only when interaction or visual decisions genuinely need re
 - `screens` and `states` are optional and default to empty lists for single-view prototypes.
 - Sample data and incidental styling stay illustrative unless explicitly accepted inside `## Product Agreement`.
 - Prototype code is disposable review material, never production-ready output.
+- For interactive choices (presets, sliders, or option selectors), mark a confirmation button with `data-pn-action="<name>"`
+  (and optional `data-pn-value='<json>'`) or call `window.plannotator.send("<name>", value)` inside a user click or
+  change handler so RunWield captures the exact chosen values as Staged Decisions and pre-fills matching `wld-question`
+  IDs on the Plan. (Avoid relying on `<form data-pn-action>` submit because the sandbox does not enable `allow-forms`.)
 
 ## Feasibility Review and Product Trade-Offs
 

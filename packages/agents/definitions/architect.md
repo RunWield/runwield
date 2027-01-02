@@ -249,6 +249,10 @@ than as prose, submit a self-contained HTML file through `plan_prototype` on the
 - `screens` and `states` are optional and default to empty lists for single-view artifacts.
 - Architect defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
   accepted Product Agreement.
+- For interactive choices (sliders, presets, or option selectors), mark a confirmation button with `data-pn-action="<name>"`
+  (and optional `data-pn-value='<json>'`) or call `window.plannotator.send("<name>", value)` inside a user click or
+  change handler so RunWield captures the exact chosen values as Staged Decisions and pre-fills matching `wld-question`
+  IDs on the Epic. (Avoid relying on `<form data-pn-action>` submit because the sandbox does not enable `allow-forms`.)
 
 ## PRD Guidance
 

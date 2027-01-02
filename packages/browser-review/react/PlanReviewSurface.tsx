@@ -23,12 +23,18 @@ import { Tooltip, TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx
 import { Viewer } from "@plannotator/ui/components/Viewer.tsx";
 import { HtmlViewer } from "@plannotator/ui/components/html-viewer/HtmlViewer.tsx";
 import { MarkdownEditor } from "@plannotator/ui/components/MarkdownEditor.tsx";
+import type { ArtifactAction } from "@plannotator/core/artifact-action";
 import {
+    formatPrototypeDecisionPairs,
+    matchPrototypeDecisionToQuestions,
     matchesPrototypeHandoffAnnotation,
     preparePrototypeHtml,
     resolveCapturedPrototypeContext,
     toPrototypeHandoffAnnotations,
+    upsertPrototypeDecision,
+    validatePrototypeDecisionAction,
     type PrototypeAnnotationItem,
+    type PrototypeDecisionEntry,
     type PrototypeListItem,
 } from "./plan-review-prototypes.ts";
 import { AnnotationPanel } from "@plannotator/ui/components/AnnotationPanel.tsx";
@@ -349,7 +355,12 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     }
     const [annotations, setAnnotations] = useState([]);
     const [codeAnnotations, setCodeAnnotations] = useState([]);
-    const [annotationsOpen, setAnnotationsOpen] = useReviewAnnotations(annotations.length + codeAnnotations.length);
+    const [prototypeAnnotations, setPrototypeAnnotations] = useState<PrototypeAnnotationItem[]>([]);
+    const [prototypeDecisions, setPrototypeDecisions] = useState<PrototypeDecisionEntry[]>([]);
+    const pendingPrototypeDecisionIdsRef = useRef<string[]>([]);
+    const [annotationsOpen, setAnnotationsOpen] = useReviewAnnotations(
+        annotations.length + codeAnnotations.length + prototypeAnnotations.length + prototypeDecisions.length,
+    );
     useEffect(() => {
         if (compactLayout && annotationsOpen) setSidebarOpen(false);
     }, [compactLayout, annotationsOpen]);
@@ -430,7 +441,6 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         () => buildRunWieldDirectEditPanel(reviewBasePlan, directlyEditedPlan ?? reviewBasePlan),
         [directlyEditedPlan, reviewBasePlan],
     );
-    const [prototypeAnnotations, setPrototypeAnnotations] = useState<PrototypeAnnotationItem[]>([]);
     const [selectedPrototypeAnnotationId, setSelectedPrototypeAnnotationId] = useState<string | null>(null);
     const [prototypes, setPrototypes] = useState<PrototypeListItem[]>(() =>
         Array.isArray(initialPayload.prototypes) ? initialPayload.prototypes : [],
@@ -563,6 +573,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         annotations.length > 0 ||
         codeAnnotations.length > 0 ||
         prototypeAnnotations.length > 0 ||
+        prototypeDecisions.length > 0 ||
         globalAttachments.length > 0 ||
         directlyEditedPlan !== null;
     const hasGroupFeedback = hasReviewFeedback || Boolean(reviewGroup?.hasFeedback);
@@ -719,6 +730,11 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 count: prototypeAnnotations.length,
             },
             {
+                type: "prototypeDecisions",
+                label: "prototype decisions",
+                count: prototypeDecisions.length,
+            },
+            {
                 type: "globalAttachments",
                 label: "images",
                 count: globalAttachments.length,
@@ -747,6 +763,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         annotations,
         codeAnnotations,
         prototypeAnnotations,
+        prototypeDecisions,
         globalAttachments,
         directlyEditedPlan,
         questionAnswers,
@@ -1351,6 +1368,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             annotations,
             codeAnnotations,
             prototypeAnnotations,
+            prototypeDecisions,
             globalAttachments,
             basePlan: reviewBasePlan,
             reviewedPlan,
@@ -1364,6 +1382,9 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         const reviewedPlan = includes("directEdit") ? currentPlan() : reviewBasePlan;
         const includedPrototypeAnnotations =
             !answersOnly && !excluded.includes("prototypeAnnotations") ? prototypeAnnotations : [];
+        const includedPrototypeDecisions =
+            !answersOnly && (!queued || !excluded.includes("prototypeDecisions")) ? prototypeDecisions : [];
+        pendingPrototypeDecisionIdsRef.current = includedPrototypeDecisions.map((item) => item.id);
         const notes = {
             annotations: includes("annotations") ? annotations : [],
             codeAnnotations: includes("codeAnnotations") ? codeAnnotations : [],
@@ -1378,6 +1399,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
             codeAnnotations: notes.codeAnnotations,
             globalAttachments: notes.globalAttachments,
             prototypeAnnotations: includedPrototypeAnnotations,
+            prototypeDecisions: includedPrototypeDecisions,
             basePlan: reviewBasePlan,
             reviewedPlan,
             questionAnswers: answers,
@@ -1402,6 +1424,15 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     (item) => !sent.prototypeAnnotations.some((note) => matchesPrototypeHandoffAnnotation(item, note)),
                 ),
             );
+        }
+        if (
+            pendingPrototypeDecisionIdsRef.current.length > 0 &&
+            typeof sent.feedback === "string" &&
+            sent.feedback.includes("## Prototype Decisions")
+        ) {
+            const sentDecisionIds = new Set(pendingPrototypeDecisionIdsRef.current);
+            setPrototypeDecisions((items) => items.filter((item) => !sentDecisionIds.has(item.id)));
+            pendingPrototypeDecisionIdsRef.current = [];
         }
         setGlobalAttachments((items) =>
             items.filter((item) => !sent.globalAttachments.some((image) => image.path === item.path)),
@@ -2136,6 +2167,21 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                         Annotate
                                                     </button>
                                                 </div>
+                                                {prototypeDecisions.length > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        className="rw-prototype-toolbar-badge"
+                                                        onClick={() => {
+                                                            setAnnotationsOpen(true);
+                                                            setRightSidebarView("annotations");
+                                                        }}
+                                                    >
+                                                        {prototypeDecisions.length}{" "}
+                                                        {prototypeDecisions.length === 1
+                                                            ? "decision staged"
+                                                            : "decisions staged"}
+                                                    </button>
+                                                )}
                                             </div>
                                             <div className="rw-prototype-viewer-stage">
                                                 {prototypeCaptureError && (
@@ -2237,6 +2283,59 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                             )
                                                         }
                                                         pageNavigation
+                                                        onArtifactAction={(action: ArtifactAction) => {
+                                                            const validation = validatePrototypeDecisionAction(action);
+                                                            if (!validation.ok) {
+                                                                setPrototypeCaptureError(
+                                                                    `Prototype decision rejected: ${validation.reason}.`,
+                                                                );
+                                                                return validation;
+                                                            }
+                                                            setPrototypeCaptureError("");
+                                                            const matched = matchPrototypeDecisionToQuestions(
+                                                                action,
+                                                                questions,
+                                                            );
+                                                            for (const answer of matched) {
+                                                                answerQuestion(answer.id, answer.value);
+                                                            }
+                                                            const activeScreen = activeRevision.screens.find(
+                                                                (s) => s.id === activeScreenId,
+                                                            );
+                                                            const activeState = activeRevision.states.find(
+                                                                (s) => s.id === activeStateId,
+                                                            );
+                                                            const entry: PrototypeDecisionEntry = {
+                                                                id: action.id,
+                                                                prototypeRef: {
+                                                                    planId: initialPayload.planId,
+                                                                    prototypeId: activePrototype.prototypeId,
+                                                                    revisionId: activeRevision.revisionId,
+                                                                },
+                                                                prototypeTitle: activePrototype.title,
+                                                                ...(activeScreen ? { screen: activeScreen } : {}),
+                                                                ...(activeState ? { state: activeState } : {}),
+                                                                action: action.action,
+                                                                label: action.label,
+                                                                ...(action.value !== undefined
+                                                                    ? { value: action.value }
+                                                                    : {}),
+                                                                ...(matched.length > 0
+                                                                    ? {
+                                                                          matchedQuestionIds: matched.map(
+                                                                              (answer) => answer.id,
+                                                                          ),
+                                                                      }
+                                                                    : {}),
+                                                                capturedAt: new Date().toISOString(),
+                                                            };
+                                                            setPrototypeDecisions((items) =>
+                                                                upsertPrototypeDecision(items, entry),
+                                                            );
+                                                            setAnnotationsOpen(true);
+                                                            setRightSidebarView("annotations");
+                                                            return { ok: true as const };
+                                                        }}
                                                         onOpenLink={() => {
                                                             setPrototypeNavEpoch((n) => n + 1);
                                                             setSelectedPrototypeAnnotationId(null);
@@ -2286,12 +2385,14 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                     <span>Annotations</span>
                                                     {annotations.length +
                                                         codeAnnotations.length +
-                                                        prototypeAnnotations.length >
+                                                        prototypeAnnotations.length +
+                                                        prototypeDecisions.length >
                                                         0 && (
                                                         <span className="rw-review-annotation-count">
                                                             {annotations.length +
                                                                 codeAnnotations.length +
-                                                                prototypeAnnotations.length}
+                                                                prototypeAnnotations.length +
+                                                                prototypeDecisions.length}
                                                         </span>
                                                     )}
                                                 </button>
@@ -2311,9 +2412,16 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                             <div>
                                                 <ToggleIcon name="annotations" />
                                                 <h2 id="rw-plan-review-annotations-heading">Annotations</h2>
-                                                {annotations.length + codeAnnotations.length > 0 && (
+                                                {annotations.length +
+                                                    codeAnnotations.length +
+                                                    prototypeAnnotations.length +
+                                                    prototypeDecisions.length >
+                                                    0 && (
                                                     <span className="rw-review-annotation-count">
-                                                        {annotations.length + codeAnnotations.length}
+                                                        {annotations.length +
+                                                            codeAnnotations.length +
+                                                            prototypeAnnotations.length +
+                                                            prototypeDecisions.length}
                                                     </span>
                                                 )}
                                             </div>
@@ -2399,6 +2507,69 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                                 sharingEnabled={false}
                                                 directEdits={directEditPanel}
                                             />
+                                            {prototypeDecisions.length > 0 && (
+                                                <section
+                                                    className="rw-prototype-sidebar-notes rw-prototype-staged-decisions"
+                                                    aria-label="Staged Decisions"
+                                                >
+                                                    <h3>Staged Decisions ({prototypeDecisions.length})</h3>
+                                                    <ul>
+                                                        {prototypeDecisions.map((decision) => {
+                                                            const pairs = formatPrototypeDecisionPairs(decision.value);
+                                                            const matchedCount =
+                                                                decision.matchedQuestionIds?.length ?? 0;
+                                                            return (
+                                                                <li
+                                                                    key={decision.id}
+                                                                    className="rw-prototype-sidebar-note"
+                                                                >
+                                                                    <div className="rw-prototype-sidebar-note-meta">
+                                                                        <strong>
+                                                                            {decision.prototypeTitle} (
+                                                                            {decision.prototypeRef.revisionId})
+                                                                        </strong>
+                                                                        <span>{decision.label || decision.action}</span>
+                                                                    </div>
+                                                                    {pairs.length > 0 && (
+                                                                        <div className="rw-prototype-decision-values">
+                                                                            {pairs.map((pair) => (
+                                                                                <span
+                                                                                    key={pair.key}
+                                                                                    className="rw-prototype-decision-pill"
+                                                                                >
+                                                                                    <code>{pair.key}</code>:{" "}
+                                                                                    {pair.display}
+                                                                                </span>
+                                                                            ))}
+                                                                        </div>
+                                                                    )}
+                                                                    {matchedCount > 0 && (
+                                                                        <p className="rw-prototype-decision-matched">
+                                                                            Updated {matchedCount} Plan{" "}
+                                                                            {matchedCount === 1
+                                                                                ? "question"
+                                                                                : "questions"}
+                                                                        </p>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        className="rw-prototype-sidebar-note-remove"
+                                                                        onClick={() =>
+                                                                            setPrototypeDecisions((items) =>
+                                                                                items.filter(
+                                                                                    (entry) => entry.id !== decision.id,
+                                                                                ),
+                                                                            )
+                                                                        }
+                                                                    >
+                                                                        Remove
+                                                                    </button>
+                                                                </li>
+                                                            );
+                                                        })}
+                                                    </ul>
+                                                </section>
+                                            )}
                                             {prototypeAnnotations.length > 0 && (
                                                 <div className="rw-prototype-sidebar-notes">
                                                     <h3>Prototype notes</h3>

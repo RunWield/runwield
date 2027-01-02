@@ -237,6 +237,10 @@ file through `plan_prototype` **without** `planId`.
 - Omitting `planId` attaches the prototype to the active Session so the user can open, interact with, and annotate it
   from Session Artifacts and send feedback back to this conversation.
 - `screens` and `states` are optional and default to empty lists for single-view artifacts.
+- For interactive choices (presets, sliders, or option selectors), mark a confirmation button with `data-pn-action="<name>"`
+  (and optional `data-pn-value='<json>'`) or call `window.plannotator.send("<name>", value)` inside a user click or
+  change handler so RunWield captures the exact chosen values as Staged Decisions when sending feedback back to the
+  Session. (Avoid relying on `<form data-pn-action>` submit because the sandbox does not enable `allow-forms`.)
 
 ## PRD Synthesis
 

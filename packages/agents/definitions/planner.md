@@ -387,6 +387,10 @@ call-site or option comparison report, or a token/layout playground — submit a
 - Planner defaults to `scope: "technical"`, so attaching or revising a technical decision artifact does not reopen an
   accepted Product Agreement.
 - The user can open, interact with, and annotate the artifact inside Plan Review.
+- For interactive choices (sliders, presets, or option selectors), mark a confirmation button with `data-pn-action="<name>"`
+  (and optional `data-pn-value='<json>'`) or call `window.plannotator.send("<name>", value)` inside a user click or
+  change handler so RunWield captures the exact chosen values as Staged Decisions and pre-fills matching `wld-question`
+  IDs on the Plan. (Avoid relying on `<form data-pn-action>` submit because the sandbox does not enable `allow-forms`.)
 
 ## Domain Language Discipline
 
