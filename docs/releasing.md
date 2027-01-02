@@ -120,7 +120,7 @@ Use these repository-owned commands instead of hand-writing tag or build command
 bun run release:candidate --tag vX.Y.Z-rc.N [--dry-run]
 bun run release:promote --candidate vX.Y.Z-rc.N [--dry-run]
 bun run release:stable --tag vX.Y.Z [--dry-run]
-bun run release:mac-runner [--parallel]
+bun run release:mac-runner [--count <n>] [--parallel]
 bun run release:metadata --tag vX.Y.Z[-rc.N]
 bun run release:check --build-version vX.Y.Z[-rc.N]
 git clone https://github.com/RunWield/homebrew-tap.git <dir>
@@ -145,11 +145,12 @@ releases, or leave repository files behind.
    tag, and planned remote changes.
 4. Confirm the branch and tag push. The tag remains a retryable release attempt until its GitHub Release is created.
 5. Run `bun run release:candidate --tag <candidate-tag>`.
-6. Start the on-demand macOS release runners with `bun run release:mac-runner` (or `--parallel`) so the macOS `source`
-   and `package` jobs execute on `10.1.1.6` instead of waiting indefinitely on `[self-hosted, macOS, ARM64,
-runwield-release]`. When away from `10.1.1.6`, run `gh workflow run release.yml -f tag=<candidate-tag> -f
-macos_runner=github-hosted` instead.
-7. Wait for the tag-triggered GitHub workflow to publish the prerelease assets.
+6. Run `bun run release:mac-runner --parallel` to start the default Mac Studio self-hosted runners for all four
+   Candidate macOS ARM64 jobs: `unix-checks` (`source` and `package`), `native-package-check` (`darwin-arm64`), and
+   `homebrew-check`. To use [GitHub-hosted runners for this release only](#on-demand-macos-release-runner), cancel
+   the tag-triggered `release-gate` run first, then dispatch `release.yml` with the Candidate tag and
+   `macos_runner=github-hosted`.
+7. Wait for the release workflow to publish the prerelease assets.
 8. Edit the published Candidate release with the curated temporary notes and verify they landed.
 
 After RC1, open the pushed branch for release fixes without changing its source:
@@ -174,11 +175,11 @@ active. After Stable publication, CI integrates its final tip into `main` and de
    target Stable tag.
 5. Confirm the tag push. The tag becomes immutable when its GitHub Release is created.
 6. Run `bun run release:promote --candidate <candidate-tag>`.
-7. Start the on-demand macOS release runners with `bun run release:mac-runner` (or `--parallel`) so the macOS `source`
-   and `package` jobs execute on `10.1.1.6`, or dispatch `gh workflow run release.yml -f tag=vX.Y.Z -f
-macos_runner=github-hosted` when away from `10.1.1.6`. Promoting a `v0.16.0` Candidate cut before PR #879 uses
-   GitHub-hosted runners automatically without `release:mac-runner`.
-8. Wait for the Stable tag-triggered GitHub workflow to publish the binaries and qualified docs archive, deploy the
+7. Run `bun run release:mac-runner --count 5 --parallel` to start the default Mac Studio self-hosted runners for all
+   five Stable macOS ARM64 jobs: the four Candidate jobs plus `homebrew-package`. To use
+   [GitHub-hosted runners for this release only](#on-demand-macos-release-runner), cancel the tag-triggered
+   `release-gate` run first, then dispatch `release.yml` with the Stable tag and `macos_runner=github-hosted`.
+8. Wait for the Stable release workflow to publish the binaries and qualified docs archive, deploy the
    manual from `docs/stable`, and integrate the Release Branch into `main`.
 9. Edit the published Stable release with the curated temporary notes and verify they landed.
 10. CI merges the final remote Release Branch tip into `main`, verifies its ancestry on remote `main`, and deletes the
@@ -194,8 +195,12 @@ advanced past the promoted Candidate; merging its tip into `main` does not chang
 
 Direct Stable is an exceptional path. Use it only when explicitly chosen and appropriate for the risk of the change. It
 uses the confirmed `HEAD` commit, then follows the same tag workflow, GitHub Actions qualification, and post-publication
-notes-editing rules. After pushing the tag, run `bun run release:mac-runner` (or dispatch `gh workflow run release.yml
--f tag=vX.Y.Z -f macos_runner=github-hosted` when away from `10.1.1.6`). It does not create or use a Release Branch.
+notes-editing rules. It does not create or use a Release Branch.
+
+After pushing the tag, run `bun run release:mac-runner --count 5 --parallel` to start the default Mac Studio self-hosted
+runners for all five Stable macOS ARM64 jobs: the four Candidate jobs plus `homebrew-package`. To use
+[GitHub-hosted runners for this release only](#on-demand-macos-release-runner), cancel the tag-triggered `release-gate`
+run first, then dispatch `release.yml` with the Stable tag and `macos_runner=github-hosted`.
 
 ## Homebrew tap publication
 
@@ -299,20 +304,36 @@ forward-ported to `main` under the release policy above.
 
 ### On-demand macOS release runner
 
-By default, `release.yml` runs all macOS ARM64 jobs (`unix-checks` `source` and `package`, `native-package-check` `darwin-arm64`, `homebrew-check`, and Stable `homebrew-package`) on `[self-hosted, macOS, ARM64, runwield-release]`. No runner daemon runs at idle:
+The Mac Studio (`10.1.1.6`) is the default for macOS ARM64 jobs in `release.yml` and `release-unix.yml`. Both select
+`[self-hosted, macOS, ARM64, runwield-release]`. No runner daemon runs at idle. After pushing a release tag, run the
+command for that release:
+
+| Release | Slots | Command |
+| --- | --- | --- |
+| Candidate | 4 | `bun run release:mac-runner --parallel` |
+| Stable (promotion or direct) | 5 | `bun run release:mac-runner --count 5 --parallel` |
+
+Use `macos_runner=github-hosted` for one release only when away from `10.1.1.6` or when the operator explicitly requests
+it. Cancel the tag-triggered `release-gate` run for the release tag before dispatching the replacement. Both runs share
+`concurrency.group: release-<tag>` with `cancel-in-progress: false`, so the replacement waits behind the original run
+until the original ends. Use the Candidate tag for a Candidate release or the Stable tag for a Stable release:
 
 ```bash
-bun run release:mac-runner
+gh workflow run release.yml -f tag=<tag> -f macos_runner=github-hosted
 ```
 
-This command mints one-time GitHub runner registration tokens via `gh`, sends each token over SSH stdin to `~/runwield-runner/run-ephemeral.sh` on the Mac Studio (`10.1.1.6`), boots an ephemeral Tart VM (`runwield-macos-base`, 8 CPUs, 16 GB RAM) isolated from the LAN by Softnet (`--net-softnet`), executes one job (`--ephemeral`), shuts down, and deletes the clone. It defaults to 4 slots (Candidate `release.yml`); pass `--count 5` for Stable `release.yml` or `--count 2` for `release-unix.yml`. Pass `--parallel` to run up to 2 VMs concurrently across all requested slots. Enable passwordless Softnet privilege setup once on the host:
+The Mac runner command mints one-time GitHub runner registration tokens via `gh` and sends each token over SSH stdin
+to `~/runwield-runner/run-ephemeral.sh` on the Mac Studio. Each disposable Tart VM (`runwield-macos-base`, 8 CPUs,
+16 GB RAM) uses Softnet (`--net-softnet`) for LAN isolation, runs one job (`--ephemeral`), then shuts down. The runner
+script deletes the clone. `--parallel` runs up to two VMs at a time. Enable passwordless Softnet privilege setup once
+on the host:
 
 ```bash
 sudo chown root:wheel "$(realpath "$(which softnet)")"
 sudo chmod u+s "$(realpath "$(which softnet)")"
 ```
 
-Keep `pr-gate` strictly on GitHub-hosted runners and keep **Settings → Actions → General → Fork pull request workflows** set to **Require approval for all outside collaborators** (`all_external_contributors` in the repository API) so untrusted pull requests cannot target temporary runners. Before starting `./run.sh`, `~/runwield-runner/run-ephemeral.sh` also installs `~/runwield-runner/job-started-hook.sh` into each ephemeral VM at `/usr/local/libexec/runwield-job-started.sh` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`), rejecting any job other than `push` on `refs/tags/v*` or `workflow_dispatch` for `release.yml` or `release-unix.yml` inside the target repository. When away from the Mac Studio, dispatch `release.yml` or `release-unix.yml` with `-f macos_runner=github-hosted`.
+Keep `pr-gate` strictly on GitHub-hosted runners and keep **Settings → Actions → General → Fork pull request workflows** set to **Require approval for all outside collaborators** (`all_external_contributors` in the repository API) so untrusted pull requests cannot target temporary runners. Before starting `./run.sh`, `~/runwield-runner/run-ephemeral.sh` also installs `~/runwield-runner/job-started-hook.sh` into each ephemeral VM at `/usr/local/libexec/runwield-job-started.sh` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`), rejecting any job other than `push` on `refs/tags/v*` or `workflow_dispatch` for `release.yml` or `release-unix.yml` inside the target repository.
 
 To run a no-tag end-to-end smoke test of the Mac Studio runner from `main`:
 
@@ -320,6 +341,8 @@ To run a no-tag end-to-end smoke test of the Mac Studio runner from `main`:
 gh workflow run release-unix.yml --ref main
 bun run release:mac-runner --count 2
 ```
+
+For standalone Unix diagnostics on GitHub-hosted runners, dispatch `release-unix.yml` with `-f macos_runner=github-hosted`.
 
 ## GitHub workflow ownership
 
@@ -329,10 +352,10 @@ operations are disabled until further owner notice. Local release commands valid
 metadata, create and push tags, and monitor that workflow. They must not require local qualification and must not call
 `gh release create`, `gh release edit`, `glab release create`, or `glab release edit`.
 
-The workflow also exposes a required-tag manual dispatch solely for recovery when a tag cannot or should not be
-moved—for example, after its GitHub Release has made it immutable, or when a workflow-only fix on the default branch can
-safely retry the existing tagged source. In that mode, the source-quality job runs from the default-branch workflow
-revision containing the recovery fix, while metadata validation, release qualification, builds, and publication use the
+Manual dispatch with an existing tag supports the [one-release runner fallback](#on-demand-macos-release-runner) and
+recovery without moving the tag. For example, a workflow-only fix on the default branch can retry the existing tagged
+source after a GitHub Release has made the tag immutable. In this mode, the source-quality job runs from the selected
+workflow revision, while metadata validation, release qualification, builds, and publication use the
 existing tag, resolved once to its peeled commit SHA. Reusable platform checks also use that product SHA. Native archive checks compare against the selected product's
 Bun pin, not the recovery tooling's pin. Recovery packaging tools come from the workflow revision, not from a changed product source. If a GitHub
 Release exists, recovery skips compilation and asset publication. It downloads the existing assets and checks their
