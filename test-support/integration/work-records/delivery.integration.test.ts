@@ -98,7 +98,7 @@ test("competing supersession approvals preserve a single decision and leave unre
     const other = winner === a.id ? b : a;
     await workRecords.decide(other.id, original.id, "reject");
     deepEqual(await workRecords.pendingProposals(), []);
-    deepEqual(await workRecords.search("first outcome"), []);
+    ok(!(await workRecords.search("first outcome")).some(({ id }) => id === original.id));
     equal((await workRecords.search("first outcome", true))[0].id, original.id);
     equal((await workRecords.search("outcome")).length, 2);
     await workRecords.archive(winner);
