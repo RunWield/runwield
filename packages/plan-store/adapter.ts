@@ -292,7 +292,7 @@ export interface StorageAdapter {
     setPreviousBody(id: string, body?: string): Promise<void>;
     writer(id: string): Promise<PlanWriter | undefined>;
     setWriter(id: string, writer?: PlanWriter): Promise<void>;
-    runExclusive<T>(key: string, operation: () => Promise<T>): Promise<T>;
+    runExclusive<T>(key: string, operation: () => Promise<T>, signal?: AbortSignal): Promise<T>;
 }
 
 export function withPlanLocks<T>(storage: StorageAdapter, ids: string[], operation: () => Promise<T>) {

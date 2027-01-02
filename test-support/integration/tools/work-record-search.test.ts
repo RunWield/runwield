@@ -8,7 +8,7 @@ import { projects } from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
 import { createWorkRecordSearchTool } from "@runwield/session-runtime/host/native-tools/work-record-search";
 
-test("work_record_search finds saved Work Records by body text and filters historical records", async () => {
+test("CORE-WR-5: work_record_search finds saved Work Records by body text and filters historical records", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "work-record-search-tool-"));
     try {
         const { workRecords } = openPlanStore(await projects.open(cwd));
@@ -24,12 +24,14 @@ test("work_record_search finds saved Work Records by body text and filters histo
         assert.deepEqual(empty.details.records, []);
         assert(empty.content[0].type === "text");
         assert.match(empty.content[0].text, /No matching Work Records/);
+        const summary = "Full durable summary text.\n\nSecond paragraph with its evidence.";
         const record = await workRecords.write({
             name: "useful",
-            body: "# Useful outcome\n\nFull durable summary text.",
+            body: `# Useful outcome\n\n## Summary\n${summary}\n\n## Notes\nDo not expose this section.`,
         });
         const result = await search("current", "durable summary");
         assert.equal(result.details.records[0].id, record.id);
+        assert.equal(result.details.records[0].summary, summary);
         assert(!Object.hasOwn(result.details.records[0], "body"));
         assert(result.content[0].type === "text");
         assert.match(result.content[0].text, /useful/);

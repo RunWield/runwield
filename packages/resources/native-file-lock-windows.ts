@@ -139,8 +139,12 @@ export function openWindowsFileLock(path: string, create: boolean | "exclusive")
         lockSync(exclusive = false) {
             acquire(exclusive, false);
         },
-        async lock(exclusive = false) {
-            while (!acquire(exclusive, true)) await new Promise((resolve) => setTimeout(resolve, 10));
+        async lock(exclusive = false, signal) {
+            for (;;) {
+                signal?.throwIfAborted();
+                if (acquire(exclusive, true)) return;
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
         },
         unlockSync: unlock,
         close() {

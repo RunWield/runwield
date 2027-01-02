@@ -434,7 +434,9 @@ account's store by default. With an explicit mount or a managed remote connectio
 stay with the laptop account, including after a disconnect. See [Core remote connection](runwield-core-prd.md#remote-connection).
 
 **Read saved documents without home directory access.** The external host can read the selected Plan and find
-permitted Work Records for the current action. Search shows whether a record is current or has been replaced.
+permitted Work Records for the current action. [Work Record search](runwield-core-prd.md#work-records) returns up
+to 10 ranked matches by meaning and keywords, with full summaries, completion modes when set, source Plans, and
+archived or superseded labels. Connect reports search failures instead of returning an empty result.
 If a document changes during a read, the host asks for a fresh read. If the host refuses access and no permitted
 route remains, the worker stops the affected work.
 

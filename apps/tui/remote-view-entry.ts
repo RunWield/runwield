@@ -62,6 +62,7 @@ export async function runRemoteView(): Promise<void> {
     const clearClipboard = configureRemoteClipboardConnection(config.connection);
     const { configureRemoteReviewHost } = await import("@runwield/browser-review/server/review-host");
     const clearReviewHost = configureRemoteReviewHost(config.review);
+    let clearWorkRecordSearch: (() => void) | undefined;
     let clearGuideRunner: (() => void) | undefined;
     let clearModels: (() => void) | undefined;
     let stopTUI: (() => void) | undefined;
@@ -72,6 +73,8 @@ export async function runRemoteView(): Promise<void> {
     }
     const signals = ["SIGTERM", "SIGHUP"] as const;
     try {
+        const { configureRemoteWorkRecordSearch } = await import("@runwield/plan-store");
+        clearWorkRecordSearch = configureRemoteWorkRecordSearch(config.connection);
         const { configureRemoteModelConnection } = await import("@runwield/pi-ai/models");
         clearModels = await configureRemoteModelConnection(config.connection);
         const { configureGuideRunner } = await import("@runwield/browser-review/routes/api/review-agent-handlers");
@@ -98,6 +101,7 @@ export async function runRemoteView(): Promise<void> {
         await lifetime.promise;
     } finally {
         for (const signal of signals) process.off(signal, end);
+        clearWorkRecordSearch?.();
         try {
             await lifecycle?.dispose();
         } finally {

@@ -2238,9 +2238,12 @@ or Session. Failures, text-only output, malformed bytes, cancellation, and timeo
 
 Users can list, search, read, and import a Project's Work Records from the CLI, including from a manual SSH
 shell with the personal Plan Store mounted or from a managed remote launch. No Plan needs to be open.
-`wld wr` lists current approved records and `wld wr search` searches their names and text. Pending records stay
-out of search until approved. Archived and superseded records appear on request with their completion labels.
+`wld wr` lists current approved records. Search matches Work Record titles and summaries by meaning and keywords.
+It returns up to 10 ranked matches with names, IDs, full summaries, completion modes when set, source Plans, and
+archived or superseded labels. Pending records stay out of search until approved. Archived and superseded records
+appear on request and do not take result slots in a default search.
 Search includes new and edited records, including changes saved to the same Project from another host.
+If search fails, RunWield reports the error instead of showing an empty result. Saving records remains available.
 Cross-Project knowledge and browser navigation are [Workspace requirements](runwield-workspace-prd.md).
 
 `wld wr import <file-or-folder>` imports a Markdown file, a single Work Record folder with `body.md`, or the
@@ -2291,6 +2294,10 @@ the earlier record current until the user confirms with `wld wr supersede`. See
 - **CORE-WR-3** When I run `wld wr retry` for a completed Epic child, RunWield creates or finds the child's own record.
 - **CORE-WR-4** When Connect delivers an Epic child with automatic recording on, no Recorder action is requested.
   The Delivery Report shows **Skipped** and explains that the Epic record covers the child.
+- **CORE-WR-5** When a user or Agent searches for several words that do not appear together in a saved Work Record,
+  RunWield returns ranked matches with their names, IDs, full summaries, completion modes when set, source Plans,
+  and status labels. Archived and superseded records take no default result slots. Search includes new and edited
+  records saved from another host. If search fails, RunWield reports the error and users can still save records.
 
 **Editing, archiving, and pruning.** Users can make minor corrections, confirm that a record replaces an earlier
 one, and archive or restore a record without changing how the work was completed. A reviewed Plan can declare a
